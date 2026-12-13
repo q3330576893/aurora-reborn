@@ -47,7 +47,7 @@ jobs:
           "$BT/aapt2" compile --dir res -o build/compiled
           "$BT/aapt2" link -o build/unsigned.apk -I "$ANDROID_JAR" --manifest AndroidManifest.xml -A assets --java build/gen build/compiled/*.flat
           find src build/gen -name '*.java' > build/sources.txt
-          javac -encoding UTF-8 -source 11 -target 11 -bootclasspath "$ANDROID_JAR" -classpath "$ANDROID_JAR" -d build/classes @build/sources.txt
+          javac -encoding UTF-8 -source 11 -target 11 -classpath "$ANDROID_JAR" -d build/classes @build/sources.txt
           "$BT/d8" --release --lib "$ANDROID_JAR" --min-api 24 --output build/dex $(find build/classes -name '*.class')
           zip -j build/unsigned.apk build/dex/classes.dex
           "$BT/zipalign" -f -p 4 build/unsigned.apk build/aligned.apk
