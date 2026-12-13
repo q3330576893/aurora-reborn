@@ -21,20 +21,22 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK 34
+        shell: bash
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          set -euxo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Build APK (aapt2 / javac / d8 / zipalign / apksigner)
         shell: bash
         run: |
           set -euxo pipefail
-          BT="$ANDROID_HOME/build-tools/34.0.0"
-          ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          BT="$SDK_ROOT/build-tools/34.0.0"
+          ANDROID_JAR="$SDK_ROOT/platforms/android-34/android.jar"
           mkdir -p build/compiled build/gen build/classes build/dex
           # AndroidManifest.xml references @mipmap/ic_launcher but res/ is not in the repo:
           # generate a fallback launcher icon only when none is present.
