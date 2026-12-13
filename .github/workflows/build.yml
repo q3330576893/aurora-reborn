@@ -42,7 +42,7 @@ jobs:
           # generate a fallback launcher icon only when none is present.
           if ! find res -name 'ic_launcher.*' 2>/dev/null | grep -q .; then
             mkdir -p res/mipmap-xxxhdpi
-            echo 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=' | base64 -d > res/mipmap-xxxhdpi/ic_launcher.png
+            python3 -c "import struct,zlib; w=h=192; raw=b''.join(b'\x00'+b'\x00\x96\x88\xff'*w for _ in range(h)); c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff); png=b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+c(b'IDAT',zlib.compress(raw))+c(b'IEND',b''); open('res/mipmap-xxxhdpi/ic_launcher.png','wb').write(png)"
           fi
           "$BT/aapt2" compile --dir res -o build/compiled
           "$BT/aapt2" link -o build/unsigned.apk -I "$ANDROID_JAR" --manifest AndroidManifest.xml -A assets --java build/gen build/compiled/*.flat
