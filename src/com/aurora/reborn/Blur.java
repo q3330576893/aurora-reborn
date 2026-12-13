@@ -44,9 +44,16 @@ public final class Blur {
      * 尺寸一致时不会产生新的 Bitmap 分配；尺寸变化时会新建并返回新对象（调用方负责回收旧对象）。
      */
     public static Bitmap snapshotBlurInto(View src, float scale, int radius, Bitmap reuse) {
+        return snapshotBlurRegion(src, 0, 0, src == null ? 0 : src.getWidth(),
+                src == null ? 0 : src.getHeight(), scale, radius, reuse);
+    }
+
+    /** 只抓取 src 中与玻璃条重叠的区域并模糊，避免整页压缩成条纹。 */
+    public static Bitmap snapshotBlurRegion(View src, int offX, int offY, int regionW, int regionH,
+                                            float scale, int radius, Bitmap reuse) {
         if (src == null) return null;
-        int w = src.getWidth(), h = src.getHeight();
-        if (w <= 0 || h <= 0) return null;
+        int w = Math.max(1, regionW), h = Math.max(1, regionH);
+        if (src.getWidth() <= 0 || src.getHeight() <= 0) return null;
 
         float s = scale > 0f ? scale : 1f;
         float dw = w / s;
@@ -82,6 +89,7 @@ public final class Blur {
             target.eraseColor(Color.TRANSPARENT);
             Canvas c = new Canvas(target);
             c.scale(sw / (float) w, sh / (float) h);
+            c.translate(-offX, -offY);
             src.draw(c);
             return boxBlur(target, Math.max(1, radius));
         } catch (Throwable t) {

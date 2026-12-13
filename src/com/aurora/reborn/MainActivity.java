@@ -67,7 +67,7 @@ public class MainActivity extends Activity {
     static final int RED       = 0xFFFF5A52;
     static final int HAIR      = 0x14FFFFFF;
     static final int LINE      = 0x0FFFFFFF;
-    static final int CARD_FILL = 0x0DFFFFFF;
+    static final int CARD_FILL = 0x1AFFFFFF;
     static final int LOG_TEXT  = 0xFFB9C4D4;
 
     // ---------- 8pt 网格 ----------
@@ -208,7 +208,7 @@ public class MainActivity extends Activity {
     private void buildTopBar() {
         topBar = new GlassBar(this);
         topBar.setBorder(false, true);
-        topBar.setScrim(0x0DFFFFFF);
+        topBar.setScrim(0x4D1C1C1E);
 
         int h = dp(58) + topInset;
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
@@ -222,9 +222,9 @@ public class MainActivity extends Activity {
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        titleView = tv("清理", 21, TEXT, true);
+        titleView = tv("清理", 17, TEXT, true);
         titleView.setLetterSpacing(0.02f);
-        subtitleView = tv("Aurora 3.0 · 全部本地执行", 10.5f, SUB, false);
+        subtitleView = tv("Aurora 3.2.1 · 全部本地执行", 10.5f, SUB, false);
         subtitleView.setLetterSpacing(0.06f);
         col.addView(titleView);
         col.addView(subtitleView, top(dp(G4)));
@@ -292,13 +292,16 @@ public class MainActivity extends Activity {
 
     private void buildTabBar() {
         tabBar = new GlassBar(this);
-        tabBar.setBorder(true, false);
-        tabBar.setScrim(0x14FFFFFF);
-        tabBar.setCorners(dpf(22), dpf(22), 0, 0);
+        tabBar.setBorder(false, false);
+        tabBar.setScrim(0x591C1C1E);
+        tabBar.setCorners(dpf(32), dpf(32), dpf(32), dpf(32));
+        tabBar.setElevation(dpf(18));
 
-        int h = dp(62) + bottomInset;
+        int h = dp(64);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, h, Gravity.BOTTOM);
+        lp.leftMargin = dp(16); lp.rightMargin = dp(16);
+        lp.bottomMargin = bottomInset + dp(10);
         root.addView(tabBar, lp);
 
         LinearLayout row = new LinearLayout(this);
@@ -333,7 +336,7 @@ public class MainActivity extends Activity {
             tabLabels[i] = label;
         }
         tabBar.addView(row, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, h - bottomInset, Gravity.TOP));
+                ViewGroup.LayoutParams.MATCH_PARENT, h, Gravity.TOP));
     }
 
     private void switchTab(int idx, boolean animate) {
@@ -359,7 +362,7 @@ public class MainActivity extends Activity {
             if (tabIcons[i] != null) tabIcons[i].setTextColor(on ? ACCENT : MUTED);
             if (tabLabels[i] != null) tabLabels[i].setTextColor(on ? ACCENT : SUB);
             if (tabItems[i] != null) {
-                tabItems[i].setBackground(Blur.glass(on ? 0x1A5B8CFF : 0x00000000, 0, dpf(16)));
+                tabItems[i].setBackground(Blur.glass(on ? 0x2EFFFFFF : 0x00000000, on ? 0x33FFFFFF : 0, dpf(20)));
                 tabItems[i].setContentDescription((on ? "当前页：" : "切换到") + TAB_NAMES[i]);
                 tabItems[i].animate().scaleX(on ? 1.04f : 1f).scaleY(on ? 1.04f : 1f)
                         .setDuration(motion ? 180 : 0).start();
@@ -397,10 +400,10 @@ public class MainActivity extends Activity {
         sv.setVerticalScrollBarEnabled(false);
         sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         sv.setPadding(0, dp(58) + topInset + dp(G8), 0,
-                dp(62) + bottomInset + dp(G24));
+                dp(64) + bottomInset + dp(34));
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(G16), 0, dp(G16), 0);
+        col.setPadding(dp(20), 0, dp(20), 0);
         sv.addView(col, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         sv.setOnScrollChangeListener(new View.OnScrollChangeListener() {
@@ -432,16 +435,16 @@ public class MainActivity extends Activity {
     }
 
     private void buildHero(LinearLayout col) {
-        heroCard = new GlassCard(this, 24);
-        heroCard.setFill(0x14FFFFFF);
-        heroCard.setPadding(dp(G16), dp(G16), dp(G16), dp(G16));
+        heroCard = new GlassCard(this, 28);
+        heroCard.setFill(0x1FFFFFFF);
+        heroCard.setPadding(dp(20), dp(20), dp(20), dp(20));
 
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
 
         FrameLayout ringBox = new FrameLayout(this);
-        int rs = dp(84);
+        int rs = dp(96);
         ring = new Ring(this);
         ringBox.addView(ring, new FrameLayout.LayoutParams(rs, rs));
         TextView ringIcon = tv("✦", 22, ACCENT, false);
@@ -458,7 +461,7 @@ public class MainActivity extends Activity {
         LinearLayout numRow = new LinearLayout(this);
         numRow.setOrientation(LinearLayout.HORIZONTAL);
         numRow.setGravity(Gravity.BOTTOM);
-        heroNum = tv("0", 34, TEXT, true);
+        heroNum = tv("0", 40, TEXT, true);
         heroUnit = tv(" 项", 12, SUB, false);
         numRow.addView(heroNum);
         numRow.addView(heroUnit);
@@ -506,10 +509,10 @@ public class MainActivity extends Activity {
         LinearLayout c3 = statCell("耗时", "—", GREEN);
         statTime = (TextView) c3.getTag();
 
-        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, dp(64), 1);
-        LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(0, dp(64), 1);
+        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, dp(72), 1);
+        LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(0, dp(72), 1);
         p2.leftMargin = dp(G8);
-        LinearLayout.LayoutParams p3 = new LinearLayout.LayoutParams(0, dp(64), 1);
+        LinearLayout.LayoutParams p3 = new LinearLayout.LayoutParams(0, dp(72), 1);
         p3.leftMargin = dp(G8);
         row.addView(c1, p1);
         row.addView(c2, p2);
@@ -522,7 +525,7 @@ public class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setPadding(dp(G12), dp(G12), dp(G12), dp(G12));
-        box.setBackground(Blur.glass(CARD_FILL, HAIR, dpf(16)));
+        box.setBackground(Blur.glass(CARD_FILL, 0x2EFFFFFF, dpf(20)));
         TextView v = tv(value, 15, valueColor, true);
         TextView l = tv(label, 9.5f, MUTED, false);
         l.setLetterSpacing(0.06f);
@@ -754,7 +757,7 @@ public class MainActivity extends Activity {
 
         GlassCard about = new GlassCard(this, 18);
         about.setPadding(dp(G16), dp(G16), dp(G16), dp(G16));
-        about.addView(tv("Aurora  3.0", 15, TEXT, true));
+        about.addView(tv("Aurora  3.2.1", 15, TEXT, true));
         TextView v = tv("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n"
                 + "所有清理动作都在本机 root 权限下完成，规则完全透明可改。", 10.5f, SUB, false);
         v.setLineSpacing(dpf(3), 1f);
@@ -767,8 +770,8 @@ public class MainActivity extends Activity {
     private LinearLayout groupCard() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(Blur.glass(CARD_FILL, HAIR, dpf(20)));
-        c.setPadding(dp(G16), dp(G4), dp(G16), dp(G4));
+        c.setBackground(Blur.glass(CARD_FILL, 0x2EFFFFFF, dpf(24)));
+        c.setPadding(dp(18), dp(6), dp(18), dp(6));
         return c;
     }
 
@@ -802,16 +805,16 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(56));
-        row.setPadding(0, dp(G4), 0, dp(G4));
+        row.setMinimumHeight(dp(64));
+        row.setPadding(0, dp(8), 0, dp(8));
 
-        row.addView(bubble(emoji), new LinearLayout.LayoutParams(dp(36), dp(36)));
+        row.addView(bubble(emoji), new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(G12), 0, dp(G8), 0);
-        col.addView(tv(title, 13.5f, TEXT, true));
-        col.addView(tv(desc, 10.5f, MUTED, false), top(dp(G4)));
+        col.addView(tv(title, 15f, TEXT, true));
+        col.addView(tv(desc, 11.5f, SUB, false), top(dp(3)));
         row.addView(col, weight(1));
 
         TextView go = secondaryButton("清理", 12);
@@ -927,7 +930,7 @@ public class MainActivity extends Activity {
     private View bubble(String emoji) {
         TextView t = tv(emoji, 15, TEXT, false);
         t.setGravity(Gravity.CENTER);
-        t.setBackground(Blur.glass(0x14FFFFFF, 0x14FFFFFF, dpf(12)));
+        t.setBackground(Blur.glass(0x24FFFFFF, 0x33FFFFFF, dpf(13)));
         t.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         return t;
     }
@@ -935,12 +938,12 @@ public class MainActivity extends Activity {
     private View section(String title, String sub) {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
-        l.setPadding(dp(G4), dp(G8), dp(G4), dp(G8));
-        TextView t = tv(title, 10.5f, SUB, true);
+        l.setPadding(dp(6), dp(14), dp(6), dp(10));
+        TextView t = tv(title, 13f, TEXT, true);
         t.setLetterSpacing(0.08f);
         l.addView(t);
         if (sub != null && sub.length() > 0) {
-            TextView s = tv(sub, 10.5f, MUTED, false);
+            TextView s = tv(sub, 11f, MUTED, false);
             s.setLetterSpacing(0.02f);
             l.addView(s, top(dp(G4)));
         }
@@ -948,9 +951,9 @@ public class MainActivity extends Activity {
     }
 
     private TextView primaryButton(String text, float size) {
-        TextView t = tv(text, size, 0xFFFFFFFF, true);
+        TextView t = tv(text, size, 0xFF111111, true);
         t.setGravity(Gravity.CENTER);
-        t.setMinimumHeight(dp(52));
+        t.setMinimumHeight(dp(54));
         t.setPadding(dp(G20), 0, dp(G20), 0);
         t.setBackground(primaryBg());
         t.setElevation(dpf(3));
@@ -959,8 +962,8 @@ public class MainActivity extends Activity {
 
     /** 主按钮底：竖向渐变 + 1px 高光描边 + 顶部白色柔光层。 */
     private Drawable primaryBg() {
-        float r = dpf(16);
-        GradientDrawable base = Blur.grad(0xFF6F9BFF, 0xFF4F7CFF, r);
+        float r = dpf(27);
+        GradientDrawable base = Blur.grad(0xFFFFFFFF, 0xFFE8E8EA, r);
         base.setStroke(1, 0x33FFFFFF);
         GradientDrawable shine = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0x2EFFFFFF, 0x00FFFFFF});
@@ -970,11 +973,11 @@ public class MainActivity extends Activity {
     }
 
     private TextView secondaryButton(String text, float size) {
-        TextView t = tv(text, size, ACCENT, true);
+        TextView t = tv(text, size, TEXT, true);
         t.setGravity(Gravity.CENTER);
         t.setMinimumHeight(dp(48));
         t.setPadding(dp(G16), 0, dp(G16), 0);
-        t.setBackground(Blur.glass(0x145B8CFF, 0x4D5B8CFF, dpf(15)));
+        t.setBackground(Blur.glass(0x2EFFFFFF, 0x40FFFFFF, dpf(24)));
         return t;
     }
 
@@ -1027,8 +1030,8 @@ public class MainActivity extends Activity {
     private void applyBlurPref() {
         if (topBar == null || tabBar == null) return;
         if (blurOn) {
-            topBar.setScrim(0x0DFFFFFF);
-            tabBar.setScrim(0x14FFFFFF);
+            topBar.setScrim(0x4D1C1C1E);
+            tabBar.setScrim(0x591C1C1E);
             refreshBarsSoon();
         } else {
             topBar.setScrim(0xF00A0F1A);
@@ -1417,7 +1420,7 @@ public class MainActivity extends Activity {
 
     private void refreshBarsSoon() {
         ui.removeCallbacks(refreshTask);
-        ui.postDelayed(refreshTask, 110);
+        ui.postDelayed(refreshTask, 48);
     }
 
     private final Runnable refreshTask = new Runnable() {

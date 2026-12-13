@@ -20,8 +20,8 @@ public class GlassCard extends LinearLayout {
     private static final int SHADOW_LAYERS = 7;
 
     private float radius;
-    private int fill = 0x0DFFFFFF;          // 5% 白
-    private int stroke = 0x1AFFFFFF;        // 10% 白，发丝边
+    private int fill = 0x1AFFFFFF;          // 10% 白
+    private int stroke = 0x2EFFFFFF;        // 18% 白描边
     private float shadowRadius;
     private float shadowDy;
     private boolean shadowEnabled = true;
@@ -70,7 +70,7 @@ public class GlassCard extends LinearLayout {
 
         float glowH = Math.min(Blur.dpf(getContext(), 13f), h * 0.35f);
         sheenPaint.setShader(new LinearGradient(0, r.top, 0, r.top + Math.max(1f, glowH),
-                new int[]{0x26FFFFFF, 0x0CFFFFFF, 0x00FFFFFF},
+                new int[]{0x38FFFFFF, 0x14FFFFFF, 0x00FFFFFF},
                 new float[]{0f, 0.38f, 1f}, Shader.TileMode.CLAMP));
 
         float inset = Math.min(radius * 0.55f, w * 0.24f);

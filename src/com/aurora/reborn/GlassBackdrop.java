@@ -45,8 +45,8 @@ public class GlassBackdrop extends View {
     };
 
     private static final int[] BLOB_COLORS = {
-            0x5A5B8CFF, 0x489B6BFF, 0x3A35D0E0, 0x289B6BFF,
-            0x1E34C759, 0x145B8CFF, 0x1235D0E0
+            0x2E3A5F8A, 0x243D4A7A, 0x1E2A6B72, 0x183A4A6B,
+            0x142E5C46, 0x103A5F8A, 0x0E2A6B72
     };
 
     public GlassBackdrop(Context c) {
@@ -69,7 +69,7 @@ public class GlassBackdrop extends View {
         float max = Math.max(w, h);
 
         basePaint.setShader(new LinearGradient(0, 0, w * 0.38f, h,
-                new int[]{0xFF070A12, 0xFF0B1220, 0xFF0A101C, 0xFF060910},
+                new int[]{0xFF0B0B0D, 0xFF101014, 0xFF0D0D10, 0xFF08080A},
                 new float[]{0f, 0.38f, 0.70f, 1f}, Shader.TileMode.CLAMP));
 
         for (int i = 0; i < BLOB_COUNT; i++) {
@@ -83,7 +83,7 @@ public class GlassBackdrop extends View {
 
         // 斜向极光带：一段很淡的青蓝光带，让极光有方向感。
         ribbonPaint.setShader(new LinearGradient(0, 0, w, h,
-                new int[]{0x00000000, 0x1035D0E0, 0x00000000},
+                new int[]{0x00000000, 0x0A35D0E0, 0x00000000},
                 new float[]{0.16f, 0.52f, 0.88f}, Shader.TileMode.CLAMP));
 
         vignettePaint.setShader(new RadialGradient(w * 0.5f, h * 0.42f, max * 0.82f,
