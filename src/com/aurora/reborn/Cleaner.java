@@ -43,7 +43,7 @@ public final class Cleaner {
             {"mover",  "MounterMover",   "opt",   "📥", "归档 QQ/TG/应用宝下载包"},
 
             {"prosup", "进程压制",       "boost", "🧊", "冻结/限制后台进程，跳过前台与白名单"},
-            {"memsup", "内存压制",       "boost", "💾", "释放 pagecache 并回收后台"}
+            {"memsup", "内存压制",       "boost", "💾", "释放 pagecache 并回收后台"},
         {"dupscan", "重复文件扫描", "opt", "🔍", "同大小候选报告，不自动删除"},
         {"bigfiles", "大文件分析", "opt", "📦", "50MB+大文件TOP50报告"},
         {"corpse", "残留尸体扫描", "opt", "🧟", "已卸载应用残留目录报告"},
