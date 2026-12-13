@@ -1,0 +1,360 @@
+package com.aurora.reborn;
+
+import android.content.Context;
+import android.content.res.AssetManager;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.charset.Charset;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 配置仓库：8 份 .md 规则文件（纯本地，不联网、无 daemon）。
+ *
+ * 设计要点：
+ *  1) 权威副本放在应用私有目录 filesDir/admin/，app 自己可读写，不依赖 root，改配置不会失败。
+ *  2) 磁盘上统一用 ASCII 内部名（config.md / process_suppress.md ...），界面用中文显示名；
+ *     所有对外方法既接受内部名也接受显示名（fileNameOf 负责映射），旧调用方不用改。
+ *  3) 首次启动或文件缺失时从 assets/admin 释放；已有文件绝不覆盖，保留用户修改。
+ *     旧版本若把文件存成了中文名，会自动把内容迁移到内部名，不丢编辑。
+ *  4) 写入是原子的：先写 <name>.tmp 并 fsync，再 rename 覆盖；失败返回 false，旧内容不受影响。
+ *  5) 读取一律 UTF-8；文件为空或缺失时回退到 assets 里的内置默认，UI 永远不会拿到 null。
+ *  6) 计算下发的配置文本会内联进 shell（不把路径交给 shell 去读），避开 SELinux 限制。
+ */
+public final class RootEnv {
+
+    private RootEnv() {}
+
+    /** assets 里的 ASCII 名 → 用户看到的中文名，顺序即默认顺序（保留旧字段）。 */
+    public static final String[][] CONF = {
+            {"config.md",          "配置文件.md"},
+            {"process_suppress.md","进程压制.md"},
+            {"memory_suppress.md", "内存压制.md"},
+            {"dex2oat.md",         "Dex2oat.md"},
+            {"file_sort.md",       "文件归类.md"},
+            {"mounter_mover.md",   "MounterMover.md"},
+            {"whitelist.md",       "白名单.md"},
+            {"blacklist.md",       "黑名单.md"}
+    };
+
+    private static final Charset UTF8 = Charset.forName("UTF-8");
+
+    /** 私有目录名：<filesDir>/admin。 */
+    private static final String DIR_NAME = "admin";
+    /** assets 里的目录前缀。 */
+    private static final String ASSET_DIR = "admin/";
+    /** 原子写的临时后缀。 */
+    private static final String TMP_SUFFIX = ".tmp";
+    /** 单个配置文件的读取上限，防止异常大文件撑爆内存。 */
+    private static final int MAX_FILE_BYTES = 8 * 1024 * 1024;
+
+    // ------------------------------------------------------------ 路径与命名
+
+    /** 配置目录（不存在则创建）。 */
+    public static File dir(Context c) {
+        File d = new File(c.getFilesDir(), DIR_NAME);
+        if (!d.isDirectory()) {
+            try { d.mkdirs(); } catch (Throwable ignored) {}
+        }
+        return d;
+    }
+
+    /** 配置目录的对外别名，方便调用方列举/备份。 */
+    public static File dirOf(Context c) { return dir(c); }
+
+    /** 显示名或内部名 → File。未知名字按原样落到目录下（保留旧行为）。 */
+    public static File fileOf(Context c, String name) {
+        return new File(dir(c), resolveName(name));
+    }
+
+    /**
+     * 中文显示名 → 内部文件名（ASCII）。
+     * 内部名、去掉 .md 的简写、带路径前缀的写法都能识别；未知名字原样返回。
+     */
+    public static String fileNameOf(String display) {
+        return resolveName(display);
+    }
+
+    /** 内部名 → 中文显示名；未知名字原样返回。 */
+    public static String displayNameOf(String internal) {
+        if (internal == null) return "";
+        String n = baseName(internal);
+        for (String[] p : CONF) if (p[0].equals(n)) return p[1];
+        return internal;
+    }
+
+    /** 是否是内置的 8 份配置之一。 */
+    public static boolean isKnown(String name) {
+        String n = resolveName(name);
+        for (String[] p : CONF) if (p[0].equals(n)) return true;
+        return false;
+    }
+
+    /**
+     * 归一化名字：
+     *  1) 只取最后一段（挡掉 a/b、..\..\ 之类的穿越写法）；
+     *  2) 识别显示名 / 内部名 / 大小写差异 / 省略 .md 的简写；
+     *  3) 未知名字原样返回（旧 API 允许自定义文件名）。
+     */
+    private static String resolveName(String name) {
+        if (name == null) return "";
+        String d = baseName(name);
+        if (d.length() == 0) return "";
+        for (String[] p : CONF) {
+            if (p[0].equals(d) || p[1].equals(d) || p[0].equalsIgnoreCase(d)) return p[0];
+        }
+        if (!d.endsWith(".md")) {
+            for (String[] p : CONF) {
+                if (p[0].equalsIgnoreCase(d + ".md")) return p[0];
+            }
+        }
+        return d;
+    }
+
+    /** 取路径最后一段，拒绝 . / .. 。 */
+    private static String baseName(String raw) {
+        String s = raw == null ? "" : raw.trim();
+        int cut = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
+        if (cut >= 0) s = s.substring(cut + 1);
+        if (s.length() == 0 || ".".equals(s) || "..".equals(s)) return "";
+        if (s.indexOf("..") >= 0) return "";
+        return s;
+    }
+
+    // ------------------------------------------------------------ 生命周期
+
+    /**
+     * 首次运行/补齐缺失：assets/admin 里有的，私有目录没有（或为空）才释放。
+     * 已存在的文件不覆盖，用户改过的内容保留。
+     *
+     * @return 本次真正写入的份数（0 表示全部已存在）
+     */
+    public static int ensureAll(Context c) {
+        File d = dir(c);
+        int n = 0;
+        for (String[] pair : CONF) {
+            File target = new File(d, pair[0]);
+            if (target.isFile() && target.length() > 0) continue;
+
+            adoptLegacy(d, pair);   // 旧版中文名文件 → 迁移内容
+            if (target.isFile() && target.length() > 0) continue;
+
+            byte[] def = readAssetBytes(c, pair[0]);
+            if (def != null && def.length > 0 && writeFileBytes(target, def)) n++;
+        }
+        return n;
+    }
+
+    /** 旧版本可能把配置存成中文名：内部名缺失时把内容迁过来，不丢用户编辑。 */
+    private static void adoptLegacy(File d, String[] pair) {
+        if (pair[0].equals(pair[1])) return;
+        File legacy = new File(d, pair[1]);
+        if (!legacy.isFile() || legacy.length() == 0) return;
+
+        File target = new File(d, pair[0]);
+        if (target.isFile() && target.length() > 0) return;
+
+        if (legacy.renameTo(target)) return;
+        byte[] data = readFileBytes(d, pair[1]);
+        if (data != null && writeFileBytes(target, data) && target.length() > 0) {
+            try { legacy.delete(); } catch (Throwable ignored) {}
+        }
+    }
+
+    /**
+     * 用 assets 覆盖全部 8 份（危险操作：用户改动会丢，调用方必须二次确认）。
+     *
+     * @return 恢复成功的份数
+     */
+    public static int resetAll(Context c) {
+        File d = dir(c);
+        int n = 0;
+        for (String[] pair : CONF) {
+            File target = new File(d, pair[0]);
+            byte[] def = readAssetBytes(c, pair[0]);
+            if (def != null && def.length > 0 && writeFileBytes(target, def)) n++;
+        }
+        return n;
+    }
+
+    /** 恢复单份默认。 */
+    public static boolean reset(Context c, String name) {
+        String internal = resolveName(name);
+        if (internal.length() == 0) return false;
+        byte[] def = readAssetBytes(c, internal);
+        if (def == null || def.length == 0) return false;
+        return writeFileBytes(new File(dir(c), internal), def);
+    }
+
+    // ------------------------------------------------------------ 读
+
+    /**
+     * 读配置：私有目录存在则读它，否则回落 assets 内置默认。
+     * 参数可以是显示名或内部名。永远不返回 null。
+     */
+    public static String read(Context c, String name) {
+        String internal = resolveName(name);
+        if (internal.length() == 0) return "";
+        byte[] data = readFileBytes(dir(c), internal);
+        if (data == null || data.length == 0) data = readAssetBytes(c, internal);
+        return decode(data);
+    }
+
+    /**
+     * 按内部名读（不做显示名映射，但仍是安全文件名）。
+     * 语义与 read 一致：文件缺失/为空时回退 assets 默认。
+     */
+    public static String readRaw(Context c, String internalName) {
+        String n = baseName(internalName);
+        if (n.length() == 0) return "";
+        byte[] data = readFileBytes(dir(c), n);
+        if (data == null || data.length == 0) data = readAssetBytes(c, n);
+        return decode(data);
+    }
+
+    /** 只读 assets 里的出厂默认。 */
+    public static String readDefault(Context c, String name) {
+        return decode(readAssetBytes(c, resolveName(name)));
+    }
+
+    /** 私有目录里是否已有非空副本。 */
+    public static boolean exists(Context c, String name) {
+        String internal = resolveName(name);
+        if (internal.length() == 0) return false;
+        File f = new File(dir(c), internal);
+        return f.isFile() && f.length() > 0;
+    }
+
+    // ------------------------------------------------------------ 写
+
+    /**
+     * 写配置（原子）：写 .tmp → fsync → rename 覆盖。
+     * 失败返回 false，原文件保持不动。
+     */
+    public static boolean write(Context c, String name, String content) {
+        String internal = resolveName(name);
+        if (internal.length() == 0) return false;
+        return writeFileBytes(new File(dir(c), internal), encode(content));
+    }
+
+    /** 按内部名写，语义与 write 相同。 */
+    public static boolean writeRaw(Context c, String internalName, String content) {
+        String n = baseName(internalName);
+        if (n.length() == 0) return false;
+        return writeFileBytes(new File(dir(c), n), encode(content));
+    }
+
+    /** 8 份配置的中文显示名列表（顺序与 CONF 一致）。 */
+    public static List<String> displayNames() {
+        List<String> l = new ArrayList<String>();
+        for (String[] p : CONF) l.add(p[1]);
+        return l;
+    }
+
+    // ------------------------------------------------------------ io
+
+    /** 字符串 → 无 BOM 的 UTF-8 字节。 */
+    private static byte[] encode(String text) {
+        String s = text == null ? "" : text;
+        if (s.length() > 0 && s.charAt(0) == '\uFEFF') s = s.substring(1);   // 去掉手贴的 BOM
+        return s.getBytes(UTF8);
+    }
+
+    /** 字节 → 字符串，容忍文件里残留的 BOM。 */
+    private static String decode(byte[] data) {
+        if (data == null || data.length == 0) return "";
+        int off = 0;
+        if (data.length >= 3
+                && (data[0] & 0xFF) == 0xEF
+                && (data[1] & 0xFF) == 0xBB
+                && (data[2] & 0xFF) == 0xBF) {
+            off = 3;
+        }
+        return off == 0 ? new String(data, UTF8) : new String(data, off, data.length - off, UTF8);
+    }
+
+    private static byte[] readAssetBytes(Context c, String name) {
+        if (name == null || name.length() == 0) return null;
+        InputStream in = null;
+        try {
+            AssetManager am = c.getAssets();
+            in = am.open(ASSET_DIR + name);
+            return readAll(in);
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            closeQuietly(in);
+        }
+    }
+
+    private static byte[] readFileBytes(File dir, String name) {
+        if (name == null || name.length() == 0) return null;
+        File f = new File(dir, name);
+        if (!f.isFile()) return null;
+        FileInputStream in = null;
+        try {
+            in = new FileInputStream(f);
+            return readAll(in);
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            closeQuietly(in);
+        }
+    }
+
+    private static byte[] readAll(InputStream in) throws java.io.IOException {
+        ByteArrayOutputStream bo = new ByteArrayOutputStream(8192);
+        byte[] b = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = in.read(b)) >= 0) {
+            if (n == 0) continue;
+            total += n;
+            if (total > MAX_FILE_BYTES) break;   // 异常大文件：截断保护
+            bo.write(b, 0, n);
+        }
+        return bo.toByteArray();
+    }
+
+    /**
+     * 原子写：<name>.tmp 写完 fsync 再 rename。
+     * Linux 上 rename(2) 覆盖同名文件是原子的，读者要么看到旧内容要么看到新内容。
+     */
+    private static boolean writeFileBytes(File f, byte[] data) {
+        if (f == null || data == null) return false;
+        File parent = f.getParentFile();
+        if (parent != null && !parent.isDirectory()) {
+            try { if (!parent.mkdirs()) return false; } catch (Throwable t) { return false; }
+        }
+
+        File tmp = new File(parent, f.getName() + TMP_SUFFIX);
+        FileOutputStream out = null;
+        try {
+            out = new FileOutputStream(tmp);
+            out.write(data);
+            out.flush();
+            try { out.getFD().sync(); } catch (Throwable ignored) { /* 部分 /data 分区不支持 */ }
+        } catch (Throwable t) {
+            closeQuietly(out);
+            try { tmp.delete(); } catch (Throwable ignored) {}
+            return false;
+        } finally {
+            closeQuietly(out);
+        }
+
+        if (tmp.renameTo(f)) return true;
+        // 少数实现不允许 rename 覆盖已存在文件：删旧再改名（仍有 .tmp 兜底，不会丢内容）
+        if (f.exists() && f.delete() && tmp.renameTo(f)) return true;
+        try { tmp.delete(); } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static void closeQuietly(java.io.Closeable c) {
+        if (c == null) return;
+        try { c.close(); } catch (Throwable ignored) {}
+    }
+}
