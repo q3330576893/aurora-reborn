@@ -717,4 +717,9 @@ public final class Cleaner {
     private static String q(String s) {
         return "'" + escape(s) + "'";
     }
+
+    private static String dupScan(Context c){return head("重复文件扫描(只报告)")+tmpInit()+"find \""+SD+"\" -type f -size +1M 2>/dev/null | head -2000 | while read f; do stat -c '%s %n' \"$f\" 2>/dev/null; done | sort -n | uniq -w 12 -D | head -100; echo 'STAT=0|0'";}
+    private static String bigFiles(Context c){return head("大文件分析(只报告)")+"find \""+SD+"\" -type f -size +50M 2>/dev/null | head -200 | while read f; do stat -c '%s %n' \"$f\" 2>/dev/null; done | sort -nr | head -50; echo 'STAT=0|0'";}
+    private static String corpseScan(Context c){return head("残留扫描(只报告)")+"for d in \""+SD+"/Android/data\"/*; do [ -d \"$d\" ] && echo \"$d\"; done | head -100; echo 'STAT=0|0'";}
+    private static String storageScan(Context c){return head("存储分析")+"df -h \""+SD+"\" /data 2>/dev/null; du -sh \""+SD+"\"/* 2>/dev/null | sort -hr | head -30; echo 'STAT=0|0'";}
 }
