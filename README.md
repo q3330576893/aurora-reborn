@@ -1,11 +1,11 @@
-# Aurora Reborn 3.0
+# Aurora Reborn 3.0.1
 
 > 纯本地 Android 深度清理工具 —— 无服务器、无账号、无激活码、无联网权限。
 
 Aurora Reborn 是一个完全离线的 Android 清理应用：所有清理逻辑都通过 root 权限调用系统自带 shell（toybox / busybox）在手机本地执行，不连接任何服务器，不上传任何数据，APK 未申请 `INTERNET` 权限（物理上无法联网）。
 
 - **包名**：`com.aurora.reborn`
-- **版本**：3.0（versionCode 30）
+- **版本**：3.0.1（versionCode 31）
 - **兼容**：Android 7.0–15（minSdk 24 / targetSdk 35）
 - **体积**：APK ≈ 150 KB
 - **签名证书 SHA-256**：`0b591d4022b019ab183b69a7a7855f88b233859760d7f00fc2242178149e6841`
@@ -16,21 +16,21 @@ Aurora Reborn 是一个完全离线的 Android 清理应用：所有清理逻辑
 
 | 文件 | 说明 |
 |---|---|
-| [`release/Aurora_Reborn_v3.0.zip`](release/Aurora_Reborn_v3.0.zip) | Magisk / KernelSU / APatch 模块包（刷入后自动安装 APK） |
+| [`release/Aurora_Reborn_v3.0.1.zip`](release/Aurora_Reborn_v3.0.1.zip) | Magisk / KernelSU / APatch 模块包（刷入后自动安装 APK） |
 | [`release/Aurora3.apk`](release/Aurora3.apk) | 独立 APK，可直接安装 |
-| [`source/Aurora_Reborn_3.0_source.zip`](source/Aurora_Reborn_3.0_source.zip) | 完整源码快照（Java + assets + 构建脚本） |
+| [`source/Aurora_Reborn_3.0.1_source.zip`](source/Aurora_Reborn_3.0.1_source.zip) | 完整源码快照（Java + assets + 构建脚本） |
 | [`docs/USAGE.md`](docs/USAGE.md) | 详细使用说明 |
 
 SHA-256：
 
 ```
-Aurora_Reborn_v3.0.zip   （见 Release 页面 / 仓库文件）
+Aurora_Reborn_v3.0.1.zip （见 Release 页面 / 仓库文件）
 Aurora3.apk              （见 Release 页面 / 仓库文件）
 ```
 
 ---
 
-## 功能：16 项清理能力
+## 功能：17 项清理能力
 
 ### 基础清理
 - **规则垃圾清理**：缩略图缓存、应用 cache、日志、临时文件、空目录
@@ -55,6 +55,7 @@ Aurora3.apk              （见 Release 页面 / 仓库文件）
 ### 系统压制
 - **进程压制**：按白名单冻结（SIGSTOP）/ force-stop / AppOps 限制后台
 - **内存压制**：drop_caches + `am kill-all`
+- **解冻全部进程**：一键恢复所有被进程压制冻结的应用（压制前也会自动解冻上一轮）
 
 ---
 
@@ -62,7 +63,7 @@ Aurora3.apk              （见 Release 页面 / 仓库文件）
 
 ### 方式 A：刷模块（推荐）
 
-1. 下载 `Aurora_Reborn_v3.0.zip`。
+1. 下载 `Aurora_Reborn_v3.0.1.zip`。
 2. Magisk / KernelSU / APatch → 模块 → 从本地安装 → 选择该 ZIP。
 3. 重启手机。模块会在开机时安装 APK。
 4. 桌面出现 **Aurora Reborn**，首次打开授予 root。
@@ -111,7 +112,7 @@ Aurora3.apk              （见 Release 页面 / 仓库文件）
 cd new_app
 python build.py            # 产出 out/Aurora3.apk
 cd ..
-python build_module.py     # 产出 Aurora_Reborn_v3.0.zip
+python build_module.py     # 产出 Aurora_Reborn_v3.0.1.zip
 python verify_final.py     # 65 项静态验收
 ```
 
