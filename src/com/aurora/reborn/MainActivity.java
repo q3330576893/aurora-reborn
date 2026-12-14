@@ -231,7 +231,7 @@ public class MainActivity extends Activity {
         titleView = tv("清理", 17, TEXT, true);
         titleView.setLetterSpacing(0.02f);
         
-        subtitleView = tv("Aurora 3.2.1 · 全部本地执行", 10.5f, SUB, false);
+        subtitleView = tv("Aurora 3.2.2 · 全部本地执行", 10.5f, SUB, false);
         subtitleView.setLetterSpacing(0.06f);
         
         col.addView(titleView);
@@ -752,7 +752,7 @@ private void buildLogCard(LinearLayout col) {
         col.addView(danger, bottom(G24));
         GlassCard about = new GlassCard(this, 18);
         about.setPadding(dp(G16), dp(G16), dp(G16), dp(G16));
-        about.addView(tv("Aurora 3.2.1", 15, TEXT, true));
+        about.addView(tv("Aurora 3.2.2", 15, TEXT, true));
         TextView v = tv("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" + "所有清理动作都在本机 root 权限下完成，规则完全透明可改。", 10.5f, SUB, false);
         v.setLineSpacing(dpf(3), 1f);
         about.addView(v, top(G8));
