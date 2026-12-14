@@ -21,36 +21,25 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK 35
+      - name: Install Android SDK 37
         shell: bash
         run: |
           set -euxo pipefail
           SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;36.0.0"
 
-      - name: Build APK (aapt2 / javac / d8 / zipalign / apksigner)
+      - name: Generate icon and build APK (Gradle / Compose)
         shell: bash
         run: |
           set -euxo pipefail
-          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          BT="$SDK_ROOT/build-tools/35.0.0"
-          ANDROID_JAR="$SDK_ROOT/platforms/android-35/android.jar"
-          mkdir -p build/compiled build/gen build/classes build/dex
           python3 -m pip install --quiet pillow
           python3 tools/make_icon.py
-          test -f res/mipmap-xxxhdpi/ic_launcher.png
-          "$BT/aapt2" compile --dir res -o build/compiled
-          "$BT/aapt2" link -o build/unsigned.apk -I "$ANDROID_JAR" --manifest AndroidManifest.xml -A assets --java build/gen build/compiled/*.flat
-          find src build/gen -name '*.java' > build/sources.txt
-          javac -encoding UTF-8 -source 11 -target 11 -classpath "$ANDROID_JAR" -d build/classes @build/sources.txt
-          "$BT/d8" --release --lib "$ANDROID_JAR" --min-api 24 --output build/dex $(find build/classes -name '*.class')
-          zip -j build/unsigned.apk build/dex/classes.dex
-          "$BT/zipalign" -f -p 4 build/unsigned.apk build/aligned.apk
-          keytool -genkeypair -v -keystore build/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=adgod,O=adgod,C=CN"
-          "$BT/apksigner" sign --ks build/debug.keystore --ks-pass pass:android --key-pass pass:android --out adgod.apk build/aligned.apk
-          "$BT/apksigner" verify --verbose adgod.apk
+          test -f app/res/mipmap-xxxhdpi/ic_launcher.png
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --console=plain
+          cp app/build/outputs/apk/release/app-release.apk adgod.apk
           ls -lh adgod.apk
 
       - name: Upload APK artifact
