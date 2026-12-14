@@ -166,7 +166,7 @@ class AppState(private val activity: ComponentActivity) {
             RootEnv.write(activity, "config.md",
                 cfg.replace(Regex("(?m)^统计清零=1"), "统计清零=0"))
         }
-        log("adgod 3.3.2 就绪 · 28 项任务 · 全部本地执行")
+        log("adgod 3.3.3 就绪 · 28 项任务 · 全部本地执行")
         checkRoot()
     }
 
@@ -416,7 +416,7 @@ class AppState(private val activity: ComponentActivity) {
 
     /** 每个参数的通俗解释，显示在参数名下面；用户只改值，不用懂规则原文。 */
     private fun explainKey(k: String): String = when {
-        k.endsWith("时间") -> "每天几点自动执行（时:分），需先开定时任务"
+        k.endsWith("时间") -> "每天自动执行（时:分）"
         k == "定时任务" -> "总开关：开后按下面各时间自动清理"
         k == "通知" -> "任务完成后发通知提醒"
         k == "回收站" -> "开后删除先移入回收站，可恢复"
@@ -575,7 +575,7 @@ private fun TopBar(state: AppState) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge)
-            Text("adgod 3.3.2 · 全部本地执行",
+            Text("adgod 3.3.3 · 全部本地执行",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
         }
@@ -889,7 +889,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
         item {
             MochiListSection {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("adgod 3.3.2", style = MochiTheme.textStyles.titleMedium,
+                    Text("adgod 3.3.3", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
                     Text("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" +
                         "界面：mochi-compose + LiquidDock（Apache-2.0）\n" +
@@ -988,7 +988,9 @@ private fun Dialogs(state: AppState) {
                         )
                     } else {
                         LazyColumn(Modifier.fillMaxWidth().height(400.dp)) {
-                            items(state.configLines.size) { i ->
+                            items(state.configLines.size,
+                                key = { i -> i.toString() + state.configLines[i].key },
+                                contentType = { i -> state.configLines[i].kind }) { i ->
                                 val line = state.configLines[i]
                                 when (line.kind) {
                                     "switch" -> MochiListRow(
@@ -1010,7 +1012,7 @@ private fun Dialogs(state: AppState) {
                                             MochiTextField(
                                                 value = line.value,
                                                 onValueChange = { line.value = it },
-                                                modifier = Modifier.fillMaxWidth(0.42f),
+                                                modifier = Modifier.fillMaxWidth(0.30f),
                                             )
                                         },
                                     )
