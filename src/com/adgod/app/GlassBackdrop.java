@@ -28,7 +28,7 @@ public class GlassBackdrop extends View {
             {0.04f, 0.84f, 0.52f}, {0.48f, 0.98f, 0.46f}, {0.55f, 0.42f, 0.72f}, {0.30f, 0.60f, 0.40f}
     };
     private static final int[] BLOB_COLORS = {
-            0x2EE8C874, 0x24C9A227, 0x1E8A6D1F, 0x18E8C874, 0x14C9A227, 0x108A6D1F, 0x0EE8C874
+            0x26E8C874, 0x1F4ECDC4, 0x1FA855F7, 0x17FF2D92, 0x1F007AFF, 0x17E8C874, 0x144ECDC4
     };
     public GlassBackdrop(Context c) {
         super(c);
@@ -55,11 +55,11 @@ public class GlassBackdrop extends View {
         builtW = w; builtH = h;
         float max = Math.max(w, h);
         basePaint.setShader(new LinearGradient(0, 0, w * 0.38f, h, 
-                new int[]{0xFF0B0B0D, 0xFF101014, 0xFF0D0D10, 0xFF08080A}, 
+                new int[]{0xFF0A0C16, 0xFF0D1020, 0xFF080A14, 0xFF05060B}, 
                 new float[]{0f, 0.38f, 0.70f, 1f}, Shader.TileMode.CLAMP));
         for (int i = 0; i < 7; i++) {
             blobPaints[i].setShader(new RadialGradient(BLOB_DEFS[i][0] * w, BLOB_DEFS[i][1] * h, max * BLOB_DEFS[i][2], 
-                    new int[]{BLOB_COLORS[i], Blur.alpha(BLOB_COLORS[i], 60), 0x00000000}, 
+                    new int[]{BLOB_COLORS[i], Blur.alpha(BLOB_COLORS[i], 26), 0x00000000}, 
                     new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
         }
         ribbonPaint.setShader(new LinearGradient(0, 0, w, h, new int[]{0x00000000, 0x0AE8C874, 0x00000000}, new float[]{0.16f, 0.52f, 0.88f}, Shader.TileMode.CLAMP));

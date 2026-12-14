@@ -40,7 +40,8 @@ public class GlassBar extends FrameLayout {
             + "  float edge = smoothstep(2.5, 0.0, abs(d));\n"
             + "  float top = smoothstep(iSize.y * 0.55, 0.0, p.y);\n"
             + "  float ring = smoothstep(2.0, 0.0, abs(length(p - iLens) - iLensR));\n"
-            + "  return half4(1.0, 1.0, 1.0, edge * (0.10 + 0.22 * top) + ring * 0.30);\n"
+            + "  float a = edge * (0.10 + 0.22 * top) + ring * 0.30;\n"
+            + "  return half4(a, a, a, a);\n"
             + "}\n";
 
     private Bitmap blur;
@@ -78,7 +79,7 @@ public class GlassBar extends FrameLayout {
     public GlassBar(Context c) {
         super(c);
         ColorMatrix cm = new ColorMatrix();
-        cm.setSaturation(1.6f);
+        cm.setSaturation(1.45f);
         bitmapPaint.setColorFilter(new ColorMatrixColorFilter(cm));
         setWillNotDraw(false);
         setLayerType(LAYER_TYPE_HARDWARE, null);
@@ -86,9 +87,9 @@ public class GlassBar extends FrameLayout {
         hairPaint.setColor(0x66FFFFFF);
         hairPaint.setStrokeWidth(1f);
         hairPaint.setStyle(Paint.Style.STROKE);
-        lensFill.setColor(0x33E8C874);
-        lensRing.setColor(0xB3E8C874);
-        solidPaint.setColor(0xF2141008);
+        lensFill.setColor(0x2EFFFFFF);
+        lensRing.setColor(0x8CFFFFFF);
+        solidPaint.setColor(0xFF12141C);
         lensRing.setStrokeWidth(1f);
         lensRing.setStyle(Paint.Style.STROKE);
     }
@@ -153,7 +154,7 @@ public class GlassBar extends FrameLayout {
         getLocationOnScreen(selfLoc);
         source.getLocationOnScreen(srcLoc);
         Bitmap b = Blur.snapshotBlurRegion(source, selfLoc[0] - srcLoc[0],
-                selfLoc[1] - srcLoc[1], getWidth(), getHeight(), 2f, 18, blur);
+                selfLoc[1] - srcLoc[1], getWidth(), getHeight(), 0.5f, 28, blur);
         if (b == null) return;
         if (b != blur) { Bitmap old = blur; blur = b; if (old != null) old.recycle(); }
         invalidate();
@@ -164,8 +165,12 @@ public class GlassBar extends FrameLayout {
         rect.set(0, 0, w, h);
         borderRect.set(0.5f, 0.5f, Math.max(0.5f, w - 0.5f), Math.max(0.5f, h - 0.5f));
         fadePaint.setShader(new LinearGradient(0, 0, 0, Math.max(1, h),
-                new int[]{0x26FFFFFF, 0x14FFFFFF, 0x08FFFFFF},
+                new int[]{0x2EFFFFFF, 0x14FFFFFF, 0x0AFFFFFF},
                 new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+        hairPaint.setShader(new LinearGradient(0, 0, Math.max(1, w), 0,
+                new int[]{0x99E8C874, 0x664ECDC4, 0x99A855F7, 0x99E8C874},
+                new float[]{0f, 0.38f, 0.72f, 1f}, Shader.TileMode.CLAMP));
+        hairPaint.setStrokeWidth(Math.max(1f, Blur.dpf(getContext(), 1.1f)));
         lensSpec.setShader(new LinearGradient(0, 0, 0, Math.max(1, h),
                 new int[]{0x59FFFFFF, 0x1AFFFFFF, 0x00FFFFFF},
                 new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
@@ -225,8 +230,10 @@ public class GlassBar extends FrameLayout {
             lensR = Math.min(cell, h) * 0.5f - Blur.dpf(getContext(), 4f);
             if (lensR > 0f) drawLens(canvas, b, lensCx, lensCy, lensR);
         }
-        ensureAgsl(w, h, lensCx, lensCy, lensR);
-        if (agslShader != null) canvas.drawRect(rect, agslPaint);
+        if (!solidMode) {
+            ensureAgsl(w, h, lensCx, lensCy, lensR);
+            if (agslShader != null) canvas.drawRect(rect, agslPaint);
+        }
         if (borderTop) canvas.drawLine(0, 0.5f, w, 0.5f, hairPaint);
         if (borderBottom) canvas.drawLine(0, h - 0.5f, w, h - 0.5f, hairPaint);
         canvas.restore();
@@ -235,12 +242,17 @@ public class GlassBar extends FrameLayout {
     }
 
     private void drawLens(Canvas canvas, Bitmap b, float cx, float cy, float r) {
+        float cell = tabCount > 0 ? getWidth() / (float) tabCount : r * 2f;
+        float lw = Math.min(cell - Blur.dpf(getContext(), 10f), r * 2.6f);
+        float lh = Math.min(getHeight() - Blur.dpf(getContext(), 12f), r * 2f);
+        RectF lens = new RectF(cx - lw / 2f, cy - lh / 2f, cx + lw / 2f, cy + lh / 2f);
+        float lr = lh / 2f;
         if (b != null && !b.isRecycled()) {
             canvas.save();
             lensClip.reset();
-            lensClip.addCircle(cx, cy, r, Path.Direction.CW);
+            lensClip.addRoundRect(lens, lr, lr, Path.Direction.CW);
             canvas.clipPath(lensClip);
-            float bw = getWidth() * 1.07f, bh = getHeight() * 1.07f;
+            float bw = getWidth() * 1.08f, bh = getHeight() * 1.08f;
             float left = cx - (cx / (float) getWidth()) * bw;
             float top = cy - (cy / (float) getHeight()) * bh;
             srcRect.set(0, 0, b.getWidth(), b.getHeight());
@@ -248,14 +260,14 @@ public class GlassBar extends FrameLayout {
             canvas.drawBitmap(b, srcRect, lensRect, bitmapPaint);
             canvas.restore();
         }
-        canvas.drawCircle(cx, cy, r, lensFill);
+        canvas.drawRoundRect(lens, lr, lr, lensFill);
         canvas.save();
         lensClip.reset();
-        lensClip.addCircle(cx, cy, r, Path.Direction.CW);
+        lensClip.addRoundRect(lens, lr, lr, Path.Direction.CW);
         canvas.clipPath(lensClip);
-        lensRect.set(cx - r, cy - r, cx + r, cy + r);
+        lensRect.set(lens.left, lens.top, lens.right, lens.top + lh * 0.55f);
         canvas.drawRect(lensRect, lensSpec);
         canvas.restore();
-        canvas.drawCircle(cx, cy, r - 0.5f, lensRing);
+        canvas.drawRoundRect(lens, lr, lr, lensRing);
     }
 }

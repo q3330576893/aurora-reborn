@@ -55,20 +55,20 @@ import java.util.Locale;
 public class MainActivity extends Activity {
 
     // ---------- 配色 ----------
-    static final int BG        = 0xFF050505;
-    static final int TEXT      = 0xFFF7F1E3;
-    static final int SUB       = 0xFFB8AC93;
-    static final int MUTED     = 0xFF7D7461;
+    static final int BG        = 0xFF06070B;
+    static final int TEXT      = 0xFFFFFFFF;
+    static final int SUB       = 0xFFD6DBE6;
+    static final int MUTED     = 0xFFA8B0C0;
     static final int ACCENT    = 0xFFE8C874;
     static final int PURPLE    = 0xFFC9A227;
-    static final int CYAN      = 0xFFF0D9A0;
+    static final int CYAN      = 0xFF7EE8D8;
     static final int GREEN     = 0xFF34C759;
     static final int ORANGE    = 0xFFFFA24C;
     static final int RED       = 0xFFFF5A52;
     static final int HAIR      = 0x14FFFFFF;
-    static final int LINE      = 0x0FFFFFFF;
-    static final int CARD_FILL = 0x1AFFFFFF;
-    static final int LOG_TEXT  = 0xFFD8CDB2;
+    static final int LINE      = 0x1FFFFFFF;
+    static final int CARD_FILL = 0x14FFFFFF;
+    static final int LOG_TEXT  = 0xFFE6EAF2;
 
     // ---------- 8pt 网格 ----------
     private static final int G4 = 4;
@@ -82,6 +82,7 @@ public class MainActivity extends Activity {
 
     // ---------- 视图 ----------
     private FrameLayout root;
+    private FrameLayout contentHost;
     private FrameLayout pageHost;
     private GlassBar topBar, tabBar;
     private TextView titleView, subtitleView, rootPillText;
@@ -153,16 +154,19 @@ public class MainActivity extends Activity {
 
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
-        root.addView(new GlassBackdrop(this), match());
-
+        contentHost = new FrameLayout(this);
+        contentHost.addView(new GlassBackdrop(this), match());
         pageHost = new FrameLayout(this);
-        root.addView(pageHost, match());
+        contentHost.addView(pageHost, match());
+        root.addView(contentHost, match());
 
         buildTopBar();
         buildPages();
         buildTabBar();
 
         setContentView(root);
+        topBar.setSource(contentHost);
+        tabBar.setSource(contentHost);
         applyBlurPref();
         accumulate(0, 0);
         switchTab(0, false);
@@ -227,7 +231,7 @@ public class MainActivity extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
         titleView = tv("清理", 17, TEXT, true);
         titleView.setLetterSpacing(0.02f);
-        subtitleView = tv("adgod 3.2.6 · 全部本地执行", 10.5f, SUB, false);
+        subtitleView = tv("adgod 3.2.7 · 全部本地执行", 10.5f, SUB, false);
         subtitleView.setLetterSpacing(0.06f);
         col.addView(titleView);
         col.addView(subtitleView, top(dp(G4)));
@@ -364,8 +368,8 @@ public class MainActivity extends Activity {
                     p.setTranslationY(0f);
                 }
             }
-            if (tabIcons[i] != null) tabIcons[i].setTextColor(on ? ACCENT : MUTED);
-            if (tabLabels[i] != null) tabLabels[i].setTextColor(on ? ACCENT : SUB);
+            if (tabIcons[i] != null) tabIcons[i].setTextColor(on ? ACCENT : 0xFFC9D1DF);
+            if (tabLabels[i] != null) tabLabels[i].setTextColor(on ? ACCENT : 0xFFC9D1DF);
             if (tabItems[i] != null) {
                 tabItems[i].setBackground(Blur.glass(0x00000000, 0, dpf(20)));
                 tabItems[i].setContentDescription((on ? "当前页：" : "切换到") + TAB_NAMES[i]);
@@ -381,7 +385,7 @@ public class MainActivity extends Activity {
 
         if (tabBar != null) tabBar.setSelectedIndex(idx, motion);
         if (titleView != null) titleView.setText(TAB_NAMES[idx]);
-        if (topBar != null) topBar.setSource(pages[idx]);
+        
         if (idx == 0) scrollLogToBottom();
         refreshBarsSoon();
     }
@@ -796,7 +800,7 @@ public class MainActivity extends Activity {
 
         GlassCard about = new GlassCard(this, 18);
         about.setPadding(dp(G16), dp(G16), dp(G16), dp(G16));
-        about.addView(tv("adgod  3.2.6", 15, TEXT, true));
+        about.addView(tv("adgod  3.2.7", 15, TEXT, true));
         TextView v = tv("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n"
                 + "所有清理动作都在本机 root 权限下完成，规则完全透明可改。", 10.5f, SUB, false);
         v.setLineSpacing(dpf(3), 1f);
@@ -1657,10 +1661,7 @@ public class MainActivity extends Activity {
     private final Runnable refreshTask = new Runnable() {
         public void run() {
             if (!blurOn) return;
-            if (tabBar != null && currentTab >= 0 && pages[currentTab] != null) {
-                tabBar.setSource(pages[currentTab]);
-                tabBar.refresh();
-            }
+            if (tabBar != null) tabBar.refresh();
             if (topBar != null) topBar.refresh();
         }
     };
