@@ -597,16 +597,25 @@ public class MainActivity extends Activity {
         logScroll.setPadding(dp(G16), 0, dp(G16), dp(G4));
         logView = tv("", 11, LOG_TEXT, false);
         logView.setTypeface(Typeface.MONOSPACE);
-        logView.setTextIsSelectable(true);
+        logView.setTextIsSelectable(false);
         logView.setLineSpacing(0f, 1.35f);
         logView.setPadding(0, dp(G4), 0, dp(G4));
         logScroll.addView(logView, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         logScroll.setOnTouchListener(new View.OnTouchListener() {
             public boolean onTouch(View v, MotionEvent e) {
-                if (logExpanded) return false;
-                if (e.getActionMasked() == MotionEvent.ACTION_UP) toggleLog();
-                return true;
+                int a = e.getActionMasked();
+                if (!logExpanded) {
+                    if (a == MotionEvent.ACTION_UP) toggleLog();
+                    return true;
+                }
+                // 嵌套滚动：展开后禁止外层页面拦截手势，日志自己上下滑
+                if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE) {
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
+                } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                    v.getParent().requestDisallowInterceptTouchEvent(false);
+                }
+                return false;
             }
         });
         card.addView(logScroll, new LinearLayout.LayoutParams(
@@ -666,7 +675,7 @@ public class MainActivity extends Activity {
         ViewGroup.LayoutParams raw = logScroll.getLayoutParams();
         if (raw instanceof LinearLayout.LayoutParams) {
             LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) raw;
-            lp.height = logExpanded ? dp(260) : logCollapsedH;
+            lp.height = logExpanded ? dp(340) : logCollapsedH;
             logScroll.setLayoutParams(lp);
         }
         logScroll.setVerticalScrollBarEnabled(logExpanded);
@@ -1269,8 +1278,7 @@ public class MainActivity extends Activity {
                 fullLog = fullLog + s + "\n";
                 if (fullLog.length() > 24000) fullLog = fullLog.substring(fullLog.length() - 24000);
                 if (logView != null) {
-                    logView.setText(fullLog.length() > 5000
-                            ? fullLog.substring(fullLog.length() - 5000) : fullLog);
+                    logView.setText(fullLog);
                     updateLogMeta();
                     setLogEmptyState(false);
                     scrollLogToBottom();
