@@ -77,11 +77,11 @@ import ui.feice.mochi.effect.overscroll.ProvideMochiOverscroll
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.theme.ColorSchemeMode
-import ui.feice.mochi.theme.MochiMaterials
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.theme.ThemeController
 import ui.feice.mochi.theme.mochiGlassMaterials
 import ui.feice.mochi.utils.mochiEnableEdgeToEdge
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -112,7 +112,6 @@ class AppState(private val activity: ComponentActivity) {
     var totalItems by mutableLongStateOf(0)
     var totalBytes by mutableLongStateOf(0)
     var lastMs by mutableLongStateOf(-1)
-    var glassOn by mutableStateOf(true)
     var motionOn by mutableStateOf(true)
     var logExpanded by mutableStateOf(false)
     val logLines = mutableStateListOf<String>()
@@ -138,7 +137,6 @@ class AppState(private val activity: ComponentActivity) {
     private val prefs get() = activity.getSharedPreferences("adgod_ui", Context.MODE_PRIVATE)
 
     fun init() {
-        glassOn = prefs.getBoolean("blur", true)
         motionOn = prefs.getBoolean("motion", true)
         totalItems = prefs.getLong("total_items", 0)
         totalBytes = prefs.getLong("total_bytes", 0)
@@ -149,20 +147,48 @@ class AppState(private val activity: ComponentActivity) {
             RootEnv.write(activity, "config.md",
                 cfg.replace(Regex("(?m)^统计清零=1"), "统计清零=0"))
         }
-        log("adgod 3.3.0 就绪 · 28 项任务 · 全部本地执行")
+        log("adgod 3.3.1 就绪 · 28 项任务 · 全部本地执行")
         checkRoot()
     }
 
-    fun setGlass(v: Boolean) { glassOn = v; prefs.edit().putBoolean("blur", v).apply() }
     fun setMotion(v: Boolean) { motionOn = v; prefs.edit().putBoolean("motion", v).apply() }
 
     fun toast(s: String) = Toast.makeText(activity, s, Toast.LENGTH_SHORT).show()
 
+    private val logFile: File get() = File(activity.filesDir, "adgod.log")
+
+    /** 每行日志都落盘到本地 adgod.log，重启不丢；界面只保留最近 400 行。 */
     fun log(s: String) {
+        try {
+            logFile.appendText(
+                SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()) +
+                    "  " + s + "\n")
+        } catch (_: Throwable) {}
         activity.runOnUiThread {
             logLines.add(s)
             while (logLines.size > 400) logLines.removeAt(0)
         }
+    }
+
+    fun fullLogText(): String = try {
+        if (logFile.exists()) logFile.readText().takeLast(200000) else "暂无日志"
+    } catch (t: Throwable) { "读取日志失败：${t.message}" }
+
+    /** 用 root 把完整日志导出到 Download/adgod.log，文件管理器可直接打开。 */
+    fun exportLog() {
+        Thread {
+            val dst = "/storage/emulated/0/Download/adgod.log"
+            val r = RootShell.run(
+                "mkdir -p /storage/emulated/0/Download; cp " +
+                    RootShell.quote(logFile.absolutePath) + " " + dst +
+                    "; chmod 644 " + dst + "; echo OK", 30000L)
+            activity.runOnUiThread {
+                if (r.combined().contains("OK")) {
+                    toast("已导出到 Download/adgod.log")
+                    log("📄 日志已导出到 Download/adgod.log")
+                } else toast("导出失败（需要 ROOT）")
+            }
+        }.start()
     }
 
     private fun now(): String =
@@ -210,6 +236,9 @@ class AppState(private val activity: ComponentActivity) {
             val st = Cleaner.parseStats(r.combined())
             accumulate(st[0], st[1])
             val body = r.combined().trim()
+            if (body.isNotEmpty()) {
+                try { logFile.appendText(body + "\n") } catch (_: Throwable) {}
+            }
             activity.runOnUiThread {
                 if (body.isNotEmpty()) body.lines().take(120).forEach { logLines.add(it) }
                 lastMs = System.currentTimeMillis() - t0
@@ -321,7 +350,7 @@ class AppState(private val activity: ComponentActivity) {
         toast("日志已复制")
     }
 
-    fun clearLog() { logLines.clear(); toast("日志已清空") }
+    fun clearLog() { logLines.clear(); try { logFile.writeText("") } catch (_: Throwable) {}; toast("日志已清空（含本地日志文件）") }
 
     fun openConfig(display: String) {
         val name = RootEnv.fileNameOf(display)
@@ -385,7 +414,7 @@ fun AdgodApp(state: AppState) {
     }
     MochiTheme(
         controller = controller,
-        materials = if (state.glassOn) mochiGlassMaterials() else MochiMaterials(),
+        materials = mochiGlassMaterials(),
     ) {
         ProvideMochiOverscroll {
             BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -466,7 +495,7 @@ private fun TopBar(state: AppState) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge)
-            Text("adgod 3.3.0 · 全部本地执行",
+            Text("adgod 3.3.1 · 全部本地执行",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
         }
@@ -665,7 +694,7 @@ private fun LogCard(state: AppState) {
                     Text("复制")
                 }
                 MochiButton(onClick = {
-                    state.confirm("清空执行日志", "删除本次会话的全部记录？") { state.clearLog() }
+                    state.confirm("清空执行日志", "删除全部记录（含本地日志文件）？") { state.clearLog() }
                 }, style = MochiButtonStyle.Tonal, modifier = Modifier.weight(1f)) {
                     Text("清空")
                 }
@@ -684,8 +713,6 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
     ) {
         item {
             MochiListSection(header = "外观与体验") {
-                MochiListRow(title = "液态玻璃", subtitle = "关闭后玻璃材质改为实色，更省电",
-                    trailing = { MochiSwitch(state.glassOn, { state.setGlass(it) }) })
                 MochiListRow(title = "页签切换动效", subtitle = "淡入并上移",
                     trailing = { MochiSwitch(state.motionOn, { state.setMotion(it) }) })
             }
@@ -760,11 +787,20 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
                             state.log("↺ 已恢复全部默认配置（$n 个）")
                         }
                     })
-                MochiListRow(title = "清空执行日志", subtitle = "删除本次会话的全部记录",
+                MochiListRow(title = "查看完整日志", subtitle = "本地 adgod.log 全部记录，含每次删了什么",
+                    leading = { Text("📄", style = MochiTheme.textStyles.body.copy(fontSize = 18.sp)) }, chevron = true,
+                    onClick = {
+                        state.textDialogTitle = "完整日志（本地保存）"
+                        state.textDialogBody = state.fullLogText()
+                    })
+                MochiListRow(title = "导出日志到 Download", subtitle = "导出为 Download/adgod.log",
+                    leading = { Text("⬇", style = MochiTheme.textStyles.body.copy(fontSize = 18.sp)) }, chevron = true,
+                    onClick = { state.exportLog() })
+                MochiListRow(title = "清空执行日志", subtitle = "删除全部记录（含本地日志文件）",
                     leading = { Text("🗑", style = MochiTheme.textStyles.body.copy(fontSize = 18.sp)) }, chevron = true,
                     destructive = true,
                     onClick = {
-                        state.confirm("清空执行日志", "删除本次会话的全部记录？") {
+                        state.confirm("清空执行日志", "删除全部记录（含本地日志文件）？") {
                             state.clearLog()
                         }
                     })
@@ -773,7 +809,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
         item {
             MochiListSection {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("adgod 3.3.0", style = MochiTheme.textStyles.titleMedium,
+                    Text("adgod 3.3.1", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
                     Text("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" +
                         "界面：mochi-compose + LiquidDock（Apache-2.0）\n" +
