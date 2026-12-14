@@ -32,7 +32,7 @@ public class GlassBar extends FrameLayout {
     private final RectF indicatorRect = new RectF();
     private final float[] radii = new float[8];
     private View source;
-    private int scrimColor = 0x4DFFFFFF;
+    private int scrimColor = 0x14FFFFFF;
     private boolean isDark = false;
     private boolean borderTop = true;
     private boolean borderBottom = true;
@@ -84,7 +84,7 @@ public class GlassBar extends FrameLayout {
     }
     public void setDark(boolean dark) {
         this.isDark = dark;
-        scrimPaint.setColor(dark ? 0x661C1C1E : 0x4DFFFFFF);
+        scrimPaint.setColor(dark ? 0x1AFFFFFF : 0x14FFFFFF);
         for (GlassItemView item : items) item.setDark(dark);
         invalidate();
     }
@@ -128,7 +128,7 @@ public class GlassBar extends FrameLayout {
         super.onSizeChanged(w, h, oldw, oldh);
         rect.set(0, 0, w, h);
         float highH = Math.min(Blur.dpf(getContext(), 12f), h * 0.3f);
-        highlightPaint.setShader(new LinearGradient(0, 0, 0, highH, new int[]{0x4DFFFFFF, 0x1AFFFFFF, 0x00FFFFFF}, new float[]{0f, 0.4f, 1f}, Shader.TileMode.CLAMP));
+        highlightPaint.setShader(new LinearGradient(0, 0, 0, highH, new int[]{0x14FFFFFF, 0x1AFFFFFF, 0x00FFFFFF}, new float[]{0f, 0.4f, 1f}, Shader.TileMode.CLAMP));
         fallbackPaint.setShader(new LinearGradient(0, 0, w, h, new int[]{0xCC2C2C2E, 0xCC1C1C1E}, new float[]{0f, 1f}, Shader.TileMode.CLAMP));
         scheduleRefresh();
     }
