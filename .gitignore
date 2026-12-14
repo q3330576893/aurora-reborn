@@ -1,2 +1,6 @@
 work/
 build/
+res/
+__pycache__/
+*.apk
+adgod_v*.zip
