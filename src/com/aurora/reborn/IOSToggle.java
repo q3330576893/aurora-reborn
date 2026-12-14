@@ -2,21 +2,20 @@ package com.aurora.reborn;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
-import android.graphics.Canvas;
-import android.graphics.LinearGradient;
-import android.graphics.Paint;
-import android.graphics.RectF;
-import android.graphics.Shader;
+import android.graphics.*;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 
-/** iOS 风格胶囊开关（自绘，无第三方依赖）。 */
+/**
+ * iOS Style Toggle Switch
+ * Pure Java UI, Hardware Accelerated, No AndroidX.
+ */
 public class IOSToggle extends View {
-
-    public interface OnChanged { void onChanged(boolean checked); }
-
+    public interface OnChanged {
+        void onChanged(boolean checked);
+    }
     private boolean checked;
     private float anim = 0f;
     private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -28,7 +27,6 @@ public class IOSToggle extends View {
     private OnChanged listener;
     private ValueAnimator switchAnim;
     private boolean pressed;
-
     private static final int ON_TOP = 0xFF3BE477;
     private static final int ON_BOTTOM = 0xFF28B84A;
     private static final int OFF_TOP = 0xFF3B4553;
@@ -39,28 +37,26 @@ public class IOSToggle extends View {
         setLayerType(LAYER_TYPE_HARDWARE, null);
         setClickable(true);
         setFocusable(true);
+        thumbPaint.setShader(null);
         thumbPaint.setColor(0xFFFFFFFF);
+        shadowPaint.setStyle(Paint.Style.FILL);
     }
 
-    /** 设置状态，不触发 OnChanged 回调。 */
     public void setChecked(boolean v) { setChecked(v, false); }
 
-    /** 设置状态；animate 为 true 时播放 180ms 过渡，同样不触发回调。 */
     public void setChecked(boolean v, boolean animate) {
-        checked = v;
+        if (this.checked == v && !animate) return;
+        this.checked = v;
         float target = v ? 1f : 0f;
-        if (switchAnim != null) {
-            switchAnim.cancel();
-            switchAnim = null;
-        }
-        if (!animate || Math.abs(anim - target) < 0.001f) {
+        if (switchAnim != null) switchAnim.cancel();
+        if (!animate) {
             anim = target;
             invalidate();
             return;
         }
         switchAnim = ValueAnimator.ofFloat(anim, target);
-        switchAnim.setDuration(180);
-        switchAnim.setInterpolator(new DecelerateInterpolator(1.8f));
+        switchAnim.setDuration(200);
+        switchAnim.setInterpolator(new DecelerateInterpolator(1.5f));
         switchAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
             public void onAnimationUpdate(ValueAnimator va) {
@@ -72,8 +68,7 @@ public class IOSToggle extends View {
     }
 
     public boolean isChecked() { return checked; }
-
-    public void setOnChanged(OnChanged l) { listener = l; }
+    public void setOnChanged(OnChanged l) { this.listener = l; }
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
@@ -85,6 +80,7 @@ public class IOSToggle extends View {
     @Override
     protected void onSizeChanged(int w, int h, int ow, int oh) {
         super.onSizeChanged(w, h, ow, oh);
+        if (h <= 0) return;
         offShader = new LinearGradient(0, 0, 0, h, OFF_TOP, OFF_BOTTOM, Shader.TileMode.CLAMP);
         onShader = new LinearGradient(0, 0, 0, h, ON_TOP, ON_BOTTOM, Shader.TileMode.CLAMP);
         thumbPaint.setShader(new LinearGradient(0, 0, 0, h, 0xFFFFFFFF, 0xFFE9EDF3, Shader.TileMode.CLAMP));
@@ -95,40 +91,29 @@ public class IOSToggle extends View {
         super.onDraw(canvas);
         float w = getWidth(), h = getHeight();
         if (w <= 0f || h <= 0f) return;
-
         float rad = h / 2f;
         trackRect.set(0, 0, w, h);
-        float enabledAlpha = isEnabled() ? 1f : 0.42f;
-
-        // 关闭态灰轨
+        float enabledAlpha = isEnabled() ? 1f : 0.45f;
         trackPaint.setStyle(Paint.Style.FILL);
         trackPaint.setShader(offShader);
         trackPaint.setAlpha((int) (255 * enabledAlpha));
         canvas.drawRoundRect(trackRect, rad, rad, trackPaint);
-
-        // 开启态渐变绿轨（按 anim 淡入，避免换 Shader）
         if (anim > 0.001f) {
             trackPaint.setShader(onShader);
             trackPaint.setAlpha((int) (255 * anim * enabledAlpha));
             canvas.drawRoundRect(trackRect, rad, rad, trackPaint);
         }
-        trackPaint.setAlpha(255);
-
         float pad = Blur.dpf(getContext(), 2f);
-        float d = h - pad * 2f;
+        float thumbSize = h - pad * 2f;
         float cy = h / 2f;
-        float cx = pad + d / 2f + anim * (w - d - pad * 2f);
-        float radius = d / 2f;
-
-        // 滑块阴影：多层低透明度圆模拟，不依赖 setShadowLayer，硬件层可用。
-        shadowPaint.setStyle(Paint.Style.FILL);
-        shadowPaint.setColor(0x1A000000);
-        canvas.drawCircle(cx, cy + Blur.dpf(getContext(), 1.6f), radius + Blur.dpf(getContext(), 1.1f), shadowPaint);
-        shadowPaint.setColor(0x33000000);
-        canvas.drawCircle(cx, cy + Blur.dpf(getContext(), 0.8f), radius + Blur.dpf(getContext(), 0.35f), shadowPaint);
-
+        float cx = pad + thumbSize / 2f + anim * (w - thumbSize - pad * 2f);
+        float radius = thumbSize / 2f;
+        shadowPaint.setColor(0x26000000);
+        canvas.drawCircle(cx, cy + Blur.dpf(getContext(), 1.5f), radius + 0.5f, shadowPaint);
+        shadowPaint.setColor(0x4D000000);
+        canvas.drawCircle(cx, cy + Blur.dpf(getContext(), 0.8f), radius + 0.2f, shadowPaint);
         thumbPaint.setAlpha((int) (255 * enabledAlpha));
-        canvas.drawCircle(cx, cy, Math.max(1f, radius - Blur.dpf(getContext(), 0.2f)), thumbPaint);
+        canvas.drawCircle(cx, cy, Math.max(1f, radius - 0.5f), thumbPaint);
         thumbPaint.setAlpha(255);
     }
 
@@ -139,22 +124,18 @@ public class IOSToggle extends View {
         if (action == MotionEvent.ACTION_DOWN) {
             pressed = true;
             animate().cancel();
-            animate().scaleX(0.94f).scaleY(0.94f)
-                    .setDuration(90).setInterpolator(new DecelerateInterpolator()).start();
+            animate().scaleX(0.93f).scaleY(0.93f).setDuration(100).setInterpolator(new DecelerateInterpolator()).start();
             return true;
         }
-        if (action == MotionEvent.ACTION_UP) {
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             pressed = false;
             bounceBack();
-            checked = !checked;
-            setChecked(checked, true);
-            if (listener != null) listener.onChanged(checked);
-            performClick();
-            return true;
-        }
-        if (action == MotionEvent.ACTION_CANCEL) {
-            pressed = false;
-            bounceBack();
+            if (action == MotionEvent.ACTION_UP) {
+                checked = !checked;
+                setChecked(checked, true);
+                if (listener != null) listener.onChanged(checked);
+                performClick();
+            }
             return true;
         }
         return super.onTouchEvent(e);
@@ -162,14 +143,11 @@ public class IOSToggle extends View {
 
     private void bounceBack() {
         animate().cancel();
-        animate().scaleX(1f).scaleY(1f)
-                .setDuration(170).setInterpolator(new OvershootInterpolator(1.8f)).start();
+        animate().scaleX(1f).scaleY(1f).setDuration(180).setInterpolator(new OvershootInterpolator(1.6f)).start();
     }
 
     @Override
-    public boolean performClick() {
-        return super.performClick();
-    }
+    public boolean performClick() { return super.performClick(); }
 
     @Override
     protected void onDetachedFromWindow() {

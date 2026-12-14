@@ -10,100 +10,62 @@ import android.view.View;
 import android.view.animation.LinearInterpolator;
 
 /**
- * 环形进度：支持静态进度与执行中转圈扫描。
- * 旋转动画只在 spinning 时运行，静止时没有任何 invalidate 循环。
+ * High-performance Gradient Ring with Spinning Animation.
  */
 public class Ring extends View {
-
-    private final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint arc = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF r = new RectF();
-
+    private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF ringRect = new RectF();
     private float sweep = 0f;
-    private float start = -90f;
+    private float startAngle = -90f;
     private boolean spinning = false;
-    private ValueAnimator spin;
-
+    private ValueAnimator spinAnimator;
     private float progress = 0f;
     private float max = 100f;
     private float strokeWidth;
+    private String centerText = "";
+    private int textColor = 0xFFFFFFFF;
 
     public Ring(Context c) {
         super(c);
         setLayerType(LAYER_TYPE_HARDWARE, null);
         strokeWidth = Blur.dpf(c, 7);
-        track.setStyle(Paint.Style.STROKE);
-        track.setStrokeWidth(strokeWidth);
-        track.setColor(0x1FFFFFFF);
-        track.setStrokeCap(Paint.Cap.ROUND);
-        arc.setStyle(Paint.Style.STROKE);
-        arc.setStrokeWidth(strokeWidth);
-        arc.setStrokeCap(Paint.Cap.ROUND);
-        glow.setStyle(Paint.Style.STROKE);
-        glow.setStrokeWidth(strokeWidth + Blur.dpf(c, 3f));
-        glow.setStrokeCap(Paint.Cap.ROUND);
+        trackPaint.setStyle(Paint.Style.STROKE);
+        trackPaint.setStrokeWidth(strokeWidth);
+        trackPaint.setColor(0x26FFFFFF);
+        trackPaint.setStrokeCap(Paint.Cap.ROUND);
+        arcPaint.setStyle(Paint.Style.STROKE);
+        arcPaint.setStrokeWidth(strokeWidth);
+        arcPaint.setStrokeCap(Paint.Cap.ROUND);
+        glowPaint.setStyle(Paint.Style.STROKE);
+        glowPaint.setStrokeWidth(strokeWidth + Blur.dpf(c, 3f));
+        glowPaint.setStrokeCap(Paint.Cap.ROUND);
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setAntiAlias(true);
+        textPaint.setColor(textColor);
     }
 
-    @Override
-    protected void onSizeChanged(int w, int h, int ow, int oh) {
-        super.onSizeChanged(w, h, ow, oh);
-        float cx = w / 2f, cy = h / 2f;
-        float radius = Math.min(w, h) / 2f - strokeWidth / 2f - Blur.dpf(getContext(), 2f);
-        if (radius < 1f) radius = Math.min(w, h) / 2f;
-        r.set(cx - radius, cy - radius, cx + radius, cy + radius);
-        SweepGradient g = new SweepGradient(cx, cy,
-                new int[]{0xFF5B8CFF, 0xFF9B6BFF, 0xFF35D0E0, 0xFF5B8CFF},
-                new float[]{0f, 0.34f, 0.68f, 1f});
-        arc.setShader(g);
-        glow.setShader(g);
-    }
-
-    @Override
-    protected void onDraw(Canvas canvas) {
-        super.onDraw(canvas);
-        if (r.isEmpty()) return;
-        canvas.drawArc(r, 0, 360, false, track);
-
-        float drawStart;
-        float drawSweep;
-        if (spinning) {
-            drawStart = start;
-            drawSweep = sweep;
-        } else {
-            if (max <= 0f || progress <= 0f) return;
-            drawStart = -90f;
-            drawSweep = 360f * Math.min(1f, progress / max);
-        }
-
-        glow.setAlpha(spinning ? 46 : 34);
-        canvas.drawArc(r, drawStart, drawSweep, false, glow);
-        arc.setAlpha(255);
-        canvas.drawArc(r, drawStart, drawSweep, false, arc);
-    }
-
-    /** 设置进度（0..max）。不会触发回调，也不会启动动画。 */
     public void setProgress(float p) {
-        if (max <= 0f) {
-            progress = 0f;
-        } else {
-            progress = Math.max(0f, Math.min(max, p));
-        }
+        this.progress = (max <= 0) ? 0 : Math.max(0, Math.min(max, p));
         if (!spinning) invalidate();
     }
 
-    public float getProgress() { return progress; }
+    public float getProgress() {
+        return progress;
+    }
 
-    /** 设置最大值（默认 100）。非法值按 100 处理。 */
     public void setMax(float m) {
-        max = m > 0f ? m : 100f;
+        this.max = m > 0 ? m : 100f;
         if (progress > max) progress = max;
         if (!spinning) invalidate();
     }
 
-    public float getMax() { return max; }
+    public float getMax() {
+        return max;
+    }
 
-    /** 执行中转圈扫描；关闭后回到静态进度显示。 */
     public void setSpinning(boolean s) {
         if (spinning == s) return;
         spinning = s;
@@ -112,36 +74,99 @@ public class Ring extends View {
             invalidate();
         } else {
             stopSpin();
-            start = -90f;
+            startAngle = -90f;
             sweep = 0f;
             invalidate();
         }
     }
 
-    public boolean isSpinning() { return spinning; }
+    public boolean isSpinning() {
+        return spinning;
+    }
+
+    public void setText(String text) {
+        this.centerText = text == null ? "" : text;
+        invalidate();
+    }
+
+    public void setTextColor(int color) {
+        this.textColor = color;
+        textPaint.setColor(color);
+        invalidate();
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int ow, int oh) {
+        super.onSizeChanged(w, h, ow, oh);
+        float cx = w / 2f;
+        float cy = h / 2f;
+        float radius = Math.min(w, h) / 2f - strokeWidth / 2f - Blur.dpf(getContext(), 4f);
+        if (radius < 1f) radius = Math.min(w, h) / 2f;
+        ringRect.set(cx - radius, cy - radius, cx + radius, cy + radius);
+        SweepGradient gradient = new SweepGradient(cx, cy, 
+            new int[]{0xFF5B8CFF, 0xFF9B6BFF, 0xFF35D0E0, 0xFF5B8CFF}, 
+            new float[]{0f, 0.33f, 0.66f, 1f});
+        arcPaint.setShader(gradient);
+        glowPaint.setShader(gradient);
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        if (ringRect.isEmpty()) return;
+        canvas.drawArc(ringRect, 0, 360, false, trackPaint);
+        float drawStart;
+        float drawSweep;
+        if (spinning) {
+            drawStart = startAngle;
+            drawSweep = sweep;
+        } else {
+            if (max <= 0 || progress <= 0) {
+                if (!centerText.isEmpty()) drawCenterText(canvas);
+                return;
+            }
+            drawStart = -90f;
+            drawSweep = 360f * Math.min(1f, progress / max);
+        }
+        glowPaint.setAlpha(spinning ? 50 : 40);
+        canvas.drawArc(ringRect, drawStart, drawSweep, false, glowPaint);
+        arcPaint.setAlpha(255);
+        canvas.drawArc(ringRect, drawStart, drawSweep, false, arcPaint);
+        if (!centerText.isEmpty()) {
+            drawCenterText(canvas);
+        }
+    }
+
+    private void drawCenterText(Canvas canvas) {
+        float cx = ringRect.centerX();
+        float cy = ringRect.centerY();
+        Paint.FontMetrics fm = textPaint.getFontMetrics();
+        float baseline = cy + (fm.descent + fm.ascent) / 2f;
+        canvas.drawText(centerText, cx, baseline, textPaint);
+    }
 
     private void startSpin() {
         stopSpin();
-        spin = ValueAnimator.ofFloat(0f, 360f);
-        spin.setDuration(1100);
-        spin.setRepeatCount(ValueAnimator.INFINITE);
-        spin.setInterpolator(new LinearInterpolator());
-        spin.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+        spinAnimator = ValueAnimator.ofFloat(0f, 360f);
+        spinAnimator.setDuration(1200);
+        spinAnimator.setRepeatCount(ValueAnimator.INFINITE);
+        spinAnimator.setInterpolator(new LinearInterpolator());
+        spinAnimator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
-            public void onAnimationUpdate(ValueAnimator a) {
-                float v = (Float) a.getAnimatedValue();
-                start = -90f + v;
-                sweep = 110f + 60f * (float) Math.sin(Math.toRadians(v));
+            public void onAnimationUpdate(ValueAnimator animator) {
+                float v = (Float) animator.getAnimatedValue();
+                startAngle = -90f + v;
+                sweep = 100f + 60f * (float) Math.sin(Math.toRadians(v));
                 invalidate();
             }
         });
-        spin.start();
+        spinAnimator.start();
     }
 
     private void stopSpin() {
-        if (spin != null) {
-            spin.cancel();
-            spin = null;
+        if (spinAnimator != null) {
+            spinAnimator.cancel();
+            spinAnimator = null;
         }
     }
 

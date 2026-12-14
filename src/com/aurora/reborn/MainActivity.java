@@ -7,7 +7,11 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -31,7 +35,6 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -53,7 +56,6 @@ import java.util.Locale;
  * 日志卡默认折叠 5 行、点击展开至 260dp 内部滚动，空态显示居中淡提示。
  */
 public class MainActivity extends Activity {
-
     // ---------- 配色 ----------
     static final int BG        = 0xFF070A12;
     static final int TEXT      = 0xFFF4F7FC;
@@ -80,50 +82,54 @@ public class MainActivity extends Activity {
     private static final int G28 = 28;
     private static final int CARD_GAP = 14;
 
-    // ---------- 视图 ----------
+    // ---------- 导航配置 ----------
+    static final String[] TAB_NAMES = {"清理", "优化", "加速", "设置"};
+    static final String[] TAB_EMOJI = {"🧹", "🛠️", "🚀", "⚙️"};
+    private static final String PREF_UI = "aurora_ui";
+    private static final String PREF_BLUR = "bar_blur";
+    private static final String PREF_MOTION = "tab_motion";
+
+    // ---------- 布局组件 ----------
     private FrameLayout root;
     private FrameLayout pageHost;
     private GlassBar topBar, tabBar;
-    private TextView titleView, subtitleView, rootPillText;
-    private TextView rootDot;
+    private TextView titleView, subtitleView;
     private FrameLayout rootPill;
-    private TextView heroNum, heroUnit, heroBytes, heroHint, runBtn;
-    private TextView statTasks, statBytes, statTime;
-    private Ring ring;
-    private ProgressBar busyBar;
-    private GlassCard heroCard;
-    private ScrollView logScroll;
-    private TextView logView, logMeta, logChevron, emptyIcon, emptyText;
-    private LinearLayout emptyBox;
+    private TextView rootPillText, rootDot;
     private ScrollView[] pages = new ScrollView[4];
     private LinearLayout[] tabItems = new LinearLayout[4];
     private TextView[] tabIcons = new TextView[4];
     private TextView[] tabLabels = new TextView[4];
 
-    private int currentTab = -1;
-    private int topInset, bottomInset;
+    // ---------- 首页组件 ----------
+    private GlassCard heroCard;
+    private Ring ring;
+    private TextView heroNum, heroUnit, heroBytes, heroHint, runBtn;
+    private ProgressBar busyBar;
+    private TextView statTasks, statBytes, statTime;
+
+    // ---------- 日志组件 ----------
+    private ScrollView logScroll;
+    private TextView logView, logMeta, logChevron, emptyIcon, emptyText;
+    private LinearLayout emptyBox;
     private int logCollapsedH = 0;
 
-    // ---------- 状态 ----------
+    // ---------- 状态与系统 ----------
+    private int currentTab = -1;
+    private int topInset, bottomInset;
     private boolean running = false;
-    private long totalItems = 0, totalBytes = 0, lastDurationMs = -1;
-    private String fullLog = "";
-    private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean rootOk = false;
     private boolean logExpanded = false;
     private boolean blurOn = true;
     private boolean motionOn = true;
     private boolean breatheUp = true;
+    private long totalItems = 0, totalBytes = 0, lastDurationMs = -1;
+    private String fullLog = "";
+    private final Handler ui = new Handler(Looper.getMainLooper());
 
-    private static final String PREF_UI = "aurora_ui";
-    private static final String PREF_BLUR = "bar_blur";
-    private static final String PREF_MOTION = "tab_motion";
-
-    private static final String[] TAB_NAMES = {"清理", "优化", "压制", "设置"};
-    private static final String[] TAB_EMOJI = {"✦", "⚡", "❄", "⚙"};
-
-    // ---------- 常驻动画任务（可停，绝不泄漏） ----------
+    // ---------- 常驻动画任务 ----------
     private final Runnable breatheTask = new Runnable() {
+        @Override
         public void run() {
             if (rootDot == null) return;
             breatheUp = !breatheUp;
@@ -133,16 +139,14 @@ public class MainActivity extends Activity {
     };
 
     private final Runnable refreshStatsTask = new Runnable() {
+        @Override
         public void run() {
             if (statTasks != null) statTasks.setText(Cleaner.TASKS.length + " 项");
             if (statBytes != null) statBytes.setText(human(totalBytes));
             if (statTime != null) statTime.setText(lastDurationMs < 0 ? "—" : duration(lastDurationMs));
         }
     };
-
-    // =============================================================== 生命周期
-
-    @Override
+@Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         setupWindow();
@@ -151,7 +155,10 @@ public class MainActivity extends Activity {
 
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
-        root.addView(new GlassBackdrop(this), match());
+        
+        // 真毛玻璃底层：采样整个屏幕内容，提供全局模糊底色
+        GlassBackdrop backdrop = new GlassBackdrop(this);
+        root.addView(backdrop, match());
 
         pageHost = new FrameLayout(this);
         root.addView(pageHost, match());
@@ -191,7 +198,7 @@ public class MainActivity extends Activity {
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                         | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                         | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-
+        
         int sb = res("status_bar_height");
         int nb = res("navigation_bar_height");
         topInset = sb > 0 ? sb : dp(G24);
@@ -203,13 +210,11 @@ public class MainActivity extends Activity {
         return id > 0 ? getResources().getDimensionPixelSize(id) : 0;
     }
 
-    // =============================================================== 顶栏
-
     private void buildTopBar() {
         topBar = new GlassBar(this);
         topBar.setBorder(false, true);
         topBar.setScrim(0x4D1C1C1E);
-
+        
         int h = dp(58) + topInset;
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, h, Gravity.TOP);
@@ -222,12 +227,15 @@ public class MainActivity extends Activity {
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
+        
         titleView = tv("清理", 17, TEXT, true);
         titleView.setLetterSpacing(0.02f);
+        
         subtitleView = tv("Aurora 3.2.1 · 全部本地执行", 10.5f, SUB, false);
         subtitleView.setLetterSpacing(0.06f);
+        
         col.addView(titleView);
-        col.addView(subtitleView, top(dp(G4)));
+        col.addView(subtitleView, top(G4));
         inner.addView(col, weight(1));
 
         rootPill = new FrameLayout(this);
@@ -249,6 +257,7 @@ public class MainActivity extends Activity {
         rootDot = tv("●", 9, MUTED, false);
         rootPillText = tv("检测中", 10.5f, MUTED, true);
         rootPillText.setMinimumWidth(dp(56));
+
         capsule.addView(rootDot);
         LinearLayout.LayoutParams dotGap = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -258,12 +267,12 @@ public class MainActivity extends Activity {
         rootPill.addView(capsule, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER_VERTICAL | Gravity.RIGHT));
+        
         inner.addView(rootPill);
         topBar.addView(inner, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, h - topInset, Gravity.BOTTOM));
     }
 
-    /** 0 = 检测中（灰），1 = 已授权（绿），2 = 未授权（红）。 */
     private void setRootState(int state) {
         if (rootPillText == null || rootDot == null) return;
         String text;
@@ -288,8 +297,6 @@ public class MainActivity extends Activity {
         if (rootPill != null) rootPill.setContentDescription(desc);
     }
 
-    // =============================================================== 标签栏
-
     private void buildTabBar() {
         tabBar = new GlassBar(this);
         tabBar.setBorder(false, false);
@@ -300,13 +307,15 @@ public class MainActivity extends Activity {
         int h = dp(64);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, h, Gravity.BOTTOM);
-        lp.leftMargin = dp(16); lp.rightMargin = dp(16);
+        lp.leftMargin = dp(16); 
+        lp.rightMargin = dp(16);
         lp.bottomMargin = bottomInset + dp(10);
         root.addView(tabBar, lp);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(dp(G8), dp(G8), dp(G8), 0);
+
         for (int i = 0; i < 4; i++) {
             final int idx = i;
             LinearLayout item = new LinearLayout(this);
@@ -319,6 +328,7 @@ public class MainActivity extends Activity {
 
             TextView icon = tv(TAB_EMOJI[i], 17, SUB, false);
             icon.setGravity(Gravity.CENTER);
+            
             TextView label = tv(TAB_NAMES[i], 9.5f, SUB, true);
             label.setGravity(Gravity.CENTER);
             label.setLetterSpacing(0.04f);
@@ -327,9 +337,11 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(22)));
             item.addView(label, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(14)));
+            
             item.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { switchTab(idx, true); }
             });
+
             row.addView(item, weight(1));
             tabItems[i] = item;
             tabIcons[i] = icon;
@@ -380,14 +392,13 @@ public class MainActivity extends Activity {
         refreshBarsSoon();
     }
 
-    // =============================================================== 页面
-
     private void buildPages() {
         pages[0] = page();
         pages[1] = page();
         pages[2] = page();
         pages[3] = page();
         for (ScrollView sv : pages) pageHost.addView(sv, match());
+        
         buildHome((LinearLayout) pages[0].getChildAt(0));
         buildOptimize((LinearLayout) pages[1].getChildAt(0));
         buildBoost((LinearLayout) pages[2].getChildAt(0));
@@ -399,13 +410,17 @@ public class MainActivity extends Activity {
         sv.setClipToPadding(false);
         sv.setVerticalScrollBarEnabled(false);
         sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        // 底部预留 112dp+ 确保不被 GlassBar 遮挡
         sv.setPadding(0, dp(58) + topInset + dp(G8), 0,
                 dp(64) + bottomInset + dp(34));
+        
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(20), 0, dp(20), 0);
+        
         sv.addView(col, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        
         sv.setOnScrollChangeListener(new View.OnScrollChangeListener() {
             public void onScrollChange(View v, int sx, int sy, int osx, int osy) {
                 refreshBarsSoon();
@@ -414,22 +429,20 @@ public class MainActivity extends Activity {
         return sv;
     }
 
-    // --------------------------------------------------------------- 首页
-
     private void buildHome(LinearLayout col) {
         buildHero(col);
         buildStats(col);
-
+        
         col.addView(section("基础清理", "日常维护 · 建议每天一次"));
         LinearLayout basicCard = groupCard();
         addTaskRows(basicCard, "basic");
         col.addView(basicCard, bottom(CARD_GAP));
-
+        
         col.addView(section("缓存清理", "只清缓存，不碰聊天记录与照片"));
         LinearLayout cacheCard = groupCard();
         addTaskRows(cacheCard, "cache");
         col.addView(cacheCard, bottom(CARD_GAP));
-
+        
         col.addView(section("最近日志", "默认显示最近 5 行 · 点击展开"));
         buildLogCard(col);
     }
@@ -447,9 +460,11 @@ public class MainActivity extends Activity {
         int rs = dp(96);
         ring = new Ring(this);
         ringBox.addView(ring, new FrameLayout.LayoutParams(rs, rs));
+        
         TextView ringIcon = tv("✦", 22, ACCENT, false);
         ringIcon.setGravity(Gravity.CENTER);
         ringBox.addView(ringIcon, new FrameLayout.LayoutParams(rs, rs));
+        
         topRow.addView(ringBox, new LinearLayout.LayoutParams(rs, rs));
 
         LinearLayout statCol = new LinearLayout(this);
@@ -458,14 +473,17 @@ public class MainActivity extends Activity {
 
         TextView cap = tv("本次会话已清理", 11, SUB, false);
         cap.setLetterSpacing(0.08f);
+
         LinearLayout numRow = new LinearLayout(this);
         numRow.setOrientation(LinearLayout.HORIZONTAL);
         numRow.setGravity(Gravity.BOTTOM);
+        
         heroNum = tv("0", 40, TEXT, true);
         heroUnit = tv(" 项", 12, SUB, false);
+        
         numRow.addView(heroNum);
         numRow.addView(heroUnit);
-
+        
         heroBytes = tv("0 B", 12, CYAN, true);
         heroHint = tv("就绪", 10.5f, MUTED, false);
 
@@ -473,6 +491,7 @@ public class MainActivity extends Activity {
         statCol.addView(numRow, top(G4));
         statCol.addView(heroBytes, top(G4));
         statCol.addView(heroHint, top(G4));
+        
         topRow.addView(statCol, weight(1));
         heroCard.addView(topRow, full());
 
@@ -504,8 +523,10 @@ public class MainActivity extends Activity {
 
         LinearLayout c1 = statCell("任务数", Cleaner.TASKS.length + " 项", TEXT);
         statTasks = (TextView) c1.getTag();
+        
         LinearLayout c2 = statCell("已清理", "0 B", CYAN);
         statBytes = (TextView) c2.getTag();
+        
         LinearLayout c3 = statCell("耗时", "—", GREEN);
         statTime = (TextView) c3.getTag();
 
@@ -514,6 +535,7 @@ public class MainActivity extends Activity {
         p2.leftMargin = dp(G8);
         LinearLayout.LayoutParams p3 = new LinearLayout.LayoutParams(0, dp(72), 1);
         p3.leftMargin = dp(G8);
+
         row.addView(c1, p1);
         row.addView(c2, p2);
         row.addView(c3, p3);
@@ -526,21 +548,19 @@ public class MainActivity extends Activity {
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setPadding(dp(G12), dp(G12), dp(G12), dp(G12));
         box.setBackground(Blur.glass(CARD_FILL, 0x2EFFFFFF, dpf(20)));
+
         TextView v = tv(value, 15, valueColor, true);
         TextView l = tv(label, 9.5f, MUTED, false);
         l.setLetterSpacing(0.06f);
+
         box.addView(v);
         box.addView(l, top(G4));
         box.setTag(v);
         return box;
     }
-
-    // --------------------------------------------------------------- 日志卡
-
-    private void buildLogCard(LinearLayout col) {
+private void buildLogCard(LinearLayout col) {
         GlassCard card = new GlassCard(this, 20);
         card.setPadding(0, 0, 0, 0);
-
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
@@ -556,19 +576,14 @@ public class MainActivity extends Activity {
             }
         });
         head.addView(tv("最近日志", 13.5f, TEXT, true), weight(1));
-
         logMeta = tv("暂无", 10.5f, MUTED, false);
         head.addView(logMeta);
-
         logChevron = tv("展开", 10.5f, ACCENT, true);
         logChevron.setPadding(dp(G8), dp(G4), 0, dp(G4));
         head.addView(logChevron);
         card.addView(head, full());
-
-        int lineH = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
-                11f * 1.35f, getResources().getDisplayMetrics()) + 1;
+        int lineH = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f * 1.35f, getResources().getDisplayMetrics()) + 1;
         logCollapsedH = lineH * 5 + dp(G4);
-
         logScroll = new ScrollView(this);
         logScroll.setVerticalScrollBarEnabled(false);
         logScroll.setFillViewport(false);
@@ -579,8 +594,7 @@ public class MainActivity extends Activity {
         logView.setTextIsSelectable(true);
         logView.setLineSpacing(0f, 1.35f);
         logView.setPadding(0, dp(G4), 0, dp(G4));
-        logScroll.addView(logView, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        logScroll.addView(logView, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         logScroll.setOnTouchListener(new View.OnTouchListener() {
             public boolean onTouch(View v, MotionEvent e) {
                 if (logExpanded) return false;
@@ -588,9 +602,7 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
-        card.addView(logScroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, logCollapsedH));
-
+        card.addView(logScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, logCollapsedH));
         emptyBox = new LinearLayout(this);
         emptyBox.setOrientation(LinearLayout.VERTICAL);
         emptyBox.setGravity(Gravity.CENTER);
@@ -604,9 +616,7 @@ public class MainActivity extends Activity {
         emptyBox.addView(emptyIcon);
         emptyBox.addView(emptyText, top(G4));
         card.addView(emptyBox, full());
-
         card.addView(hairLine(), lineParams());
-
         LinearLayout btns = new LinearLayout(this);
         btns.setOrientation(LinearLayout.HORIZONTAL);
         btns.setPadding(dp(G8), dp(G4), dp(G8), dp(G4));
@@ -629,7 +639,6 @@ public class MainActivity extends Activity {
         btns.addView(copy, weight(1));
         btns.addView(clear, weight(1));
         card.addView(btns, full());
-
         col.addView(card, bottom(G24));
         applyLogState();
         setLogEmptyState(true);
@@ -677,50 +686,39 @@ public class MainActivity extends Activity {
         });
     }
 
-    // --------------------------------------------------------------- 优化页
-
     private void buildOptimize(LinearLayout col) {
         col.addView(section("深度优化", "编译 / 数据库 / 归档 · 耗时较长"));
         LinearLayout c1 = groupCard();
         addTaskRows(c1, "opt");
         col.addView(c1, bottom(CARD_GAP));
-
         GlassCard tip = new GlassCard(this, 18);
         tip.setPadding(dp(G16), dp(G16), dp(G16), dp(G16));
         tip.addView(tv("小贴士", 12, ORANGE, true));
-        TextView t = tv("Dex2oat 全量编译耗时较长（3~10 分钟），建议插电时执行；"
-                + "数据库优化会对每个 .db 做 VACUUM，能明显减小应用体积。", 10.5f, SUB, false);
+        TextView t = tv("Dex2oat 全量编译耗时较长（3~10 分钟），建议插电时执行；" + "数据库优化会对每个 .db 做 VACUUM，能明显减小应用体积。", 10.5f, SUB, false);
         t.setLineSpacing(dpf(3), 1f);
         tip.addView(t, top(G8));
         col.addView(tip, bottom(G24));
     }
-
-    // --------------------------------------------------------------- 压制页
 
     private void buildBoost(LinearLayout col) {
         col.addView(section("一键压制", "后台太吵、内存吃紧时用"));
         LinearLayout c1 = groupCard();
         addTaskRows(c1, "boost");
         col.addView(c1, bottom(CARD_GAP));
-
         col.addView(section("常驻开关", "开启后点上方任务立即生效"));
         GlassCard sw = new GlassCard(this, 20);
         sw.setPadding(dp(G16), dp(G4), dp(G16), dp(G4));
         addRow(sw, toggleRow("进程压制", "按白名单冻结后台进程", "process_suppress.md"), false);
         addRow(sw, toggleRow("内存压制", "释放 pagecache 与可回收后台", "memory_suppress.md"), true);
         col.addView(sw, bottom(CARD_GAP));
-
         GlassCard info = new GlassCard(this, 18);
         info.setPadding(dp(G16), dp(G16), dp(G16), dp(G16));
         info.addView(tv("压制会带来什么", 12, CYAN, true));
-        TextView d = tv("被压制的应用下次打开会重新加载（冷启动稍慢），但待机更省电、"
-                + "前台应用更流畅。白名单里的应用不受影响。", 10.5f, SUB, false);
+        TextView d = tv("被压制的应用下次打开会重新加载（冷启动稍慢），但待机更省电、" + "前台应用更流畅。白名单里的应用不受影响。", 10.5f, SUB, false);
         d.setLineSpacing(dpf(3), 1f);
         info.addView(d, top(G8));
         col.addView(info, bottom(G24));
     }
-
-    // --------------------------------------------------------------- 设置页
 
     private void buildSettings(LinearLayout col) {
         col.addView(section("外观与体验", "界面细节，随时可改"));
@@ -728,7 +726,6 @@ public class MainActivity extends Activity {
         addRow(look, prefToggleRow("毛玻璃模糊", "关闭后顶栏底栏改为实色，更省电", PREF_BLUR, blurOn), false);
         addRow(look, prefToggleRow("页签切换动效", "淡入并上移 8dp", PREF_MOTION, motionOn), true);
         col.addView(look, bottom(CARD_GAP));
-
         col.addView(section("规则与配置", "全部本地文件，改完立即生效"));
         LinearLayout rule = groupCard();
         addRow(rule, actionRow("📖", "规则说明与模板", "8 个配置文件怎么填", new View.OnClickListener() {
@@ -744,7 +741,6 @@ public class MainActivity extends Activity {
             public void onClick(View v) { checkRootAsync(); }
         }, false), true);
         col.addView(rule, bottom(CARD_GAP));
-
         col.addView(section("危险操作", "不可撤销，请谨慎"));
         LinearLayout danger = groupCard();
         addRow(danger, actionRow("↺", "恢复全部默认", "覆盖 8 个配置文件的所有修改", new View.OnClickListener() {
@@ -754,18 +750,14 @@ public class MainActivity extends Activity {
             public void onClick(View v) { confirmClearLog(); }
         }, true), true);
         col.addView(danger, bottom(G24));
-
         GlassCard about = new GlassCard(this, 18);
         about.setPadding(dp(G16), dp(G16), dp(G16), dp(G16));
-        about.addView(tv("Aurora  3.2.1", 15, TEXT, true));
-        TextView v = tv("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n"
-                + "所有清理动作都在本机 root 权限下完成，规则完全透明可改。", 10.5f, SUB, false);
+        about.addView(tv("Aurora 3.2.1", 15, TEXT, true));
+        TextView v = tv("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" + "所有清理动作都在本机 root 权限下完成，规则完全透明可改。", 10.5f, SUB, false);
         v.setLineSpacing(dpf(3), 1f);
         about.addView(v, top(G8));
         col.addView(about, bottom(G24));
     }
-
-    // =============================================================== 组件
 
     private LinearLayout groupCard() {
         LinearLayout c = new LinearLayout(this);
@@ -807,16 +799,13 @@ public class MainActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(64));
         row.setPadding(0, dp(8), 0, dp(8));
-
         row.addView(bubble(emoji), new LinearLayout.LayoutParams(dp(40), dp(40)));
-
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(G12), 0, dp(G8), 0);
         col.addView(tv(title, 15f, TEXT, true));
         col.addView(tv(desc, 11.5f, SUB, false), top(dp(3)));
         row.addView(col, weight(1));
-
         TextView go = secondaryButton("清理", 12);
         go.setContentDescription("清理任务：" + title + "，" + desc);
         go.setOnClickListener(new View.OnClickListener() {
@@ -886,7 +875,6 @@ public class MainActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(56));
         row.setPadding(0, dp(G8), 0, dp(G8));
-
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(0, 0, dp(G12), 0);
@@ -897,8 +885,7 @@ public class MainActivity extends Activity {
         return row;
     }
 
-    private View actionRow(String emoji, String title, String desc,
-                          final View.OnClickListener l, boolean danger) {
+    private View actionRow(String emoji, String title, String desc, final View.OnClickListener l, boolean danger) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -907,9 +894,7 @@ public class MainActivity extends Activity {
         row.setClickable(true);
         row.setFocusable(true);
         row.setContentDescription(title + (desc.length() > 0 ? "，" + desc : ""));
-
         row.addView(bubble(emoji), new LinearLayout.LayoutParams(dp(34), dp(34)));
-
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(G12), 0, dp(G8), 0);
@@ -917,7 +902,6 @@ public class MainActivity extends Activity {
         if (desc.length() > 0) col.addView(tv(desc, 10.5f, MUTED, false), top(dp(G4)));
         row.addView(col, weight(1));
         row.addView(tv("›", 20, danger ? 0x88FF5A52 : MUTED, false));
-
         row.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 press(v);
@@ -960,13 +944,11 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    /** 主按钮底：竖向渐变 + 1px 高光描边 + 顶部白色柔光层。 */
     private Drawable primaryBg() {
         float r = dpf(27);
         GradientDrawable base = Blur.grad(0xFFFFFFFF, 0xFFE8E8EA, r);
         base.setStroke(1, 0x33FFFFFF);
-        GradientDrawable shine = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x2EFFFFFF, 0x00FFFFFF});
+        GradientDrawable shine = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x2EFFFFFF, 0x00FFFFFF});
         shine.setShape(GradientDrawable.RECTANGLE);
         shine.setCornerRadius(r);
         return new LayerDrawable(new Drawable[]{base, shine});
@@ -1007,8 +989,6 @@ public class MainActivity extends Activity {
                     }
                 }).start();
     }
-
-    // =============================================================== 偏好
 
     private void loadUiPrefs() {
         SharedPreferences sp = getSharedPreferences(PREF_UI, MODE_PRIVATE);
