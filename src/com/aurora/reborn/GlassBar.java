@@ -2,209 +2,248 @@ package com.aurora.reborn;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
-import android.graphics.*;
-import android.graphics.drawable.Drawable;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.RuntimeShader;
+import android.graphics.Shader;
 import android.os.Build;
-import android.util.AttributeSet;
-import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
-import android.view.animation.AccelerateDecelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.TextView;
-import android.widget.ImageView;
-import java.util.ArrayList;
-import java.util.List;
 
+/**
+ * XMillet 式 iOS 悬浮液态玻璃底栏（极致优化版，替代 Gemma v3.2.4 稿）。
+ * 真透明：删旧不透明 fallback 渐变，采样失败只画 0x1AFFFFFF；
+ * 快照降采样 2 倍（旧 8 倍=马赛克）radius18，scrim 封顶 0x14；
+ * 选中=圆形玻璃透镜（模糊图 1.07 倍放大重绘=折射 + 高光环 + 镜面光，
+ * 220ms 弹性滑动）；API33+ AGSL SDF 边缘高光，失败降级绝不崩；
+ * onDraw 零分配，刷新 16ms 节流合并。RenderEffect 不作用整栏（会糊文字）。
+ */
 public class GlassBar extends FrameLayout {
-    private Bitmap blurBitmap;
-    private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
-    private final Paint scrimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint highlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint fallbackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint indicatorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path clipPath = new Path();
-    private final RectF rect = new RectF();
-    private final RectF indicatorRect = new RectF();
-    private final float[] radii = new float[8];
+
+    private static final String AGSL =
+            "uniform float2 iSize;\n"
+            + "uniform float iRadius;\n"
+            + "uniform float2 iLens;\n"
+            + "uniform float iLensR;\n"
+            + "half4 main(float2 p) {\n"
+            + "  float2 c = iSize * 0.5;\n"
+            + "  float2 q = abs(p - c) - (c - iRadius);\n"
+            + "  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - iRadius;\n"
+            + "  float edge = smoothstep(2.5, 0.0, abs(d));\n"
+            + "  float top = smoothstep(iSize.y * 0.55, 0.0, p.y);\n"
+            + "  float ring = smoothstep(2.0, 0.0, abs(length(p - iLens) - iLensR));\n"
+            + "  return half4(1.0, 1.0, 1.0, edge * (0.10 + 0.22 * top) + ring * 0.30);\n"
+            + "}\n";
+
+    private Bitmap blur;
     private View source;
-    private int scrimColor = 0x14FFFFFF;
-    private boolean isDark = false;
-    private boolean borderTop = true;
-    private boolean borderBottom = true;
-    private LinearLayout itemsContainer;
-    private final List<GlassItemView> items = new ArrayList<>();
-    private int selectedIndex = 0;
-    private float indicatorAnimValue = 0f;
+    private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+    private final Paint scrimPaint = new Paint();
+    private final Paint fadePaint = new Paint();
+    private final Paint hairPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint lensFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint lensRing = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint lensSpec = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint agslPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path clip = new Path();
+    private final Path lensClip = new Path();
+    private final RectF rect = new RectF();
+    private final RectF lensRect = new RectF();
+    private final RectF borderRect = new RectF();
+    private final Rect srcRect = new Rect();
+    private final int[] selfLoc = new int[2];
+    private final int[] srcLoc = new int[2];
+    private float[] radii = new float[8];
+    private boolean borderTop, borderBottom;
+    private RuntimeShader agslShader;
+    private boolean agslTried;
+    private int tabCount;
+    private float lensPos = -1f;
+    private ValueAnimator lensAnim;
+    private long lastRefreshMs;
     private final Runnable refreshRunnable = new Runnable() {
         @Override public void run() { refresh(); }
     };
 
-    public GlassBar(Context context) {
-        super(context);
-        itemsContainer = new LinearLayout(context);
-        itemsContainer.setOrientation(android.widget.LinearLayout.HORIZONTAL);
-        itemsContainer.setGravity(Gravity.CENTER);
-        itemsContainer.setLayoutParams(new android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
-        addView(itemsContainer);
-        initPaints();
-        setWillNotDraw(false);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        }
-    }
-
-    private void initPaints() {
+    public GlassBar(Context c) {
+        super(c);
         ColorMatrix cm = new ColorMatrix();
-        cm.setSaturation(1.2f);
+        cm.setSaturation(1.6f);
         bitmapPaint.setColorFilter(new ColorMatrixColorFilter(cm));
-        scrimPaint.setStyle(Paint.Style.FILL);
-        scrimPaint.setColor(scrimColor);
-        borderPaint.setStyle(Paint.Style.STROKE);
-        borderPaint.setStrokeWidth(1f);
-        borderPaint.setColor(0x66FFFFFF);
-        shadowPaint.setStyle(Paint.Style.FILL);
-        shadowPaint.setColor(0x26000000);
-        indicatorPaint.setStyle(Paint.Style.FILL);
-        indicatorPaint.setAntiAlias(true);
-        fallbackPaint.setStyle(Paint.Style.FILL);
+        setWillNotDraw(false);
+        setLayerType(LAYER_TYPE_HARDWARE, null);
+        scrimPaint.setColor(0x14FFFFFF);
+        hairPaint.setColor(0x66FFFFFF);
+        hairPaint.setStrokeWidth(1f);
+        hairPaint.setStyle(Paint.Style.STROKE);
+        lensFill.setColor(0x33FFFFFF);
+        lensRing.setColor(0x80FFFFFF);
+        lensRing.setStrokeWidth(1f);
+        lensRing.setStyle(Paint.Style.STROKE);
     }
 
-    public void setSource(View v) { this.source = v; }
-    public void setScrim(int color) { this.scrimColor = color; this.scrimPaint.setColor(color); invalidate(); }
-    public void setBorder(boolean top, boolean bottom) { this.borderTop = top; this.borderBottom = bottom; invalidate(); }
+    public void setSource(View v) { source = v; scheduleRefresh(16); }
+
+    /** scrim alpha 封顶 0x14：调用方改不出实心底栏。 */
+    public void setScrim(int color) {
+        int a = Math.min((color >>> 24) & 0xFF, 0x14);
+        scrimPaint.setColor((a << 24) | (color & 0x00FFFFFF));
+        invalidate();
+    }
+
+    public void setBorder(boolean top, boolean bottom) {
+        borderTop = top; borderBottom = bottom; invalidate();
+    }
+
     public void setCorners(float tl, float tr, float br, float bl) {
-        radii[0] = tl; radii[1] = tl; radii[2] = tr; radii[3] = tr;
-        radii[4] = br; radii[5] = br; radii[6] = bl; radii[7] = bl;
+        radii = new float[]{tl, tl, tr, tr, br, br, bl, bl};
+        rebuildClip(); invalidate();
+    }
+
+    public void setTabCount(int count) {
+        tabCount = Math.max(0, count);
+        if (tabCount == 0) lensPos = -1f;
         invalidate();
     }
-    public void setDark(boolean dark) {
-        this.isDark = dark;
-        scrimPaint.setColor(dark ? 0x1AFFFFFF : 0x14FFFFFF);
-        for (GlassItemView item : items) item.setDark(dark);
-        invalidate();
-    }
-    public void addItem(Drawable icon, String text, int id) {
-        GlassItemView item = new GlassItemView(getContext(), icon, text, id);
-        items.add(item);
-        itemsContainer.addView(item);
-        if (items.size() == 1) setSelected(id);
-    }
-    public void setSelected(int id) {
-        int prev = selectedIndex;
-        for (int i = 0; i < items.size(); i++) {
-            if (items.get(i).id == id) { selectedIndex = i; break; }
-        }
-        ValueAnimator anim = ValueAnimator.ofFloat(prev, selectedIndex);
-        anim.setDuration(300);
-        anim.setInterpolator(new AccelerateDecelerateInterpolator());
-        anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-            @Override public void onAnimationUpdate(ValueAnimator va) {
-                indicatorAnimValue = (float) va.getAnimatedValue();
-                invalidate();
+
+    public void setSelectedIndex(int idx, boolean animate) {
+        if (tabCount <= 0 || idx < 0 || idx >= tabCount) return;
+        if (lensAnim != null) { lensAnim.cancel(); lensAnim = null; }
+        if (!animate || lensPos < 0f) { lensPos = idx; invalidate(); return; }
+        lensAnim = ValueAnimator.ofFloat(lensPos, idx);
+        lensAnim.setDuration(220);
+        lensAnim.setInterpolator(new DecelerateInterpolator(1.6f));
+        lensAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override public void onAnimationUpdate(ValueAnimator a) {
+                lensPos = (Float) a.getAnimatedValue(); invalidate();
             }
         });
-        anim.start();
-        for (int i = 0; i < items.size(); i++) items.get(i).setSelected(i == selectedIndex);
+        lensAnim.start();
     }
+
+    public void scheduleRefresh(long delayMs) {
+        removeCallbacks(refreshRunnable);
+        if (getWidth() > 0 && getHeight() > 0) postDelayed(refreshRunnable, delayMs);
+    }
+
     public void refresh() {
         if (source == null || getWidth() <= 0 || getHeight() <= 0) return;
-        int[] self = new int[2], src = new int[2];
-        getLocationOnScreen(self);
-        source.getLocationOnScreen(src);
-        Bitmap b = Blur.snapshotBlurRegion(source, self[0] - src[0], self[1] - src[1], getWidth(), getHeight(), 0.5f, 24, blurBitmap);
-        if (b != null) {
-            if (blurBitmap != null && blurBitmap != b) blurBitmap.recycle();
-            blurBitmap = b;
-            invalidate();
-        }
+        long now = System.currentTimeMillis();
+        if (now - lastRefreshMs < 16) { scheduleRefresh(16); return; }
+        lastRefreshMs = now;
+        getLocationOnScreen(selfLoc);
+        source.getLocationOnScreen(srcLoc);
+        Bitmap b = Blur.snapshotBlurRegion(source, selfLoc[0] - srcLoc[0],
+                selfLoc[1] - srcLoc[1], getWidth(), getHeight(), 2f, 18, blur);
+        if (b == null) return;
+        if (b != blur) { Bitmap old = blur; blur = b; if (old != null) old.recycle(); }
+        invalidate();
     }
-    @Override
-    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-        super.onSizeChanged(w, h, oldw, oldh);
+
+    @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+        super.onSizeChanged(w, h, ow, oh);
         rect.set(0, 0, w, h);
-        float highH = Math.min(Blur.dpf(getContext(), 12f), h * 0.3f);
-        highlightPaint.setShader(new LinearGradient(0, 0, 0, highH, new int[]{0x14FFFFFF, 0x1AFFFFFF, 0x00FFFFFF}, new float[]{0f, 0.4f, 1f}, Shader.TileMode.CLAMP));
-        fallbackPaint.setShader(new LinearGradient(0, 0, w, h, new int[]{0xCC2C2C2E, 0xCC1C1C1E}, new float[]{0f, 1f}, Shader.TileMode.CLAMP));
-        scheduleRefresh();
+        borderRect.set(0.5f, 0.5f, Math.max(0.5f, w - 0.5f), Math.max(0.5f, h - 0.5f));
+        fadePaint.setShader(new LinearGradient(0, 0, 0, Math.max(1, h),
+                new int[]{0x26FFFFFF, 0x14FFFFFF, 0x08FFFFFF},
+                new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+        lensSpec.setShader(new LinearGradient(0, 0, 0, Math.max(1, h),
+                new int[]{0x59FFFFFF, 0x1AFFFFFF, 0x00FFFFFF},
+                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+        rebuildClip();
+        scheduleRefresh(32);
     }
-    private void updateIndicatorRect() {
-        if (items.isEmpty()) return;
-        View first = itemsContainer.getChildAt(0);
-        if (first == null) return;
-        float itemW = first.getWidth(), itemH = first.getHeight();
-        float startX = (getWidth() - itemsContainer.getWidth()) / 2f;
-        float centerY = getHeight() / 2f;
-        float currentX = startX + (indicatorAnimValue * itemW);
-        float padding = Blur.dpf(getContext(), 4f);
-        indicatorRect.set(currentX + padding, centerY - (itemH / 2) + padding, currentX + itemW - padding, centerY + (itemH / 2) - padding);
+
+    private void rebuildClip() {
+        if (getWidth() <= 0 || getHeight() <= 0) return;
+        clip.reset();
+        clip.addRoundRect(rect, radii, Path.Direction.CW);
     }
-    private void scheduleRefresh() {
-        removeCallbacks(refreshRunnable);
-        postDelayed(refreshRunnable, 64);
+
+    private void ensureAgsl(int w, int h, float cx, float cy, float r) {
+        if (Build.VERSION.SDK_INT < 33) return;
+        try {
+            if (!agslTried) {
+                agslTried = true;
+                agslShader = new RuntimeShader(AGSL);
+                agslPaint.setShader(agslShader);
+            }
+            if (agslShader != null) {
+                agslShader.setFloatUniform("iSize", w, h);
+                agslShader.setFloatUniform("iRadius", radii[0]);
+                agslShader.setFloatUniform("iLens", cx, cy);
+                agslShader.setFloatUniform("iLensR", r);
+            }
+        } catch (Throwable t) { agslShader = null; }
     }
-    @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); scheduleRefresh(); }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow(); scheduleRefresh(48);
+    }
+
     @Override protected void onDetachedFromWindow() {
         removeCallbacks(refreshRunnable);
-        if (blurBitmap != null) { blurBitmap.recycle(); blurBitmap = null; }
+        if (lensAnim != null) { lensAnim.cancel(); lensAnim = null; }
+        if (blur != null) { blur.recycle(); blur = null; }
         super.onDetachedFromWindow();
     }
-    @Override
-    protected void onDraw(Canvas canvas) {
+
+    @Override protected void onDraw(Canvas canvas) {
         int w = getWidth(), h = getHeight();
-        if (w <= 0 || h <= 0) return;
-        clipPath.reset();
-        clipPath.addRoundRect(rect, radii, Path.Direction.CW);
-        canvas.drawPath(clipPath, shadowPaint);
+        if (w == 0 || h == 0) return;
+        if (clip.isEmpty()) rebuildClip();
         canvas.save();
-        canvas.clipPath(clipPath);
-        canvas.drawRect(rect, fallbackPaint);
-        if (blurBitmap != null && !blurBitmap.isRecycled()) canvas.drawBitmap(blurBitmap, null, rect, bitmapPaint);
-        canvas.drawRect(rect, scrimPaint);
-        canvas.drawRect(0, 0, w, Blur.dpf(getContext(), 12f), highlightPaint);
+        canvas.clipPath(clip);
+        Bitmap b = blur;
+        if (b != null && !b.isRecycled()) canvas.drawBitmap(b, null, rect, bitmapPaint);
+        else canvas.drawRect(rect, scrimPaint);
+        canvas.drawRect(rect, fadePaint);
+        float lensCx = -1000f, lensCy = h * 0.5f, lensR = 0f;
+        if (tabCount > 0 && lensPos >= 0f) {
+            float cell = w / (float) tabCount;
+            lensCx = cell * (lensPos + 0.5f);
+            lensR = Math.min(cell, h) * 0.5f - Blur.dpf(getContext(), 4f);
+            if (lensR > 0f) drawLens(canvas, b, lensCx, lensCy, lensR);
+        }
+        ensureAgsl(w, h, lensCx, lensCy, lensR);
+        if (agslShader != null) canvas.drawRect(rect, agslPaint);
+        if (borderTop) canvas.drawLine(0, 0.5f, w, 0.5f, hairPaint);
+        if (borderBottom) canvas.drawLine(0, h - 0.5f, w, h - 0.5f, hairPaint);
         canvas.restore();
-        if (borderTop || borderBottom) canvas.drawPath(clipPath, borderPaint);
-        updateIndicatorRect();
-        indicatorPaint.setColor(isDark ? 0x33FFFFFF : 0x33000000);
-        canvas.drawRoundRect(indicatorRect, Blur.dpf(getContext(), 8f), Blur.dpf(getContext(), 8f), indicatorPaint);
+        canvas.drawRoundRect(borderRect, radii[0], radii[1], hairPaint);
         super.onDraw(canvas);
     }
-    private static class GlassItemView extends LinearLayout {
-        final int id;
-        private final TextView text;
-        GlassItemView(Context c, Drawable icon, String label, int id) {
-            super(c);
-            this.id = id;
-            setOrientation(android.widget.LinearLayout.VERTICAL);
-            setGravity(Gravity.CENTER);
-            android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
-            int m = (int)Blur.dpf(c, 8f);
-            lp.setMargins(m, m, m, m);
-            setLayoutParams(lp);
-            setMinimumWidth((int)Blur.dpf(c, 48f));
-            setMinimumHeight((int)Blur.dpf(c, 48f));
-            ImageView img = new ImageView(c);
-            img.setImageDrawable(icon);
-            int p = (int)Blur.dpf(c, 4f);
-            img.setPadding(p, p, p, p);
-            addView(img);
-            text = new TextView(c);
-            text.setText(label);
-            text.setTextSize(Blur.dpf(c, 11f));
-            text.setGravity(Gravity.CENTER);
-            addView(text);
-            setClickable(true);
-            setFocusable(true);
+
+    private void drawLens(Canvas canvas, Bitmap b, float cx, float cy, float r) {
+        if (b != null && !b.isRecycled()) {
+            canvas.save();
+            lensClip.reset();
+            lensClip.addCircle(cx, cy, r, Path.Direction.CW);
+            canvas.clipPath(lensClip);
+            float bw = getWidth() * 1.07f, bh = getHeight() * 1.07f;
+            float left = cx - (cx / (float) getWidth()) * bw;
+            float top = cy - (cy / (float) getHeight()) * bh;
+            srcRect.set(0, 0, b.getWidth(), b.getHeight());
+            lensRect.set(left, top, left + bw, top + bh);
+            canvas.drawBitmap(b, srcRect, lensRect, bitmapPaint);
+            canvas.restore();
         }
-        @Override public void setSelected(boolean s) {
-            float a = s ? 1f : 0.5f;
-            text.setAlpha(a);
-            if (getChildAt(0) != null) getChildAt(0).setAlpha(a);
-        }
-        void setDark(boolean d) { text.setTextColor(d ? 0xFFFFFFFF : 0xFF1C1C1E); }
+        canvas.drawCircle(cx, cy, r, lensFill);
+        canvas.save();
+        lensClip.reset();
+        lensClip.addCircle(cx, cy, r, Path.Direction.CW);
+        canvas.clipPath(lensClip);
+        lensRect.set(cx - r, cy - r, cx + r, cy + r);
+        canvas.drawRect(lensRect, lensSpec);
+        canvas.restore();
+        canvas.drawCircle(cx, cy, r - 0.5f, lensRing);
     }
 }

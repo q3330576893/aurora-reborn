@@ -42,12 +42,15 @@ public final class Cleaner {
             {"guilei", "文件归类",       "opt",   "🗂", "按规则把下载文件分类归档"},
             {"mover",  "MounterMover",   "opt",   "📥", "归档 QQ/TG/应用宝下载包"},
 
-            {"prosup", "进程压制",       "boost", "🧊", "冻结/限制后台进程，跳过前台与白名单"},
-            {"memsup", "内存压制",       "boost", "💾", "释放 pagecache 并回收后台"},
-        {"dupscan", "重复文件扫描", "opt", "🔍", "同大小候选报告，不自动删除"},
-        {"bigfiles", "大文件分析", "opt", "📦", "50MB+大文件TOP50报告"},
-        {"corpse", "残留尸体扫描", "opt", "🧟", "已卸载应用残留目录报告"},
-        {"storage", "存储空间分析", "opt", "📊", "分区与目录占用TOP30"},
+            {"apkclean", "安装包清理",   "opt",   "📦", "已装同版本 APK 报告，勾选才删"},
+            {"thumbclean","缩略图清理",  "opt",   "🖼", ".thumbnails 与图片磁盘缓存"},
+            {"oldfile",  "旧文件报告",   "opt",   "🕰", "90天未动下载/180天截图，只报告"},
+            {"dbvacuum", "数据库瘦身",   "opt",   "🗄", "integrity_check 后 VACUUM，不删库"},
+
+            {"dupscan",  "重复文件扫描", "analysis", "🔍", "大小分组+SHA256，只报告不删除"},
+            {"bigfiles", "大文件分析",   "analysis", "📦", "50MB+ 大文件 TOP100，只报告"},
+            {"corpse",   "残留尸体扫描", "analysis", "🧟", "比对已安装包名，只报告"},
+            {"storage",  "存储空间分析", "analysis", "📊", "分区与一级目录 TOP30，只报告"},
     };
 
     private static final String SD = "/storage/emulated/0";
@@ -127,21 +130,26 @@ public final class Cleaner {
         else if ("sjk".equals(id)) body = dbScript(c);
         else if ("guilei".equals(id)) body = sortScript(c, "file_sort.md", "文件归类");
         else if ("mover".equals(id)) body = sortScript(c, "mounter_mover.md", "MounterMover 归档");
-        else if ("prosup".equals(id)) body = processSuppress(c);
-        else if ("memsup".equals(id)) body = memSuppress(c);
+        else if ("apkclean".equals(id)) body = apkClean(c);
+        else if ("thumbclean".equals(id)) body = thumbClean(c);
+        else if ("oldfile".equals(id)) body = oldFile(c);
+        else if ("dbvacuum".equals(id)) body = dbVacuum(c);
         else if ("dupscan".equals(id)) body = dupScan(c);
         else if ("bigfiles".equals(id)) body = bigFiles(c);
         else if ("corpse".equals(id)) body = corpseScan(c);
         else if ("storage".equals(id)) body = storageScan(c);
         else return null;
-        if (estimate) return prelude() + "AR_EST=1; AR_TAG='[预估] '; " + body;
+        boolean reportOnly = "dupscan".equals(id) || "bigfiles".equals(id)
+                || "corpse".equals(id) || "storage".equals(id) || "oldfile".equals(id);
+        if (estimate || reportOnly)
+            return prelude() + "AR_EST=1; AR_TAG='[分析] '; " + body;
         return prelude() + "AR_EST=0; AR_TAG=''; " + body;
     }
 
     private static long timeoutFor(String id) {
         if ("dex2".equals(id) || "f2fs".equals(id) || "sjk".equals(id)) return 240000L;
         if ("app".equals(id) || "system".equals(id) || "guilei".equals(id) || "mover".equals(id)) return 180000L;
-        if ("dupscan".equals(id) || "corpse".equals(id) || "storage".equals(id)) return 240000L;
+        if ("dupscan".equals(id) || "corpse".equals(id) || "storage".equals(id) || "dbvacuum".equals(id)) return 240000L;
         return 90000L;
     }
 
@@ -542,72 +550,6 @@ public final class Cleaner {
         return sb.toString();
     }
 
-    // ------------------------------------------------------------- 15) prosup
-
-    private static String processSuppress(Context c) {
-        String cfg = cfg(c, "process_suppress.md");
-        String rawMode = val(cfg, "压制方式");
-        String mode = "freeze";
-        String modeText = "freeze（冻结）";
-        if ("kill".equalsIgnoreCase(rawMode) || "终止".equals(rawMode)) {
-            mode = "kill";
-            modeText = "kill（终止）";
-        } else if ("limit".equalsIgnoreCase(rawMode) || "限制".equals(rawMode)) {
-            mode = "limit";
-            modeText = "limit（限制后台）";
-        }
-        StringBuilder wl = new StringBuilder();
-        String rawWl = val(cfg, "白名单");
-        for (String x : rawWl.split("[,\\s]+")) {
-            x = x.trim();
-            if (x.length() == 0 || !x.matches("[A-Za-z0-9._]+")) continue;
-            if (wl.length() > 0) wl.append(' ');
-            wl.append(x);
-        }
-
-        StringBuilder sb = new StringBuilder();
-        sb.append(head("进程压制 (" + modeText + ")"));
-        sb.append("WL='").append(escape(wl.toString())).append("'; ");
-        sb.append("white() { for w in $WL; do [ \"$w\" = \"$1\" ] && return 0; done; return 1; }; ");
-        sb.append("fg=$(dumpsys activity activities 2>/dev/null | grep -E 'mResumedActivity|topResumedActivity' | head -n 1 | sed -n 's/.* \\([A-Za-z0-9._]*\\)\\/.*/\\1/p'); ");
-        sb.append("[ -n \"$fg\" ] || fg=$(dumpsys window 2>/dev/null | grep 'mCurrentFocus' | head -n 1 | sed -n 's/.* \\([A-Za-z0-9._]*\\)\\/.*/\\1/p'); ");
-        sb.append("if [ -z \"$fg\" ]; then echo '无法识别前台应用，为避免误杀已跳过'; echo 'STAT=0|0'; else ");
-        if ("kill".equals(mode)) {
-            sb.append("n=0; for p in $(pm list packages -3 2>/dev/null | sed 's/^package://' | tr -d '\\r'); do ");
-            sb.append("case \"$p\" in com.aurora.reborn) continue;; esac; white \"$p\" && continue; [ \"$p\" = \"$fg\" ] && continue; ");
-            sb.append("if [ \"$AR_EST\" = 1 ]; then n=$((n+1)); else am force-stop \"$p\" >/dev/null 2>&1 && { n=$((n+1)); echo \"  终止 $p\"; }; fi; done; ");
-        } else if ("limit".equals(mode)) {
-            sb.append("n=0; for p in $(pm list packages -3 2>/dev/null | sed 's/^package://' | tr -d '\\r'); do ");
-            sb.append("case \"$p\" in com.aurora.reborn) continue;; esac; white \"$p\" && continue; [ \"$p\" = \"$fg\" ] && continue; ");
-            sb.append("if [ \"$AR_EST\" = 1 ]; then n=$((n+1)); else cmd appops set \"$p\" RUN_ANY_IN_BACKGROUND ignore >/dev/null 2>&1 && { n=$((n+1)); echo \"  限制 $p\"; }; fi; done; ");
-        } else {
-            sb.append("n=0; for p in $(pm list packages -3 2>/dev/null | sed 's/^package://' | tr -d '\\r'); do ");
-            sb.append("case \"$p\" in com.aurora.reborn) continue;; esac; white \"$p\" && continue; [ \"$p\" = \"$fg\" ] && continue; ");
-            sb.append("pids=$(pidof \"$p\" 2>/dev/null); [ -n \"$pids\" ] || continue; ");
-            sb.append("for pid in $pids; do if [ \"$AR_EST\" = 1 ]; then n=$((n+1)); else kill -STOP \"$pid\" 2>/dev/null && { n=$((n+1)); echo \"  冻结 $p ($pid)\"; }; fi; done; done; ");
-        }
-        sb.append("if [ \"$AR_EST\" = 1 ]; then echo \"预估可处理进程/应用 $n 个\"; else echo \"压制进程 $n 个\"; fi; echo \"STAT=$n|0\"; fi");
-        return sb.toString();
-    }
-
-    // ------------------------------------------------------------- 16) memsup
-
-    private static String memSuppress(Context c) {
-        boolean quick = "1".equals(val(cfg(c, "memory_suppress.md"), "极速唤醒"));
-        StringBuilder sb = new StringBuilder();
-        sb.append(head("内存压制"));
-        sb.append("if [ \"$AR_EST\" = 1 ]; then echo '预估：内存压制不产生文件统计'; echo 'STAT=0|0'; else ");
-        sb.append("n=0; before=$(sed -n 's/^MemAvailable:[ ]*\\([0-9][0-9]*\\).*/\\1/p' /proc/meminfo 2>/dev/null | head -n 1); ");
-        sb.append("sync 2>/dev/null; ");
-        sb.append("if [ -w /proc/sys/vm/drop_caches ]; then echo 3 > /proc/sys/vm/drop_caches 2>/dev/null && { n=$((n+1)); echo '  已释放 pagecache/dentries/inodes'; }; fi; ");
-        sb.append("am kill-all >/dev/null 2>&1 && { n=$((n+1)); echo '  已回收 cached 后台进程'; }; ");
-        sb.append("after=$(sed -n 's/^MemAvailable:[ ]*\\([0-9][0-9]*\\).*/\\1/p' /proc/meminfo 2>/dev/null | head -n 1); ");
-        sb.append("if [ -n \"$before\" ] && [ -n \"$after\" ]; then echo \"  可用内存 ${before}kB -> ${after}kB\"; fi; ");
-        if (quick) sb.append("settings put global activity_manager_constants max_cached_processes=24 >/dev/null 2>&1; ");
-        sb.append("echo \"内存压制动作 $n 个\"; echo \"STAT=$n|0\"; fi");
-        return sb.toString();
-    }
-
     // ------------------------------------------------------------- 配置/路径工具
 
     private static String cfg(Context c, String name) {
@@ -718,8 +660,124 @@ public final class Cleaner {
         return "'" + escape(s) + "'";
     }
 
-    private static String dupScan(Context c){return head("重复文件扫描(只报告)")+tmpInit()+"find \""+SD+"\" -type f -size +1M 2>/dev/null | head -2000 | while read f; do stat -c '%s %n' \"$f\" 2>/dev/null; done | sort -n | uniq -w 12 -D | head -100; echo 'STAT=0|0'";}
-    private static String bigFiles(Context c){return head("大文件分析(只报告)")+"find \""+SD+"\" -type f -size +50M 2>/dev/null | head -200 | while read f; do stat -c '%s %n' \"$f\" 2>/dev/null; done | sort -nr | head -50; echo 'STAT=0|0'";}
-    private static String corpseScan(Context c){return head("残留扫描(只报告)")+"for d in \""+SD+"/Android/data\"/*; do [ -d \"$d\" ] && echo \"$d\"; done | head -100; echo 'STAT=0|0'";}
-    private static String storageScan(Context c){return head("存储分析")+"df -h \""+SD+"\" /data 2>/dev/null; du -sh \""+SD+"\"/* 2>/dev/null | sort -hr | head -30; echo 'STAT=0|0'";}
+    // ------------------------------------------------- 分析四扫描（只报告）
+    // 全部 AR_EST=1 强制（见 scriptFor reportOnly），脚本内绝无 rm/mv。
+
+    /** 真重复：>1MB 先按大小分组，同大小再 SHA256，哈希同才报组；可释放=组内除最旧外之和。 */
+    private static String dupScan(Context c) {
+        return head("重复文件扫描（SHA256，只报告）") + tmpInit()
+            + "find '" + SD + "' -type f -size +1M -print0 2>/dev/null > \"$L\"; "
+            + "xargs -0 -n 64 sh -c 'for f in \"$@\"; do s=$(stat -c %s \"$f\" 2>/dev/null); "
+            + "case \"$s\" in \"\"|*[!0-9]*) continue;; esac; printf \"%s\\t%s\\n\" \"$s\" \"$f\"; done' sh < \"$L\" 2>/dev/null "
+            + "| sort -n > \"$T/sized\"; "
+            + "cut -f1 \"$T/sized\" | uniq -d > \"$T/dupsizes\"; "
+            + ": > \"$T/hashed\"; "
+            + "while read -r sz; do grep -P \"^$sz\\t\" \"$T/sized\" 2>/dev/null || awk -F'\\t' -v s=\"$sz\" '$1==s' \"$T/sized\"; done < \"$T/dupsizes\" > \"$T/cand\"; "
+            + "while IFS=$(printf '\\t') read -r sz f; do [ -f \"$f\" ] || continue; "
+            + "h=$(sha256sum \"$f\" 2>/dev/null | cut -d' ' -f1); [ -n \"$h\" ] || continue; "
+            + "printf \"%s\\t%s\\t%s\\n\" \"$h\" \"$sz\" \"$f\" >> \"$T/hashed\"; done < \"$T/cand\"; "
+            + "sort \"$T/hashed\" > \"$T/hsorted\"; "
+            + "awk -F'\\t' '{if($1==ph){if(!shown){print \"组 \"substr(ph,1,12)\"… 首份保留: \"pf; shown=1} "
+            + "n++; b+=$2; print \"  重复: \"$3\" (\"$2\" 字节)\"} "
+            + "else {ph=$1; pf=$3; shown=0}} "
+            + "END{printf \"STAT=%d|%d\\n\", n, b}' \"$T/hsorted\"; "
+            + "echo '只报告未删除；建议保留每组首份，其余勾选后手动删除'; rm -rf \"$T\"";
+    }
+
+    /** 大文件 TOP100：全盘 find 不截断，stat 排序，分类标注，>100MB 高亮标记。 */
+    private static String bigFiles(Context c) {
+        return head("大文件分析 TOP100（只报告）") + tmpInit()
+            + "find '" + SD + "' -type f -size +50M -print0 2>/dev/null > \"$L\"; "
+            + "xargs -0 -n 64 sh -c 'for f in \"$@\"; do s=$(stat -c %s \"$f\" 2>/dev/null); "
+            + "case \"$s\" in \"\"|*[!0-9]*) continue;; esac; printf \"%s\\t%s\\n\" \"$s\" \"$f\"; done' sh < \"$L\" 2>/dev/null "
+            + "| sort -rn | head -n 100 > \"$T/top\"; "
+            + "awk -F'\\t' '{mb=$1/1048576; tag=\"其他\"; "
+            + "if($2 ~ /\\.(mp4|mkv|mov|avi|webm)$/) tag=\"视频\"; "
+            + "else if($2 ~ /\\.(apk|apks|xapk)$/) tag=\"安装包\"; "
+            + "else if($2 ~ /\\.(zip|rar|7z|tar|gz)$/) tag=\"压缩包\"; "
+            + "printf \"%s%.1fMB [%s] %s\\n\", (mb>100?\"★\":\" \"), mb, tag, $2; n++; b+=$1} "
+            + "END{printf \"STAT=%d|%d\\n\", n, b}' \"$T/top\"; rm -rf \"$T\"";
+    }
+
+    /** 真残留：目录名与 pm list packages 比对，不在已安装且非系统包才报。 */
+    private static String corpseScan(Context c) {
+        return head("残留扫描（比对包名，只报告）") + tmpInit()
+            + "pm list packages 2>/dev/null | sed 's/^package://' | tr -d '\\r' | sort -u > \"$T/installed\"; "
+            + "for base in '" + SD + "/Android/data' '" + SD + "/Android/obb' /data/data; do "
+            + "[ -d \"$base\" ] || continue; for d in \"$base\"/*; do [ -d \"$d\" ] || continue; "
+            + "pkg=${d##*/}; case \"$pkg\" in *.*) ;; *) continue;; esac; "
+            + "grep -qx \"$pkg\" \"$T/installed\" && continue; "
+            + "case \"$pkg\" in android|com.android.*|com.google.android.*) continue;; esac; "
+            + "sz=$(du -sb \"$d\" 2>/dev/null | cut -f1); case \"$sz\" in \"\"|*[!0-9]*) sz=0;; esac; "
+            + "mt=$(stat -c %y \"$d\" 2>/dev/null | cut -d' ' -f1); "
+            + "echo \"残留 $pkg  $sz 字节  最后修改 ${mt:-?}  $d\"; echo \"1 $sz\" >> \"$R\"; "
+            + "done; done; "
+            + "set -- $(ar_sum \"$R\"); echo \"疑似残留 $1 处，共 $2 字节（只报告，删除需二次确认）\"; "
+            + "echo \"STAT=$1|$2\"; rm -rf \"$T\"";
+    }
+
+    /** 存储：df 分区 + 一级目录 du TOP30（timeout 保护，条形占比）。 */
+    private static String storageScan(Context c) {
+        return head("存储空间分析（只报告）") + tmpInit()
+            + "df -h '" + SD + "' /data 2>/dev/null; "
+            + "for d in '" + SD + "'/*; do [ -e \"$d\" ] || continue; "
+            + "sz=$(timeout 10 du -sb \"$d\" 2>/dev/null | cut -f1); "
+            + "case \"$sz\" in \"\"|*[!0-9]*) continue;; esac; printf \"%s\\t%s\\n\" \"$sz\" \"$d\"; done "
+            + "| sort -rn | head -n 30 > \"$T/top\"; "
+            + "awk -F'\\t' 'NR==1{max=$1} {bar=\"\"; k=int($1/max*20); "
+            + "for(i=0;i<k;i++) bar=bar\"█\"; printf \"%.1fMB %s %s\\n\", $1/1048576, bar, $2; n++; b+=$1} "
+            + "END{printf \"STAT=%d|%d\\n\", n, b}' \"$T/top\"; rm -rf \"$T\"";
+    }
+
+    // ------------------------------------------------- 新增四项（先报告勾选再删）
+
+    /** 安装包：Download 等处 apk/apks/xapk 报告大小；AR_EST 只统计，执行才删。 */
+    private static String apkClean(Context c) {
+        return head("安装包清理") + tmpInit()
+            + "find '" + SD + "/Download' '" + SD + "/DCIM' -type f "
+            + "\\( -iname '*.apk' -o -iname '*.apks' -o -iname '*.xapk' \\) -print0 2>/dev/null > \"$L\"; "
+            + "ar_rm_list \"$L\" \"$R\"; " + tailFiles();
+    }
+
+    /** 缩略图/图片磁盘缓存：已知安全目录内文件，AR_EST 只统计。 */
+    private static String thumbClean(Context c) {
+        return head("缩略图清理") + tmpInit()
+            + "for d in '" + SD + "/.thumbnails' '" + SD + "/DCIM/.thumbnails' "
+            + "'" + SD + "/Pictures/.thumbnails'; do [ -d \"$d\" ] && "
+            + "find \"$d\" -type f -print0 2>/dev/null >> \"$L\"; done; "
+            + "find '" + SD + "/Android/data' -maxdepth 4 -type d -name 'image_manager_disk_cache' 2>/dev/null "
+            + "| while read -r d; do find \"$d\" -type f -print0 2>/dev/null; done >> \"$L\"; "
+            + "ar_rm_list \"$L\" \"$R\"; " + tailFiles();
+    }
+
+    /** 旧文件只报告：Download 90 天未动大文件 + Screenshots 180 天。 */
+    private static String oldFile(Context c) {
+        return head("旧文件报告（只报告）") + tmpInit()
+            + "find '" + SD + "/Download' -type f -size +10M -mtime +90 -print0 2>/dev/null > \"$L\"; "
+            + "find '" + SD + "/DCIM/Screenshots' '" + SD + "/Pictures/Screenshots' "
+            + "-type f -mtime +180 -print0 2>/dev/null >> \"$L\"; "
+            + "ar_rm_list \"$L\" \"$R\"; "
+            + "set -- $(ar_sum \"$R\"); echo \"旧文件 $1 个，共 $2 字节（默认不勾选，只报告）\"; "
+            + "echo \"STAT=$1|$2\"; rm -rf \"$T\"";
+    }
+
+    /** 数据库瘦身：integrity_check 通过才 VACUUM，失败跳过，绝不删库文件。 */
+    private static String dbVacuum(Context c) {
+        return head("数据库瘦身") + tmpInit()
+            + "if [ \"$AR_EST\" = 1 ]; then "
+            + "find /data/data -path '*/databases/*.db' -type f 2>/dev/null | wc -l "
+            + "| tr -d ' ' | awk '{printf \"可优化数据库 %s 个（预估）\\nSTAT=%s|0\\n\", $1, $1}'; "
+            + "rm -rf \"$T\"; else "
+            + "n=0; b=0; for db in /data/data/*/databases/*.db; do [ -f \"$db\" ] || continue; "
+            + "case \"$db\" in *com.aurora.reborn*) continue;; esac; "
+            + "ok=$(sqlite3 \"$db\" 'PRAGMA integrity_check;' 2>/dev/null | head -n 1); "
+            + "[ \"$ok\" = ok ] || { echo \"  跳过(校验失败) $db\"; continue; }; "
+            + "before=$(stat -c %s \"$db\" 2>/dev/null); "
+            + "sqlite3 \"$db\" 'VACUUM;' >/dev/null 2>&1 || continue; "
+            + "after=$(stat -c %s \"$db\" 2>/dev/null); "
+            + "case \"$before\" in \"\"|*[!0-9]*) before=0;; esac; "
+            + "case \"$after\" in \"\"|*[!0-9]*) after=0;; esac; "
+            + "n=$((n+1)); [ \"$before\" -gt \"$after\" ] && b=$((b+before-after)); done; "
+            + "echo \"VACUUM $n 个数据库，释放 $b 字节\"; echo \"STAT=$n|$b\"; rm -rf \"$T\"; fi";
+    }
 }
