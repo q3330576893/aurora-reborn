@@ -1,0 +1,941 @@
+package com.adgod.app
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import io.github.allenyelgerhash.liquiddock.DockBottomGap
+import io.github.allenyelgerhash.liquiddock.LiquidDock
+import io.github.allenyelgerhash.liquiddock.LiquidDockTab
+import io.github.allenyelgerhash.liquiddock.dockClear
+import kotlinx.collections.immutable.persistentListOf
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiCheckbox
+import ui.feice.mochi.basic.MochiConfirmationDialog
+import ui.feice.mochi.basic.MochiDialogAction
+import ui.feice.mochi.basic.MochiDialogActionRole
+import ui.feice.mochi.basic.MochiSwitch
+import ui.feice.mochi.basic.MochiTextField
+import ui.feice.mochi.basic.Text
+import ui.feice.mochi.effect.content.MochiCounterText
+import ui.feice.mochi.effect.overscroll.ProvideMochiOverscroll
+import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.list.MochiListSection
+import ui.feice.mochi.theme.ColorSchemeMode
+import ui.feice.mochi.theme.MochiMaterials
+import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.theme.ThemeController
+import ui.feice.mochi.theme.mochiGlassMaterials
+import ui.feice.mochi.utils.mochiEnableEdgeToEdge
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val Gold = Color(0xFFC9A227)
+private val GoldLight = Color(0xFFE8C874)
+private val Cyan = Color(0xFF7EE8D8)
+private val BgTop = Color(0xFF0A0C16)
+private val BgBottom = Color(0xFF05060B)
+private val TabNames = listOf("清理", "优化", "分析", "设置")
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        mochiEnableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        RootEnv.ensureAll(this)
+        val state = AppState(this)
+        state.init()
+        setContent { AdgodApp(state) }
+    }
+}
+
+/** 全局状态与业务动作：清理引擎仍是 Java 的 Cleaner/RootShell，UI 全 Compose。 */
+class AppState(private val activity: ComponentActivity) {
+    var tab by mutableIntStateOf(0)
+    var running by mutableStateOf(false)
+    var rootOk by mutableStateOf<Boolean?>(null)
+    var totalItems by mutableLongStateOf(0)
+    var totalBytes by mutableLongStateOf(0)
+    var lastMs by mutableLongStateOf(-1)
+    var glassOn by mutableStateOf(true)
+    var motionOn by mutableStateOf(true)
+    var logExpanded by mutableStateOf(false)
+    val logLines = mutableStateListOf<String>()
+
+    var confirmTitle by mutableStateOf<String?>(null)
+    var confirmMsg by mutableStateOf("")
+    var confirmAction: (() -> Unit)? = null
+
+    var textDialogTitle by mutableStateOf<String?>(null)
+    var textDialogBody by mutableStateOf("")
+
+    var configName by mutableStateOf<String?>(null)
+    var configText by mutableStateOf("")
+    var showConfigMenu by mutableStateOf(false)
+    var showCmd by mutableStateOf(false)
+    var cmdText by mutableStateOf("")
+
+    var selectId by mutableStateOf<String?>(null)
+    var selectLabel by mutableStateOf("")
+    val selectItems = mutableStateListOf<Pair<Long, String>>()
+    val selectChecked = mutableStateListOf<Boolean>()
+
+    private val prefs get() = activity.getSharedPreferences("adgod_ui", Context.MODE_PRIVATE)
+
+    fun init() {
+        glassOn = prefs.getBoolean("blur", true)
+        motionOn = prefs.getBoolean("motion", true)
+        totalItems = prefs.getLong("total_items", 0)
+        totalBytes = prefs.getLong("total_bytes", 0)
+        val cfg = RootEnv.read(activity, "config.md")
+        if ("1" == valueOf(cfg, "统计清零")) {
+            totalItems = 0; totalBytes = 0
+            prefs.edit().putLong("total_items", 0).putLong("total_bytes", 0).apply()
+            RootEnv.write(activity, "config.md",
+                cfg.replace(Regex("(?m)^统计清零=1"), "统计清零=0"))
+        }
+        log("adgod 3.3.0 就绪 · 28 项任务 · 全部本地执行")
+        checkRoot()
+    }
+
+    fun setGlass(v: Boolean) { glassOn = v; prefs.edit().putBoolean("blur", v).apply() }
+    fun setMotion(v: Boolean) { motionOn = v; prefs.edit().putBoolean("motion", v).apply() }
+
+    fun toast(s: String) = Toast.makeText(activity, s, Toast.LENGTH_SHORT).show()
+
+    fun log(s: String) {
+        activity.runOnUiThread {
+            logLines.add(s)
+            while (logLines.size > 400) logLines.removeAt(0)
+        }
+    }
+
+    private fun now(): String =
+        SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+
+    fun checkRoot() {
+        rootOk = null
+        Thread {
+            val ok = RootShell.hasRoot()
+            activity.runOnUiThread {
+                rootOk = ok
+                log(if (ok) "✔ ROOT 已授权" else "✘ 未检测到 ROOT，请在 root 管理器中授权 adgod")
+            }
+        }.start()
+    }
+
+    private fun requireRoot(): Boolean {
+        if (rootOk == true) return true
+        toast("未检测到 ROOT，先重新检测")
+        checkRoot()
+        return false
+    }
+
+    fun confirm(title: String, msg: String, action: () -> Unit) {
+        confirmTitle = title; confirmMsg = msg; confirmAction = action
+    }
+
+    private fun accumulate(n: Long, b: Long) {
+        activity.runOnUiThread {
+            totalItems += n; totalBytes += b
+            prefs.edit().putLong("total_items", totalItems)
+                .putLong("total_bytes", totalBytes).apply()
+        }
+    }
+
+    private fun runAsync(label: String, block: () -> RootShell.Result) {
+        if (running) { toast("正在执行，请稍候"); return }
+        running = true
+        log("▶ $label  ${now()}")
+        val t0 = System.currentTimeMillis()
+        Thread {
+            val r = try { block() } catch (t: Throwable) {
+                RootShell.Result(-1, "", t.message ?: "error")
+            }
+            val st = Cleaner.parseStats(r.combined())
+            accumulate(st[0], st[1])
+            val body = r.combined().trim()
+            activity.runOnUiThread {
+                if (body.isNotEmpty()) body.lines().take(120).forEach { logLines.add(it) }
+                lastMs = System.currentTimeMillis() - t0
+                running = false
+                log("✔ 完成 $label  ${now()}")
+                Notifier.maybeNotify(activity, "adgod 完成",
+                    "$label：处理 ${st[0]} 项，释放 ${human(st[1])}")
+            }
+        }.start()
+    }
+
+    fun enabledIds(): List<String> {
+        val cfg = RootEnv.read(activity, "config.md")
+        val map = listOf(
+            "trash1" to "清理垃圾", "scan" to "扫描清理", "empty" to "清理空文件",
+            "f2fs" to "清理脏块", "logcat" to "logcat清理", "app" to "应用缓存清理",
+            "system" to "系统缓存清理", "wx" to "微信清理", "qq" to "QQ清理",
+            "sjk" to "数据库优化", "dy" to "短视频清理", "dex2" to "自动编译",
+            "guilei" to "文件归类", "mover" to "文件归档", "apkclean" to "安装包清理",
+            "thumbclean" to "缩略图清理", "dbvacuum" to "数据库瘦身",
+            "memtrim" to "内存整理", "emptydir" to "空文件夹清理",
+            "logfiles" to "日志文件清理",
+        )
+        return map.filter { (_, k) ->
+            val v = valueOf(cfg, k); v.isEmpty() || v == "1"
+        }.map { it.first }
+    }
+
+    fun confirmAll() {
+        if (!requireRoot()) return
+        val ids = enabledIds()
+        if (ids.isEmpty()) { toast("没有开启任何清理任务"); return }
+        confirm("开始一键清理", "将执行已开启的 ${ids.size} 项任务。\n删除类动作不可撤销（回收站开启时可恢复）。") {
+            runAsync("一键清理（${ids.size} 项）") {
+                Cleaner.runAllOnce(activity, ids.toTypedArray())
+            }
+        }
+    }
+
+    fun confirmTask(id: String, label: String) {
+        if (!requireRoot()) return
+        confirm(label, "执行「$label」？删除类动作不可撤销（回收站开启时可恢复）。") {
+            runAsync(label) { Cleaner.run(activity, id) }
+        }
+    }
+
+    fun runAnalysis(id: String, label: String) {
+        if (!requireRoot()) return
+        runAsync("分析 $label") { Cleaner.run(activity, id) }
+    }
+
+    fun scanSelect(id: String, label: String) {
+        if (!requireRoot() || running) return
+        running = true
+        log("▶ 扫描 $label  ${now()}")
+        Thread {
+            val r = RootShell.run(Cleaner.scanListScript(activity, id), 240000L)
+            val items = mutableListOf<Pair<Long, String>>()
+            r.combined().lines().forEach { line ->
+                val p = line.split("\t")
+                if (p.size >= 3 && p[0] == "ADGOD_ITEM") {
+                    items.add((p[1].toLongOrNull() ?: 0L) to p.subList(2, p.size).joinToString("\t"))
+                }
+            }
+            activity.runOnUiThread {
+                running = false
+                if (items.isEmpty()) {
+                    toast("没有可处理项"); log("扫描 $label：无可处理项")
+                } else {
+                    selectId = id; selectLabel = label
+                    selectItems.clear(); selectItems.addAll(items)
+                    selectChecked.clear(); repeat(items.size) { selectChecked.add(false) }
+                    log("扫描 $label：${items.size} 项，勾选后删除")
+                }
+            }
+        }.start()
+    }
+
+    fun deleteSelected() {
+        val id = selectId ?: return
+        val chosen = selectItems.filterIndexed { i, _ -> selectChecked.getOrElse(i) { false } }
+            .map { it.second }
+        if (chosen.isEmpty()) { toast("未勾选任何项"); return }
+        selectId = null
+        runAsync("处理 $selectLabel（${chosen.size} 项）") {
+            RootShell.run(
+                Cleaner.deleteSelectedScript(activity, chosen,
+                    id == "corpse" || id == "cachetop"), 240000L)
+        }
+    }
+
+    fun runTrash(script: String, label: String) {
+        if (!requireRoot()) return
+        runAsync(label) { RootShell.run(script, 120000L) }
+    }
+
+    fun runCmd() {
+        val cmd = cmdText.trim()
+        if (cmd.isEmpty()) { toast("命令为空"); return }
+        showCmd = false
+        if (!requireRoot()) return
+        runAsync("自定义命令") { RootShell.run(cmd, 120000L) }
+    }
+
+    fun copyLog() {
+        if (logLines.isEmpty()) { toast("暂无日志"); return }
+        val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("adgod log", logLines.joinToString("\n")))
+        toast("日志已复制")
+    }
+
+    fun clearLog() { logLines.clear(); toast("日志已清空") }
+
+    fun openConfig(display: String) {
+        val name = RootEnv.fileNameOf(display)
+        configName = display
+        configText = RootEnv.read(activity, name)
+        showConfigMenu = false
+    }
+
+    fun saveConfig() {
+        val display = configName ?: return
+        val name = RootEnv.fileNameOf(display)
+        val ok = RootEnv.write(activity, name, configText)
+        if (ok) {
+            val n = AdgodScheduler.rescheduleAll(activity)
+            toast("已保存 $display" + if (n > 0) "，已排程 $n 个定时任务" else "")
+            log("✎ 保存配置 $display")
+            configName = null
+        } else toast("保存失败")
+    }
+
+    fun resetConfig() {
+        val display = configName ?: return
+        val name = RootEnv.fileNameOf(display)
+        if (RootEnv.reset(activity, name)) {
+            configText = RootEnv.read(activity, name)
+            toast("已恢复默认 $display")
+        } else toast("恢复失败")
+    }
+
+    fun requestNotify() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED) {
+            activity.requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
+        } else toast("通知权限已授予")
+    }
+
+    companion object {
+        fun valueOf(cfg: String, key: String): String {
+            for (line in cfg.lines()) {
+                val t = line.trim()
+                if (t.startsWith("$key=")) return t.substring(key.length + 1).trim()
+            }
+            return ""
+        }
+
+        fun human(b: Long): String = when {
+            b < 1024 -> "$b B"
+            b < 1024 * 1024 -> String.format(Locale.US, "%.1f KB", b / 1024.0)
+            b < 1024L * 1024 * 1024 -> String.format(Locale.US, "%.1f MB", b / 1048576.0)
+            else -> String.format(Locale.US, "%.2f GB", b / 1073741824.0)
+        }
+    }
+}
+
+@Composable
+fun AdgodApp(state: AppState) {
+    val controller = remember {
+        ThemeController(ColorSchemeMode.Dark, keyColor = Gold)
+    }
+    MochiTheme(
+        controller = controller,
+        materials = if (state.glassOn) mochiGlassMaterials() else MochiMaterials(),
+    ) {
+        ProvideMochiOverscroll {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val stripWidth = maxWidth
+                val backdrop = if (Build.VERSION.SDK_INT >= 31) rememberLayerBackdrop() else null
+                val capture = if (backdrop == null) Modifier else Modifier.layerBackdrop(backdrop)
+
+                Box(Modifier.fillMaxSize().then(capture)) {
+                    BackdropArt()
+                    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                        TopBar(state)
+                        AnimatedContent(
+                            targetState = state.tab,
+                            transitionSpec = {
+                                (fadeIn() + slideInVertically { it / 24 }) togetherWith fadeOut()
+                            },
+                            label = "tab",
+                        ) { tab ->
+                            when (tab) {
+                                0 -> HomePage(state, dockClear(stripWidth, hasAction = false))
+                                1 -> TaskPage(state, "深度优化", "opt",
+                                    "Dex2oat 全量编译耗时较长（3~10 分钟），建议插电时执行；" +
+                                        "数据库瘦身先 WAL 合并 + integrity_check 通过才 VACUUM，绝不删库；" +
+                                        "安装包/日志文件先扫描勾选，勾什么删什么。",
+                                    dockClear(stripWidth, hasAction = false))
+                                2 -> TaskPage(state, "空间分析", "analysis",
+                                    "分析本身不会删除任何文件。重复文件用 SHA256 验真、残留与已安装包名比对、" +
+                                        "大文件列 TOP100、缓存/占用排行看谁在吃空间。" +
+                                        "重复/残留/旧文件/缓存排行/失效链接可点「处理」勾选删除。",
+                                    dockClear(stripWidth, hasAction = false))
+                                else -> SettingsPage(state, dockClear(stripWidth, hasAction = false))
+                            }
+                        }
+                    }
+                }
+
+                LiquidDock(
+                    backdrop = backdrop,
+                    tabs = TabNames.map { LiquidDockTab(it) },
+                    selectedIndex = state.tab,
+                    onSelect = { state.tab = it },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(bottom = DockBottomGap),
+                )
+            }
+            Dialogs(state)
+        }
+    }
+}
+
+@Composable
+private fun BackdropArt() {
+    Canvas(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(BgTop, BgBottom)))) {
+        val glows = listOf(
+            Triple(Offset(size.width * 0.85f, size.height * 0.08f), size.width * 0.55f, Gold),
+            Triple(Offset(size.width * 0.05f, size.height * 0.35f), size.width * 0.5f, Color(0xFF4ECDC4)),
+            Triple(Offset(size.width * 0.95f, size.height * 0.62f), size.width * 0.5f, Color(0xFFA855F7)),
+            Triple(Offset(size.width * 0.15f, size.height * 0.9f), size.width * 0.55f, Color(0xFFFF2D92)),
+        )
+        for ((c, r, color) in glows) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(color.copy(alpha = 0.16f), Color.Transparent), center = c, radius = r),
+                radius = r, center = c,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TopBar(state: AppState) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge)
+            Text("adgod 3.3.0 · 全部本地执行",
+                style = MochiTheme.textStyles.footnote,
+                color = MochiTheme.colorScheme.onSurfaceVariant)
+        }
+        val (dot, label) = when (state.rootOk) {
+            true -> Color(0xFF34C759) to "ROOT 已授权"
+            false -> Color(0xFFFF5A52) to "未授权"
+            null -> Color(0xFFA8B0C0) to "检测中"
+        }
+        Row(
+            Modifier.clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.10f))
+                .clickable { state.checkRoot() }
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
+            Text(label, style = MochiTheme.textStyles.footnote)
+        }
+    }
+}
+
+@Composable
+private fun HomePage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp) {
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPad),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        item { Hero(state) }
+        item { StatsRow(state) }
+        item { TaskSection(state, "基础清理", "basic") }
+        item { TaskSection(state, "缓存清理", "cache") }
+        item { LogCard(state) }
+    }
+}
+
+@Composable
+private fun Hero(state: AppState) {
+    MochiListSection {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("累计已清理", style = MochiTheme.textStyles.footnote,
+                color = MochiTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.Bottom) {
+                MochiCounterText(state.totalItems,
+                    style = MochiTheme.textStyles.displayMedium)
+                Text(" 项", style = MochiTheme.textStyles.body,
+                    color = MochiTheme.colorScheme.onSurfaceVariant)
+            }
+            Text("释放 ${AppState.human(state.totalBytes)}",
+                style = MochiTheme.textStyles.body, color = Cyan)
+            Text(if (state.running) "执行中…" else "就绪",
+                style = MochiTheme.textStyles.footnote,
+                color = MochiTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            MochiButton(
+                onClick = { state.confirmAll() },
+                enabled = !state.running,
+                style = MochiButtonStyle.ProminentGlass,
+                modifier = Modifier.fillMaxWidth(),
+                minHeight = 54.dp,
+            ) { Text(if (state.running) "执行中…" else "开始一键清理") }
+        }
+    }
+}
+
+@Composable
+private fun StatsRow(state: AppState) {
+    val cleanCount = Cleaner.TASKS.count { it[2] != "analysis" }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        StatCell("清理任务", "$cleanCount 项", Modifier.weight(1f))
+        StatCell("已释放", AppState.human(state.totalBytes), Modifier.weight(1f))
+        StatCell("上次耗时",
+            if (state.lastMs < 0) "—" else String.format(Locale.US, "%.1f s", state.lastMs / 1000.0),
+            Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun StatCell(label: String, value: String, modifier: Modifier) {
+    Box(modifier) {
+        MochiListSection {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
+                Text(value, style = MochiTheme.textStyles.titleMedium, color = GoldLight)
+                Text(label, style = MochiTheme.textStyles.footnote,
+                    color = MochiTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskSection(state: AppState, header: String, group: String) {
+    MochiListSection(header = header) {
+        Cleaner.TASKS.filter { it[2] == group }.forEach { t ->
+            TaskRow(state, t[0], t[3], t[1], t[4], group)
+        }
+    }
+}
+
+@Composable
+private fun TaskRow(state: AppState, id: String, emoji: String,
+                    title: String, desc: String, group: String) {
+    val analysis = group == "analysis"
+    val selectable = Cleaner.isSelectable(id)
+    MochiListRow(
+        title = title,
+        subtitle = desc,
+        leading = { Text(emoji, style = MochiTheme.textStyles.body.copy(fontSize = 18.sp)) },
+        trailing = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (analysis && selectable) {
+                    MochiButton(
+                        onClick = { state.scanSelect(id, title) },
+                        enabled = !state.running,
+                        style = MochiButtonStyle.Tonal,
+                        minHeight = 38.dp,
+                    ) { Text("处理") }
+                }
+                MochiButton(
+                    onClick = {
+                        when {
+                            analysis -> state.runAnalysis(id, title)
+                            id == "apkclean" || id == "logfiles" -> state.scanSelect(id, title)
+                            else -> state.confirmTask(id, title)
+                        }
+                    },
+                    enabled = !state.running,
+                    style = if (analysis) MochiButtonStyle.Tonal else MochiButtonStyle.Filled,
+                    minHeight = 38.dp,
+                ) {
+                    Text(when {
+                        analysis -> "分析"
+                        id == "apkclean" || id == "logfiles" -> "选择"
+                        else -> "清理"
+                    })
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun TaskPage(state: AppState, title: String, group: String,
+                     tip: String, bottomPad: androidx.compose.ui.unit.Dp) {
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPad),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        item { TaskSection(state, title, group) }
+        item {
+            MochiListSection {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("说明", style = MochiTheme.textStyles.titleMedium, color = GoldLight)
+                    Text(tip, style = MochiTheme.textStyles.body,
+                        color = MochiTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        item { LogCard(state) }
+    }
+}
+
+@Composable
+private fun LogCard(state: AppState) {
+    MochiListSection(header = "执行日志") {
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${state.logLines.size} 行",
+                    style = MochiTheme.textStyles.footnote,
+                    color = MochiTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f))
+                MochiButton(onClick = { state.logExpanded = !state.logExpanded },
+                    style = MochiButtonStyle.Text, minHeight = 36.dp) {
+                    Text(if (state.logExpanded) "收起" else "展开")
+                }
+            }
+            val scroll = rememberScrollState(Int.MAX_VALUE)
+            Box(
+                Modifier.fillMaxWidth()
+                    .height(if (state.logExpanded) 340.dp else 110.dp)
+                    .verticalScroll(scroll),
+            ) {
+                Text(
+                    if (state.logLines.isEmpty()) "暂无日志 · 点上方按钮开始清理"
+                    else state.logLines.joinToString("\n"),
+                    style = MochiTheme.textStyles.footnote.copy(
+                        fontFamily = FontFamily.Monospace, lineHeight = 17.sp),
+                    color = Color(0xFFD6DBE6),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MochiButton(onClick = { state.copyLog() },
+                    style = MochiButtonStyle.Tonal, modifier = Modifier.weight(1f)) {
+                    Text("复制")
+                }
+                MochiButton(onClick = {
+                    state.confirm("清空执行日志", "删除本次会话的全部记录？") { state.clearLog() }
+                }, style = MochiButtonStyle.Tonal, modifier = Modifier.weight(1f)) {
+                    Text("清空")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp) {
+    val ctx = LocalContext.current
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPad),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        item {
+            MochiListSection(header = "外观与体验") {
+                MochiListRow(title = "液态玻璃", subtitle = "关闭后玻璃材质改为实色，更省电",
+                    trailing = { MochiSwitch(state.glassOn, { state.setGlass(it) }) })
+                MochiListRow(title = "页签切换动效", subtitle = "淡入并上移",
+                    trailing = { MochiSwitch(state.motionOn, { state.setMotion(it) }) })
+            }
+        }
+        item {
+            MochiListSection(header = "规则与配置") {
+                MochiListRow(title = "规则说明与模板", subtitle = "7 个配置文件怎么填",
+                    leading = { Text("📖", style = MochiTheme.textStyles.body.copy(fontSize = 18.sp)) }, chevron = true,
+                    onClick = {
+                        state.textDialogTitle = "规则说明与模板"
+                        state.textDialogBody = RuleDoc.intro() + "\n\n" +
+                            RootEnv.displayNames().joinToString("\n\n") {
+                                RuleDoc.docFor(it) + "\n" + RuleDoc.templateFor(it)
+                            }
+                    })
+                MochiListRow(title = "编辑配置文件", subtitle = "规则 / 名单 / 清理参数",
+                    leading = { Text("✏️", style = MochiTheme.textStyles.body.copy(fontSize = 18.sp)) }, chevron = true,
+                    onClick = { state.showConfigMenu = true })
+                MochiListRow(title = "自定义 ROOT 命令", subtitle = "直接以 root 执行",
+                    leading = { Text("⌨", style = MochiTheme.textStyles.body.copy(fontSize = 18.sp)) }, chevron = true,
+                    onClick = { state.showCmd = true })
+                MochiListRow(title = "重新检测 ROOT", subtitle = "刷新顶栏状态",
+                    leading = { Text("🔍", style = MochiTheme.textStyles.body.copy(fontSize = 18.sp)) }, chevron = true,
+                    onClick = { state.checkRoot() })
+            }
+        }
+        item {
+            MochiListSection(header = "定时与通知") {
+                MochiListRow(title = "重新排程定时任务",
+                    subtitle = "按配置文件的时间重新排，保存配置也会自动排",
+                    leading = { Text("⏰", style = MochiTheme.textStyles.body.copy(fontSize = 18.sp)) }, chevron = true,
+                    onClick = {
+                        val n = AdgodScheduler.rescheduleAll(ctx)
+                        val msg = if (n > 0) "已排程 $n 个定时任务"
+                        else "未排程：定时任务总开关或任务开关未开（配置文件.md）"
+                        state.toast(msg); state.log("⏰ $msg")
+                    })
+                MochiListRow(title = "通知权限", subtitle = "清理完成通知需要此权限",
+                    leading = { Text("🔔", style = MochiTheme.textStyles.body.copy(fontSize = 18.sp)) }, chevron = true,
+                    onClick = { state.requestNotify() })
+            }
+        }
+        item {
+            MochiListSection(header = "回收站") {
+                MochiListRow(title = "恢复回收站全部", subtitle = "按索引把文件移回原位置",
+                    leading = { Text("♻", style = MochiTheme.textStyles.body.copy(fontSize = 18.sp)) }, chevron = true,
+                    onClick = {
+                        state.confirm("恢复回收站",
+                            "把回收站里的文件按索引移回原位置。\n原位置已有同名文件时会跳过，是否继续？") {
+                            state.runTrash(Cleaner.trashRestoreScript(), "恢复回收站")
+                        }
+                    })
+                MochiListRow(title = "清空回收站", subtitle = "永久删除回收站里的全部文件",
+                    leading = { Text("🗑", style = MochiTheme.textStyles.body.copy(fontSize = 18.sp)) }, chevron = true,
+                    destructive = true,
+                    onClick = {
+                        state.confirm("清空回收站", "永久删除回收站里的全部文件，不可恢复。") {
+                            state.runTrash(Cleaner.trashEmptyScript(), "清空回收站")
+                        }
+                    })
+            }
+        }
+        item {
+            MochiListSection(header = "危险操作") {
+                MochiListRow(title = "恢复全部默认", subtitle = "覆盖 7 个配置文件的所有修改",
+                    leading = { Text("↺", style = MochiTheme.textStyles.body.copy(fontSize = 18.sp)) }, chevron = true,
+                    destructive = true,
+                    onClick = {
+                        state.confirm("恢复全部默认", "覆盖 7 个配置文件的所有修改，不可撤销。") {
+                            val n = RootEnv.resetAll(ctx)
+                            state.toast("已恢复 $n 个配置文件")
+                            state.log("↺ 已恢复全部默认配置（$n 个）")
+                        }
+                    })
+                MochiListRow(title = "清空执行日志", subtitle = "删除本次会话的全部记录",
+                    leading = { Text("🗑", style = MochiTheme.textStyles.body.copy(fontSize = 18.sp)) }, chevron = true,
+                    destructive = true,
+                    onClick = {
+                        state.confirm("清空执行日志", "删除本次会话的全部记录？") {
+                            state.clearLog()
+                        }
+                    })
+            }
+        }
+        item {
+            MochiListSection {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("adgod 3.3.0", style = MochiTheme.textStyles.titleMedium,
+                        color = GoldLight)
+                    Text("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" +
+                        "界面：mochi-compose + LiquidDock（Apache-2.0）\n" +
+                        "所有清理动作都在本机 root 权限下完成，规则完全透明可改。",
+                        style = MochiTheme.textStyles.body,
+                        color = MochiTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Dialogs(state: AppState) {
+    // 确认对话框
+    MochiConfirmationDialog(
+        visible = state.confirmTitle != null,
+        onDismissRequest = { state.confirmTitle = null },
+        title = state.confirmTitle,
+        message = state.confirmMsg,
+        actions = persistentListOf(
+            MochiDialogAction("取消", MochiDialogActionRole.Cancel) {
+                state.confirmTitle = null
+            },
+            MochiDialogAction("确定", MochiDialogActionRole.Primary) {
+                val a = state.confirmAction
+                state.confirmTitle = null
+                a?.invoke()
+            },
+        ),
+    )
+
+    // 纯文本对话框（规则说明）
+    if (state.textDialogTitle != null) {
+        Dialog(onDismissRequest = { state.textDialogTitle = null }) {
+            MochiListSection(header = state.textDialogTitle) {
+                Column(Modifier.padding(18.dp)) {
+                    Box(Modifier.fillMaxWidth().height(420.dp)
+                        .verticalScroll(rememberScrollState())) {
+                        Text(state.textDialogBody,
+                            style = MochiTheme.textStyles.footnote.copy(lineHeight = 18.sp))
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    MochiButton(onClick = { state.textDialogTitle = null },
+                        modifier = Modifier.fillMaxWidth()) { Text("关闭") }
+                }
+            }
+        }
+    }
+
+    // 配置文件选择
+    if (state.showConfigMenu) {
+        Dialog(onDismissRequest = { state.showConfigMenu = false }) {
+            MochiListSection(header = "编辑配置文件") {
+                RootEnv.displayNames().forEach { name ->
+                    MochiListRow(title = name, chevron = true,
+                        onClick = { state.openConfig(name) })
+                }
+            }
+        }
+    }
+
+    // 配置编辑器
+    if (state.configName != null) {
+        Dialog(onDismissRequest = { state.configName = null }) {
+            MochiListSection(header = state.configName) {
+                Column(Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MochiTextField(
+                        value = state.configText,
+                        onValueChange = { state.configText = it },
+                        singleLine = false,
+                        maxLines = 18,
+                        modifier = Modifier.fillMaxWidth().height(380.dp),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MochiButton(onClick = { state.resetConfig() },
+                            style = MochiButtonStyle.Tonal,
+                            modifier = Modifier.weight(1f)) { Text("恢复默认") }
+                        MochiButton(onClick = { state.configName = null },
+                            style = MochiButtonStyle.Tonal,
+                            modifier = Modifier.weight(1f)) { Text("取消") }
+                        MochiButton(onClick = { state.saveConfig() },
+                            modifier = Modifier.weight(1f)) { Text("保存") }
+                    }
+                }
+            }
+        }
+    }
+
+    // 自定义命令
+    if (state.showCmd) {
+        Dialog(onDismissRequest = { state.showCmd = false }) {
+            MochiListSection(header = "自定义 ROOT 命令") {
+                Column(Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("直接以 root 执行，输出写入执行日志。",
+                        style = MochiTheme.textStyles.footnote,
+                        color = MochiTheme.colorScheme.onSurfaceVariant)
+                    MochiTextField(
+                        value = state.cmdText,
+                        onValueChange = { state.cmdText = it },
+                        placeholder = "例如：df -h /data",
+                        singleLine = false,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MochiButton(onClick = { state.showCmd = false },
+                            style = MochiButtonStyle.Tonal,
+                            modifier = Modifier.weight(1f)) { Text("取消") }
+                        MochiButton(onClick = { state.runCmd() },
+                            modifier = Modifier.weight(1f)) { Text("执行") }
+                    }
+                }
+            }
+        }
+    }
+
+    // 勾选处理
+    if (state.selectId != null) {
+        Dialog(onDismissRequest = { state.selectId = null }) {
+            MochiListSection(header = "${state.selectLabel} · 勾选删除") {
+                Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+                    val total = state.selectItems.filterIndexed { i, _ ->
+                        state.selectChecked.getOrElse(i) { false }
+                    }.sumOf { it.first }
+                    Text("共 ${state.selectItems.size} 项 · 已勾选释放 ${AppState.human(total)}",
+                        style = MochiTheme.textStyles.footnote,
+                        color = MochiTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                    LazyColumn(Modifier.fillMaxWidth().height(380.dp)) {
+                        items(state.selectItems.size) { i ->
+                            val (size, path) = state.selectItems[i]
+                            MochiListRow(
+                                title = path.substringAfterLast('/').ifEmpty { path },
+                                subtitle = "$path\n${AppState.human(size)}",
+                                trailing = {
+                                    MochiCheckbox(
+                                        checked = state.selectChecked.getOrElse(i) { false },
+                                        onCheckedChange = { state.selectChecked[i] = it },
+                                    )
+                                },
+                                onClick = {
+                                    state.selectChecked[i] =
+                                        !state.selectChecked.getOrElse(i) { false }
+                                },
+                            )
+                        }
+                    }
+                    Row(
+                        Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        MochiButton(onClick = { state.selectId = null },
+                            style = MochiButtonStyle.Tonal,
+                            modifier = Modifier.weight(1f)) { Text("取消") }
+                        MochiButton(onClick = { state.deleteSelected() },
+                            modifier = Modifier.weight(1f)) { Text("删除勾选项") }
+                    }
+                }
+            }
+        }
+    }
+}

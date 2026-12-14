@@ -1,0 +1,42 @@
+[versions]
+agp = "9.3.3"
+kotlin = "2.4.20"
+compose-bom = "2026.09.00"
+backdrop = "2.0.1"
+shapes = "1.2.1"
+activity = "1.13.0"
+coroutines = "1.9.0"
+junit = "4.13.2"
+runner = "1.6.2"
+media3 = "1.4.1"
+core = "1.13.1"
+
+[libraries]
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
+compose-animation = { module = "androidx.compose.animation:animation" }
+compose-foundation = { module = "androidx.compose.foundation:foundation" }
+compose-material3 = { module = "androidx.compose.material3:material3" }
+compose-icons = { module = "androidx.compose.material:material-icons-core" }
+compose-ui = { module = "androidx.compose.ui:ui" }
+compose-ui-graphics = { module = "androidx.compose.ui:ui-graphics" }
+compose-ui-test = { module = "androidx.compose.ui:ui-test-junit4" }
+compose-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
+backdrop = { module = "io.github.kyant0:backdrop", version.ref = "backdrop" }
+shapes = { module = "io.github.kyant0:shapes", version.ref = "shapes" }
+activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
+coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+junit = { module = "junit:junit", version.ref = "junit" }
+androidx-test-runner = { module = "androidx.test:runner", version.ref = "runner" }
+core-ktx = { module = "androidx.core:core-ktx", version.ref = "core" }
+media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
+media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
+
+mochi = { module = "io.github.feice11:mochi-compose", version = "0.3.0" }
+mochi-icons = { module = "io.github.feice11:mochi-icons", version = "0.3.0" }
+mochi-ios = { module = "io.github.feice11:mochi-ios", version = "0.3.0" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

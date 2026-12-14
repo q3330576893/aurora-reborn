@@ -6,9 +6,9 @@ adgod 是完全离线的 Android root 清理应用：所有清理通过 root she
 
 - **包名**：`com.adgod.app`
 - **模块 ID**：`adgod`
-- **版本**：3.2.8（versionCode 38）
-- **兼容**：Android 7.0–15（minSdk 24 / targetSdk 35）
-- **界面**：黑金玻璃拟态，真透明悬浮底栏，分析单独一页
+- **版本**：3.3.0（versionCode 50）
+- **兼容**：Android 8.0+（minSdk 26 / targetSdk 36）
+- **界面**：Jetpack Compose + mochi-compose 液态玻璃 + LiquidDock 跟手折射底栏（均为 Apache-2.0），黑金配色，分析单独一页
 
 ---
 
@@ -19,7 +19,7 @@ adgod 是完全离线的 Android root 清理应用：所有清理通过 root she
 | 文件 | 说明 |
 |---|---|
 | `adgod.apk` | 独立 APK，直接安装 |
-| `adgod_v3.2.8.zip` | Magisk / KernelSU / APatch 模块，刷入后自动安装 APK |
+| `adgod_v3.3.0.zip` | Magisk / KernelSU / APatch 模块，刷入后自动安装 APK |
 
 > 从旧版升级：包名已改为 `com.adgod.app`，是新应用，请先卸载旧版再装；旧模块也请先移除。
 
@@ -44,7 +44,8 @@ Dex2oat 编译、数据库优化、文件归类、MounterMover、安装包勾选
 - **完成通知**：`通知=1` 且授予通知权限后，清理/定时完成发系统通知
 - **回收站**：`回收站=1` 时删除先移入 `/storage/emulated/0/.adgod-trash`，设置里可一键恢复全部或清空
 - **累计统计**：跨会话保存，`统计清零=1` 一次性清零
-- **毛玻璃开关**：关掉真变实色底栏省电；页签动效开关真生效
+- **液态玻璃开关**：关掉玻璃材质真变实色省电；页签动效开关真生效
+- **日志**：可展开上下滑动查看全部上下文，复制/清空都有真实动作
 - 每个按钮都有真实动作与结果日志；分析按钮只报告，绝不偷删
 
 ---
@@ -69,7 +70,7 @@ Dex2oat 编译、数据库优化、文件归类、MounterMover、安装包勾选
 
 ## 安装
 
-**刷模块（推荐）**：Magisk / KernelSU / APatch → 模块 → 从本地安装 → 选 `adgod_v3.2.8.zip` → 重启。自动安装失败时 APK 在 `/sdcard/Download/adgod.apk`，手动点装。
+**刷模块（推荐）**：Magisk / KernelSU / APatch → 模块 → 从本地安装 → 选 `adgod_v3.3.0.zip` → 重启。自动安装失败时 APK 在 `/sdcard/Download/adgod.apk`，手动点装。
 
 **只装 APK**：直接安装 `adgod.apk`，首次打开授予 root。
 
@@ -77,13 +78,13 @@ Dex2oat 编译、数据库优化、文件归类、MounterMover、安装包勾选
 
 ## 从源码构建
 
-环境：JDK 17、Android SDK build-tools 35.0.0、platform android-35、Python 3 + Pillow（生成图标）。
+环境：JDK 17、Android SDK platform 37 / build-tools 36、Python 3 + Pillow（生成图标）。
 
 ```bash
-python3 tools/make_icon.py   # 生成五档黑金图标 res/mipmap-*/ic_launcher.png
-# 本地 Windows 构建（路径可用 ADGOD_* 环境变量覆盖）：
-python build.py              # 产出 out/adgod.apk
-python build_module.py       # 产出 adgod_v3.2.8.zip（需先把 APK 放到仓库根 adgod.apk）
+python3 tools/make_icon.py   # 生成五档黑金图标 app/res/mipmap-*/ic_launcher.png
+./gradlew :app:assembleRelease   # 产出 app/build/outputs/apk/release/app-release.apk
+cp app/build/outputs/apk/release/app-release.apk adgod.apk
+python3 build_module.py          # 产出 adgod_v3.3.0.zip
 ```
 
 GitHub Actions（`.github/workflows/build.yml`）在每次 push 到 main 时自动生成图标并构建 APK；`release.yml` 把指定 run 的 APK 打成模块并发布 Release（只放一个 APK + 一个模块 zip）。
@@ -91,19 +92,21 @@ GitHub Actions（`.github/workflows/build.yml`）在每次 push 到 main 时自�
 ### 目录结构
 
 ```
-AndroidManifest.xml
-build.py / build_module.py        # APK 构建 / 模块打包（可复现）
+settings.gradle.kts / build.gradle.kts / gradle/
+app/
+  AndroidManifest.xml
+  assets/admin/*.md               # 7 份默认规则
+  src/com/adgod/app/
+    MainActivity.kt               # Compose 四页签 UI（清理/优化/分析/设置）
+    Cleaner.java                  # 28 项任务脚本 + 勾选处理 + 回收站
+    RootShell.java                # su 执行层
+    RootEnv.java                  # 7 份配置原子读写
+    RuleDoc.java                  # 规则说明与模板
+    AdgodScheduler / ScheduleReceiver / BootReceiver / Notifier
+liquid-dock/                      # LiquidDock 源码模块（Apache-2.0，见其 LICENSE/NOTICE）
+build_module.py                   # 模块打包（可复现）
 tools/make_icon.py                # 黑金图标生成器
-src/com/adgod/app/
-  MainActivity.java               # 四页签 UI（清理/优化/分析/设置）
-  Cleaner.java                    # 28 项任务脚本 + 勾选处理 + 回收站
-  RootShell.java                  # su 执行层
-  RootEnv.java                    # 7 份配置原子读写
-  RuleDoc.java                    # 规则说明与模板
-  AdgodScheduler / ScheduleReceiver / BootReceiver / Notifier
-  Blur / GlassCard / GlassBar / GlassBackdrop / Ring / IOSToggle
-assets/admin/*.md                 # 7 份默认规则
-res/mipmap-*/ic_launcher.png      # 构建时生成，不入仓库
+app/res/mipmap-*/ic_launcher.png  # 构建时生成，不入仓库
 ```
 
 ---
@@ -119,3 +122,4 @@ res/mipmap-*/ic_launcher.png      # 构建时生成，不入仓库
 ## License
 
 仅供个人设备使用与研究。使用前请自行备份重要数据。
+界面库 mochi-compose 与 LiquidDock 为 Apache-2.0，版权归各自作者。

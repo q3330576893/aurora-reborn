@@ -132,7 +132,7 @@ def draw_master():
 def main():
     master = draw_master()
     for name, px in DENSITIES.items():
-        out_dir = os.path.join(ROOT, "res", "mipmap-" + name)
+        out_dir = os.path.join(ROOT, "app", "res", "mipmap-" + name)
         os.makedirs(out_dir, exist_ok=True)
         out = os.path.join(out_dir, "ic_launcher.png")
         master.resize((px, px), Image.LANCZOS).save(out)

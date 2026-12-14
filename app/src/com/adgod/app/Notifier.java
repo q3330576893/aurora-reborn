@@ -1,0 +1,56 @@
+package com.adgod.app;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
+
+/** 清理完成通知：config.md「通知=1」且已授予通知权限时才发。 */
+public final class Notifier {
+
+    private Notifier() {}
+
+    private static final String CHANNEL = "adgod_clean";
+
+    public static boolean enabled(Context c) {
+        return "1".equals(AdgodScheduler.valueOf(RootEnv.read(c, "config.md"), "通知"));
+    }
+
+    public static boolean hasPermission(Context c) {
+        if (Build.VERSION.SDK_INT < 33) return true;
+        return c.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    public static void maybeNotify(Context c, String title, String text) {
+        try {
+            if (!enabled(c) || !hasPermission(c)) return;
+            NotificationManager nm =
+                    (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            Notification.Builder b;
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(
+                        CHANNEL, "adgod 清理通知", NotificationManager.IMPORTANCE_LOW);
+                nm.createNotificationChannel(ch);
+                b = new Notification.Builder(c, CHANNEL);
+            } else {
+                b = new Notification.Builder(c);
+            }
+            Intent open = new Intent(c, MainActivity.class);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+            b.setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setAutoCancel(true)
+                    .setContentIntent(PendingIntent.getActivity(c, 7, open, flags));
+            nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), b.build());
+        } catch (Throwable ignored) {
+        }
+    }
+}

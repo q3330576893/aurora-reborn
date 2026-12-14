@@ -1,6 +1,11 @@
 work/
 build/
+app/build/
+liquid-dock/build/
+.gradle/
+app/res/
 res/
 __pycache__/
 *.apk
 adgod_v*.zip
+local.properties
