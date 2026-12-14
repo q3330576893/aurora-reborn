@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit;
  *     序列也不会像 Reader 那样抛异常或提前断流。
  *  4) 单次采集上限 4MB，stdout + stderr 共享同一份预算；超出后仍然继续读（保证进程不阻塞），
  *     只是丢弃超出部分，并在文本尾部与 Result.truncated 上标记。
- *  5) 超时 → destroyForcibly()（API 24 没有此方法，反射探测失败时降级 destroy()）→
+ *  5) 超时 → destroyForcibly() →
  *     有界等待回收（exitValue 触发回收器收尸）→ 关闭 stdin/stdout/stderr 三个 fd。
  *  6) su 不存在或无法启动 → code=-1，err 写明原因，不抛异常给 UI。
  *
@@ -63,13 +63,6 @@ public final class RootShell {
             "/system/sbin", "/data/local/bin", "/data/local/xbin"
     };
 
-    // API 26 才有的 Process 方法；API 24 上反射失败 → 走降级实现。
-    private static final Method M_WAIT_TIMEOUT =
-            find(Process.class, "waitFor", new Class<?>[]{long.class, TimeUnit.class});
-    private static final Method M_DESTROY_FORCIBLY =
-            find(Process.class, "destroyForcibly", new Class<?>[0]);
-    private static final Method M_IS_ALIVE =
-            find(Process.class, "isAlive", new Class<?>[0]);
     private static final Method M_PID =
             find(Process.class, "pid", new Class<?>[0]);
 
@@ -82,6 +75,7 @@ public final class RootShell {
         public static final int NO_SU = -1;
         public static final int TIMEOUT = -99;
         public static final int SPAWN_FAILED = -100;
+        public static final int INTERRUPTED = -101;
 
         public final int exit;
         public final String out;
@@ -89,7 +83,7 @@ public final class RootShell {
 
         /** 是否因超时被强制终止。 */
         public final boolean timeout;
-        /** 是否因超过 4MB 上限被截断。 */
+        /** 输出超限、读取失败或未完全排空。 */
         public final boolean truncated;
         /** 原始字节数（截断前）；异常路径下可能是 0。 */
         public final long outBytes;
@@ -153,6 +147,7 @@ public final class RootShell {
         private long total;
         private long dropped;
         private boolean truncated;
+        private volatile boolean complete;
 
         Drain(String name, InputStream in, Budget budget) {
             super(name);
@@ -170,6 +165,7 @@ public final class RootShell {
                     if (n == 0) continue;
                     feed(b, n);
                 }
+                complete = true;
             } catch (Throwable ignored) {
                 // 进程被 kill 或读端被关闭：正常收尾
             } finally {
@@ -189,7 +185,7 @@ public final class RootShell {
 
         synchronized long total() { return total; }
 
-        synchronized boolean truncated() { return truncated; }
+        synchronized boolean truncated() { return truncated || !complete; }
 
         synchronized String text() {
             String s = new String(buf.toByteArray(), UTF8);
@@ -262,7 +258,7 @@ public final class RootShell {
     /** 是否已拿到 root：su -c "id -u" 输出 0 才算。 */
     public static boolean isRoot() {
         Result r = exec("id -u", 6000L);
-        if (r.exit != 0) return false;
+        if (!r.ok() || r.truncated) return false;
         String s = r.out.trim();
         int nl = s.lastIndexOf('\n');
         if (nl >= 0) s = s.substring(nl + 1).trim();
@@ -355,17 +351,15 @@ public final class RootShell {
         return exec("id", 6000L);
     }
 
-    /** 兼容旧 API：id 里出现 uid=0 才算 root。 */
+    /** 只检查成功命令的实际 uid，不使用 stderr。 */
     public static boolean hasRoot() {
-        Result r = rootCheck();
-        if (r.exit != 0) return false;
-        return r.out.contains("uid=0") || r.combined().contains("uid=0");
+        return isRoot();
     }
 
     /** 兼容旧 API：路径是否存在。 */
     public static boolean pathExists(String path) {
         Result r = exec("[ -e " + quote(path) + " ] && echo YES || echo NO", 5000L);
-        return r.combined().contains("YES");
+        return r.ok() && !r.truncated && "YES".equals(r.out.trim());
     }
 
     /** 单引号转义，供拼 shell 片段的调用方使用。 */
@@ -394,12 +388,12 @@ public final class RootShell {
             // 立即闭合子进程 stdin：命令若意外读 stdin，不该挂在我们的管道上
             closeQuietly(p.getOutputStream());
 
-            boolean done = waitFor(p, timeoutMs);
+            boolean done = p.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
             if (!done) {
                 kill(p);
                 join(out, DRAIN_JOIN_MS);
                 join(err, DRAIN_JOIN_MS);
-                String msg = "[超时] 命令超过 " + timeoutMs + "ms 未结束，已强制终止并回收"
+                String msg = "[超时] 命令超过 " + timeoutMs + "ms 未结束，已请求终止"
                         + pidSuffix(p);
                 return new Result(Result.TIMEOUT, out.text(), merge(msg, err.text()),
                         true, out.truncated() || err.truncated(), out.total(), err.total());
@@ -410,6 +404,9 @@ public final class RootShell {
             return new Result(exitCodeOf(p), out.text(), err.text(), false,
                     out.truncated() || err.truncated(), out.total(), err.total());
 
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new Result(Result.INTERRUPTED, "", "命令执行中断");
         } catch (IOException ioe) {
             return new Result(Result.SPAWN_FAILED,
                     out == null ? "" : out.text(), describe(ioe),
@@ -421,7 +418,7 @@ public final class RootShell {
         } finally {
             if (p != null) {
                 closeQuietly(p.getOutputStream());
-                if (isAlive(p)) kill(p);
+                if (p.isAlive()) kill(p);
                 // Drain 自己会关读端；这里再兜一次，保证异常路径也不泄漏 fd
                 closeQuietly(p.getInputStream());
                 closeQuietly(p.getErrorStream());
@@ -429,58 +426,16 @@ public final class RootShell {
         }
     }
 
-    /** 有界等待；API 24 没有 waitFor(long,TimeUnit)，退化为轮询 exitValue()。 */
-    private static boolean waitFor(Process p, long ms) {
-        if (p == null) return true;
-        if (M_WAIT_TIMEOUT != null) {
-            try {
-                Object r = M_WAIT_TIMEOUT.invoke(p, Long.valueOf(ms), TimeUnit.MILLISECONDS);
-                return Boolean.TRUE.equals(r);
-            } catch (Throwable ignored) {
-                // 反射失败 → 降级
-            }
-        }
-        long deadline = System.currentTimeMillis() + ms;
-        while (System.currentTimeMillis() < deadline) {
-            if (!isAlive(p)) return true;
-            sleep(20);
-        }
-        return !isAlive(p);
-    }
-
-    private static boolean isAlive(Process p) {
-        if (p == null) return false;
-        if (M_IS_ALIVE != null) {
-            try { return Boolean.TRUE.equals(M_IS_ALIVE.invoke(p)); }
-            catch (Throwable ignored) { /* 降级 */ }
-        }
-        try {
-            p.exitValue();
-            return false;
-        } catch (IllegalThreadStateException running) {
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    /**
-     * 强制终止并回收：
-     * destroyForcibly()（API 26+）→ 失败降级 destroy() → 有界等待 → exitValue() 触发收尸。
-     */
+    /** 等待回收有上限，中断时交还给调用方。 */
     private static void kill(Process p) {
-        if (p == null) return;
-        boolean sent = false;
-        if (M_DESTROY_FORCIBLY != null) {
-            try { M_DESTROY_FORCIBLY.invoke(p); sent = true; }
-            catch (Throwable ignored) { /* 降级 */ }
+        try {
+            p.destroyForcibly();
+            p.waitFor(KILL_WAIT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (RuntimeException e) {
+            try { p.destroy(); } catch (RuntimeException ignored) {}
         }
-        if (!sent) {
-            try { p.destroy(); } catch (Throwable ignored) {}
-        }
-        long deadline = System.currentTimeMillis() + KILL_WAIT_MS;
-        while (System.currentTimeMillis() < deadline && isAlive(p)) sleep(20);
-        try { p.exitValue(); } catch (Throwable ignored) {}   // 触发回收，避免僵尸
     }
 
     private static int exitCodeOf(Process p) {
@@ -498,7 +453,7 @@ public final class RootShell {
         if (p == null || M_PID == null) return -1;
         try {
             Object v = M_PID.invoke(p);
-            if (v instanceof Integer) return ((Integer) v).intValue();
+            if (v instanceof Number) return ((Number) v).intValue();
         } catch (Throwable ignored) {}
         return -1;
     }
@@ -523,14 +478,8 @@ public final class RootShell {
         }
     }
 
-    private static void join(Thread t, long ms) {
-        if (t == null) return;
-        try { t.join(ms); } catch (Throwable ignored) {}
-    }
-
-    private static void sleep(long ms) {
-        try { Thread.sleep(ms); }
-        catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+    private static void join(Thread t, long ms) throws InterruptedException {
+        if (t != null) t.join(ms);
     }
 
     private static void closeQuietly(java.io.Closeable c) {

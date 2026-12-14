@@ -10,7 +10,16 @@ public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent != null && Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
-            AdgodScheduler.rescheduleAll(context);
+            final PendingResult pending = goAsync();
+            new Thread(() -> {
+                try {
+                    AdgodScheduler.rescheduleAll(context);
+                } catch (RuntimeException e) {
+                    android.util.Log.w("adgod", "开机排程失败", e);
+                } finally {
+                    pending.finish();
+                }
+            }, "adgod-boot").start();
         }
     }
 }

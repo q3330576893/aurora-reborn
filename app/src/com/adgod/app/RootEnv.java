@@ -21,7 +21,7 @@ import java.util.List;
  *     所有对外方法既接受内部名也接受显示名（fileNameOf 负责映射），旧调用方不用改。
  *  3) 首次启动或文件缺失时从 assets/admin 释放；已有文件绝不覆盖，保留用户修改。
  *     旧版本若把文件存成了中文名，会自动把内容迁移到内部名，不丢编辑。
- *  4) 写入是原子的：先写 <name>.tmp 并 fsync，再 rename 覆盖；失败返回 false，旧内容不受影响。
+ *  4) 写入是原子的：先写独立临时文件并 fsync，再 rename 覆盖；失败返回 false，旧内容不受影响。
  *  5) 读取一律 UTF-8；文件为空或缺失时回退到 assets 里的内置默认，UI 永远不会拿到 null。
  *  6) 计算下发的配置文本会内联进 shell（不把路径交给 shell 去读），避开 SELinux 限制。
  */
@@ -132,7 +132,7 @@ public final class RootEnv {
      *
      * @return 本次真正写入的份数（0 表示全部已存在）
      */
-    public static int ensureAll(Context c) {
+    public static synchronized int ensureAll(Context c) {
         File d = dir(c);
         int n = 0;
         for (String[] pair : CONF) {
@@ -169,7 +169,7 @@ public final class RootEnv {
      *
      * @return 恢复成功的份数
      */
-    public static int resetAll(Context c) {
+    public static synchronized int resetAll(Context c) {
         File d = dir(c);
         int n = 0;
         for (String[] pair : CONF) {
@@ -200,6 +200,16 @@ public final class RootEnv {
         if (internal.length() == 0) return "";
         byte[] data = readFileBytes(dir(c), internal);
         if (data == null || data.length == 0) data = readAssetBytes(c, internal);
+        return decode(data);
+    }
+
+    /** 执行任务时不能用默认规则代替读取失败的用户配置，尤其是白名单和回收站。 */
+    static String readForTask(Context c, String name) {
+        String internal = resolveName(name);
+        if (c == null || !isKnown(internal)) throw new IllegalArgumentException("配置文件无效");
+        File d = dir(c);
+        byte[] data = readFileBytes(d, internal);
+        if (data == null || data.length == 0) throw new IllegalStateException("读取配置失败：" + displayNameOf(internal));
         return decode(data);
     }
 
@@ -313,43 +323,38 @@ public final class RootEnv {
         while ((n = in.read(b)) >= 0) {
             if (n == 0) continue;
             total += n;
-            if (total > MAX_FILE_BYTES) break;   // 异常大文件：截断保护
+            if (total > MAX_FILE_BYTES) throw new java.io.IOException("配置文件过大");
             bo.write(b, 0, n);
         }
         return bo.toByteArray();
     }
 
     /**
-     * 原子写：<name>.tmp 写完 fsync 再 rename。
+     * 原子写：独立临时文件写完 fsync 再 rename。
      * Linux 上 rename(2) 覆盖同名文件是原子的，读者要么看到旧内容要么看到新内容。
      */
-    private static boolean writeFileBytes(File f, byte[] data) {
-        if (f == null || data == null) return false;
+    private static synchronized boolean writeFileBytes(File f, byte[] data) {
+        if (f == null || data == null || data.length > MAX_FILE_BYTES) return false;
         File parent = f.getParentFile();
         if (parent != null && !parent.isDirectory()) {
             try { if (!parent.mkdirs()) return false; } catch (Throwable t) { return false; }
         }
 
-        File tmp = new File(parent, f.getName() + TMP_SUFFIX);
-        FileOutputStream out = null;
+        File tmp = null;
         try {
-            out = new FileOutputStream(tmp);
-            out.write(data);
-            out.flush();
-            try { out.getFD().sync(); } catch (Throwable ignored) { /* 部分 /data 分区不支持 */ }
-        } catch (Throwable t) {
-            closeQuietly(out);
-            try { tmp.delete(); } catch (Throwable ignored) {}
+            tmp = File.createTempFile("admin-", TMP_SUFFIX, parent);
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(data);
+                out.getFD().sync();
+            }
+            if (!tmp.renameTo(f)) return false;
+            tmp = null;
+            return true;
+        } catch (java.io.IOException | SecurityException e) {
             return false;
         } finally {
-            closeQuietly(out);
+            if (tmp != null) try { tmp.delete(); } catch (SecurityException ignored) {}
         }
-
-        if (tmp.renameTo(f)) return true;
-        // 少数实现不允许 rename 覆盖已存在文件：删旧再改名（仍有 .tmp 兜底，不会丢内容）
-        if (f.exists() && f.delete() && tmp.renameTo(f)) return true;
-        try { tmp.delete(); } catch (Throwable ignored) {}
-        return false;
     }
 
     private static void closeQuietly(java.io.Closeable c) {

@@ -15,6 +15,18 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -52,6 +64,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -168,7 +184,7 @@ class AppState(private val activity: ComponentActivity) {
             RootEnv.write(activity, "config.md",
                 cfg.replace(Regex("(?m)^统计清零=1"), "统计清零=0"))
         }
-        log("adgod 3.3.5 就绪 · 28 项任务 · 全部本地执行")
+        log("adgod 3.3.6 就绪 · 28 项任务 · 全部本地执行")
         checkRoot()
     }
 
@@ -236,7 +252,14 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     fun confirm(title: String, msg: String, action: () -> Unit) {
-        confirmTitle = title; confirmMsg = msg; confirmAction = action
+        confirmMsg = msg
+        confirmAction = action
+        confirmTitle = title
+    }
+
+    fun dismissConfirm() {
+        confirmTitle = null
+        confirmAction = null
     }
 
     private fun accumulate(n: Long, b: Long) {
@@ -268,8 +291,12 @@ class AppState(private val activity: ComponentActivity) {
                 lastMs = System.currentTimeMillis() - t0
                 running = false
                 log("✔ 完成 $label  ${now()}")
-                Notifier.maybeNotify(activity, "adgod 完成",
-                    "$label：处理 ${st[0]} 项，释放 ${human(st[1])}")
+                val summary = if (countStats) {
+                    "$label：处理 ${st[0]} 项，释放 ${human(st[1])}"
+                } else {
+                    "$label：已完成"
+                }
+                Notifier.maybeNotify(activity, "adgod 完成", summary)
             }
         }.start()
     }
@@ -311,6 +338,10 @@ class AppState(private val activity: ComponentActivity) {
 
     fun runAnalysis(id: String, label: String) {
         if (!requireRoot()) return
+        if (!Cleaner.isAnalysisTask(id)) {
+            toast("该任务未配置为分析项")
+            return
+        }
         runAsync("分析 $label（只报告，不删除）", countStats = false) { Cleaner.run(activity, id) }
     }
 
@@ -381,14 +412,14 @@ class AppState(private val activity: ComponentActivity) {
         showTrash = false
         val pairs = chosen.map { arrayOf(it.second, it.third) }
         runAsync(if (restore) "恢复勾选项目（${chosen.size} 项）"
-                 else "永久删除勾选项目（${chosen.size} 项）", countStats = false) {
+                 else "永久删除勾选项目（${chosen.size} 项）", countStats = !restore) {
             RootShell.run(Cleaner.trashSelectedScript(pairs, restore), 120000L)
         }
     }
 
-    fun runTrash(script: String, label: String) {
+    fun runTrash(script: String, label: String, countStats: Boolean = false) {
         if (!requireRoot()) return
-        runAsync(label, countStats = false) { RootShell.run(script, 120000L) }
+        runAsync(label, countStats = countStats) { RootShell.run(script, 120000L) }
     }
 
     fun runCmd() {
@@ -609,7 +640,7 @@ private fun TopBar(state: AppState) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge)
-            Text("adgod 3.3.5 · 全部本地执行",
+            Text("adgod 3.3.6 · 全部本地执行",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
         }
@@ -621,6 +652,10 @@ private fun TopBar(state: AppState) {
         Row(
             Modifier.clip(CircleShape)
                 .background(Color.White.copy(alpha = 0.10f))
+                .semantics {
+                    contentDescription = "ROOT 状态：$label，点击重新检测"
+                    role = Role.Button
+                }
                 .clickable { state.checkRoot() }
                 .padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -651,7 +686,7 @@ private fun HomePage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp) {
 private fun Hero(state: AppState) {
     MochiListSection {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("累计已清理", style = MochiTheme.textStyles.footnote,
+            Text("累计处理", style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
             Row(verticalAlignment = Alignment.Bottom) {
                 MochiCounterText(state.totalItems,
@@ -900,7 +935,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
                     destructive = true,
                     onClick = {
                         state.confirm("清空回收站", "永久删除回收站内全部文件，不可恢复。") {
-                            state.runTrash(Cleaner.trashEmptyScript(), "清空回收站")
+                            state.runTrash(Cleaner.trashEmptyScript(), "清空回收站", countStats = true)
                         }
                     })
             }
@@ -939,7 +974,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
         item {
             MochiListSection {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("adgod 3.3.5", style = MochiTheme.textStyles.titleMedium,
+                    Text("adgod 3.3.6", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
                     Text("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" +
                         "界面：mochi-compose + LiquidDock（Apache-2.0）\n" +
@@ -957,16 +992,16 @@ private fun Dialogs(state: AppState) {
     // 确认对话框
     MochiConfirmationDialog(
         visible = state.confirmTitle != null,
-        onDismissRequest = { state.confirmTitle = null },
+        onDismissRequest = { state.dismissConfirm() },
         title = state.confirmTitle,
         message = state.confirmMsg,
         actions = persistentListOf(
             MochiDialogAction("取消", MochiDialogActionRole.Cancel) {
-                state.confirmTitle = null
+                state.dismissConfirm()
             },
             MochiDialogAction("确定", MochiDialogActionRole.Primary) {
                 val a = state.confirmAction
-                state.confirmTitle = null
+                state.dismissConfirm()
                 a?.invoke()
             },
         ),

@@ -28,10 +28,10 @@ public final class Notifier {
 
     public static void maybeNotify(Context c, String title, String text) {
         try {
-            if (!enabled(c) || !hasPermission(c)) return;
+            if (c == null || !hasPermission(c) || !enabled(c)) return;
             NotificationManager nm =
                     (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm == null) return;
+            if (nm == null || !nm.areNotificationsEnabled()) return;
             Notification.Builder b;
             if (Build.VERSION.SDK_INT >= 26) {
                 NotificationChannel ch = new NotificationChannel(
@@ -50,7 +50,8 @@ public final class Notifier {
                     .setAutoCancel(true)
                     .setContentIntent(PendingIntent.getActivity(c, 7, open, flags));
             nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), b.build());
-        } catch (Throwable ignored) {
+        } catch (RuntimeException e) {
+            android.util.Log.w("adgod", "发送通知失败", e);
         }
     }
 }

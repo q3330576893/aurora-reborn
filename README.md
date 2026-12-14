@@ -6,7 +6,7 @@ adgod 是完全离线的 Android root 清理应用：所有清理通过 root she
 
 - **包名**：`com.adgod.app`
 - **模块 ID**：`adgod`
-- **版本**：3.3.5（versionCode 55）
+- **版本**：3.3.6（versionCode 55）
 - **兼容**：Android 8.0+（minSdk 26 / targetSdk 36）
 - **界面**：Jetpack Compose + mochi-compose 液态玻璃 + LiquidDock 跟手折射底栏（均为 Apache-2.0），黑金配色，分析单独一页
 
@@ -19,7 +19,7 @@ adgod 是完全离线的 Android root 清理应用：所有清理通过 root she
 | 文件 | 说明 |
 |---|---|
 | `adgod.apk` | 独立 APK，直接安装 |
-| `adgod_v3.3.5.zip` | Magisk / KernelSU / APatch 模块，刷入后自动安装 APK |
+| `adgod_v3.3.6.zip` | Magisk / KernelSU / APatch 模块，刷入后自动安装 APK |
 
 > 从旧版升级：包名已改为 `com.adgod.app`，是新应用，请先卸载旧版再装；旧模块也请先移除。
 
@@ -70,7 +70,7 @@ Dex2oat 编译、数据库优化、文件归类、MounterMover、安装包勾选
 
 ## 安装
 
-**刷模块（推荐）**：Magisk / KernelSU / APatch → 模块 → 从本地安装 → 选 `adgod_v3.3.5.zip` → 重启。自动安装失败时 APK 在 `/sdcard/Download/adgod.apk`，手动点装。
+**刷模块（推荐）**：Magisk / KernelSU / APatch → 模块 → 从本地安装 → 选 `adgod_v3.3.6.zip` → 重启。自动安装失败时 APK 在 `/sdcard/Download/adgod.apk`，手动点装。
 
 **只装 APK**：直接安装 `adgod.apk`，首次打开授予 root。
 
@@ -84,7 +84,7 @@ Dex2oat 编译、数据库优化、文件归类、MounterMover、安装包勾选
 python3 tools/make_icon.py   # 生成五档黑金图标 app/res/mipmap-*/ic_launcher.png
 ./gradlew :app:assembleRelease   # 产出 app/build/outputs/apk/release/app-release.apk
 cp app/build/outputs/apk/release/app-release.apk adgod.apk
-python3 build_module.py          # 产出 adgod_v3.3.5.zip
+python3 build_module.py          # 产出 adgod_v3.3.6.zip
 ```
 
 GitHub Actions（`.github/workflows/build.yml`）在每次 push 到 main 时自动生成图标并构建 APK；`release.yml` 把指定 run 的 APK 打成模块并发布 Release（只放一个 APK + 一个模块 zip）。

@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
  * 本轮审查/修正要点：
  *  1) 所有路径、变量统一双引号；find 一律 -print0，删除/统计用 xargs -0，文件名含空格/中文/换行不会炸。
  *  2) 不用 set -e；每条命令 2>/dev/null，失败继续，单任务由 runAllOnce 的子 shell 隔离。
- *  3) 统计只累加「stat 成功且 rm 成功」的文件字节，删不掉的不计数，避免虚报；重复执行不会重复计数。
+ *  3) 累计字节只记录实际删除或数据库瘦身释放的空间；移入回收站和 RAM 变化不算存储释放。
  *  4) 安全边界：不碰 databases/shared_prefs，不碰 DCIM/Pictures/Movies/Music，Download 只处理 .tmp；
  *     /data/data 与 /data/user/0 只取其一，避免重复遍历与重复计数。
  *  5) toybox 兼容：stat -c %s 失败自动退 wc -c；xargs -P 不支持自动退串行；f2fs_io/fstrim/fallocate 逐级降级。
@@ -151,14 +151,20 @@ public final class Cleaner {
         else if ("apptop".equals(id)) body = appTopScan();
         else if ("brokenlink".equals(id)) body = brokenLinkScan();
         else return null;
-        boolean reportOnly = "dupscan".equals(id) || "bigfiles".equals(id)
-                || "corpse".equals(id) || "storage".equals(id) || "oldfile".equals(id)
-                || "cachetop".equals(id) || "apptop".equals(id) || "brokenlink".equals(id);
+        boolean reportOnly = isAnalysisTask(id);
         boolean trash = !estimate && !reportOnly
                 && "1".equals(val(cfg(c, "config.md"), "回收站"));
         if (estimate || reportOnly)
             return prelude(false) + "ADGOD_EST=1; ADGOD_TAG='[分析] '; " + body;
         return prelude(trash) + "ADGOD_EST=0; ADGOD_TAG=''; " + body;
+    }
+
+    public static boolean isAnalysisTask(String id) {
+        if (id == null) return false;
+        for (String[] task : TASKS) {
+            if (id.equals(task[0])) return "analysis".equals(task[2]);
+        }
+        return false;
     }
 
     private static long timeoutFor(String id) {
@@ -199,7 +205,7 @@ public final class Cleaner {
             +     SKIP_CASE
             +     "sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=$(wc -c < \"$f\" 2>/dev/null) || sz=0; case \"$sz\" in *[!0-9]*|\"\") sz=0;; esac; i=$((i+1)); "
             +     "if [ \"$ADGOD_TRASH\" = 1 ]; then dest=\"$ADGOD_TRASH_DIR/$(date +%Y%m%d%H%M%S)_$$_${i}_$(basename \"$f\")\"; "
-            +       "if mv \"$f\" \"$dest\" 2>/dev/null; then printf \"%s\\t%s\\n\" \"$dest\" \"$f\" >> \"$ADGOD_TRASH_DIR/index.tsv\"; printf \"1 %s\\n\" \"$sz\"; fi; "
+            +       "if mv \"$f\" \"$dest\" 2>/dev/null; then printf \"%s\\t%s\\n\" \"$dest\" \"$f\" >> \"$ADGOD_TRASH_DIR/index.tsv\"; printf \"1 0\\n\"; fi; "
             +     "elif rm -f \"$f\" 2>/dev/null; then printf \"1 %s\\n\" \"$sz\"; fi; done' sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; "
             + "}; "
             + "adgod_rmdir_list() { adgod_l=$1; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
@@ -576,7 +582,7 @@ public final class Cleaner {
             if (nd.equals(ns) || nd.startsWith(ns + "/")) continue;
 
             sb.append("if [ -e ").append(q(src)).append(" ]; then ");
-            sb.append("mkdir -p ").append(q(dst)).append(" 2>/dev/null; ");
+            sb.append("if [ \"$ADGOD_EST\" != 1 ]; then mkdir -p ").append(q(dst)).append(" 2>/dev/null; fi; ");
             sb.append("if [ -d ").append(q(src)).append(" ]; then ");
             sb.append("find ").append(q(src)).append(" -maxdepth 1 -type f -print0 > \"$L2\" 2>/dev/null; ");
             sb.append("c=$(adgod_mv_list \"$L2\" ").append(q(dst)).append("); moved=$((moved+c)); ");
@@ -711,8 +717,8 @@ public final class Cleaner {
         return "'" + escape(s) + "'";
     }
 
-    // ------------------------------------------------- 分析四扫描（只报告）
-    // 全部 ADGOD_EST=1 强制（见 scriptFor reportOnly），脚本内绝无 rm/mv。
+    // ------------------------------------------------- 分析扫描（只报告）
+    // 全部 ADGOD_EST=1 强制（见 scriptFor reportOnly），只清本次扫描的临时目录，不删候选数据。
 
     /** 真重复：>1MB 先按大小分组，同大小再 SHA256，哈希同才报组；可释放=组内除最旧外之和。 */
     private static String dupScan(Context c) {
@@ -856,7 +862,7 @@ public final class Cleaner {
             + "case \"$after\" in ''|*[!0-9]*) after=0;; esac; "
             + "diff=$((after-before)); [ \"$diff\" -lt 0 ] && diff=0; "
             + "echo \"可用内存 $((before/1024))MB -> $((after/1024))MB\"; "
-            + "echo \"STAT=0|$((diff*1024))\"; fi";
+            + "echo 'STAT=0|0'; fi";
     }
 
     /** 全存储空文件夹深度清理：多轮 rmdir 处理嵌套空目录，保护相册类目录与回收站。 */
@@ -1013,7 +1019,7 @@ public final class Cleaner {
                 sb.append("case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
                 if (trash) {
                     sb.append("dest=\"$ADGOD_TRASH_DIR/$(date +%Y%m%d%H%M%S)_$$_${i}_$(basename \"$f\")\"; ");
-                    sb.append("if mv \"$f\" \"$dest\" 2>/dev/null; then printf \"%s\\t%s\\n\" \"$dest\" \"$f\" >> \"$ADGOD_TRASH_DIR/index.tsv\"; n=$((n+1)); b=$((b+sz)); echo \"已移入回收站 $f\"; fi; ");
+                    sb.append("if mv \"$f\" \"$dest\" 2>/dev/null; then printf \"%s\\t%s\\n\" \"$dest\" \"$f\" >> \"$ADGOD_TRASH_DIR/index.tsv\"; n=$((n+1)); echo \"已移入回收站 $f\"; fi; ");
                 } else {
                     sb.append("if rm -rf \"$f\" 2>/dev/null; then n=$((n+1)); b=$((b+sz)); echo \"已删除 $f\"; fi; ");
                 }
@@ -1023,7 +1029,7 @@ public final class Cleaner {
                 sb.append("case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
                 if (trash) {
                     sb.append("dest=\"$ADGOD_TRASH_DIR/$(date +%Y%m%d%H%M%S)_$$_${i}_$(basename \"$f\")\"; ");
-                    sb.append("if mv \"$f\" \"$dest\" 2>/dev/null; then printf \"%s\\t%s\\n\" \"$dest\" \"$f\" >> \"$ADGOD_TRASH_DIR/index.tsv\"; n=$((n+1)); b=$((b+sz)); echo \"已移入回收站 $f\"; fi; ");
+                    sb.append("if mv \"$f\" \"$dest\" 2>/dev/null; then printf \"%s\\t%s\\n\" \"$dest\" \"$f\" >> \"$ADGOD_TRASH_DIR/index.tsv\"; n=$((n+1)); echo \"已移入回收站 $f\"; fi; ");
                 } else {
                     sb.append("if rm -f \"$f\" 2>/dev/null; then n=$((n+1)); b=$((b+sz)); echo \"已删除 $f\"; fi; ");
                 }
@@ -1052,8 +1058,9 @@ public final class Cleaner {
         String dir = SD + "/.adgod-trash";
         return "sz=$(du -sb '" + dir + "' 2>/dev/null | cut -f1); "
             + "case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
-            + "rm -rf '" + dir + "' 2>/dev/null; mkdir -p '" + dir + "' 2>/dev/null; "
-            + "echo \"已清空回收站，释放 $sz 字节\"; echo \"STAT=0|$sz\"";
+            + "if rm -rf '" + dir + "' 2>/dev/null; then mkdir -p '" + dir + "' 2>/dev/null; "
+            + "echo \"已清空回收站，释放 $sz 字节\"; echo \"STAT=0|$sz\"; "
+            + "else echo '清空回收站失败'; echo 'STAT=0|0'; fi";
     }
 
     /** 列出回收站内容：ADGOD_ITEM<TAB>字节<TAB>回收站路径<TAB>原路径 */
