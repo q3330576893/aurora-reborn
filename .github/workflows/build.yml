@@ -21,29 +21,26 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK 34
+      - name: Install Android SDK 35
         shell: bash
         run: |
           set -euxo pipefail
           SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Build APK (aapt2 / javac / d8 / zipalign / apksigner)
         shell: bash
         run: |
           set -euxo pipefail
           SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          BT="$SDK_ROOT/build-tools/34.0.0"
-          ANDROID_JAR="$SDK_ROOT/platforms/android-34/android.jar"
+          BT="$SDK_ROOT/build-tools/35.0.0"
+          ANDROID_JAR="$SDK_ROOT/platforms/android-35/android.jar"
           mkdir -p build/compiled build/gen build/classes build/dex
-          # AndroidManifest.xml references @mipmap/ic_launcher but res/ is not in the repo:
-          # generate a fallback launcher icon only when none is present.
-          if ! find res -name 'ic_launcher.*' 2>/dev/null | grep -q .; then
-            mkdir -p res/mipmap-xxxhdpi
-            python3 -c "import struct,zlib; w=h=192; raw=b''.join(b'\x00'+b'\x00\x96\x88\xff'*w for _ in range(h)); c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff); png=b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+c(b'IDAT',zlib.compress(raw))+c(b'IEND',b''); open('res/mipmap-xxxhdpi/ic_launcher.png','wb').write(png)"
-          fi
+          python3 -m pip install --quiet pillow
+          python3 tools/make_icon.py
+          test -f res/mipmap-xxxhdpi/ic_launcher.png
           "$BT/aapt2" compile --dir res -o build/compiled
           "$BT/aapt2" link -o build/unsigned.apk -I "$ANDROID_JAR" --manifest AndroidManifest.xml -A assets --java build/gen build/compiled/*.flat
           find src build/gen -name '*.java' > build/sources.txt
@@ -51,14 +48,14 @@ jobs:
           "$BT/d8" --release --lib "$ANDROID_JAR" --min-api 24 --output build/dex $(find build/classes -name '*.class')
           zip -j build/unsigned.apk build/dex/classes.dex
           "$BT/zipalign" -f -p 4 build/unsigned.apk build/aligned.apk
-          keytool -genkeypair -v -keystore build/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          "$BT/apksigner" sign --ks build/debug.keystore --ks-pass pass:android --key-pass pass:android --out AuroraReborn.apk build/aligned.apk
-          "$BT/apksigner" verify --verbose AuroraReborn.apk
-          ls -lh AuroraReborn.apk
+          keytool -genkeypair -v -keystore build/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=adgod,O=adgod,C=CN"
+          "$BT/apksigner" sign --ks build/debug.keystore --ks-pass pass:android --key-pass pass:android --out adgod.apk build/aligned.apk
+          "$BT/apksigner" verify --verbose adgod.apk
+          ls -lh adgod.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: aurora-reborn-apk
-          path: AuroraReborn.apk
+          name: adgod-apk
+          path: adgod.apk
           if-no-files-found: error
