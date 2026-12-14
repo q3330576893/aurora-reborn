@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-把 Aurora3.apk 打成 Magisk / KernelSU / APatch 模块 ZIP（可复现构建）。
+把 adgod.apk 打成 Magisk / KernelSU / APatch 模块 ZIP（可复现构建）。
 
 可复现约定（改这些地方前先想清楚）：
-  * 条目顺序固定：Aurora.apk -> module.prop -> customize.sh -> README.md
+  * 条目顺序固定：adgod.apk -> module.prop -> customize.sh -> README.md
     -> uninstall.sh -> META-INF/com/google/android/update-binary
     -> META-INF/com/google/android/updater-script
   * ZIP 内时间戳固定 2026-01-01 00:00:00（与构建时间无关）
@@ -14,8 +14,8 @@
     整个 ZIP 在内存里拼好一次写出
 
 用法：
-    python aurora_work/build_module.py
-    python aurora_work/build_module.py --check       只做静态校验，不写 ZIP
+    python build_module.py
+    python build_module.py --check       只做静态校验，不写 ZIP
 """
 import hashlib
 import os
@@ -26,14 +26,14 @@ import zipfile
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-APK = os.path.join(HERE, "AuroraReborn.apk")
-OUT = os.path.join(HERE, "Aurora_Reborn_v3.2.5.zip")
+APK = os.path.join(HERE, "adgod.apk")
+OUT = os.path.join(HERE, "adgod_v3.2.6.zip")
 
 ZIP_DATE = (2026, 1, 1, 0, 0, 0)
 ZIP_LEVEL = 9
 
 ORDER = [
-    "Aurora.apk",
+    "adgod.apk",
     "module.prop",
     "customize.sh",
     "README.md",
@@ -42,26 +42,26 @@ ORDER = [
     "META-INF/com/google/android/updater-script",
 ]
 
-MODULE_PROP = """id=Aurora_Reborn
-name=Aurora Reborn
-version=3.2.5
-versionCode=37
+MODULE_PROP = """id=adgod
+name=adgod
+version=3.2.6
+versionCode=38
 author=YG
-description=纯本地清理引擎：16 项清理能力，无服务器、无账号、无激活码。刷入后自动安装控制面板。
+description=极致 root 清理：17 项清理/优化 + 5 项分析，定时/回收站/勾选删除，纯本地无联网。刷入后自动安装 adgod。
 """
 
 # customize.sh 模板。__ALIAS_RESTORE__ 由 build_module 按实际别名映射替换；
 # 没有任何中文文件名时替换成一行注释，脚本行为不变。
 CUSTOMIZE = r"""#!/sbin/sh
-# Aurora Reborn 3.2.5 模块安装脚本（Magisk / KernelSU / APatch 通用）
+# adgod 3.2.6 模块安装脚本（Magisk / KernelSU / APatch 通用）
 # 由 build_module.py 生成：只用 POSIX sh + busybox 工具，不用 set -e。
 SKIPUNZIP=0
 
-MODPATH="${MODPATH:-/data/adb/modules/aurora_reborn}"
-PKG="com.aurora.reborn"
-TMP_APK="/data/local/tmp/aurora_3.apk"
-DL_APK="/sdcard/Download/Aurora3.apk"
-MODULE_APK="$MODPATH/Aurora.apk"
+MODPATH="${MODPATH:-/data/adb/modules/adgod}"
+PKG="com.adgod.app"
+TMP_APK="/data/local/tmp/adgod.apk"
+DL_APK="/sdcard/Download/adgod.apk"
+MODULE_APK="$MODPATH/adgod.apk"
 
 # ui_print：框架提供了就沿用（Magisk App 内安装会显示到界面），否则退化成 echo
 if command -v ui_print >/dev/null 2>&1; then
@@ -116,7 +116,7 @@ copy_to_download() {
 }
 
 ui_print "********************************************"
-ui_print "           Aurora Reborn 3.2.5"
+ui_print "           adgod 3.2.6"
 ui_print "     纯本地清理引擎 · 无服务器 · 无激活码"
 ui_print "********************************************"
 
@@ -131,14 +131,14 @@ fi
 restore_ascii_aliases
 
 if [ ! -f "$MODULE_APK" ]; then
-  ui_print "  ! 模块内缺少 Aurora.apk，跳过自动安装"
+  ui_print "  ! 模块内缺少 adgod.apk，跳过自动安装"
 else
   chmod 0644 "$MODULE_APK" 2>/dev/null
   if in_recovery; then
     say "recovery 环境：不调用 pm，直接复制 APK"
     copy_to_download "$MODULE_APK"
   else
-    rm -f /data/local/tmp/aurora_* 2>/dev/null
+    rm -f /data/local/tmp/adgod_* 2>/dev/null
     cp -f "$MODULE_APK" "$TMP_APK" 2>/dev/null
     chmod 0644 "$TMP_APK" 2>/dev/null
     if [ ! -f "$TMP_APK" ]; then
@@ -178,11 +178,11 @@ ui_print "********************************************"
 
 # 卸载脚本：Magisk 在删除模块前执行该文件
 UNINSTALL = r"""#!/sbin/sh
-# Aurora Reborn 3.2.5 卸载清理
-PKG="com.aurora.reborn"
+# adgod 3.2.6 卸载清理
+PKG="com.adgod.app"
 
-rm -f /data/local/tmp/aurora_* 2>/dev/null
-rm -f /data/local/tmp/Aurora3.apk 2>/dev/null
+rm -f /data/local/tmp/adgod_* 2>/dev/null
+rm -f /data/local/tmp/adgod.apk 2>/dev/null
 
 if command -v pm >/dev/null 2>&1; then
   pm uninstall "$PKG" >/dev/null 2>&1
@@ -190,35 +190,38 @@ fi
 exit 0
 """
 
-README = """Aurora Reborn 3.2.5
+README = """adgod 3.2.6
 =================
 
-一个完全本地的 Android 清理工具。16 项能力，全部通过 root shell 执行，
-不联网、不登录、没有激活码、没有服务器。
+一个完全本地的 Android root 清理工具。22 项能力（17 清理/优化 + 5 分析），
+全部通过 root shell 执行，不联网、不登录、没有激活码、没有服务器。
 
 刷入方式
 --------
 Magisk / KernelSU / APatch 里直接刷这个 ZIP，脚本会自动 pm install 安装控制面板。
-如果自动安装失败，APK 在 /sdcard/Download/Aurora3.apk，手动点一下即可。
-recovery 下刷入不会调用 pm，同样会把 APK 放到 /sdcard/Download/Aurora3.apk。
+如果自动安装失败，APK 在 /sdcard/Download/adgod.apk，手动点一下即可。
+recovery 下刷入不会调用 pm，同样会把 APK 放到 /sdcard/Download/adgod.apk。
 
 首次使用
 --------
-1. 打开 Aurora，顶部应显示「ROOT 已授权」；没有就点一下重试。
+1. 打开 adgod，顶部应显示「ROOT 已授权」；没有就点一下重试。
 2. 首页点「开始一键清理」，或在下方逐项清理。
 3. 「设置 → 编辑配置文件」可以改所有规则，改完立即生效。
 
-16 项能力
+22 项能力
 ---------
 基础：规则垃圾、碎片文件、空文件、日志缓存、脏块整理
 缓存：应用缓存、系统缓存、微信、QQ/TIM、短视频
-优化：Dex2oat 编译、数据库 VACUUM、文件归类、MounterMover
-压制：进程压制、内存压制
+优化：Dex2oat 编译、数据库优化、文件归类、MounterMover、
+      安装包勾选清理、缩略图清理、数据库瘦身
+分析：重复文件(SHA256)、大文件、残留扫描、存储分析、旧文件报告
+      （重复/残留/旧文件可点「处理」勾选删除）
 
 说明
 ----
-所有删除都不可撤销（系统回收站默认关闭），重要数据请先备份。
-白名单/黑名单/归类规则全部明文可改，位置在 设置 → 编辑配置文件。
+配置文件.md 可开定时任务、完成通知、回收站（删除先移入
+/storage/emulated/0/.adgod-trash，可恢复/清空）。默认直接删除不可撤销。
+7 份规则全部明文可改，位置在 设置 → 编辑配置文件。
 """
 
 UPDATE_BINARY = ('OUTFD=$2\nZIPFILE=$3\numask 022\n\n'
@@ -235,7 +238,7 @@ REQUIRED_CUST = (
     'MODPATH="',
     "pm install -r -d --user 0",
     'pm uninstall "$PKG"',
-    '"/sdcard/Download/Aurora3.apk"',
+    '"/sdcard/Download/adgod.apk"',
     "BOOTMODE",
     "in_recovery",
     "0644",
@@ -317,7 +320,7 @@ def check_apk(path):
 def build_entries(apk_bytes, prop_text, cust_text, readme_text, uninst_text):
     """按固定顺序产出 (name, data, mode)。"""
     items = [
-        ("Aurora.apk", apk_bytes, 0o644),
+        ("adgod.apk", apk_bytes, 0o644),
         ("module.prop", prop_text.encode("utf-8"), 0o644),
         ("customize.sh", cust_text.encode("utf-8"), 0o755),
         ("README.md", readme_text.encode("utf-8"), 0o644),
@@ -423,7 +426,7 @@ def main():
     check_only = parse_args(sys.argv[1:])
 
     print("=" * 64)
-    print("Aurora Reborn 3.2.5 模块打包（可复现）")
+    print("adgod 3.2.6 模块打包（可复现）")
     print("=" * 64)
 
     apk_bytes = check_apk(APK)

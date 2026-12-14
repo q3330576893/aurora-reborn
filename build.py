@@ -1,21 +1,21 @@
 # -*- coding: utf-8 -*-
 """
-Aurora 3.0 APK 构建脚本（加固版）
+adgod APK 构建脚本（加固版）
 
 链路：
     aapt2 link（--manifest + -A assets） -> javac(argfile) -> d8
     -> 注入 classes.dex -> zipalign -> apksigner sign -> apksigner verify
 
 用法（在任意目录）：
-    python aurora_work/new_app/build.py           完整构建
-    python aurora_work/new_app/build.py --check   只检查工具链，不写任何目录
-    python aurora_work/new_app/build.py --help
+    python build.py           完整构建
+    python build.py --check   只检查工具链，不写任何目录
+    python build.py --help
 
 关键约定：
   * apksigner 必须走 `java -jar <build-tools>/lib/apksigner.jar`；
     build-tools 自带的 apksigner.bat 依赖 JAVA_HOME，在本机会直接失败。
   * 清理只删本脚本自己的产物（build/ 与 out/ 下的已知文件名），
-    绝不对 new_app 或 aurora_work 做 rmtree —— 那些目录与其他构建共享。
+    绝不对 new_app 或 adgod_work 做 rmtree —— 那些目录与其他构建共享。
   * javac 用 argfile 传源码，路径统一正斜杠（反斜杠在 argfile 里是转义符）。
   * assets 中出现中文/非 ASCII 文件名时，APK 内改用 ASCII 别名，
     映射写入 build/asset_alias.json 并打印警告（Windows 解压与 aapt2 兼容性）。
@@ -35,12 +35,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 
 # 工具链路径：默认值可用环境变量覆盖，方便换机 / 换 SDK 版本
-JDK_BIN = os.environ.get("AURORA_JDK_BIN", r"C:\BuildTools\jdk-17.0.13+11\bin")
-SDK_ROOT = os.environ.get("AURORA_SDK_ROOT", r"C:\BuildTools\android-sdk")
+JDK_BIN = os.environ.get("ADGOD_JDK_BIN", r"C:\BuildTools\jdk-17.0.13+11\bin")
+SDK_ROOT = os.environ.get("ADGOD_SDK_ROOT", r"C:\BuildTools\android-sdk")
 BUILD_TOOLS = os.environ.get(
-    "AURORA_BUILD_TOOLS", os.path.join(SDK_ROOT, "build-tools", "35.0.0"))
+    "ADGOD_BUILD_TOOLS", os.path.join(SDK_ROOT, "build-tools", "35.0.0"))
 ANDROID_JAR = os.environ.get(
-    "AURORA_ANDROID_JAR", os.path.join(SDK_ROOT, "platforms", "android-35", "android.jar"))
+    "ADGOD_ANDROID_JAR", os.path.join(SDK_ROOT, "platforms", "android-35", "android.jar"))
 
 JAVA = os.path.join(JDK_BIN, "java.exe")
 JAVAC = os.path.join(JDK_BIN, "javac.exe")
@@ -55,22 +55,22 @@ SRC = os.path.join(HERE, "src")
 ASSETS = os.path.join(HERE, "assets")
 BUILD = os.path.join(HERE, "build")
 OUT = os.path.join(HERE, "out")
-KEYSTORE = os.path.join(HERE, "reborn.keystore")
+KEYSTORE = os.path.join(HERE, "adgod.keystore")
 
 KS_PASS = "android"
-KS_ALIAS = "reborn"
+KS_ALIAS = "adgod"
 
 TOOL_HINT = ("请安装 Android SDK build-tools 35.0.0（含 aapt2/zipalign/lib/d8.jar/"
-             "apksigner.jar）与 JDK 17，或用环境变量覆盖路径：AURORA_JDK_BIN、"
-             "AURORA_SDK_ROOT、AURORA_BUILD_TOOLS、AURORA_ANDROID_JAR。")
+             "apksigner.jar）与 JDK 17，或用环境变量覆盖路径：ADGOD_JDK_BIN、"
+             "ADGOD_SDK_ROOT、ADGOD_BUILD_TOOLS、ADGOD_ANDROID_JAR。")
 
 # 本脚本自己的产物：只清这些，不动目录本身以外的东西
 BUILD_ARTIFACTS = [os.path.join(BUILD, n) for n in (
     "base.apk", "classes", "dex", "assets_ascii", "sources.txt",
     "unsigned.apk", "aligned.apk", "asset_alias.json", "res.zip")]
-OUT_ARTIFACTS = [os.path.join(OUT, "Aurora3.apk"),
-                 os.path.join(OUT, "Aurora3.apk.idsig"),
-                 os.path.join(OUT, "Aurora3.apk.sha256")]
+OUT_ARTIFACTS = [os.path.join(OUT, "adgod.apk"),
+                 os.path.join(OUT, "adgod.apk.idsig"),
+                 os.path.join(OUT, "adgod.apk.sha256")]
 
 
 def log(msg):
@@ -178,7 +178,7 @@ def _norm(path):
 
 
 def safe_clean(paths):
-    """只删除位于 new_app 之内、且不是 new_app / aurora_work 本身的产物路径。"""
+    """只删除位于 new_app 之内、且不是 new_app / adgod_work 本身的产物路径。"""
     here = _norm(HERE)
     root = _norm(ROOT)
     for p in paths:
@@ -266,11 +266,11 @@ def make_keystore():
         return
     if not os.path.isfile(KEYTOOL):
         fail("缺少 keystore 且找不到 keytool：%s\n%s" % (KEYTOOL, TOOL_HINT))
-    log("生成 keystore: reborn.keystore")
+    log("生成 keystore: adgod.keystore")
     run([KEYTOOL, "-genkeypair", "-keystore", KEYSTORE, "-alias", KS_ALIAS,
          "-storepass", KS_PASS, "-keypass", KS_PASS, "-keyalg", "RSA",
          "-keysize", "2048", "-validity", "10000",
-         "-dname", "CN=Aurora Reborn,O=Aurora,C=CN"])
+         "-dname", "CN=adgod,O=adgod,C=CN"])
 
 
 def parse_args(argv):
@@ -290,7 +290,7 @@ def parse_args(argv):
 
 def main():
     print("=" * 66)
-    print("Aurora 3.0 构建（加固版）")
+    print("adgod 构建（加固版）")
     print("=" * 66)
 
     check_only = parse_args(sys.argv[1:])
@@ -422,7 +422,7 @@ def main():
     # 6) 签名 + 校验
     print("\n[6/6] apksigner 签名")
     make_keystore()
-    final_apk = os.path.join(OUT, "Aurora3.apk")
+    final_apk = os.path.join(OUT, "adgod.apk")
     if os.path.exists(final_apk):
         os.remove(final_apk)
     run([JAVA, "-jar", APKSIGNER, "sign",
@@ -456,7 +456,7 @@ def main():
     apk_sha = sha256_file(final_apk)
     size = os.path.getsize(final_apk)
     with open(final_apk + ".sha256", "w", encoding="utf-8", newline="\n") as f:
-        f.write("%s  Aurora3.apk\n" % apk_sha)
+        f.write("%s  adgod.apk\n" % apk_sha)
 
     print("\n" + "=" * 66)
     log("APK: %s" % final_apk)

@@ -1,154 +1,120 @@
-# Aurora Reborn 3.0.1
+# adgod
 
-> 纯本地 Android 深度清理工具 —— 无服务器、无账号、无激活码、无联网权限。
+> 极致 root 清理软件 —— 纯本地、无服务器、无账号、无激活码、无联网权限。
 
-Aurora Reborn 是一个完全离线的 Android 清理应用：所有清理逻辑都通过 root 权限调用系统自带 shell（toybox / busybox）在手机本地执行，不连接任何服务器，不上传任何数据，APK 未申请 `INTERNET` 权限（物理上无法联网）。
+adgod 是完全离线的 Android root 清理应用：所有清理通过 root shell（toybox / busybox）在本机执行，不连接任何服务器，不上传数据，APK 未申请 `INTERNET` 权限。
 
-- **包名**：`com.aurora.reborn`
-- **版本**：3.0.1（versionCode 31）
+- **包名**：`com.adgod.app`
+- **模块 ID**：`adgod`
+- **版本**：3.2.6（versionCode 38）
 - **兼容**：Android 7.0–15（minSdk 24 / targetSdk 35）
-- **体积**：APK ≈ 150 KB
-- **签名证书 SHA-256**：`0b591d4022b019ab183b69a7a7855f88b233859760d7f00fc2242178149e6841`
+- **界面**：黑金玻璃拟态，真透明悬浮底栏，分析单独一页
 
 ---
 
 ## 下载
 
+到 [Releases](../../releases) 下载最新版，二选一：
+
 | 文件 | 说明 |
 |---|---|
-| [`release/Aurora_Reborn_v3.0.1.zip`](release/Aurora_Reborn_v3.0.1.zip) | Magisk / KernelSU / APatch 模块包（刷入后自动安装 APK） |
-| [`release/Aurora3.apk`](release/Aurora3.apk) | 独立 APK，可直接安装 |
-| [`source/Aurora_Reborn_3.0.1_source.zip`](source/Aurora_Reborn_3.0.1_source.zip) | 完整源码快照（Java + assets + 构建脚本） |
-| [`docs/USAGE.md`](docs/USAGE.md) | 详细使用说明 |
+| `adgod.apk` | 独立 APK，直接安装 |
+| `adgod_v3.2.6.zip` | Magisk / KernelSU / APatch 模块，刷入后自动安装 APK |
 
-SHA-256：
-
-```
-Aurora_Reborn_v3.0.1.zip （见 Release 页面 / 仓库文件）
-Aurora3.apk              （见 Release 页面 / 仓库文件）
-```
+> 从旧版升级：包名已改为 `com.adgod.app`，是新应用，请先卸载旧版再装；旧模块也请先移除。
 
 ---
 
-## 功能：17 项清理能力
+## 功能：22 项（17 清理/优化 + 5 分析）
 
 ### 基础清理
-- **规则垃圾清理**：缩略图缓存、应用 cache、日志、临时文件、空目录
-- **碎片文件清理**：安全目录下小于 4 KB 的孤立碎片
-- **空文件清理**：0 字节文件与空目录
-- **日志缓存清理**：/data/log、tombstones、anr、dropbox、local/tmp
-- **脏块整理**：f2fs GC / fstrim（内核不支持则自动跳过）
+规则垃圾、碎片文件、空文件、日志缓存、脏块整理（脏段低于阈值自动跳过 GC）
 
 ### 缓存清理
-- **应用缓存**：`/data/data/*/cache`、`/data/user/0/*/cache`（不碰数据库与 SharedPreferences）
-- **系统缓存**：`/cache`、`/data/cache`、dropbox、tombstones、anr
-- **微信清理**：微信 cache / 表情缓存（绝不触碰聊天数据库）
-- **QQ / TIM 清理**：同上
-- **短视频清理**：抖音、快手、小红书缓存
+应用缓存、系统缓存、微信、QQ/TIM、短视频（只清 cache，不碰聊天记录与照片）
 
 ### 深度优化
-- **Dex2oat 预编译**：`cmd package compile`（默认关闭）
-- **数据库优化**：SQLite `PRAGMA optimize`（可选 VACUUM）
-- **文件归类**：按扩展名把下载目录文件移动到分类目录
-- **MounterMover**：QQ / 微信 / Telegram 接收目录归档
+Dex2oat 编译、数据库优化、文件归类、MounterMover、安装包勾选清理、缩略图清理、数据库瘦身（integrity_check 通过才 VACUUM）
 
-### 系统压制
-- **进程压制**：按白名单冻结（SIGSTOP）/ force-stop / AppOps 限制后台
-- **内存压制**：drop_caches + `am kill-all`
-- **解冻全部进程**：一键恢复所有被进程压制冻结的应用（压制前也会自动解冻上一轮）
+### 空间分析（只报告）
+重复文件（SHA256 验真）、大文件 TOP100、残留扫描（比对已安装包名）、存储分析、旧文件报告。重复/残留/旧文件可点「处理」**勾选删除**，勾什么删什么。
+
+### 全部做实，没有空按钮
+- **定时任务**：配置文件设 `定时任务=1` + 每项时间，到点自动执行，开机自动恢复排程（默认关）
+- **完成通知**：`通知=1` 且授予通知权限后，清理/定时完成发系统通知
+- **回收站**：`回收站=1` 时删除先移入 `/storage/emulated/0/.adgod-trash`，设置里可一键恢复全部或清空
+- **累计统计**：跨会话保存，`统计清零=1` 一次性清零
+- **毛玻璃开关**：关掉真变实色底栏省电；页签动效开关真生效
+- 每个按钮都有真实动作与结果日志；分析按钮只报告，绝不偷删
+
+---
+
+## 配置：7 份规则文件
+
+「设置 → 编辑配置文件」，改完保存即生效：
+
+| 文件 | 作用 |
+|---|---|
+| 配置文件.md | 一键开关、定时任务与时间、通知、回收站、统计清零、脏段阈值 |
+| Dex2oat.md | 编译模式/范围/强制重新编译/加速编译 |
+| 文件归类.md | 源\|目标 移动规则（同名不覆盖） |
+| MounterMover.md | 聊天接收文件归档规则 |
+| 白名单.md | 永不删除路径（前缀匹配，优先级最高） |
+| 黑名单.md | 额外垃圾路径（安全边界自动拒绝相册等整目录） |
+| 扫描规则.md | 分析阈值：重复最小MB/大文件阈值MB/旧文件天数/截图天数 |
+
+应用内置「规则说明与模板」，逐字段解释每个键。
 
 ---
 
 ## 安装
 
-### 方式 A：刷模块（推荐）
+**刷模块（推荐）**：Magisk / KernelSU / APatch → 模块 → 从本地安装 → 选 `adgod_v3.2.6.zip` → 重启。自动安装失败时 APK 在 `/sdcard/Download/adgod.apk`，手动点装。
 
-1. 下载 `Aurora_Reborn_v3.0.1.zip`。
-2. Magisk / KernelSU / APatch → 模块 → 从本地安装 → 选择该 ZIP。
-3. 重启手机。模块会在开机时安装 APK。
-4. 桌面出现 **Aurora Reborn**，首次打开授予 root。
-
-> 若桌面无图标，到 `/sdcard/Download/Aurora3.apk` 手动安装。
-
-### 方式 B：只装 APK
-
-直接安装 `Aurora3.apk` 并授予 root。功能与模块版一致。
-
-> 覆盖安装若提示签名不一致，请先卸载旧版；卸载会清空配置。
-
----
-
-## 配置
-
-「设置 → 编辑配置文件」可修改 8 个文件：
-
-| 文件 | 作用 |
-|---|---|
-| 配置文件.md | 各任务开关、执行时间、阈值 |
-| 进程压制.md | 进程压制开关 / 白名单 / 压制方式 |
-| 内存压制.md | 内存压制开关 / 极速唤醒 |
-| Dex2oat.md | 预编译模式与范围 |
-| 文件归类.md | 扩展名 → 目录映射 |
-| MounterMover.md | 挂载 / 迁移规则 |
-| 白名单.md | 永不清理 / 永不压制的路径 |
-| 黑名单.md | 强制清理目标 |
-
-格式：一行一个 `键=值`，`#` 开头为注释。改完保存即生效，无需重启。
-
-应用内置「规则说明与模板」，每份配置都有逐字段解释和一键复制的模板。
+**只装 APK**：直接安装 `adgod.apk`，首次打开授予 root。
 
 ---
 
 ## 从源码构建
 
-环境要求：
-
-- JDK 17
-- Android SDK build-tools 35.0.0（aapt2 / d8 / zipalign / apksigner）
-- Android SDK platform android-35（android.jar）
-- Python 3.10+
+环境：JDK 17、Android SDK build-tools 35.0.0、platform android-35、Python 3 + Pillow（生成图标）。
 
 ```bash
-cd new_app
-python build.py            # 产出 out/Aurora3.apk
-cd ..
-python build_module.py     # 产出 Aurora_Reborn_v3.0.1.zip
-python verify_final.py     # 65 项静态验收
+python3 tools/make_icon.py   # 生成五档黑金图标 res/mipmap-*/ic_launcher.png
+# 本地 Windows 构建（路径可用 ADGOD_* 环境变量覆盖）：
+python build.py              # 产出 out/adgod.apk
+python build_module.py       # 产出 adgod_v3.2.6.zip（需先把 APK 放到仓库根 adgod.apk）
 ```
 
-构建是确定性的：ZIP 条目顺序、时间戳（2026-01-01 00:00:00）、压缩级别、权限位全部固定，重复构建 SHA-256 一致。
+GitHub Actions（`.github/workflows/build.yml`）在每次 push 到 main 时自动生成图标并构建 APK；`release.yml` 把指定 run 的 APK 打成模块并发布 Release（只放一个 APK + 一个模块 zip）。
 
 ### 目录结构
 
 ```
-new_app/
-  AndroidManifest.xml
-  build.py                 # aapt2 → javac → d8 → zipalign → apksigner
-  make_icon.py             # 生成 5 档密度启动图标
-  src/com/aurora/reborn/
-    MainActivity.java      # 四页签 UI（清理/优化/压制/设置）
-    Cleaner.java           # 16 项清理任务脚本生成
-    RootShell.java         # su 执行层（超时/排空/输出上限）
-    RootEnv.java           # 配置文件读写（原子写）
-    RuleDoc.java           # 配置说明与模板
-    Blur / GlassCard / GlassBar / GlassBackdrop / Ring / IOSToggle
-  assets/admin/*.md        # 8 个默认配置模板
-  res/mipmap-*/ic_launcher.png
-build_module.py            # 模块 ZIP 打包
-verify_final.py            # 65 项验收
+AndroidManifest.xml
+build.py / build_module.py        # APK 构建 / 模块打包（可复现）
+tools/make_icon.py                # 黑金图标生成器
+src/com/adgod/app/
+  MainActivity.java               # 四页签 UI（清理/优化/分析/设置）
+  Cleaner.java                    # 22 项任务脚本 + 勾选处理 + 回收站
+  RootShell.java                  # su 执行层
+  RootEnv.java                    # 7 份配置原子读写
+  RuleDoc.java                    # 规则说明与模板
+  AdgodScheduler / ScheduleReceiver / BootReceiver / Notifier
+  Blur / GlassCard / GlassBar / GlassBackdrop / Ring / IOSToggle
+assets/admin/*.md                 # 7 份默认规则
+res/mipmap-*/ic_launcher.png      # 构建时生成，不入仓库
 ```
 
 ---
 
 ## 安全边界
 
-- 不触碰 `DCIM`、`Pictures`、`Movies`、`Music` 根目录
-- 不触碰任何 `*.db` / `databases` / `shared_prefs`
-- 所有 `find` 使用 `-print0` + `xargs -0`，文件名含空格/中文/换行不会误删
-- 只有 `rm` 成功才计入清理字节数，统计不虚报
+- 不碰 `DCIM`、`Pictures`、`Movies`、`Music` 用户文件（`.thumbnails` 缓存除外）
+- 不删 `*.db` / `databases` / `shared_prefs`；数据库只优化不删除
+- `find -print0` + `xargs -0`，文件名含空格/中文/换行不误删
+- 只有真正删掉/移走的文件才计入统计，不虚报
 - 无网络权限，无法上传任何数据
-
----
 
 ## License
 
