@@ -27,7 +27,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APK = os.path.join(HERE, "AuroraReborn.apk")
-OUT = os.path.join(HERE, "Aurora_Reborn_v3.2.1.zip")
+OUT = os.path.join(HERE, "Aurora_Reborn_v3.2.2.zip")
 
 ZIP_DATE = (2026, 1, 1, 0, 0, 0)
 ZIP_LEVEL = 9
@@ -44,8 +44,8 @@ ORDER = [
 
 MODULE_PROP = """id=Aurora_Reborn
 name=Aurora Reborn
-version=3.2.1
-versionCode=33
+version=3.2.2
+versionCode=34
 author=YG
 description=纯本地清理引擎：16 项清理能力，无服务器、无账号、无激活码。刷入后自动安装控制面板。
 """
@@ -53,7 +53,7 @@ description=纯本地清理引擎：16 项清理能力，无服务器、无账�
 # customize.sh 模板。__ALIAS_RESTORE__ 由 build_module 按实际别名映射替换；
 # 没有任何中文文件名时替换成一行注释，脚本行为不变。
 CUSTOMIZE = r"""#!/sbin/sh
-# Aurora Reborn 3.2.1 模块安装脚本（Magisk / KernelSU / APatch 通用）
+# Aurora Reborn 3.2.2 模块安装脚本（Magisk / KernelSU / APatch 通用）
 # 由 build_module.py 生成：只用 POSIX sh + busybox 工具，不用 set -e。
 SKIPUNZIP=0
 
@@ -116,7 +116,7 @@ copy_to_download() {
 }
 
 ui_print "********************************************"
-ui_print "           Aurora Reborn 3.2.1"
+ui_print "           Aurora Reborn 3.2.2"
 ui_print "     纯本地清理引擎 · 无服务器 · 无激活码"
 ui_print "********************************************"
 
@@ -178,7 +178,7 @@ ui_print "********************************************"
 
 # 卸载脚本：Magisk 在删除模块前执行该文件
 UNINSTALL = r"""#!/sbin/sh
-# Aurora Reborn 3.2.1 卸载清理
+# Aurora Reborn 3.2.2 卸载清理
 PKG="com.aurora.reborn"
 
 rm -f /data/local/tmp/aurora_* 2>/dev/null
@@ -190,7 +190,7 @@ fi
 exit 0
 """
 
-README = """Aurora Reborn 3.2.1
+README = """Aurora Reborn 3.2.2
 =================
 
 一个完全本地的 Android 清理工具。16 项能力，全部通过 root shell 执行，
@@ -423,7 +423,7 @@ def main():
     check_only = parse_args(sys.argv[1:])
 
     print("=" * 64)
-    print("Aurora Reborn 3.2.1 模块打包（可复现）")
+    print("Aurora Reborn 3.2.2 模块打包（可复现）")
     print("=" * 64)
 
     apk_bytes = check_apk(APK)
