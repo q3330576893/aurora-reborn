@@ -104,15 +104,8 @@ public class GlassCard extends LinearLayout {
         if (backdrop != null) {
             backdrop.drawGlass(canvas, r, radius, backdrop.isDark());
         } else {
-            View parent = (View) getParent();
-            Bitmap bm = (parent != null) ? Blur.snapshotBlur(parent, 0.5f, (int) radius) : null;
-            if (bm != null) {
-                blurPaint.setShader(new BitmapShader(bm, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
-                canvas.drawRoundRect(r, radius, radius, blurPaint);
-            } else {
-                fillPaint.setColor(0x20000000);
-                canvas.drawRoundRect(r, radius, radius, fillPaint);
-            }
+            fillPaint.setColor(0x20000000);
+            canvas.drawRoundRect(r, radius, radius, fillPaint);
         }
 
         fillPaint.setColor(fill);
