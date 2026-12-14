@@ -164,12 +164,11 @@ public class GlassCard extends LinearLayout {
     }
 
     private GlassBackdrop findBackdrop() {
-        android.view.ViewParent p = getParent();
-        while (p instanceof View) {
-            View v=(View)p;
-            if (v instanceof GlassBackdrop) return (GlassBackdrop) v;
-            p = v.getParent();
-        }
+        View root=getRootView();
+        return root instanceof android.view.ViewGroup ? findIn((android.view.ViewGroup)root) : null;
+    }
+    private GlassBackdrop findIn(android.view.ViewGroup g){
+        for(int i=0;i<g.getChildCount();i++){View c=g.getChildAt(i);if(c instanceof GlassBackdrop)return (GlassBackdrop)c;if(c instanceof android.view.ViewGroup){GlassBackdrop f=findIn((android.view.ViewGroup)c);if(f!=null)return f;}}
         return null;
     }
 }
