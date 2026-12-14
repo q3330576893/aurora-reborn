@@ -73,7 +73,6 @@ import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.effect.content.MochiCounterText
-import ui.feice.mochi.effect.overscroll.ProvideMochiOverscroll
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.theme.ColorSchemeMode
@@ -128,7 +127,6 @@ class AppState(private val activity: ComponentActivity) {
     var totalItems by mutableLongStateOf(0)
     var totalBytes by mutableLongStateOf(0)
     var lastMs by mutableLongStateOf(-1)
-    var motionOn by mutableStateOf(true)
     var logExpanded by mutableStateOf(false)
     val logLines = mutableStateListOf<String>()
 
@@ -138,6 +136,7 @@ class AppState(private val activity: ComponentActivity) {
 
     var textDialogTitle by mutableStateOf<String?>(null)
     var textDialogBody by mutableStateOf("")
+    var ruleDocOpen by mutableStateOf<String?>(null)
 
     var configName by mutableStateOf<String?>(null)
     var configText by mutableStateOf("")
@@ -156,7 +155,6 @@ class AppState(private val activity: ComponentActivity) {
     private val prefs get() = activity.getSharedPreferences("adgod_ui", Context.MODE_PRIVATE)
 
     fun init() {
-        motionOn = prefs.getBoolean("motion", true)
         totalItems = prefs.getLong("total_items", 0)
         totalBytes = prefs.getLong("total_bytes", 0)
         val cfg = RootEnv.read(activity, "config.md")
@@ -166,11 +164,10 @@ class AppState(private val activity: ComponentActivity) {
             RootEnv.write(activity, "config.md",
                 cfg.replace(Regex("(?m)^统计清零=1"), "统计清零=0"))
         }
-        log("adgod 3.3.3 就绪 · 28 项任务 · 全部本地执行")
+        log("adgod 3.3.4 就绪 · 28 项任务 · 全部本地执行")
         checkRoot()
     }
 
-    fun setMotion(v: Boolean) { motionOn = v; prefs.edit().putBoolean("motion", v).apply() }
 
     fun toast(s: String) = Toast.makeText(activity, s, Toast.LENGTH_SHORT).show()
 
@@ -179,6 +176,9 @@ class AppState(private val activity: ComponentActivity) {
     /** 每行日志都落盘到本地 adgod.log，重启不丢；界面只保留最近 400 行。 */
     fun log(s: String) {
         try {
+            if (logFile.exists() && logFile.length() > 2_000_000L) {
+                logFile.writeText(logFile.readText().takeLast(1_000_000))
+            }
             logFile.appendText(
                 SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()) +
                     "  " + s + "\n")
@@ -496,7 +496,6 @@ fun AdgodApp(state: AppState) {
         controller = controller,
         materials = mochiGlassMaterials(),
     ) {
-        ProvideMochiOverscroll {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val stripWidth = maxWidth
                 val backdrop = if (Build.VERSION.SDK_INT >= 31) rememberLayerBackdrop() else null
@@ -544,7 +543,6 @@ fun AdgodApp(state: AppState) {
                 )
             }
             Dialogs(state)
-        }
     }
 }
 
@@ -575,7 +573,7 @@ private fun TopBar(state: AppState) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge)
-            Text("adgod 3.3.3 · 全部本地执行",
+            Text("adgod 3.3.4 · 全部本地执行",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
         }
@@ -792,12 +790,6 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item {
-            MochiListSection(header = "外观与体验") {
-                MochiListRow(title = "页签切换动效", subtitle = "淡入并上移",
-                    trailing = { MochiSwitch(state.motionOn, { state.setMotion(it) }) })
-            }
-        }
-        item {
             MochiListSection(header = "规则与配置") {
                 MochiListRow(title = "规则说明与模板", subtitle = "7 个配置文件怎么填",
                     leading = { Text("📖", style = MochiTheme.textStyles.body.copy(fontSize = 18.sp)) }, chevron = true,
@@ -889,7 +881,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
         item {
             MochiListSection {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("adgod 3.3.3", style = MochiTheme.textStyles.titleMedium,
+                    Text("adgod 3.3.4", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
                     Text("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" +
                         "界面：mochi-compose + LiquidDock（Apache-2.0）\n" +
@@ -922,8 +914,58 @@ private fun Dialogs(state: AppState) {
         ),
     )
 
-    // 纯文本对话框（规则说明）
-    if (state.textDialogTitle != null) {
+    // 规则说明：玻璃行列表，点开看每份文件说明
+    if (state.textDialogTitle == "规则说明与模板") {
+        val docs = listOf(
+            Triple("⚙", "配置文件.md", "一键清理开关、定时、通知、回收站"),
+            Triple("⚡", "Dex2oat.md", "编译模式、目标应用、强制重编"),
+            Triple("🗂", "文件归类.md", "下载文件按源|目标移动归档"),
+            Triple("📥", "MounterMover.md", "聊天接收文件归档规则"),
+            Triple("🛡", "白名单.md", "永不删除的路径，优先级最高"),
+            Triple("🗑", "黑名单.md", "额外要清理的垃圾路径"),
+            Triple("🔍", "扫描规则.md", "分析阈值：重复/大文件/旧文件"),
+        )
+        Dialog(onDismissRequest = { state.textDialogTitle = null }) {
+            MochiListSection(header = "规则说明与模板") {
+                Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+                    Text("7 份本地规则文件驱动全部清理行为，保存后下一次执行立即生效；保存配置文件会自动重排定时任务。",
+                        style = MochiTheme.textStyles.footnote,
+                        color = MochiTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                    LazyColumn(Modifier.fillMaxWidth().height(420.dp)) {
+                        items(docs.size, key = { docs[it].second }) { i ->
+                            val (icon, name, desc) = docs[i]
+                            MochiListRow(
+                                title = name, subtitle = desc, chevron = true,
+                                leading = { Text(icon,
+                                    style = MochiTheme.textStyles.body.copy(fontSize = 18.sp)) },
+                                onClick = {
+                                    state.ruleDocOpen =
+                                        if (state.ruleDocOpen == name) null else name
+                                },
+                            )
+                            if (state.ruleDocOpen == name) {
+                                Text(RuleDoc.docFor(name),
+                                    style = MochiTheme.textStyles.footnote
+                                        .copy(lineHeight = 18.sp),
+                                    modifier = Modifier.padding(
+                                        horizontal = 16.dp, vertical = 8.dp))
+                            }
+                        }
+                        item {
+                            MochiListRow(title = "⚠ 危险项", subtitle = "黑名单写错会真删；回收站关时删除不可撤销；定时默认关，开启前确认开关表")
+                        }
+                    }
+                    MochiButton(onClick = { state.textDialogTitle = null },
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp)) { Text("关闭") }
+                }
+            }
+        }
+    }
+
+    // 纯文本对话框（完整日志）
+    if (state.textDialogTitle != null && state.textDialogTitle != "规则说明与模板") {
         Dialog(onDismissRequest = { state.textDialogTitle = null }) {
             MochiListSection(header = state.textDialogTitle) {
                 Column(Modifier.padding(18.dp)) {
@@ -1018,9 +1060,11 @@ private fun Dialogs(state: AppState) {
                                     )
                                     "rule", "path" -> MochiListRow(
                                         onClick = { state.editLine = line },
-                                        title = line.value.substringBefore("|")
-                                            .substringAfterLast('/').ifEmpty { line.value },
-                                        subtitle = line.note.ifEmpty { line.value },
+                                        title = line.note.ifEmpty {
+                                            line.value.substringBefore("|")
+                                                .substringAfterLast('/')
+                                                .ifEmpty { line.value } },
+                                        subtitle = line.value,
                                         trailing = {
                                             MochiButton(
                                                 onClick = { state.configLines.removeAt(i) },
