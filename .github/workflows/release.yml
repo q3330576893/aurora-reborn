@@ -6,11 +6,11 @@ on:
       run_id:
         description: "Build APK run ID containing aurora-reborn-apk artifact"
         required: true
-        default: "49194157243"
+        default: "49198842218"
       tag:
         description: "Release tag"
         required: true
-        default: "v3.2.3"
+        default: "v3.2.4"
 
 permissions:
   contents: write
@@ -38,20 +38,20 @@ jobs:
           cp artifact/AuroraReborn.apk AuroraReborn.apk
           rm -rf artifact
           python3 build_module.py
-          test -f Aurora_Reborn_v3.2.3.zip
-          ls -lh AuroraReborn.apk Aurora_Reborn_v3.2.3.zip
-          sha256sum AuroraReborn.apk Aurora_Reborn_v3.2.3.zip
+          test -f Aurora_Reborn_v3.2.4.zip
+          ls -lh AuroraReborn.apk Aurora_Reborn_v3.2.4.zip
+          sha256sum AuroraReborn.apk Aurora_Reborn_v3.2.4.zip
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          NOTES="Aurora Reborn v3.2.3（GlassCard 二次修复）发布包：AuroraReborn.apk 为单 APK 安装包，Aurora_Reborn_v3.2.3.zip 为 Magisk / KernelSU / APatch 模块。APK 取自 Build APK Actions run ${{ inputs.run_id }}（commit 759ad86）。"
+          NOTES="Aurora Reborn v3.2.4（GlassBar 透明玻璃底栏）发布包：AuroraReborn.apk 为单 APK 安装包，Aurora_Reborn_v3.2.4.zip 为 Magisk / KernelSU / APatch 模块。APK 取自 Build APK Actions run ${{ inputs.run_id }}（commit 759ad86）。"
           if gh release view "${{ inputs.tag }}" >/dev/null 2>&1; then
-            gh release edit "${{ inputs.tag }}" --title "Aurora Reborn v3.2.3" --notes "$NOTES"
-            gh release upload "${{ inputs.tag }}" AuroraReborn.apk Aurora_Reborn_v3.2.3.zip --clobber
+            gh release edit "${{ inputs.tag }}" --title "Aurora Reborn v3.2.4" --notes "$NOTES"
+            gh release upload "${{ inputs.tag }}" AuroraReborn.apk Aurora_Reborn_v3.2.4.zip --clobber
             gh release delete-asset "${{ inputs.tag }}" Aurora3.apk -y || true
             gh release delete-asset "${{ inputs.tag }}" SHA256SUMS.txt -y || true
           else
-            gh release create "${{ inputs.tag }}" AuroraReborn.apk Aurora_Reborn_v3.2.3.zip --title "Aurora Reborn v3.2.3" --notes "$NOTES" --target main
+            gh release create "${{ inputs.tag }}" AuroraReborn.apk Aurora_Reborn_v3.2.4.zip --title "Aurora Reborn v3.2.4" --notes "$NOTES" --target main
           fi
