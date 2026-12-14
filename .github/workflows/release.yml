@@ -6,11 +6,11 @@ on:
       run_id:
         description: "Build APK run ID containing aurora-reborn-apk artifact"
         required: true
-        default: "49119128064"
+        default: "49182827897"
       tag:
         description: "Release tag"
         required: true
-        default: "v3.2.0"
+        default: "v3.2.1"
 
 permissions:
   contents: write
@@ -30,39 +30,28 @@ jobs:
           path: artifact
           run-id: ${{ inputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Verify and prepare APK
+      - name: Prepare single APK and module zip
         run: |
           set -euo pipefail
           ls -lh artifact
           test -f artifact/AuroraReborn.apk
           cp artifact/AuroraReborn.apk AuroraReborn.apk
-          cp artifact/AuroraReborn.apk Aurora3.apk
-          sha256sum AuroraReborn.apk Aurora3.apk | tee SHA256SUMS.txt
-          mkdir -p release
-          cp artifact/AuroraReborn.apk release/AuroraReborn.apk
-          cp artifact/AuroraReborn.apk release/Aurora3.apk
-          cp SHA256SUMS.txt release/SHA256SUMS.txt
           rm -rf artifact
-      - name: Commit APK to release directory
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add release/AuroraReborn.apk release/Aurora3.apk release/SHA256SUMS.txt
-          if git diff --cached --quiet; then
-            echo "release/ already contains this APK"
-          else
-            git commit -m "release: publish Aurora Reborn v3.2.0 APK from run ${{ inputs.run_id }}"
-            git push origin main
-          fi
+          python3 build_module.py
+          test -f Aurora_Reborn_v3.2.1.zip
+          ls -lh AuroraReborn.apk Aurora_Reborn_v3.2.1.zip
+          sha256sum AuroraReborn.apk Aurora_Reborn_v3.2.1.zip
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          NOTES="Aurora Reborn v3.2.0 安装包，取自刚构建的 aurora-reborn-apk artifact（Actions run ${{ inputs.run_id }}，commit fc51a9c）。解压后 APK 为 AuroraReborn.apk，同时提供与仓库 release/Aurora3.apk 相同的 Aurora3.apk；校验和见 SHA256SUMS.txt。"
+          NOTES="Aurora Reborn v3.2.1（Gemma UI）发布包：AuroraReborn.apk 为单 APK 安装包，Aurora_Reborn_v3.2.1.zip 为 Magisk / KernelSU / APatch 模块。APK 取自 Build APK Actions run ${{ inputs.run_id }}（commit 3c2f46b）。"
           if gh release view "${{ inputs.tag }}" >/dev/null 2>&1; then
-            gh release upload "${{ inputs.tag }}" AuroraReborn.apk Aurora3.apk SHA256SUMS.txt --clobber
+            gh release edit "${{ inputs.tag }}" --title "Aurora Reborn v3.2.1" --notes "$NOTES"
+            gh release upload "${{ inputs.tag }}" AuroraReborn.apk Aurora_Reborn_v3.2.1.zip --clobber
+            gh release delete-asset "${{ inputs.tag }}" Aurora3.apk -y || true
+            gh release delete-asset "${{ inputs.tag }}" SHA256SUMS.txt -y || true
           else
-            gh release create "${{ inputs.tag }}" AuroraReborn.apk Aurora3.apk SHA256SUMS.txt --title "Aurora Reborn v3.2.0" --notes "$NOTES" --target main
+            gh release create "${{ inputs.tag }}" AuroraReborn.apk Aurora_Reborn_v3.2.1.zip --title "Aurora Reborn v3.2.1" --notes "$NOTES" --target main
           fi
