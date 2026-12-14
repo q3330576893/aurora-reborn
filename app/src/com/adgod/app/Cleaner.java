@@ -1056,6 +1056,41 @@ public final class Cleaner {
             + "echo \"已清空回收站，释放 $sz 字节\"; echo \"STAT=0|$sz\"";
     }
 
+    /** 列出回收站内容：ADGOD_ITEM<TAB>字节<TAB>回收站路径<TAB>原路径 */
+    public static String trashListScript() {
+        String dir = SD + "/.adgod-trash";
+        return "idx='" + dir + "/index.tsv'; "
+            + "if [ -s \"$idx\" ]; then while IFS=$(printf '\\t') read -r dest orig; do "
+            + "[ -n \"$dest\" ] && [ -e \"$dest\" ] || continue; "
+            + "sz=$(du -sb \"$dest\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
+            + "printf 'ADGOD_ITEM\\t%s\\t%s\\t%s\\n' \"$sz\" \"$dest\" \"$orig\"; "
+            + "done < \"$idx\"; fi; echo 'STAT=0|0'";
+    }
+
+    /** 对勾选的回收站条目恢复或永久删除，并同步更新索引。 */
+    public static String trashSelectedScript(java.util.List<String[]> items, boolean restore) {
+        String dir = SD + "/.adgod-trash";
+        StringBuilder sb = new StringBuilder();
+        sb.append("idx='").append(dir).append("/index.tsv'; tmp='").append(dir)
+          .append("/index.tmp'; cp \"$idx\" \"$tmp\" 2>/dev/null; n=0; b=0; ");
+        for (String[] it : items) {
+            String dest = it[0], orig = it[1];
+            sb.append("dest=").append(RootShell.quote(dest)).append("; orig=")
+              .append(RootShell.quote(orig)).append("; ");
+            if (restore) {
+                sb.append("if [ -e \"$dest\" ] && [ ! -e \"$orig\" ]; then mkdir -p \"$(dirname \"$orig\")\" 2>/dev/null; ")
+                  .append("if mv \"$dest\" \"$orig\" 2>/dev/null; then n=$((n+1)); echo \"已恢复 $orig\"; fi; ")
+                  .append("elif [ -e \"$orig\" ]; then echo \"跳过（原位置已有文件）$orig\"; fi; ");
+            } else {
+                sb.append("sz=$(du -sb \"$dest\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ")
+                  .append("if rm -rf \"$dest\" 2>/dev/null; then n=$((n+1)); b=$((b+sz)); echo \"已永久删除 $orig\"; fi; ");
+            }
+            sb.append("grep -v -F \"$dest\" \"$tmp\" > \"$tmp.2\" 2>/dev/null; mv \"$tmp.2\" \"$tmp\" 2>/dev/null; ");
+        }
+        sb.append("mv \"$tmp\" \"$idx\" 2>/dev/null; echo \"处理 $n 项\"; echo \"STAT=$n|$b\"");
+        return sb.toString();
+    }
+
     public static String trashInfoScript() {
         String dir = SD + "/.adgod-trash";
         return "sz=$(du -sb '" + dir + "' 2>/dev/null | cut -f1); "
