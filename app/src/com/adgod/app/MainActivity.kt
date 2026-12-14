@@ -104,6 +104,22 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** 配置文件的一行：开关(键=0/1)、参数(键=值)、规则(源|目标)、路径、注释/空行。 */
+class ConfigLine(
+    val kind: String,
+    var key: String = "",
+    initialValue: String = "",
+    val raw: String = "",
+    val note: String = "",
+) {
+    var value by mutableStateOf(initialValue)
+    fun serialize(): String = when (kind) {
+        "switch", "param" -> "$key=$value"
+        "rule", "path" -> value
+        else -> raw
+    }
+}
+
 /** 全局状态与业务动作：清理引擎仍是 Java 的 Cleaner/RootShell，UI 全 Compose。 */
 class AppState(private val activity: ComponentActivity) {
     var tab by mutableIntStateOf(0)
@@ -125,6 +141,9 @@ class AppState(private val activity: ComponentActivity) {
 
     var configName by mutableStateOf<String?>(null)
     var configText by mutableStateOf("")
+    var configRawMode by mutableStateOf(false)
+    val configLines = mutableStateListOf<ConfigLine>()
+    var editLine by mutableStateOf<ConfigLine?>(null)
     var showConfigMenu by mutableStateOf(false)
     var showCmd by mutableStateOf(false)
     var cmdText by mutableStateOf("")
@@ -147,7 +166,7 @@ class AppState(private val activity: ComponentActivity) {
             RootEnv.write(activity, "config.md",
                 cfg.replace(Regex("(?m)^统计清零=1"), "统计清零=0"))
         }
-        log("adgod 3.3.1 就绪 · 28 项任务 · 全部本地执行")
+        log("adgod 3.3.2 就绪 · 28 项任务 · 全部本地执行")
         checkRoot()
     }
 
@@ -224,7 +243,8 @@ class AppState(private val activity: ComponentActivity) {
         }
     }
 
-    private fun runAsync(label: String, block: () -> RootShell.Result) {
+    private fun runAsync(label: String, countStats: Boolean = true,
+                         block: () -> RootShell.Result) {
         if (running) { toast("正在执行，请稍候"); return }
         running = true
         log("▶ $label  ${now()}")
@@ -234,7 +254,7 @@ class AppState(private val activity: ComponentActivity) {
                 RootShell.Result(-1, "", t.message ?: "error")
             }
             val st = Cleaner.parseStats(r.combined())
-            accumulate(st[0], st[1])
+            if (countStats) accumulate(st[0], st[1])
             val body = r.combined().trim()
             if (body.isNotEmpty()) {
                 try { logFile.appendText(body + "\n") } catch (_: Throwable) {}
@@ -287,7 +307,7 @@ class AppState(private val activity: ComponentActivity) {
 
     fun runAnalysis(id: String, label: String) {
         if (!requireRoot()) return
-        runAsync("分析 $label") { Cleaner.run(activity, id) }
+        runAsync("分析 $label（只报告，不删除）", countStats = false) { Cleaner.run(activity, id) }
     }
 
     fun scanSelect(id: String, label: String) {
@@ -332,7 +352,7 @@ class AppState(private val activity: ComponentActivity) {
 
     fun runTrash(script: String, label: String) {
         if (!requireRoot()) return
-        runAsync(label) { RootShell.run(script, 120000L) }
+        runAsync(label, countStats = false) { RootShell.run(script, 120000L) }
     }
 
     fun runCmd() {
@@ -340,7 +360,7 @@ class AppState(private val activity: ComponentActivity) {
         if (cmd.isEmpty()) { toast("命令为空"); return }
         showCmd = false
         if (!requireRoot()) return
-        runAsync("自定义命令") { RootShell.run(cmd, 120000L) }
+        runAsync("自定义命令", countStats = false) { RootShell.run(cmd, 120000L) }
     }
 
     fun copyLog() {
@@ -356,13 +376,72 @@ class AppState(private val activity: ComponentActivity) {
         val name = RootEnv.fileNameOf(display)
         configName = display
         configText = RootEnv.read(activity, name)
+        configRawMode = false
+        parseConfig()
         showConfigMenu = false
     }
+
+    fun parseConfig() {
+        configLines.clear()
+        var pendingNote = ""
+        for (line in configText.lines()) {
+            val t = line.trim()
+            when {
+                t.isEmpty() -> configLines.add(ConfigLine("raw", raw = line))
+                t.startsWith("#") -> {
+                    val note = t.removePrefix("#").trim()
+                    if (note.isNotEmpty() && !note.startsWith("=") &&
+                        !note.startsWith("-")) pendingNote = note
+                    configLines.add(ConfigLine("raw", raw = line))
+                }
+                t.contains("=") && !t.contains("|") -> {
+                    val k = t.substringBefore("=").trim()
+                    val v = t.substringAfter("=").trim()
+                    configLines.add(ConfigLine(
+                        if (v == "0" || v == "1") "switch" else "param", k, v,
+                        note = pendingNote.ifEmpty { explainKey(k) }))
+                    pendingNote = ""
+                }
+                t.contains("|") -> {
+                    configLines.add(ConfigLine("rule", initialValue = t, note = pendingNote))
+                    pendingNote = ""
+                }
+                else -> {
+                    configLines.add(ConfigLine("path", initialValue = t, note = pendingNote))
+                    pendingNote = ""
+                }
+            }
+        }
+    }
+
+    /** 每个参数的通俗解释，显示在参数名下面；用户只改值，不用懂规则原文。 */
+    private fun explainKey(k: String): String = when {
+        k.endsWith("时间") -> "每天几点自动执行（时:分），需先开定时任务"
+        k == "定时任务" -> "总开关：开后按下面各时间自动清理"
+        k == "通知" -> "任务完成后发通知提醒"
+        k == "回收站" -> "开后删除先移入回收站，可恢复"
+        k == "统计清零" -> "设为开，下次打开时累计统计清零"
+        k == "脏段完成阈值" -> "脏段占比低于此值时跳过 GC（%）"
+        k == "重复最小MB" -> "小于此大小的文件不查重复"
+        k == "大文件阈值MB" -> "超过此大小才算大文件"
+        k == "旧文件天数" -> "超过这么多天没动算旧文件"
+        k == "截图天数" -> "超过这么多天的截图算旧截图"
+        k == "编译模式" -> "speed-profile 均衡 / speed 最快 / everything 全量"
+        k == "编译应用" -> "app 只编第三方 / all 全部应用"
+        k == "加速编译" -> "多线程并行编译，更快"
+        k == "强制重新编译" -> "忽略已有结果，全部重编"
+        k == "SQLite额外优化" -> "额外执行 ANALYZE 优化查询"
+        else -> "开 = 一键清理时执行这一项"
+    }
+
+    fun serializeConfig(): String =
+        configLines.joinToString("\n") { it.serialize() }
 
     fun saveConfig() {
         val display = configName ?: return
         val name = RootEnv.fileNameOf(display)
-        val ok = RootEnv.write(activity, name, configText)
+        val ok = RootEnv.write(activity, name,
+            if (configRawMode) configText else serializeConfig())
         if (ok) {
             val n = AdgodScheduler.rescheduleAll(activity)
             toast("已保存 $display" + if (n > 0) "，已排程 $n 个定时任务" else "")
@@ -376,6 +455,7 @@ class AppState(private val activity: ComponentActivity) {
         val name = RootEnv.fileNameOf(display)
         if (RootEnv.reset(activity, name)) {
             configText = RootEnv.read(activity, name)
+            parseConfig()
             toast("已恢复默认 $display")
         } else toast("恢复失败")
     }
@@ -495,7 +575,7 @@ private fun TopBar(state: AppState) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge)
-            Text("adgod 3.3.1 · 全部本地执行",
+            Text("adgod 3.3.2 · 全部本地执行",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
         }
@@ -809,7 +889,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
         item {
             MochiListSection {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("adgod 3.3.1", style = MochiTheme.textStyles.titleMedium,
+                    Text("adgod 3.3.2", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
                     Text("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" +
                         "界面：mochi-compose + LiquidDock（Apache-2.0）\n" +
@@ -872,20 +952,102 @@ private fun Dialogs(state: AppState) {
         }
     }
 
-    // 配置编辑器
+    // 配置编辑器：结构化 UI（开关/参数/规则列表），可切原文
     if (state.configName != null) {
         Dialog(onDismissRequest = { state.configName = null }) {
             MochiListSection(header = state.configName) {
-                Column(Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    MochiTextField(
-                        value = state.configText,
-                        onValueChange = { state.configText = it },
-                        singleLine = false,
-                        maxLines = 18,
-                        modifier = Modifier.fillMaxWidth().height(380.dp),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+                    Row(
+                        Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(if (state.configRawMode) "原文模式" else "开关拨动、参数填写、规则可增删",
+                            style = MochiTheme.textStyles.footnote,
+                            color = MochiTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f))
+                        MochiButton(
+                            onClick = {
+                                if (state.configRawMode) {
+                                    state.parseConfig()
+                                } else {
+                                    state.configText = state.serializeConfig()
+                                }
+                                state.configRawMode = !state.configRawMode
+                            },
+                            style = MochiButtonStyle.Text, minHeight = 36.dp,
+                        ) { Text(if (state.configRawMode) "结构化" else "原文") }
+                    }
+                    if (state.configRawMode) {
+                        MochiTextField(
+                            value = state.configText,
+                            onValueChange = { state.configText = it },
+                            singleLine = false,
+                            maxLines = 18,
+                            modifier = Modifier.fillMaxWidth().height(400.dp)
+                                .padding(horizontal = 10.dp),
+                        )
+                    } else {
+                        LazyColumn(Modifier.fillMaxWidth().height(400.dp)) {
+                            items(state.configLines.size) { i ->
+                                val line = state.configLines[i]
+                                when (line.kind) {
+                                    "switch" -> MochiListRow(
+                                        title = line.key,
+                                        subtitle = line.note,
+                                        trailing = {
+                                            MochiSwitch(
+                                                checked = line.value == "1",
+                                                onCheckedChange = {
+                                                    line.value = if (it) "1" else "0"
+                                                },
+                                            )
+                                        },
+                                    )
+                                    "param" -> MochiListRow(
+                                        title = line.key,
+                                        subtitle = line.note,
+                                        trailing = {
+                                            MochiTextField(
+                                                value = line.value,
+                                                onValueChange = { line.value = it },
+                                                modifier = Modifier.fillMaxWidth(0.42f),
+                                            )
+                                        },
+                                    )
+                                    "rule", "path" -> MochiListRow(
+                                        onClick = { state.editLine = line },
+                                        title = line.value.substringBefore("|")
+                                            .substringAfterLast('/').ifEmpty { line.value },
+                                        subtitle = line.note.ifEmpty { line.value },
+                                        trailing = {
+                                            MochiButton(
+                                                onClick = { state.configLines.removeAt(i) },
+                                                style = MochiButtonStyle.Text,
+                                                minHeight = 36.dp,
+                                            ) { Text("删除") }
+                                        },
+                                    )
+                                    else -> Unit
+                                }
+                            }
+                            item {
+                                MochiListRow(
+                                    title = "添加一条规则 / 路径",
+                                    subtitle = "源路径|目标路径，或单个路径",
+                                    leading = { Text("＋",
+                                        style = MochiTheme.textStyles.body.copy(fontSize = 18.sp)) },
+                                    onClick = {
+                                        state.configLines.add(
+                                            ConfigLine("rule", initialValue = "/storage/emulated/0/"))
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         MochiButton(onClick = { state.resetConfig() },
                             style = MochiButtonStyle.Tonal,
                             modifier = Modifier.weight(1f)) { Text("恢复默认") }
@@ -895,6 +1057,30 @@ private fun Dialogs(state: AppState) {
                         MochiButton(onClick = { state.saveConfig() },
                             modifier = Modifier.weight(1f)) { Text("保存") }
                     }
+                }
+            }
+        }
+    }
+
+    // 规则/路径单行编辑
+    if (state.editLine != null) {
+        val line = state.editLine!!
+        Dialog(onDismissRequest = { state.editLine = null }) {
+            MochiListSection(header = "编辑规则") {
+                Column(Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("格式：源路径|目标路径；名单类填单个路径",
+                        style = MochiTheme.textStyles.footnote,
+                        color = MochiTheme.colorScheme.onSurfaceVariant)
+                    MochiTextField(
+                        value = line.value,
+                        onValueChange = { line.value = it },
+                        singleLine = false,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    MochiButton(onClick = { state.editLine = null },
+                        modifier = Modifier.fillMaxWidth()) { Text("完成") }
                 }
             }
         }

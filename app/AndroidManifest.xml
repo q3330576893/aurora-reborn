@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.adgod.app"
-    android:versionCode="51"
-    android:versionName="3.3.1">
+    android:versionCode="52"
+    android:versionName="3.3.2">
 
 
     <!-- 定时任务开机恢复排程；清理完成通知。无网络权限，物理上无法联网。 -->
