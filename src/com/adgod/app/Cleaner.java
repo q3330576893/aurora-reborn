@@ -8,7 +8,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 22 项本地清理能力（17 项清理/优化 + 5 项只报告分析），全部通过 root shell 执行（无网络、无 daemon）。
+ * 28 项本地清理能力（20 项清理/优化 + 8 项只报告分析），全部通过 root shell 执行（无网络、无 daemon）。
  *
  * 本轮审查/修正要点：
  *  1) 所有路径、变量统一双引号；find 一律 -print0，删除/统计用 xargs -0，文件名含空格/中文/换行不会炸。
@@ -44,13 +44,19 @@ public final class Cleaner {
 
             {"apkclean", "安装包清理",   "opt",   "📦", "扫描 Download 安装包，勾选才删"},
             {"thumbclean","缩略图清理",  "opt",   "🖼", ".thumbnails 与图片磁盘缓存"},
-            {"dbvacuum", "数据库瘦身",   "opt",   "🗄", "integrity_check 后 VACUUM，不删库"},
+            {"dbvacuum", "数据库瘦身",   "opt",   "🗄", "WAL 合并 + integrity_check 后 VACUUM"},
+            {"memtrim",  "内存整理",     "opt",   "🧠", "drop_caches + 结束后台，一次性"},
+            {"emptydir", "空文件夹清理", "opt",   "📂", "全存储空目录深度清理，护相册"},
+            {"logfiles", "日志文件清理", "opt",   "🧾", "7天前 log/tmp/bak，勾选才删"},
 
             {"dupscan",  "重复文件扫描", "analysis", "🔍", "大小分组+SHA256，只报告不删除"},
             {"bigfiles", "大文件分析",   "analysis", "📦", "50MB+ 大文件 TOP100，只报告"},
             {"corpse",   "残留尸体扫描", "analysis", "🧟", "比对已安装包名，只报告"},
             {"storage",  "存储空间分析", "analysis", "📊", "分区与一级目录 TOP30，只报告"},
             {"oldfile",  "旧文件报告",   "analysis", "🕰", "久未动下载/截图，只报告可勾选删"},
+            {"cachetop", "应用缓存排行", "analysis", "🏆", "缓存 TOP30，可勾选清缓存"},
+            {"apptop",   "应用占用排行", "analysis", "📊", "内部/外部数据 TOP20，只报告"},
+            {"brokenlink","失效链接扫描","analysis", "🔗", "指向已删文件的软链接，可勾选删"},
     };
 
     private static final String SD = "/storage/emulated/0";
@@ -138,9 +144,16 @@ public final class Cleaner {
         else if ("bigfiles".equals(id)) body = bigFiles(c);
         else if ("corpse".equals(id)) body = corpseScan(c);
         else if ("storage".equals(id)) body = storageScan(c);
+        else if ("memtrim".equals(id)) body = memTrimScript();
+        else if ("emptydir".equals(id)) body = emptyDirScript();
+        else if ("logfiles".equals(id)) body = logFilesScript();
+        else if ("cachetop".equals(id)) body = cacheTopScan();
+        else if ("apptop".equals(id)) body = appTopScan();
+        else if ("brokenlink".equals(id)) body = brokenLinkScan();
         else return null;
         boolean reportOnly = "dupscan".equals(id) || "bigfiles".equals(id)
-                || "corpse".equals(id) || "storage".equals(id) || "oldfile".equals(id);
+                || "corpse".equals(id) || "storage".equals(id) || "oldfile".equals(id)
+                || "cachetop".equals(id) || "apptop".equals(id) || "brokenlink".equals(id);
         boolean trash = !estimate && !reportOnly
                 && "1".equals(val(cfg(c, "config.md"), "回收站"));
         if (estimate || reportOnly)
@@ -151,7 +164,7 @@ public final class Cleaner {
     private static long timeoutFor(String id) {
         if ("dex2".equals(id) || "f2fs".equals(id) || "sjk".equals(id)) return 240000L;
         if ("app".equals(id) || "system".equals(id) || "guilei".equals(id) || "mover".equals(id)) return 180000L;
-        if ("dupscan".equals(id) || "bigfiles".equals(id) || "corpse".equals(id) || "storage".equals(id) || "oldfile".equals(id) || "dbvacuum".equals(id)) return 240000L;
+        if ("dupscan".equals(id) || "bigfiles".equals(id) || "corpse".equals(id) || "storage".equals(id) || "oldfile".equals(id) || "dbvacuum".equals(id) || "cachetop".equals(id) || "apptop".equals(id) || "emptydir".equals(id) || "logfiles".equals(id)) return 240000L;
         return 90000L;
     }
 
@@ -818,6 +831,7 @@ public final class Cleaner {
             + "ok=$(sqlite3 \"$db\" 'PRAGMA integrity_check;' 2>/dev/null | head -n 1); "
             + "[ \"$ok\" = ok ] || { echo \"  跳过(校验失败) $db\"; continue; }; "
             + "before=$(stat -c %s \"$db\" 2>/dev/null); own=$(stat -c %u:%g \"$db\" 2>/dev/null); "
+            + "sqlite3 \"$db\" 'PRAGMA wal_checkpoint(TRUNCATE);' >/dev/null 2>&1; "
             + "sqlite3 \"$db\" 'VACUUM;' >/dev/null 2>&1 || continue; "
             + "case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; "
             + "after=$(stat -c %s \"$db\" 2>/dev/null); "
@@ -827,13 +841,86 @@ public final class Cleaner {
             + "echo \"VACUUM $n 个数据库，释放 $b 字节\"; echo \"STAT=$n|$b\"; rm -rf \"$T\"; fi";
     }
 
+
+    // ------------------------------------------------- 新增：内存整理 / 空文件夹 / 日志文件
+
+    /** 一次性内存整理：drop_caches + am kill-all，只报前后可用内存差，不常驻不压制。 */
+    private static String memTrimScript() {
+        return head("内存整理")
+            + "if [ \"$ADGOD_EST\" = 1 ]; then echo '预估：内存整理不删文件'; echo 'STAT=0|0'; else "
+            + "before=$(awk '/MemAvailable/{print $2}' /proc/meminfo 2>/dev/null); "
+            + "case \"$before\" in ''|*[!0-9]*) before=0;; esac; "
+            + "sync 2>/dev/null; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; "
+            + "am kill-all >/dev/null 2>&1; sleep 1; "
+            + "after=$(awk '/MemAvailable/{print $2}' /proc/meminfo 2>/dev/null); "
+            + "case \"$after\" in ''|*[!0-9]*) after=0;; esac; "
+            + "diff=$((after-before)); [ \"$diff\" -lt 0 ] && diff=0; "
+            + "echo \"可用内存 $((before/1024))MB -> $((after/1024))MB\"; "
+            + "echo \"STAT=0|$((diff*1024))\"; fi";
+    }
+
+    /** 全存储空文件夹深度清理：多轮 rmdir 处理嵌套空目录，保护相册类目录与回收站。 */
+    private static String emptyDirScript() {
+        return head("空文件夹深度清理") + tmpInit() + "d2=0; "
+            + "pass=0; while [ \"$pass\" -lt 3 ]; do pass=$((pass+1)); : > \"$L2\"; "
+            + "find '" + SD + "' -depth -mindepth 2 -type d -empty "
+            + "! -path '*/.adgod-trash*' ! -path '*/DCIM*' ! -path '*/Pictures*' "
+            + "! -path '*/Movies*' ! -path '*/Music*' -print0 2>/dev/null > \"$L2\"; "
+            + "c=$(adgod_rmdir_list \"$L2\"); d2=$((d2+c)); [ \"$c\" = 0 ] && break; done; "
+            + "rm -rf \"$T\"; echo \"删除空文件夹 $d2 个\"; echo \"STAT=$d2|0\"";
+    }
+
+    /** 7 天前的日志/临时/备份文件（Download + Android/data），一键模式全删，单项走勾选。 */
+    private static String logFilesScript() {
+        return head("日志/临时文件清理") + tmpInit()
+            + "find '" + SD + "/Download' '" + SD + "/Android/data' -maxdepth 6 -type f "
+            + "\\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) "
+            + "-mtime +7 ! -path '*/.adgod-trash/*' -print0 2>/dev/null >> \"$L\"; "
+            + "adgod_rm_list \"$L\" \"$R\"; " + tailFiles();
+    }
+
+    // ------------------------------------------------- 新增分析：缓存排行 / 应用占用 / 失效链接
+
+    private static String cacheTopScan() {
+        return head("应用缓存排行")
+            + "echo '缓存占用 TOP30（点「处理」可勾选清理）：'; "
+            + "for base in /data/data '" + SD + "/Android/data'; do [ -d \"$base\" ] || continue; "
+            + "for d in \"$base\"/*/cache \"$base\"/*/code_cache; do [ -d \"$d\" ] || continue; "
+            + "sz=$(du -sk \"$d\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) continue;; esac; "
+            + "[ \"$sz\" -gt 1024 ] && printf '%s\\t%s\\n' \"$sz\" \"$d\"; done; done "
+            + "| sort -rn | head -30 | awk -F'\\t' '{printf \"%8.1f MB  %s\\n\", $1/1024, $2}'; "
+            + "echo 'STAT=0|0'";
+    }
+
+    private static String appTopScan() {
+        return head("应用占用排行")
+            + "echo '== 内部数据 /data/data TOP20 =='; "
+            + "du -sk /data/data/* 2>/dev/null | sort -rn | head -20 "
+            + "| awk '{printf \"%8.1f MB  %s\\n\", $1/1024, $2}'; "
+            + "echo '== 外部数据 Android/data TOP20 =='; "
+            + "du -sk '" + SD + "/Android/data'/* 2>/dev/null | sort -rn | head -20 "
+            + "| awk '{printf \"%8.1f MB  %s\\n\", $1/1024, $2}'; "
+            + "echo 'STAT=0|0'";
+    }
+
+    private static String brokenLinkScan() {
+        return head("失效链接扫描") + tmpInit()
+            + "find '" + SD + "' -type l -print0 2>/dev/null > \"$L\"; "
+            + "xargs -0 sh -c 'out=$1; shift; n=0; for f in \"$@\"; do [ -e \"$f\" ] && continue; "
+            + "n=$((n+1)); [ \"$n\" -le 50 ] && echo \"失效链接: $f\"; done; echo \"$n\" > \"$out\" ' sh \"$T/n\" < \"$L\" 2>/dev/null; "
+            + "n=$(cat \"$T/n\" 2>/dev/null); case \"$n\" in ''|*[!0-9]*) n=0;; esac; "
+            + "rm -rf \"$T\"; echo \"共 $n 个失效链接（点「处理」勾选删除）\"; echo \"STAT=$n|0\"";
+    }
+
     // ------------------------------------------------- 勾选处理（扫描→勾选→删除）
     // 输出协议：每行 ADGOD_ITEM<TAB>字节数<TAB>绝对路径。UI 解析后弹勾选框，
     // 用户勾什么删什么；不勾选绝不删除。删除尊重 config.md 的回收站开关。
 
     public static boolean isSelectable(String id) {
         return "apkclean".equals(id) || "oldfile".equals(id)
-                || "corpse".equals(id) || "dupscan".equals(id);
+                || "corpse".equals(id) || "dupscan".equals(id)
+                || "cachetop".equals(id) || "logfiles".equals(id)
+                || "brokenlink".equals(id);
     }
 
     public static String scanListScript(Context c, String id) {
@@ -885,6 +972,29 @@ public final class Cleaner {
                 + "awk -F'\\t' '{if($1==ph){printf \"ADGOD_ITEM\\t%s\\t%s\\n\", $2, $3} else {ph=$1}}' \"$T/hsorted\"; "
                 + "rm -rf \"$T\"";
         }
+        if ("logfiles".equals(id)) {
+            return tmpInit()
+                + "find '" + SD + "/Download' '" + SD + "/Android/data' -maxdepth 6 -type f "
+                + "\\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) "
+                + "-mtime +7 ! -path '*/.adgod-trash/*' -print0 2>/dev/null > \"$L\"; "
+                + "xargs -0 -n 64 sh -c 'for f in \"$@\"; do [ -f \"$f\" ] || continue; " + sizeOf + item
+                + "done' sh < \"$L\" 2>/dev/null; rm -rf \"$T\"";
+        }
+        if ("cachetop".equals(id)) {
+            return tmpInit()
+                + "for base in /data/data '" + SD + "/Android/data'; do [ -d \"$base\" ] || continue; "
+                + "for d in \"$base\"/*/cache \"$base\"/*/code_cache; do [ -d \"$d\" ] || continue; "
+                + "sz=$(du -sk \"$d\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) continue;; esac; "
+                + "[ \"$sz\" -gt 1024 ] && printf '%s\\t%s\\n' \"$((sz*1024))\" \"$d\"; done; done "
+                + "| sort -rn | head -30 | awk -F'\\t' '{printf \"ADGOD_ITEM\\t%s\\t%s\\n\", $1, $2}'; "
+                + "rm -rf \"$T\"";
+        }
+        if ("brokenlink".equals(id)) {
+            return tmpInit()
+                + "find '" + SD + "' -type l -print0 2>/dev/null > \"$L\"; "
+                + "xargs -0 sh -c 'for f in \"$@\"; do [ -e \"$f\" ] && continue; "
+                + "printf \"ADGOD_ITEM\\t0\\t%s\\n\" \"$f\"; done' sh < \"$L\" 2>/dev/null; rm -rf \"$T\"";
+        }
         return "echo '该任务不支持勾选处理'";
     }
 
@@ -909,7 +1019,7 @@ public final class Cleaner {
                 }
                 sb.append("fi; ");
             } else {
-                sb.append("if [ -f \"$f\" ]; then sz=$(stat -c %s \"$f\" 2>/dev/null); ");
+                sb.append("if [ -f \"$f\" ] || [ -L \"$f\" ]; then sz=$(stat -c %s \"$f\" 2>/dev/null); ");
                 sb.append("case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
                 if (trash) {
                     sb.append("dest=\"$ADGOD_TRASH_DIR/$(date +%Y%m%d%H%M%S)_$$_${i}_$(basename \"$f\")\"; ");

@@ -231,7 +231,7 @@ public class MainActivity extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
         titleView = tv("清理", 17, TEXT, true);
         titleView.setLetterSpacing(0.02f);
-        subtitleView = tv("adgod 3.2.7 · 全部本地执行", 10.5f, SUB, false);
+        subtitleView = tv("adgod 3.2.8 · 全部本地执行", 10.5f, SUB, false);
         subtitleView.setLetterSpacing(0.06f);
         col.addView(titleView);
         col.addView(subtitleView, top(dp(G4)));
@@ -303,6 +303,9 @@ public class MainActivity extends Activity {
         tabBar.setScrim(0x14FFFFFF);
         tabBar.setTabCount(4);
         tabBar.setSelectedIndex(0, false);
+        tabBar.setOnTabSelectListener(new GlassBar.OnTabSelectListener() {
+            public void onTabSelect(int idx) { switchTab(idx, true); }
+        });
         tabBar.setCorners(dpf(32), dpf(32), dpf(32), dpf(32));
         tabBar.setElevation(dpf(18));
 
@@ -379,8 +382,9 @@ public class MainActivity extends Activity {
         }
 
         if (pages[idx] != null && motion) {
-            pages[idx].animate().alpha(1f).translationY(0f).setDuration(200)
-                    .setInterpolator(new DecelerateInterpolator(1.4f)).start();
+            pages[idx].animate().alpha(1f).translationY(0f).setDuration(320)
+                    .setInterpolator(new android.view.animation.OvershootInterpolator(0.9f))
+                    .start();
         }
 
         if (tabBar != null) tabBar.setSelectedIndex(idx, motion);
@@ -546,7 +550,7 @@ public class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setPadding(dp(G12), dp(G12), dp(G12), dp(G12));
-        box.setBackground(Blur.glass(CARD_FILL, 0x2EFFFFFF, dpf(20)));
+        box.setBackground(Blur.glass(CARD_FILL, 0x2EFFFFFF, dpf(28)));
         TextView v = tv(value, 15, valueColor, true);
         TextView l = tv(label, 9.5f, MUTED, false);
         l.setLetterSpacing(0.06f);
@@ -809,7 +813,7 @@ public class MainActivity extends Activity {
 
         GlassCard about = new GlassCard(this, 18);
         about.setPadding(dp(G16), dp(G16), dp(G16), dp(G16));
-        about.addView(tv("adgod  3.2.7", 15, TEXT, true));
+        about.addView(tv("adgod  3.2.8", 15, TEXT, true));
         TextView v = tv("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n"
                 + "所有清理动作都在本机 root 权限下完成，规则完全透明可改。", 10.5f, SUB, false);
         v.setLineSpacing(dpf(3), 1f);
@@ -822,7 +826,7 @@ public class MainActivity extends Activity {
     private LinearLayout groupCard() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(Blur.glass(CARD_FILL, 0x2EFFFFFF, dpf(24)));
+        c.setBackground(Blur.glass(CARD_FILL, 0x2EFFFFFF, dpf(28)));
         c.setPadding(dp(18), dp(6), dp(18), dp(6));
         return c;
     }
@@ -871,14 +875,15 @@ public class MainActivity extends Activity {
 
         final boolean analysis = "analysis".equals(group);
         final boolean selectable = Cleaner.isSelectable(id);
-        String goText = analysis ? "分析" : ("apkclean".equals(id) ? "选择" : "清理");
+        String goText = analysis ? "分析"
+                : (("apkclean".equals(id) || "logfiles".equals(id)) ? "选择" : "清理");
         TextView go = secondaryButton(goText, 12);
         go.setContentDescription((analysis ? "分析任务（只报告）：" : "清理任务：") + title + "，" + desc);
         go.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 press(v);
                 if (analysis) runAnalysis(id, title);
-                else if ("apkclean".equals(id)) scanSelect(id, title);
+                else if ("apkclean".equals(id) || "logfiles".equals(id)) scanSelect(id, title);
                 else confirmTask(id, title);
             }
         });
@@ -1011,6 +1016,7 @@ public class MainActivity extends Activity {
         t.setPadding(dp(G20), 0, dp(G20), 0);
         t.setBackground(primaryBg());
         t.setElevation(dpf(3));
+        elasticTouch(t);
         return t;
     }
 
@@ -1032,6 +1038,7 @@ public class MainActivity extends Activity {
         t.setMinimumHeight(dp(48));
         t.setPadding(dp(G16), 0, dp(G16), 0);
         t.setBackground(Blur.glass(0x2EFFFFFF, 0x40FFFFFF, dpf(24)));
+        elasticTouch(t);
         return t;
     }
 
@@ -1041,6 +1048,7 @@ public class MainActivity extends Activity {
         t.setMinimumHeight(dp(48));
         t.setPadding(dp(G8), 0, dp(G8), 0);
         t.setBackgroundColor(0x00000000);
+        elasticTouch(t);
         return t;
     }
 
@@ -1054,12 +1062,41 @@ public class MainActivity extends Activity {
     }
 
     private void press(final View v) {
-        v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(70)
+        if (!motionOn) return;
+        v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+        v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(80)
+                .setInterpolator(new DecelerateInterpolator(1.5f))
                 .withEndAction(new Runnable() {
                     public void run() {
-                        v.animate().scaleX(1f).scaleY(1f).setDuration(110).start();
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(220)
+                                .setInterpolator(
+                                        new android.view.animation.OvershootInterpolator(2.4f))
+                                .start();
                     }
                 }).start();
+    }
+
+    /** 所有按钮统一弹性按压：按下缩小+触感，松手弹簧回弹（不拦截点击）。 */
+    private void elasticTouch(final View v) {
+        v.setOnTouchListener(new View.OnTouchListener() {
+            public boolean onTouch(View view, android.view.MotionEvent e) {
+                if (!motionOn) return false;
+                int a = e.getActionMasked();
+                if (a == android.view.MotionEvent.ACTION_DOWN) {
+                    view.performHapticFeedback(
+                            android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                    view.animate().scaleX(0.94f).scaleY(0.94f).setDuration(80)
+                            .setInterpolator(new DecelerateInterpolator(1.5f)).start();
+                } else if (a == android.view.MotionEvent.ACTION_UP
+                        || a == android.view.MotionEvent.ACTION_CANCEL) {
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(240)
+                            .setInterpolator(
+                                    new android.view.animation.OvershootInterpolator(2.4f))
+                            .start();
+                }
+                return false;
+            }
+        });
     }
 
     // =============================================================== 偏好
@@ -1099,7 +1136,9 @@ public class MainActivity extends Activity {
                 {"system", "系统缓存清理"}, {"wx", "微信清理"}, {"qq", "QQ清理"},
                 {"sjk", "数据库优化"}, {"dy", "短视频清理"}, {"dex2", "自动编译"},
                 {"guilei", "文件归类"}, {"mover", "文件归档"}, {"apkclean", "安装包清理"},
-                {"thumbclean", "缩略图清理"}, {"dbvacuum", "数据库瘦身"}
+                {"thumbclean", "缩略图清理"}, {"dbvacuum", "数据库瘦身"},
+                {"memtrim", "内存整理"}, {"emptydir", "空文件夹清理"},
+                {"logfiles", "日志文件清理"}
         };
         for (String[] m : map) {
             String v = valueOf(cfg, m[1]);
@@ -1250,7 +1289,28 @@ public class MainActivity extends Activity {
                 .putLong("total_bytes", totalBytes).apply();
         ui.post(new Runnable() {
             public void run() {
-                if (heroNum != null) heroNum.setText(String.valueOf(totalItems));
+                if (heroNum != null) {
+                    long from = 0;
+                    try { from = Long.parseLong(heroNum.getText().toString()); }
+                    catch (Throwable ignored) {}
+                    if (motionOn && from != totalItems) {
+                        android.animation.ValueAnimator va =
+                                android.animation.ValueAnimator.ofFloat(from, totalItems);
+                        va.setDuration(650);
+                        va.setInterpolator(new DecelerateInterpolator(1.6f));
+                        va.addUpdateListener(new android.animation.ValueAnimator
+                                .AnimatorUpdateListener() {
+                            public void onAnimationUpdate(
+                                    android.animation.ValueAnimator a) {
+                                heroNum.setText(String.valueOf(
+                                        Math.round((Float) a.getAnimatedValue())));
+                            }
+                        });
+                        va.start();
+                    } else {
+                        heroNum.setText(String.valueOf(totalItems));
+                    }
+                }
                 if (heroBytes != null) heroBytes.setText(human(totalBytes));
                 if (statBytes != null) statBytes.setText(human(totalBytes));
             }
@@ -1330,12 +1390,14 @@ public class MainActivity extends Activity {
         cancel.setMinimumHeight(dp(48));
         cancel.setBackground(Blur.glass(0x0DFFFFFF, 0x1FFFFFFF, dpf(14)));
         cancel.setContentDescription("取消");
+        elasticTouch(cancel);
 
         TextView ok = tv(okText, 13, 0xFF1A1405, true);
         ok.setGravity(Gravity.CENTER);
         ok.setMinimumHeight(dp(48));
         ok.setBackground(primaryBg());
         ok.setContentDescription(okText);
+        elasticTouch(ok);
 
         LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
@@ -1598,7 +1660,7 @@ public class MainActivity extends Activity {
         new Thread(new Runnable() {
             public void run() {
                 RootShell.Result r = RootShell.run(Cleaner.deleteSelectedScript(
-                        MainActivity.this, chosen, "corpse".equals(id)), 240000L);
+                        MainActivity.this, chosen, "corpse".equals(id) || "cachetop".equals(id)), 240000L);
                 long[] st = Cleaner.parseStats(r.combined());
                 accumulate(st[0], st[1]);
                 lastDurationMs = System.currentTimeMillis() - t0;

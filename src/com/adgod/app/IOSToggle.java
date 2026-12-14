@@ -55,8 +55,8 @@ public class IOSToggle extends View {
             return;
         }
         switchAnim = ValueAnimator.ofFloat(anim, target);
-        switchAnim.setDuration(200);
-        switchAnim.setInterpolator(new DecelerateInterpolator(1.5f));
+        switchAnim.setDuration(300);
+        switchAnim.setInterpolator(new OvershootInterpolator(1.3f));
         switchAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
             public void onAnimationUpdate(ValueAnimator va) {
@@ -113,7 +113,11 @@ public class IOSToggle extends View {
         shadowPaint.setColor(0x4D000000);
         canvas.drawCircle(cx, cy + Blur.dpf(getContext(), 0.8f), radius + 0.2f, shadowPaint);
         thumbPaint.setAlpha((int) (255 * enabledAlpha));
-        canvas.drawCircle(cx, cy, Math.max(1f, radius - 0.5f), thumbPaint);
+        float stretch = pressed ? Blur.dpf(getContext(), 5f) : 0f;
+        float dir = checked ? -1f : 1f;
+        canvas.drawRoundRect(cx - radius + 0.5f + Math.min(0f, dir * stretch), cy - radius + 0.5f,
+                cx + radius - 0.5f + Math.max(0f, dir * stretch), cy + radius - 0.5f,
+                radius, radius, thumbPaint);
         thumbPaint.setAlpha(255);
     }
 
@@ -123,14 +127,17 @@ public class IOSToggle extends View {
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             pressed = true;
+            invalidate();
             animate().cancel();
             animate().scaleX(0.93f).scaleY(0.93f).setDuration(100).setInterpolator(new DecelerateInterpolator()).start();
             return true;
         }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             pressed = false;
+            invalidate();
             bounceBack();
             if (action == MotionEvent.ACTION_UP) {
+                performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
                 checked = !checked;
                 setChecked(checked, true);
                 if (listener != null) listener.onChanged(checked);

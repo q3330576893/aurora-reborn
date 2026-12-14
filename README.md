@@ -6,7 +6,7 @@ adgod 是完全离线的 Android root 清理应用：所有清理通过 root she
 
 - **包名**：`com.adgod.app`
 - **模块 ID**：`adgod`
-- **版本**：3.2.7（versionCode 38）
+- **版本**：3.2.8（versionCode 38）
 - **兼容**：Android 7.0–15（minSdk 24 / targetSdk 35）
 - **界面**：黑金玻璃拟态，真透明悬浮底栏，分析单独一页
 
@@ -19,13 +19,13 @@ adgod 是完全离线的 Android root 清理应用：所有清理通过 root she
 | 文件 | 说明 |
 |---|---|
 | `adgod.apk` | 独立 APK，直接安装 |
-| `adgod_v3.2.7.zip` | Magisk / KernelSU / APatch 模块，刷入后自动安装 APK |
+| `adgod_v3.2.8.zip` | Magisk / KernelSU / APatch 模块，刷入后自动安装 APK |
 
 > 从旧版升级：包名已改为 `com.adgod.app`，是新应用，请先卸载旧版再装；旧模块也请先移除。
 
 ---
 
-## 功能：22 项（17 清理/优化 + 5 分析）
+## 功能：28 项（20 清理/优化 + 8 分析）
 
 ### 基础清理
 规则垃圾、碎片文件、空文件、日志缓存、脏块整理（脏段低于阈值自动跳过 GC）
@@ -34,10 +34,10 @@ adgod 是完全离线的 Android root 清理应用：所有清理通过 root she
 应用缓存、系统缓存、微信、QQ/TIM、短视频（只清 cache，不碰聊天记录与照片）
 
 ### 深度优化
-Dex2oat 编译、数据库优化、文件归类、MounterMover、安装包勾选清理、缩略图清理、数据库瘦身（integrity_check 通过才 VACUUM）
+Dex2oat 编译、数据库优化、文件归类、MounterMover、安装包勾选清理、缩略图清理、数据库瘦身（WAL 合并 + integrity_check 通过才 VACUUM）、内存整理（drop_caches + 结束后台）、空文件夹深度清理、日志/临时文件勾选清理
 
 ### 空间分析（只报告）
-重复文件（SHA256 验真）、大文件 TOP100、残留扫描（比对已安装包名）、存储分析、旧文件报告。重复/残留/旧文件可点「处理」**勾选删除**，勾什么删什么。
+重复文件（SHA256 验真）、大文件 TOP100、残留扫描（比对已安装包名）、存储分析、旧文件报告、应用缓存排行 TOP30、应用占用排行、失效链接扫描。重复/残留/旧文件/缓存排行/失效链接可点「处理」**勾选删除**，勾什么删什么。
 
 ### 全部做实，没有空按钮
 - **定时任务**：配置文件设 `定时任务=1` + 每项时间，到点自动执行，开机自动恢复排程（默认关）
@@ -69,7 +69,7 @@ Dex2oat 编译、数据库优化、文件归类、MounterMover、安装包勾选
 
 ## 安装
 
-**刷模块（推荐）**：Magisk / KernelSU / APatch → 模块 → 从本地安装 → 选 `adgod_v3.2.7.zip` → 重启。自动安装失败时 APK 在 `/sdcard/Download/adgod.apk`，手动点装。
+**刷模块（推荐）**：Magisk / KernelSU / APatch → 模块 → 从本地安装 → 选 `adgod_v3.2.8.zip` → 重启。自动安装失败时 APK 在 `/sdcard/Download/adgod.apk`，手动点装。
 
 **只装 APK**：直接安装 `adgod.apk`，首次打开授予 root。
 
@@ -83,7 +83,7 @@ Dex2oat 编译、数据库优化、文件归类、MounterMover、安装包勾选
 python3 tools/make_icon.py   # 生成五档黑金图标 res/mipmap-*/ic_launcher.png
 # 本地 Windows 构建（路径可用 ADGOD_* 环境变量覆盖）：
 python build.py              # 产出 out/adgod.apk
-python build_module.py       # 产出 adgod_v3.2.7.zip（需先把 APK 放到仓库根 adgod.apk）
+python build_module.py       # 产出 adgod_v3.2.8.zip（需先把 APK 放到仓库根 adgod.apk）
 ```
 
 GitHub Actions（`.github/workflows/build.yml`）在每次 push 到 main 时自动生成图标并构建 APK；`release.yml` 把指定 run 的 APK 打成模块并发布 Release（只放一个 APK + 一个模块 zip）。
@@ -96,7 +96,7 @@ build.py / build_module.py        # APK 构建 / 模块打包（可复现）
 tools/make_icon.py                # 黑金图标生成器
 src/com/adgod/app/
   MainActivity.java               # 四页签 UI（清理/优化/分析/设置）
-  Cleaner.java                    # 22 项任务脚本 + 勾选处理 + 回收站
+  Cleaner.java                    # 28 项任务脚本 + 勾选处理 + 回收站
   RootShell.java                  # su 执行层
   RootEnv.java                    # 7 份配置原子读写
   RuleDoc.java                    # 规则说明与模板

@@ -14,8 +14,11 @@ import android.graphics.RectF;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.os.Build;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
 
 /**
@@ -70,6 +73,84 @@ public class GlassBar extends FrameLayout {
     private boolean agslTried;
     private int tabCount;
     private float lensPos = -1f;
+    // LiquidDock 式交互：按住透镜鼓起跟手拖动，停留 95ms 或松手切换
+    public interface OnTabSelectListener { void onTabSelect(int idx); }
+    private OnTabSelectListener tabListener;
+    private float lensScale = 1f;
+    private ValueAnimator scaleAnim;
+    private boolean dragging;
+    private int hoverIdx = -1;
+    private final Runnable dwellRunnable = new Runnable() {
+        @Override public void run() {
+            if (dragging && hoverIdx >= 0 && tabListener != null) {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                tabListener.onTabSelect(hoverIdx);
+            }
+        }
+    };
+
+    public void setOnTabSelectListener(OnTabSelectListener l) { tabListener = l; }
+
+    private void animateLensScale(float target) {
+        if (scaleAnim != null) scaleAnim.cancel();
+        scaleAnim = ValueAnimator.ofFloat(lensScale, target);
+        scaleAnim.setDuration(180);
+        scaleAnim.setInterpolator(new OvershootInterpolator(1.8f));
+        scaleAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override public void onAnimationUpdate(ValueAnimator a) {
+                lensScale = (Float) a.getAnimatedValue(); invalidate();
+            }
+        });
+        scaleAnim.start();
+    }
+
+    @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+        return tabCount > 0 && tabListener != null
+                && e.getActionMasked() == MotionEvent.ACTION_DOWN;
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent e) {
+        if (tabCount <= 0 || tabListener == null) return super.onTouchEvent(e);
+        float cell = getWidth() / (float) tabCount;
+        if (cell <= 0f) return true;
+        int idx = Math.max(0, Math.min(tabCount - 1, (int) (e.getX() / cell)));
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                dragging = true;
+                hoverIdx = idx;
+                if (lensAnim != null) { lensAnim.cancel(); lensAnim = null; }
+                lensPos = Math.max(0f, Math.min(tabCount - 1f, e.getX() / cell - 0.5f));
+                animateLensScale(1.16f);
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                invalidate();
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                lensPos = Math.max(0f, Math.min(tabCount - 1f, e.getX() / cell - 0.5f));
+                if (idx != hoverIdx) {
+                    hoverIdx = idx;
+                    removeCallbacks(dwellRunnable);
+                    postDelayed(dwellRunnable, 95);
+                }
+                invalidate();
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                dragging = false;
+                removeCallbacks(dwellRunnable);
+                animateLensScale(1f);
+                if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                    tabListener.onTabSelect(idx);
+                    setSelectedIndex(idx, true);
+                } else {
+                    setSelectedIndex(Math.round(lensPos), true);
+                }
+                hoverIdx = -1;
+                return true;
+            default:
+                return true;
+        }
+    }
     private ValueAnimator lensAnim;
     private long lastRefreshMs;
     private final Runnable refreshRunnable = new Runnable() {
@@ -131,8 +212,8 @@ public class GlassBar extends FrameLayout {
         if (lensAnim != null) { lensAnim.cancel(); lensAnim = null; }
         if (!animate || lensPos < 0f) { lensPos = idx; invalidate(); return; }
         lensAnim = ValueAnimator.ofFloat(lensPos, idx);
-        lensAnim.setDuration(220);
-        lensAnim.setInterpolator(new DecelerateInterpolator(1.6f));
+        lensAnim.setDuration(340);
+        lensAnim.setInterpolator(new OvershootInterpolator(1.15f));
         lensAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override public void onAnimationUpdate(ValueAnimator a) {
                 lensPos = (Float) a.getAnimatedValue(); invalidate();
@@ -207,7 +288,9 @@ public class GlassBar extends FrameLayout {
 
     @Override protected void onDetachedFromWindow() {
         removeCallbacks(refreshRunnable);
+        removeCallbacks(dwellRunnable);
         if (lensAnim != null) { lensAnim.cancel(); lensAnim = null; }
+        if (scaleAnim != null) { scaleAnim.cancel(); scaleAnim = null; }
         if (blur != null) { blur.recycle(); blur = null; }
         super.onDetachedFromWindow();
     }
@@ -243,8 +326,8 @@ public class GlassBar extends FrameLayout {
 
     private void drawLens(Canvas canvas, Bitmap b, float cx, float cy, float r) {
         float cell = tabCount > 0 ? getWidth() / (float) tabCount : r * 2f;
-        float lw = Math.min(cell - Blur.dpf(getContext(), 10f), r * 2.6f);
-        float lh = Math.min(getHeight() - Blur.dpf(getContext(), 12f), r * 2f);
+        float lw = Math.min(cell - Blur.dpf(getContext(), 10f), r * 2.6f) * lensScale;
+        float lh = Math.min(getHeight() - Blur.dpf(getContext(), 12f), r * 2f) * lensScale;
         RectF lens = new RectF(cx - lw / 2f, cy - lh / 2f, cx + lw / 2f, cy + lh / 2f);
         float lr = lh / 2f;
         if (b != null && !b.isRecycled()) {
@@ -252,7 +335,8 @@ public class GlassBar extends FrameLayout {
             lensClip.reset();
             lensClip.addRoundRect(lens, lr, lr, Path.Direction.CW);
             canvas.clipPath(lensClip);
-            float bw = getWidth() * 1.08f, bh = getHeight() * 1.08f;
+            float mag = 1.08f + (lensScale - 1f) * 0.45f;
+            float bw = getWidth() * mag, bh = getHeight() * mag;
             float left = cx - (cx / (float) getWidth()) * bw;
             float top = cy - (cy / (float) getHeight()) * bh;
             srcRect.set(0, 0, b.getWidth(), b.getHeight());
