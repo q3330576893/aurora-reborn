@@ -246,7 +246,10 @@ public final class Cleaner {
             + "}; ";
     }
 
-    /** 私有编码索引；所有操作通过 flock 串行，进程退出自动释放锁。 */
+    /**
+     * 私有编码索引；所有操作通过 flock 串行，进程退出自动释放锁。
+     * mksh 可能在执行外部命令时关闭 FD 9。shell 保留它持锁，仅为 flock 复制到 FD 1。
+     */
     private static String trashShellFunctions() {
         return "ADGOD_TRASH_DIR='/storage/emulated/0/.adgod-trash'\n"
             + "ADGOD_INDEX_DIR='/data/data/com.adgod.app/files/.adgod-recycle'\n"
@@ -325,8 +328,8 @@ public final class Cleaner {
             + "    mkdir -p \"$ADGOD_INDEX_DIR\" \"$ADGOD_TRASH_DIR\" 2>/dev/null || return 1\n"
             + "    command -v flock >/dev/null 2>&1 || { echo '缺少 flock，回收站未执行' >&2; return 1; }\n"
             + "    [ ! -L \"$ADGOD_INDEX_DIR/lock\" ] || return 1\n"
-            + "    exec 9>\"$ADGOD_INDEX_DIR/lock\" || return 1\n"
-            + "    flock -x 9 || { exec 9>&-; return 1; }\n"
+            + "    exec 9>>\"$ADGOD_INDEX_DIR/lock\" || return 1\n"
+            + "    flock -x 1 >&9 || { exec 9>&-; return 1; }\n"
             + "    ADGOD_INDEX_FILE=\"$ADGOD_INDEX_DIR/index.tsv\"\n"
             + "    if adgod_path_present \"$ADGOD_INDEX_FILE\"; then\n"
             + "        [ -f \"$ADGOD_INDEX_FILE\" ] && [ ! -L \"$ADGOD_INDEX_FILE\" ] || { adgod_unlock_index; return 1; }\n"
@@ -346,7 +349,7 @@ public final class Cleaner {
             + "        mv -f \"$adgod_migration\" \"$ADGOD_INDEX_FILE\" || { rm -f \"$adgod_migration\"; adgod_unlock_index; return 1; }\n"
             + "    fi\n"
             + "}\n"
-            + "adgod_unlock_index() { flock -u 9 2>/dev/null; exec 9>&-; }\n"
+            + "adgod_unlock_index() { flock -u 1 >&9; exec 9>&-; }\n"
             + "adgod_index_append_locked() {\n"
             + "    adgod_new=$(mktemp \"$ADGOD_INDEX_DIR/.index.XXXXXX\") || return 1\n"
             + "    if ! cat \"$ADGOD_INDEX_FILE\" > \"$adgod_new\" || ! adgod_write_record \"$1\" \"$2\" >> \"$adgod_new\"; then\n"
