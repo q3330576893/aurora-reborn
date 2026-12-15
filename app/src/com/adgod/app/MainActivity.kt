@@ -10,11 +10,6 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.sizeIn
@@ -157,7 +152,7 @@ class AppState(private val activity: ComponentActivity) {
     var totalBytes by mutableLongStateOf(0)
     var lastMs by mutableLongStateOf(-1)
     var logExpanded by mutableStateOf(false)
-    val logLines = mutableStateListOf<String>()
+    var logLines by mutableStateOf<List<String>>(emptyList())
 
     var confirmTitle by mutableStateOf<String?>(null)
     var confirmMsg by mutableStateOf("")
@@ -196,7 +191,7 @@ class AppState(private val activity: ComponentActivity) {
             RootEnv.write(activity, "config.md",
                 cfg.replace(Regex("(?m)^统计清零=1"), "统计清零=0"))
         }
-        log("adgod 3.3.8 就绪 · 28 项任务 · 全部本地执行")
+        log("adgod 3.3.9 就绪 · 28 项任务 · 全部本地执行")
         checkRoot()
     }
 
@@ -216,9 +211,12 @@ class AppState(private val activity: ComponentActivity) {
                     "  " + s + "\n")
         } catch (_: Throwable) {}
         activity.runOnUiThread {
-            logLines.add(s)
-            while (logLines.size > 400) logLines.removeAt(0)
+            appendLogLines(listOf(s))
         }
+    }
+
+    private fun appendLogLines(lines: List<String>) {
+        if (lines.isNotEmpty()) logLines = (logLines + lines).takeLast(400)
     }
 
     fun fullLogText(): String = try {
@@ -299,7 +297,7 @@ class AppState(private val activity: ComponentActivity) {
                 try { logFile.appendText(body + "\n") } catch (_: Throwable) {}
             }
             activity.runOnUiThread {
-                if (body.isNotEmpty()) body.lines().take(120).forEach { logLines.add(it) }
+                if (body.isNotEmpty()) appendLogLines(body.lines().take(120))
                 lastMs = System.currentTimeMillis() - t0
                 running = false
                 log("✔ 完成 $label  ${now()}")
@@ -449,7 +447,7 @@ class AppState(private val activity: ComponentActivity) {
         toast("日志已复制")
     }
 
-    fun clearLog() { logLines.clear(); try { logFile.writeText("") } catch (_: Throwable) {}; toast("日志已清空（含本地日志文件）") }
+    fun clearLog() { logLines = emptyList(); try { logFile.writeText("") } catch (_: Throwable) {}; toast("日志已清空（含本地日志文件）") }
 
     fun openConfig(display: String) {
         val name = RootEnv.fileNameOf(display)
@@ -584,27 +582,19 @@ fun AdgodApp(state: AppState) {
                     BackdropArt()
                     Column(Modifier.fillMaxSize().statusBarsPadding()) {
                         TopBar(state)
-                        AnimatedContent(
-                            targetState = state.tab,
-                            transitionSpec = {
-                                (fadeIn() + slideInVertically { it / 24 }) togetherWith fadeOut()
-                            },
-                            label = "tab",
-                        ) { tab ->
-                            when (tab) {
-                                0 -> HomePage(state, dockClear(stripWidth, hasAction = false))
-                                1 -> TaskPage(state, "深度优化", "opt",
-                                    "Dex2oat 全量编译耗时较长（3~10 分钟），建议插电时执行；" +
-                                        "数据库瘦身先 WAL 合并 + integrity_check 通过才 VACUUM，绝不删库；" +
-                                        "安装包与日志文件先扫描勾选，确认后删除。",
-                                    dockClear(stripWidth, hasAction = false))
-                                2 -> TaskPage(state, "空间分析", "analysis",
-                                    "分析本身不会删除任何文件。重复文件用 SHA256 验真、残留与已安装包名比对、" +
-                                        "大文件列出 TOP100，缓存与占用排行定位空间占用来源。" +
-                                        "重复/残留/旧文件/缓存排行/失效链接可点「处理」勾选删除。",
-                                    dockClear(stripWidth, hasAction = false))
-                                else -> SettingsPage(state, dockClear(stripWidth, hasAction = false))
-                            }
+                        when (state.tab) {
+                            0 -> HomePage(state, dockClear(stripWidth, hasAction = false))
+                            1 -> TaskPage(state, "深度优化", "opt",
+                                "Dex2oat 全量编译耗时较长（3~10 分钟），建议插电时执行；" +
+                                    "数据库瘦身先 WAL 合并 + integrity_check 通过才 VACUUM，绝不删库；" +
+                                    "安装包与日志文件先扫描勾选，确认后删除。",
+                                dockClear(stripWidth, hasAction = false))
+                            2 -> TaskPage(state, "空间分析", "analysis",
+                                "分析本身不会删除任何文件。重复文件用 SHA256 验真、残留与已安装包名比对、" +
+                                    "大文件列出 TOP100，缓存与占用排行定位空间占用来源。" +
+                                    "重复/残留/旧文件/缓存排行/失效链接可点「处理」勾选删除。",
+                                dockClear(stripWidth, hasAction = false))
+                            else -> SettingsPage(state, dockClear(stripWidth, hasAction = false))
                         }
                     }
                 }
@@ -652,7 +642,7 @@ private fun TopBar(state: AppState) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge)
-            Text("adgod 3.3.8 · 全部本地执行",
+            Text("adgod 3.3.9 · 全部本地执行",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
         }
@@ -986,7 +976,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
         item {
             MochiListSection {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("adgod 3.3.8", style = MochiTheme.textStyles.titleMedium,
+                    Text("adgod 3.3.9", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
                     Text("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" +
                         "界面：mochi-compose + LiquidDock（Apache-2.0）\n" +
