@@ -191,7 +191,7 @@ class AppState(private val activity: ComponentActivity) {
             RootEnv.write(activity, "config.md",
                 cfg.replace(Regex("(?m)^统计清零=1"), "统计清零=0"))
         }
-        log("adgod 3.3.9 就绪 · 28 项任务 · 全部本地执行")
+        log("adgod 3.4.0 就绪 · 28 项任务 · 全部本地执行")
         checkRoot()
     }
 
@@ -642,7 +642,7 @@ private fun TopBar(state: AppState) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge)
-            Text("adgod 3.3.9 · 全部本地执行",
+            Text("adgod 3.4.0 · 全部本地执行",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
         }
@@ -779,21 +779,26 @@ private fun TaskRow(state: AppState, id: String, emoji: String,
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (analysis && selectable) {
                     MochiButton(
-                        onClick = { state.scanSelect(id, title) },
-                        enabled = !state.running,
+                        onClick = {
+                            if (state.running) state.toast("正在执行，请稍候")
+                            else state.scanSelect(id, title)
+                        },
                         style = MochiButtonStyle.Tonal,
                         minHeight = 38.dp,
                     ) { Text("处理") }
                 }
                 MochiButton(
                     onClick = {
-                        when {
-                            analysis -> state.runAnalysis(id, title)
-                            id == "apkclean" || id == "logfiles" -> state.scanSelect(id, title)
-                            else -> state.confirmTask(id, title)
+                        if (state.running) {
+                            state.toast("正在执行，请稍候")
+                        } else {
+                            when {
+                                analysis -> state.runAnalysis(id, title)
+                                id == "apkclean" || id == "logfiles" -> state.scanSelect(id, title)
+                                else -> state.confirmTask(id, title)
+                            }
                         }
                     },
-                    enabled = !state.running,
                     style = if (analysis) MochiButtonStyle.Tonal else MochiButtonStyle.Filled,
                     minHeight = 38.dp,
                 ) {
@@ -976,7 +981,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
         item {
             MochiListSection {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("adgod 3.3.9", style = MochiTheme.textStyles.titleMedium,
+                    Text("adgod 3.4.0", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
                     Text("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" +
                         "界面：mochi-compose + LiquidDock（Apache-2.0）\n" +
