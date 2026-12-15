@@ -10,7 +10,7 @@ on:
       tag:
         description: "Release tag"
         required: true
-        default: "v3.3.8"
+        default: "v3.3.9"
 
 permissions:
   contents: write
@@ -38,18 +38,18 @@ jobs:
           cp artifact/adgod.apk adgod.apk
           rm -rf artifact
           python3 build_module.py
-          test -f adgod_v3.3.8.zip
-          ls -lh adgod.apk adgod_v3.3.8.zip
-          sha256sum adgod.apk adgod_v3.3.8.zip
+          test -f adgod_v3.3.9.zip
+          ls -lh adgod.apk adgod_v3.3.9.zip
+          sha256sum adgod.apk adgod_v3.3.9.zip
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          NOTES="adgod v3.3.8 release: adgod.apk single APK, adgod_v3.3.8.zip Magisk/KernelSU/APatch module. APK from Build APK Actions run ${{ inputs.run_id }}."
+          NOTES="adgod v3.3.9 release: adgod.apk single APK, adgod_v3.3.9.zip Magisk/KernelSU/APatch module. APK from Build APK Actions run ${{ inputs.run_id }}."
           if gh release view "${{ inputs.tag }}" >/dev/null 2>&1; then
-            gh release edit "${{ inputs.tag }}" --title "adgod v3.3.8" --notes "$NOTES"
-            gh release upload "${{ inputs.tag }}" adgod.apk adgod_v3.3.8.zip --clobber
+            gh release edit "${{ inputs.tag }}" --title "adgod v3.3.9" --notes "$NOTES"
+            gh release upload "${{ inputs.tag }}" adgod.apk adgod_v3.3.9.zip --clobber
           else
-            gh release create "${{ inputs.tag }}" adgod.apk adgod_v3.3.8.zip --title "adgod v3.3.8" --notes "$NOTES" --target main
+            gh release create "${{ inputs.tag }}" adgod.apk adgod_v3.3.9.zip --title "adgod v3.3.9" --notes "$NOTES" --target main
           fi
