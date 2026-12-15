@@ -10,7 +10,7 @@ on:
       tag:
         description: "Release tag"
         required: true
-        default: "v3.4.3"
+        default: "v3.4.4"
 
 permissions:
   contents: write
@@ -35,21 +35,34 @@ jobs:
           set -euo pipefail
           ls -lh artifact
           test -f artifact/adgod.apk
-          cp artifact/adgod.apk adgod.apk
-          rm -rf artifact
-          python3 build_module.py
-          test -f adgod_v3.4.3.zip
-          ls -lh adgod.apk adgod_v3.4.3.zip
-          sha256sum adgod.apk adgod_v3.4.3.zip
-      - name: Create or update GitHub Release
+          test -f artifact/adgod_v3.4.4.zip
+          mkdir -p dist
+          cp artifact/adgod.apk dist/adgod.apk
+          cp artifact/adgod_v3.4.4.zip dist/adgod_v3.4.4.zip
+          ls -lh dist
+          sha256sum dist/adgod.apk dist/adgod_v3.4.4.zip > dist/SHA256SUMS.txt
+          cat dist/SHA256SUMS.txt
+      - name: Create or update release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          NOTES="adgod v3.4.3 release: adgod.apk single APK, adgod_v3.4.3.zip Magisk/KernelSU/APatch module. APK from Build APK Actions run ${{ inputs.run_id }}."
-          if gh release view "${{ inputs.tag }}" >/dev/null 2>&1; then
-            gh release edit "${{ inputs.tag }}" --title "adgod v3.4.3" --notes "$NOTES"
-            gh release upload "${{ inputs.tag }}" adgod.apk adgod_v3.4.3.zip --clobber
+          cat > NOTES.md <<'EOF'
+          # adgod v3.4.4
+
+          > **adgod.apk** — single APK for direct installation. A module zip is also included.
+
+          ## Assets
+          - `adgod.apk`
+          - `adgod_v3.4.4.zip`
+          - `SHA256SUMS.txt`
+
+          EOF
+          cat dist/SHA256SUMS.txt >> NOTES.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "adgod v3.4.4" --notes-file NOTES.md --latest
+            gh release upload "$TAG" dist/adgod.apk dist/adgod_v3.4.4.zip dist/SHA256SUMS.txt --clobber
           else
-            gh release create "${{ inputs.tag }}" adgod.apk adgod_v3.4.3.zip --title "adgod v3.4.3" --notes "$NOTES" --target main
+            gh release create "$TAG" dist/adgod.apk dist/adgod_v3.4.4.zip dist/SHA256SUMS.txt --title "adgod v3.4.4" --notes-file NOTES.md --latest
           fi
