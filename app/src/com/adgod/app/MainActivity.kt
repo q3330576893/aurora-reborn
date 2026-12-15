@@ -29,11 +29,13 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,6 +50,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,7 +63,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -94,6 +96,8 @@ import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.theme.ColorSchemeMode
 import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.theme.MochiMaterials
+import ui.feice.mochi.theme.MochiMaterialsScope
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.theme.ThemeController
 import ui.feice.mochi.theme.mochiGlassMaterials
@@ -102,6 +106,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 private val Gold = Color(0xFFC9A227)
 private val GoldLight = Color(0xFFE8C874)
@@ -129,11 +134,17 @@ class ConfigLine(
     val raw: String = "",
     val note: String = "",
 ) {
+    // 仅供列表识别同名或重复路径，编辑、删除其他行时保持不变。
+    val rowId = nextRowId.incrementAndGet()
     var value by mutableStateOf(initialValue)
     fun serialize(): String = when (kind) {
         "switch", "param" -> "$key=$value"
         "rule", "path" -> value
         else -> raw
+    }
+
+    private companion object {
+        val nextRowId = AtomicLong()
     }
 }
 
@@ -185,7 +196,7 @@ class AppState(private val activity: ComponentActivity) {
             RootEnv.write(activity, "config.md",
                 cfg.replace(Regex("(?m)^统计清零=1"), "统计清零=0"))
         }
-        log("adgod 3.3.7 就绪 · 28 项任务 · 全部本地执行")
+        log("adgod 3.3.8 就绪 · 28 项任务 · 全部本地执行")
         checkRoot()
     }
 
@@ -641,7 +652,7 @@ private fun TopBar(state: AppState) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge)
-            Text("adgod 3.3.7 · 全部本地执行",
+            Text("adgod 3.3.8 · 全部本地执行",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
         }
@@ -746,18 +757,18 @@ private fun TaskSection(state: AppState, header: String, group: String) {
     }
 }
 
-/** 任务 id -> mochi Lucide 图标名（金色描边，替代 emoji）。 */
+/** 任务 id -> mochi-icons Ionicons 名称（金色描边，替代 emoji）。 */
 private fun taskIcon(id: String): String = when (id) {
-    "trash1" -> "trash"; "scan" -> "brush-cleaning"; "empty" -> "file-x"
-    "logcat" -> "scroll-text"; "f2fs" -> "hard-drive"; "app" -> "smartphone"
-    "system" -> "settings"; "wx" -> "message-circle"; "qq" -> "messages-square"
-    "dy" -> "play"; "dex2" -> "zap"; "sjk" -> "database"; "guilei" -> "folder-tree"
-    "mover" -> "archive"; "apkclean" -> "package"; "thumbclean" -> "image"
-    "dbvacuum" -> "database-zap"; "memtrim" -> "memory-stick"; "emptydir" -> "folder-x"
-    "logfiles" -> "file-text"; "dupscan" -> "copy"; "bigfiles" -> "file-archive"
-    "corpse" -> "ghost"; "storage" -> "chart-pie"; "oldfile" -> "clock"
-    "cachetop" -> "trophy"; "apptop" -> "chart-column"; "brokenlink" -> "link-broken"
-    else -> "sparkles"
+    "trash1" -> "trash"; "scan" -> "brush"; "empty" -> "document"
+    "logcat" -> "reader"; "f2fs" -> "hardware-chip"; "app" -> "phone-portrait"
+    "system" -> "settings"; "wx" -> "chatbubble"; "qq" -> "chatbubbles"
+    "dy" -> "play"; "dex2" -> "flash"; "sjk" -> "server"; "guilei" -> "folder-open"
+    "mover" -> "archive"; "apkclean" -> "cube"; "thumbclean" -> "image"
+    "dbvacuum" -> "server"; "memtrim" -> "hardware-chip"; "emptydir" -> "folder"
+    "logfiles" -> "document-text"; "dupscan" -> "copy"; "bigfiles" -> "file-tray-full"
+    "corpse" -> "skull"; "storage" -> "pie-chart"; "oldfile" -> "time"
+    "cachetop" -> "trophy"; "apptop" -> "bar-chart"; "brokenlink" -> "unlink"
+    else -> "help-circle"
 }
 
 @Composable
@@ -975,7 +986,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
         item {
             MochiListSection {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("adgod 3.3.7", style = MochiTheme.textStyles.titleMedium,
+                    Text("adgod 3.3.8", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
                     Text("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" +
                         "界面：mochi-compose + LiquidDock（Apache-2.0）\n" +
@@ -985,6 +996,61 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
                 }
             }
         }
+    }
+}
+
+// Dialog 独立绘制，避开列表卡片的图层裁切、高度动画和跨窗口背景采样。
+@Composable
+private fun StaticListDialog(
+    title: String,
+    onDismissRequest: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Dialog(onDismissRequest = onDismissRequest) {
+        MochiMaterialsScope(MochiMaterials(scrollEdge = null)) {
+            val shape = RoundedCornerShape(22.dp)
+            Column(
+                Modifier.fillMaxWidth().height(640.dp)
+                    .background(MochiTheme.colorScheme.surfaceContainer, shape)
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
+                    .padding(12.dp),
+            ) {
+                Text(title, style = MochiTheme.textStyles.titleMedium, color = GoldLight,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        .semantics { heading() })
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialogGlassRow(
+    title: String,
+    subtitle: String,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .background(Color.White.copy(alpha = 0.07f), shape)
+            .border(1.dp, Color.White.copy(alpha = 0.13f), shape)
+            .then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        leading?.invoke()
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = MochiTheme.textStyles.body, color = MochiTheme.colorScheme.onSurface)
+            if (subtitle.isNotEmpty()) {
+                Text(subtitle, style = MochiTheme.textStyles.footnote,
+                    color = MochiTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        trailing?.invoke()
     }
 }
 
@@ -1012,53 +1078,53 @@ private fun Dialogs(state: AppState) {
     if (state.textDialogTitle == "规则说明与模板") {
         val docs = listOf(
             Triple("settings", "配置文件.md", "一键清理开关、定时、通知、回收站"),
-            Triple("zap", "Dex2oat.md", "编译模式、目标应用、强制重编"),
-            Triple("folder-tree", "文件归类.md", "下载文件按源|目标移动归档"),
+            Triple("flash", "Dex2oat.md", "编译模式、目标应用、强制重编"),
+            Triple("folder-open", "文件归类.md", "下载文件按源|目标移动归档"),
             Triple("archive", "MounterMover.md", "聊天接收文件归档规则"),
             Triple("shield", "白名单.md", "永不删除的路径，优先级最高"),
             Triple("trash", "黑名单.md", "额外要清理的垃圾路径"),
             Triple("search", "扫描规则.md", "分析阈值：重复/大文件/旧文件"),
         )
-        Dialog(onDismissRequest = { state.textDialogTitle = null }) {
-            Box(Modifier.fillMaxWidth().height(640.dp).clipToBounds()) {
-                MochiListSection(header = "规则说明与模板") {
-                    Column(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp)) {
-                        Text("7 份本地规则文件驱动全部清理行为，保存后下一次执行立即生效；保存配置文件会自动重排定时任务。",
-                            style = MochiTheme.textStyles.footnote,
-                            color = MochiTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-                        LazyColumn(
-                            modifier = Modifier.fillMaxWidth().height(420.dp),
-                            overscrollEffect = null,
-                        ) {
-                            items(docs.size, key = { docs[it].second }) { i ->
-                                val (icon, name, desc) = docs[i]
-                                MochiListRow(
-                                    title = name, subtitle = desc, chevron = true,
-                                    leading = { GoldIcon(icon) },
-                                    onClick = {
-                                        state.ruleDocOpen =
-                                            if (state.ruleDocOpen == name) null else name
-                                    },
-                                )
-                                if (state.ruleDocOpen == name) {
-                                    Text(RuleDoc.docFor(name),
-                                        style = MochiTheme.textStyles.footnote
-                                            .copy(lineHeight = 18.sp),
-                                        modifier = Modifier.padding(
-                                            horizontal = 16.dp, vertical = 8.dp))
-                                }
-                            }
-                            item {
-                                MochiListRow(title = "⚠ 危险项", subtitle = "黑名单路径填写错误将导致真实删除；回收站关闭时删除不可撤销；定时任务默认关闭，启用前请确认开关设置")
-                            }
+        StaticListDialog("规则说明与模板", onDismissRequest = { state.textDialogTitle = null }) {
+            Text("7 份本地规则文件驱动全部清理行为，保存后下一次执行立即生效；保存配置文件会自动重排定时任务。",
+                style = MochiTheme.textStyles.footnote,
+                color = MochiTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                overscrollEffect = null,
+            ) {
+                docs.forEach { (icon, name, desc) ->
+                    val expanded = state.ruleDocOpen == name
+                    item(key = name, contentType = "header") {
+                        DialogGlassRow(
+                            title = name, subtitle = desc,
+                            leading = { GoldIcon(icon) },
+                            trailing = {
+                                MochiIonicon(if (expanded) "chevron-down" else "chevron-forward",
+                                    tint = MochiTheme.colorScheme.onSurfaceVariant, size = 16.dp)
+                            },
+                            onClick = { state.ruleDocOpen = if (expanded) null else name },
+                        )
+                    }
+                    // 正文独立插入，标题始终保持原高度和列表身份。
+                    if (expanded) {
+                        item(key = "doc:$name", contentType = "body") {
+                            Text(RuleDoc.docFor(name),
+                                style = MochiTheme.textStyles.footnote.copy(lineHeight = 18.sp),
+                                color = MochiTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                         }
-                        MochiButton(onClick = { state.textDialogTitle = null },
-                            modifier = Modifier.fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp)) { Text("关闭") }
                     }
                 }
+                item(key = "warning", contentType = "warning") {
+                    DialogGlassRow(title = "⚠ 危险项", subtitle = "黑名单路径填写错误将导致真实删除；回收站关闭时删除不可撤销；定时任务默认关闭，启用前请确认开关设置")
+                }
             }
+            MochiButton(onClick = { state.textDialogTitle = null },
+                modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp)) { Text("关闭") }
         }
     }
 
@@ -1145,119 +1211,112 @@ private fun Dialogs(state: AppState) {
     }
 
     // 配置编辑器：结构化 UI（开关/参数/规则列表），可切原文
-    if (state.configName != null) {
-        Dialog(onDismissRequest = { state.configName = null }) {
-            Box(Modifier.fillMaxWidth().height(640.dp).clipToBounds()) {
-                MochiListSection(header = state.configName) {
-                    Column(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp)) {
-                        Row(
-                            Modifier.padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(if (state.configRawMode) "原文模式" else "开关控制、参数设置、规则管理",
-                                style = MochiTheme.textStyles.footnote,
-                                color = MochiTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f))
-                            MochiButton(
-                                onClick = {
-                                    if (state.configRawMode) {
-                                        state.parseConfig()
-                                    } else {
-                                        state.configText = state.serializeConfig()
-                                    }
-                                    state.configRawMode = !state.configRawMode
-                                },
-                                style = MochiButtonStyle.Text, minHeight = 36.dp,
-                            ) { Text(if (state.configRawMode) "结构化" else "原文") }
-                        }
+    state.configName?.let { name ->
+        StaticListDialog(name, onDismissRequest = { state.configName = null }) {
+            Row(
+                Modifier.padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(if (state.configRawMode) "原文模式" else "开关控制、参数设置、规则管理",
+                    style = MochiTheme.textStyles.footnote,
+                    color = MochiTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f))
+                MochiButton(
+                    onClick = {
                         if (state.configRawMode) {
-                            MochiTextField(
-                                value = state.configText,
-                                onValueChange = { state.configText = it },
-                                singleLine = false,
-                                maxLines = 18,
-                                modifier = Modifier.fillMaxWidth().height(400.dp)
-                                    .padding(horizontal = 10.dp),
-                            )
+                            state.parseConfig()
                         } else {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxWidth().height(400.dp),
-                                overscrollEffect = null,
-                            ) {
-                                items(state.configLines.size,
-                                    key = { i -> i.toString() + state.configLines[i].key },
-                                    contentType = { i -> state.configLines[i].kind }) { i ->
-                                    val line = state.configLines[i]
-                                    when (line.kind) {
-                                        "switch" -> MochiListRow(
-                                            title = line.key,
-                                            subtitle = line.note,
-                                            trailing = {
-                                                MochiSwitch(
-                                                    checked = line.value == "1",
-                                                    onCheckedChange = {
-                                                        line.value = if (it) "1" else "0"
-                                                    },
-                                                )
-                                            },
-                                        )
-                                        "param" -> MochiListRow(
-                                            title = line.key,
-                                            subtitle = line.note,
-                                            trailing = {
-                                                MochiTextField(
-                                                    value = line.value,
-                                                    onValueChange = { line.value = it },
-                                                    modifier = Modifier.fillMaxWidth(0.30f),
-                                                )
-                                            },
-                                        )
-                                        "rule", "path" -> MochiListRow(
-                                            onClick = { state.editLine = line },
-                                            title = line.note.ifEmpty {
-                                                line.value.substringBefore("|")
-                                                    .substringAfterLast('/')
-                                                    .ifEmpty { line.value } },
-                                            subtitle = line.value,
-                                            trailing = {
-                                                MochiButton(
-                                                    onClick = { state.configLines.removeAt(i) },
-                                                    style = MochiButtonStyle.Text,
-                                                    minHeight = 36.dp,
-                                                ) { Text("删除") }
-                                            },
-                                        )
-                                        else -> Unit
-                                    }
-                                }
-                                item {
-                                    MochiListRow(
-                                        title = "添加规则 / 路径",
-                                        subtitle = "源路径|目标路径，或单个路径条目",
-                                        leading = { GoldIcon("plus") },
-                                        onClick = {
-                                            state.configLines.add(
-                                                ConfigLine("rule", initialValue = "/storage/emulated/0/"))
+                            state.configText = state.serializeConfig()
+                        }
+                        state.configRawMode = !state.configRawMode
+                    },
+                    style = MochiButtonStyle.Text, minHeight = 36.dp,
+                ) { Text(if (state.configRawMode) "结构化" else "原文") }
+            }
+            if (state.configRawMode) {
+                MochiTextField(
+                    value = state.configText,
+                    onValueChange = { state.configText = it },
+                    singleLine = false,
+                    maxLines = 18,
+                    modifier = Modifier.fillMaxWidth().weight(1f)
+                        .padding(horizontal = 10.dp),
+                )
+            } else {
+                val visibleLines = state.configLines.filterNot { it.kind == "raw" }
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    overscrollEffect = null,
+                ) {
+                    items(visibleLines, key = { it.rowId }, contentType = { it.kind }) { line ->
+                        when (line.kind) {
+                            "switch" -> DialogGlassRow(
+                                title = line.key,
+                                subtitle = line.note,
+                                trailing = {
+                                    MochiSwitch(
+                                        checked = line.value == "1",
+                                        onCheckedChange = {
+                                            line.value = if (it) "1" else "0"
                                         },
                                     )
-                                }
-                            }
-                        }
-                        Row(
-                            Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            MochiButton(onClick = { state.resetConfig() },
-                                style = MochiButtonStyle.Tonal,
-                                modifier = Modifier.weight(1f)) { Text("恢复默认") }
-                            MochiButton(onClick = { state.configName = null },
-                                style = MochiButtonStyle.Tonal,
-                                modifier = Modifier.weight(1f)) { Text("取消") }
-                            MochiButton(onClick = { state.saveConfig() },
-                                modifier = Modifier.weight(1f)) { Text("保存") }
+                                },
+                            )
+                            "param" -> DialogGlassRow(
+                                title = line.key,
+                                subtitle = line.note,
+                                trailing = {
+                                    MochiTextField(
+                                        value = line.value,
+                                        onValueChange = { line.value = it },
+                                        modifier = Modifier.fillMaxWidth(0.30f),
+                                    )
+                                },
+                            )
+                            "rule", "path" -> DialogGlassRow(
+                                onClick = { state.editLine = line },
+                                title = line.note.ifEmpty {
+                                    line.value.substringBefore("|")
+                                        .substringAfterLast('/')
+                                        .ifEmpty { line.value } },
+                                subtitle = line.value,
+                                trailing = {
+                                    MochiButton(
+                                        onClick = { state.configLines.remove(line) },
+                                        style = MochiButtonStyle.Text,
+                                        minHeight = 36.dp,
+                                    ) { Text("删除") }
+                                },
+                            )
+                            else -> Unit
                         }
                     }
+                    item(key = "add", contentType = "add") {
+                        DialogGlassRow(
+                            title = "添加规则 / 路径",
+                            subtitle = "源路径|目标路径，或单个路径条目",
+                            leading = { GoldIcon("add") },
+                            onClick = {
+                                state.configLines.add(
+                                    ConfigLine("rule", initialValue = "/storage/emulated/0/"))
+                            },
+                        )
+                    }
                 }
+            }
+            Row(
+                Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                MochiButton(onClick = { state.resetConfig() },
+                    style = MochiButtonStyle.Tonal,
+                    modifier = Modifier.weight(1f)) { Text("恢复默认") }
+                MochiButton(onClick = { state.configName = null },
+                    style = MochiButtonStyle.Tonal,
+                    modifier = Modifier.weight(1f)) { Text("取消") }
+                MochiButton(onClick = { state.saveConfig() },
+                    modifier = Modifier.weight(1f)) { Text("保存") }
             }
         }
     }
