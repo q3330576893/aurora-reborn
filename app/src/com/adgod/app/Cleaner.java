@@ -73,11 +73,32 @@ public final class Cleaner {
     public static RootShell.Result runAllOnce(Context c, String[] ids) {
         if (ids == null || ids.length == 0)
             return new RootShell.Result(-1, "", "没有开启任何清理任务");
-        StringBuilder sb = new StringBuilder();
-        sb.append("echo '===== adgod 批量清理 (").append(ids.length).append(" 项) ====='\n");
+        List<String> safeIds = new ArrayList<String>();
+        List<String> skippedIds = new ArrayList<String>();
+        List<String> scripts = new ArrayList<String>();
         for (String id : ids) {
-            String s = scriptFor(c, id);
-            if (s != null) sb.append("(\n").append(s).append("\n)\n");
+            if (isSelectable(id)) {
+                if (!skippedIds.contains(id)) skippedIds.add(id);
+                continue;
+            }
+            if (safeIds.contains(id)) continue;
+            String script = scriptFor(c, id);
+            if (script != null) {
+                safeIds.add(id);
+                scripts.add(script);
+            }
+        }
+        if (safeIds.isEmpty()) {
+            return new RootShell.Result(0, "没有可直接执行的任务；需逐项勾选的任务已跳过。", "");
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("echo '===== adgod 批量清理 (").append(safeIds.size()).append(" 项) ====='\n");
+        if (!skippedIds.isEmpty()) {
+            sb.append("echo '已跳过需逐项勾选的任务: ")
+              .append(String.join("、", skippedIds)).append("'\n");
+        }
+        for (String script : scripts) {
+            sb.append("(\n").append(script).append("\n)\n");
         }
         sb.append("echo '===== 全部完成 ====='\n");
         return RootShell.run(sb.toString(), 900000L);
@@ -151,7 +172,8 @@ public final class Cleaner {
         else if ("apptop".equals(id)) body = appTopScan();
         else if ("brokenlink".equals(id)) body = brokenLinkScan();
         else return null;
-        boolean reportOnly = isAnalysisTask(id);
+        // 逐项授权的任务从通用入口只能分析；真正删除必须走带任务 id 的勾选接口。
+        boolean reportOnly = isAnalysisTask(id) || isSelectable(id);
         boolean trash = !estimate && !reportOnly
                 && "1".equals(val(cfg(c, "config.md"), "回收站"));
         if (estimate || reportOnly)
@@ -182,7 +204,7 @@ public final class Cleaner {
      */
     /**
      * 公共 shell 前奏。trash=true 时删除改为移入 /storage/emulated/0/.adgod-trash，
-     * 并在 index.tsv 记录「回收站路径<TAB>原路径」，设置页可一键恢复/清空。
+     * 并在应用私有目录记录 Base64 路径索引，设置页可恢复/清空。
      * 回收站模式串行执行，避免并行写索引互相覆盖。
      */
     private static String prelude(boolean trash) {
@@ -191,6 +213,8 @@ public final class Cleaner {
               + "mkdir -p \"$ADGOD_TRASH_DIR\" 2>/dev/null; export ADGOD_TRASH ADGOD_TRASH_DIR; "
             : "ADGOD_TRASH=0; ADGOD_TRASH_DIR=''; export ADGOD_TRASH ADGOD_TRASH_DIR; ";
         return "ADGOD_EST=${ADGOD_EST:-0}; ADGOD_TAG=${ADGOD_TAG:-}; " + trashInit
+            + "ADGOD_WHITE_LIST=''; export ADGOD_WHITE_LIST; "
+            + (trash ? trashShellFunctions() + "adgod_lock_index || exit 1; adgod_unlock_index; " : "")
             + "adgod_size() { adgod_s=$(stat -c %s \"$1\" 2>/dev/null) || adgod_s=$(wc -c < \"$1\" 2>/dev/null) || adgod_s=0; case \"$adgod_s\" in ''|*[!0-9]*) adgod_s=0;; esac; printf '%s' \"$adgod_s\"; }; "
             + "adgod_sum() { adgod_n=0; adgod_b=0; while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; case \"$adgod_y\" in ''|*[!0-9]*) adgod_y=0;; esac; adgod_n=$((adgod_n+adgod_x)); adgod_b=$((adgod_b+adgod_y)); done < \"$1\" 2>/dev/null; echo \"$adgod_n $adgod_b\"; }; "
             + "adgod_count() { [ -s \"$1\" ] || { echo 0; return 0; }; tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c | tr -d ' '; }; "
@@ -201,16 +225,18 @@ public final class Cleaner {
             +       "sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=$(wc -c < \"$f\" 2>/dev/null) || sz=0; case \"$sz\" in *[!0-9]*|\"\") sz=0;; esac; printf \"1 %s\\n\" \"$sz\"; done' sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; return 0; "
             +   "fi; "
             +   "adgod_p=''; if [ \"$ADGOD_TRASH\" != 1 ] && printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then adgod_p='-P 4'; fi; "
-            +   "xargs -0 -n 64 $adgod_p sh -c 'i=0; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
-            +     SKIP_CASE
-            +     "sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=$(wc -c < \"$f\" 2>/dev/null) || sz=0; case \"$sz\" in *[!0-9]*|\"\") sz=0;; esac; i=$((i+1)); "
-            +     "if [ \"$ADGOD_TRASH\" = 1 ]; then dest=\"$ADGOD_TRASH_DIR/$(date +%Y%m%d%H%M%S)_$$_${i}_$(basename \"$f\")\"; "
-            +       "if mv \"$f\" \"$dest\" 2>/dev/null; then printf \"%s\\t%s\\n\" \"$dest\" \"$f\" >> \"$ADGOD_TRASH_DIR/index.tsv\"; printf \"1 0\\n\"; fi; "
-            +     "elif rm -f \"$f\" 2>/dev/null; then printf \"1 %s\\n\" \"$sz\"; fi; done' sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; "
+            +   "xargs -0 -n 64 $adgod_p sh -c " + q((trash ? trashShellFunctions() : "")
+            +     "i=0; for f in \"$@\"; do [ -f \"$f\" ] || continue; " + SKIP_CASE
+            +     "sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=0; case \"$sz\" in *[!0-9]*|\"\") sz=0;; esac; i=$((i+1)); "
+            +     "if [ \"$ADGOD_TRASH\" = 1 ]; then dest=\"$ADGOD_TRASH_DIR/$(date +%Y%m%d%H%M%S)_$$_${i}\"; "
+            +       "if adgod_trash_move \"$f\" \"$dest\"; then printf \"1 0\\n\"; fi; "
+            +     "elif rm -f \"$f\" 2>/dev/null; then printf \"1 %s\\n\" \"$sz\"; fi; done")
+            +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; "
             + "}; "
             + "adgod_rmdir_list() { adgod_l=$1; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_count \"$adgod_l\"; return 0; fi; "
-            +   "xargs -0 -n 64 sh -c 'for d in \"$@\"; do rmdir \"$d\" 2>/dev/null && echo 1; done' sh < \"$adgod_l\" 2>/dev/null | wc -l | tr -d ' '; "
+            +   "xargs -0 -n 64 sh -c 'for d in \"$@\"; do f=$d; " + WHITE_SKIP_CASE
+            +     "rmdir \"$d\" 2>/dev/null && echo 1; done' sh < \"$adgod_l\" 2>/dev/null | wc -l | tr -d ' '; "
             + "}; "
             + "adgod_mv_list() { adgod_l=$1; adgod_d=$2; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_count \"$adgod_l\"; return 0; fi; "
@@ -220,13 +246,187 @@ public final class Cleaner {
             + "}; ";
     }
 
+    /** 私有编码索引；所有操作通过 flock 串行，进程退出自动释放锁。 */
+    private static String trashShellFunctions() {
+        return "ADGOD_TRASH_DIR='/storage/emulated/0/.adgod-trash'\n"
+            + "ADGOD_INDEX_DIR='/data/data/com.adgod.app/files/.adgod-recycle'\n"
+            + "ADGOD_SD='/storage/emulated/0'\n"
+            + "ADGOD_TAB=$(printf '\\t')\n"
+            + "adgod_b64() { adgod_encoded=$(printf '%s' \"$1\" | base64 2>/dev/null) || return 1; printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'; }\n"
+            + "adgod_path_present() { [ -e \"$1\" ] || [ -L \"$1\" ]; }\n"
+            + "adgod_decode_path() {\n"
+            + "    ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null; printf '.')\n"
+            + "    ADGOD_DECODED=${ADGOD_DECODED%.}\n"
+            + "    [ -n \"$ADGOD_DECODED\" ] && [ \"$(adgod_b64 \"$ADGOD_DECODED\")\" = \"$1\" ]\n"
+            + "}\n"
+            + "adgod_root_for_path() {\n"
+            + "    case \"$1\" in\n"
+            + "        \"$ADGOD_SD\"/*) ADGOD_PATH_ROOT=$ADGOD_SD;;\n"
+            + "        /cache/*) ADGOD_PATH_ROOT=/cache;;\n"
+            + "        /data/cache/*) ADGOD_PATH_ROOT=/data/cache;;\n"
+            + "        /data/data/*) ADGOD_PATH_ROOT=/data/data;;\n"
+            + "        /data/user/0/*) ADGOD_PATH_ROOT=/data/user/0;;\n"
+            + "        /data/user_de/0/*) ADGOD_PATH_ROOT=/data/user_de/0;;\n"
+            + "        /data/local/tmp/*) ADGOD_PATH_ROOT=/data/local/tmp;;\n"
+            + "        /data/log/*) ADGOD_PATH_ROOT=/data/log;;\n"
+            + "        /data/tombstones/*) ADGOD_PATH_ROOT=/data/tombstones;;\n"
+            + "        /data/anr/*) ADGOD_PATH_ROOT=/data/anr;;\n"
+            + "        /data/system/dropbox/*) ADGOD_PATH_ROOT=/data/system/dropbox;;\n"
+            + "        *) return 1;;\n"
+            + "    esac\n"
+            + "}\n"
+            + "adgod_parent_safe() {\n"
+            + "    adgod_root_for_path \"$1\" || return 1\n"
+            + "    adgod_parent=${1%/*}\n"
+            + "    while ! adgod_path_present \"$adgod_parent\"; do\n"
+            + "        [ \"$adgod_parent\" != \"$ADGOD_PATH_ROOT\" ] && [ -n \"$adgod_parent\" ] || return 1\n"
+            + "        adgod_parent=${adgod_parent%/*}\n"
+            + "    done\n"
+            + "    [ -d \"$adgod_parent\" ] || return 1\n"
+            + "    adgod_real_root=$(readlink -f \"$ADGOD_PATH_ROOT\" && printf '.') || return 1\n"
+            + "    adgod_real_root=${adgod_real_root%.}; adgod_real_root=${adgod_real_root%?}\n"
+            + "    adgod_real_parent=$(readlink -f \"$adgod_parent\" && printf '.') || return 1\n"
+            + "    adgod_real_parent=${adgod_real_parent%.}; adgod_real_parent=${adgod_real_parent%?}\n"
+            + "    [ -n \"$adgod_real_root\" ] && [ -n \"$adgod_real_parent\" ] || return 1\n"
+            + "    case \"$adgod_real_parent\" in \"$adgod_real_root\"|\"$adgod_real_root\"/*) return 0;; *) return 1;; esac\n"
+            + "}\n"
+            + "adgod_pair_safe() {\n"
+            + "    adgod_dest=$1; adgod_orig=$2\n"
+            + "    case \"$adgod_dest\" in \"$ADGOD_TRASH_DIR\"/*) ;; *) return 1;; esac\n"
+            + "    adgod_leaf=${adgod_dest#\"$ADGOD_TRASH_DIR\"/}\n"
+            + "    case \"$adgod_leaf\" in ''|.|..|*/*|index.tsv|.index*|.record*|.decode*) return 1;; esac\n"
+            + "    case \"$adgod_orig\" in /*) ;; *) return 1;; esac\n"
+            + "    case \"$adgod_orig\" in *'/../'*|*'/./'*|*/..|*/.|*//*|/|\"$ADGOD_SD\"|/data|\"$ADGOD_TRASH_DIR\"|\"$ADGOD_TRASH_DIR\"/*) return 1;; esac\n"
+            + "    adgod_root_for_path \"$adgod_orig\"\n"
+            + "}\n"
+            + "adgod_parse_index_line() {\n"
+            + "    adgod_line=$1; ADGOD_PARSED_DEST=''; ADGOD_PARSED_ORIG=''\n"
+            + "    case \"$adgod_line\" in\n"
+            + "        ADGOD_TRASH_V2\"$ADGOD_TAB\"*)\n"
+            + "            adgod_rest=${adgod_line#*\"$ADGOD_TAB\"}; adgod_d64=${adgod_rest%%\"$ADGOD_TAB\"*}\n"
+            + "            [ \"$adgod_d64\" != \"$adgod_rest\" ] || return 1\n"
+            + "            adgod_o64=${adgod_rest#*\"$ADGOD_TAB\"}\n"
+            + "            case \"$adgod_o64\" in *\"$ADGOD_TAB\"*) return 1;; esac\n"
+            + "            adgod_decode_path \"$adgod_d64\" || return 1; ADGOD_PARSED_DEST=$ADGOD_DECODED\n"
+            + "            adgod_decode_path \"$adgod_o64\" || return 1; ADGOD_PARSED_ORIG=$ADGOD_DECODED;;\n"
+            + "        *)\n"
+            + "            case \"$adgod_line\" in\n"
+            + "                *\"$ADGOD_TAB\"*) ADGOD_PARSED_DEST=${adgod_line%%\"$ADGOD_TAB\"*}; ADGOD_PARSED_ORIG=${adgod_line#*\"$ADGOD_TAB\"};;\n"
+            + "                *) return 1;;\n"
+            + "            esac\n"
+            + "            case \"$ADGOD_PARSED_ORIG\" in *\"$ADGOD_TAB\"*) return 1;; esac;;\n"
+            + "    esac\n"
+            + "    adgod_pair_safe \"$ADGOD_PARSED_DEST\" \"$ADGOD_PARSED_ORIG\"\n"
+            + "}\n"
+            + "adgod_write_record() { adgod_d64_out=$(adgod_b64 \"$1\") && adgod_o64_out=$(adgod_b64 \"$2\") || return 1; printf 'ADGOD_TRASH_V2\\t%s\\t%s\\n' \"$adgod_d64_out\" \"$adgod_o64_out\"; }\n"
+            + "adgod_lock_index() {\n"
+            + "    [ ! -L \"$ADGOD_INDEX_DIR\" ] && [ ! -L \"$ADGOD_TRASH_DIR\" ] || return 1\n"
+            + "    umask 077\n"
+            + "    mkdir -p \"$ADGOD_INDEX_DIR\" \"$ADGOD_TRASH_DIR\" 2>/dev/null || return 1\n"
+            + "    command -v flock >/dev/null 2>&1 || { echo '缺少 flock，回收站未执行' >&2; return 1; }\n"
+            + "    [ ! -L \"$ADGOD_INDEX_DIR/lock\" ] || return 1\n"
+            + "    exec 9>\"$ADGOD_INDEX_DIR/lock\" || return 1\n"
+            + "    flock -x 9 || { exec 9>&-; return 1; }\n"
+            + "    ADGOD_INDEX_FILE=\"$ADGOD_INDEX_DIR/index.tsv\"\n"
+            + "    if adgod_path_present \"$ADGOD_INDEX_FILE\"; then\n"
+            + "        [ -f \"$ADGOD_INDEX_FILE\" ] && [ ! -L \"$ADGOD_INDEX_FILE\" ] || { adgod_unlock_index; return 1; }\n"
+            + "    else\n"
+            + "        adgod_migration=$(mktemp \"$ADGOD_INDEX_DIR/.index.XXXXXX\") || { adgod_unlock_index; return 1; }\n"
+            + "        adgod_legacy=\"$ADGOD_TRASH_DIR/index.tsv\"\n"
+            + "        if [ -f \"$adgod_legacy\" ] && [ ! -L \"$adgod_legacy\" ]; then\n"
+            + "            while IFS= read -r adgod_raw || [ -n \"$adgod_raw\" ]; do\n"
+            + "                if adgod_parse_index_line \"$adgod_raw\" && adgod_parent_safe \"$ADGOD_PARSED_ORIG\"; then\n"
+            + "                    case \"$ADGOD_PARSED_ORIG\" in \"$ADGOD_SD\"/*)\n"
+            + "                        adgod_write_record \"$ADGOD_PARSED_DEST\" \"$ADGOD_PARSED_ORIG\" >> \"$adgod_migration\" || { rm -f \"$adgod_migration\"; adgod_unlock_index; return 1; };;\n"
+            + "                        *) echo '旧索引包含受限原路径，已保留旧索引供手动检查' >&2;;\n"
+            + "                    esac\n"
+            + "                else echo '旧索引含无效记录，已保留旧索引供手动检查' >&2; fi\n"
+            + "            done < \"$adgod_legacy\"\n"
+            + "        fi\n"
+            + "        mv -f \"$adgod_migration\" \"$ADGOD_INDEX_FILE\" || { rm -f \"$adgod_migration\"; adgod_unlock_index; return 1; }\n"
+            + "    fi\n"
+            + "}\n"
+            + "adgod_unlock_index() { flock -u 9 2>/dev/null; exec 9>&-; }\n"
+            + "adgod_index_append_locked() {\n"
+            + "    adgod_new=$(mktemp \"$ADGOD_INDEX_DIR/.index.XXXXXX\") || return 1\n"
+            + "    if ! cat \"$ADGOD_INDEX_FILE\" > \"$adgod_new\" || ! adgod_write_record \"$1\" \"$2\" >> \"$adgod_new\"; then\n"
+            + "        rm -f \"$adgod_new\"; return 1\n"
+            + "    fi\n"
+            + "    mv -f \"$adgod_new\" \"$ADGOD_INDEX_FILE\" || { rm -f \"$adgod_new\"; return 1; }\n"
+            + "}\n"
+            + "adgod_trash_move() {\n"
+            + "    adgod_src=$1; adgod_target=$2\n"
+            + "    adgod_pair_safe \"$adgod_target\" \"$adgod_src\" && adgod_parent_safe \"$adgod_src\" || return 1\n"
+            + "    adgod_lock_index || return 1\n"
+            + "    if ! adgod_path_present \"$adgod_src\" || adgod_path_present \"$adgod_target\"; then adgod_unlock_index; return 1; fi\n"
+            + "    # Write-ahead: an interrupted move never leaves an unindexed recycle object.\n"
+            + "    adgod_index_append_locked \"$adgod_target\" \"$adgod_src\" || { adgod_unlock_index; return 1; }\n"
+            + "    if mv -n \"$adgod_src\" \"$adgod_target\" 2>/dev/null && ! adgod_path_present \"$adgod_src\" && adgod_path_present \"$adgod_target\"; then\n"
+            + "        adgod_unlock_index; return 0\n"
+            + "    fi\n"
+            + "    adgod_unlock_index; return 1\n"
+            + "}\n"
+            + "adgod_consume_index() {\n"
+            + "    adgod_mode=$1; adgod_all=$2; n=0; b=0; adgod_failure=0\n"
+            + "    adgod_lock_index || { echo '回收站索引加锁失败' >&2; return 1; }\n"
+            + "    adgod_next=$(mktemp \"$ADGOD_INDEX_DIR/.index.XXXXXX\") || { adgod_unlock_index; return 1; }\n"
+            + "    while IFS= read -r adgod_raw || [ -n \"$adgod_raw\" ]; do\n"
+            + "        adgod_keep=1\n"
+            + "        if adgod_parse_index_line \"$adgod_raw\"; then\n"
+            + "            dest=$ADGOD_PARSED_DEST; orig=$ADGOD_PARSED_ORIG\n"
+            + "            adgod_key=\"$(adgod_b64 \"$dest\")$ADGOD_TAB$(adgod_b64 \"$orig\")\"\n"
+            + "            if [ \"$adgod_all\" = 1 ] || adgod_selected \"$adgod_key\"; then\n"
+            + "                if ! adgod_path_present \"$dest\"; then echo \"跳过（回收站对象不存在）$orig\" >&2\n"
+            + "                elif [ \"$adgod_mode\" = restore ]; then\n"
+            + "                    if adgod_path_present \"$orig\"; then echo \"跳过（原位置已有文件）$orig\"\n"
+            + "                    elif adgod_parent_safe \"$orig\" && mkdir -p \"${orig%/*}\" 2>/dev/null && adgod_parent_safe \"$orig\" && mv -n \"$dest\" \"$orig\" 2>/dev/null && ! adgod_path_present \"$dest\" && adgod_path_present \"$orig\"; then\n"
+            + "                        n=$((n+1)); adgod_keep=0; echo \"已恢复 $orig\"\n"
+            + "                    else adgod_failure=1; echo \"恢复失败，索引已保留 $orig\" >&2; fi\n"
+            + "                else\n"
+            + "                    adgod_sz=$(du -sb \"$dest\" 2>/dev/null | cut -f1); case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac\n"
+            + "                    if rm -rf \"$dest\" 2>/dev/null && ! adgod_path_present \"$dest\"; then\n"
+            + "                        n=$((n+1)); b=$((b+adgod_sz)); adgod_keep=0; echo \"已永久删除 $orig\"\n"
+            + "                    else adgod_failure=1; echo \"删除失败，索引已保留 $orig\" >&2; fi\n"
+            + "                fi\n"
+            + "            fi\n"
+            + "        fi\n"
+            + "        if [ \"$adgod_keep\" = 1 ]; then\n"
+            + "            printf '%s\\n' \"$adgod_raw\" >> \"$adgod_next\" || { rm -f \"$adgod_next\"; adgod_unlock_index; return 1; }\n"
+            + "        fi\n"
+            + "    done < \"$ADGOD_INDEX_FILE\"\n"
+            + "    if ! mv -f \"$adgod_next\" \"$ADGOD_INDEX_FILE\"; then\n"
+            + "        rm -f \"$adgod_next\"; adgod_unlock_index; echo '索引提交失败，旧索引已保留' >&2; return 1\n"
+            + "    fi\n"
+            + "    adgod_unlock_index\n"
+            + "    echo \"处理 $n 项\"; echo \"STAT=$n|$b\"\n"
+            + "    [ \"$adgod_failure\" = 0 ]\n"
+            + "}\n";
+    }
+
+    /** 规则垃圾的所有候选统一经过白名单；同时比较词法路径与解析链接后的路径。 */
+    private static final String WHITE_SKIP_CASE =
+            "if [ -n \"$ADGOD_WHITE_LIST\" ]; then [ -r \"$ADGOD_WHITE_LIST\" ] || continue; "
+          + "adgod_fp=$(printf \"%s.\" \"$f\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fp=${adgod_fp%.}; "
+          + "adgod_fc=$(readlink -f \"$f\" 2>/dev/null && printf \".\"); "
+          + "if [ -n \"$adgod_fc\" ]; then adgod_fc=${adgod_fc%.}; adgod_fc=${adgod_fc%?}; else adgod_fc=$f; fi; "
+          + "adgod_fc=$(printf \"%s.\" \"$adgod_fc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fc=${adgod_fc%.}; adgod_ws=0; "
+          + "while IFS= read -r adgod_w; do [ -n \"$adgod_w\" ] || continue; "
+          + "adgod_wc=$(readlink -f \"$adgod_w\" 2>/dev/null && printf \".\"); "
+          + "if [ -n \"$adgod_wc\" ]; then adgod_wc=${adgod_wc%.}; adgod_wc=${adgod_wc%?}; else adgod_wc=$adgod_w; fi; "
+          + "adgod_w=$(printf \"%s.\" \"$adgod_w\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_w=${adgod_w%.}; "
+          + "adgod_wc=$(printf \"%s.\" \"$adgod_wc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wc=${adgod_wc%.}; "
+          + "for adgod_check in \"$adgod_fp\" \"$adgod_fc\"; do for adgod_protected in \"$adgod_w\" \"$adgod_wc\"; do "
+          + "case \"$adgod_protected\" in /) adgod_ws=1;; *) case \"$adgod_check\" in \"$adgod_protected\"|\"$adgod_protected\"/*) adgod_ws=1;; esac;; esac; "
+          + "done; done; [ \"$adgod_ws\" = 1 ] && break; done < \"$ADGOD_WHITE_LIST\"; [ \"$adgod_ws\" = 1 ] && continue; fi; ";
+
     /** 统一跳过：数据库/偏好设置/相册与下载非临时文件（任何任务都不能越界）；.thumbnails 例外放行。 */
     private static final String SKIP_CASE =
             "case \"$f\" in *.db|*.db-wal|*.db-shm|*.db-journal|*.sqlite|*.sqlite3|*.sqlite-wal|*.sqlite-shm) continue;; esac; "
           + "case \"$f\" in */databases/*|*/shared_prefs/*) continue;; esac; "
           + "case \"$f\" in */DCIM/.thumbnails/*|*/Pictures/.thumbnails/*) ;; "
           + "/storage/emulated/0/DCIM/*|/storage/emulated/0/Pictures/*|/storage/emulated/0/Movies/*|/storage/emulated/0/Music/*) continue;; esac; "
-          + "case \"$f\" in */.adgod-trash/*) continue;; esac; ";
+          + "case \"$f\" in */.adgod-trash|*/.adgod-trash/*) continue;; esac; "
+          + WHITE_SKIP_CASE;
 
     private static String head(String label) {
         return "echo \"== ${ADGOD_TAG}" + label + " ==\"; n=0; b=0; ";
@@ -259,7 +459,11 @@ public final class Cleaner {
         junk.add(SD + "/Tencent/MicroMsg/Download/.tmp");
         junk.add("/data/local/tmp/adgod_*");
 
-        List<String> white = readList(cfg(c, "whitelist.md"));
+        List<String> white = new ArrayList<String>();
+        for (String entry : readList(cfg(c, "whitelist.md"))) {
+            String normalized = normalizeWhitePath(entry);
+            if (normalized != null && !white.contains(normalized)) white.add(normalized);
+        }
         // 白名单优先：内置项与黑名单项一视同仁（宁可少删，不越界）
         for (int i = junk.size() - 1; i >= 0; i--) {
             String d = junk.get(i);
@@ -271,12 +475,18 @@ public final class Cleaner {
             if (e.indexOf('*') >= 0 || e.indexOf('?') >= 0) {
                 if (!e.startsWith("/data/local/tmp/")) continue;
             }
-            if (isWhite(white, e) || coversWhite(white, e)) continue;
+            if (isWhite(white, e)) continue;
             if (!junk.contains(e)) junk.add(e);
         }
 
         StringBuilder sb = new StringBuilder();
-        sb.append(head("规则垃圾清理")).append(tmpInit()).append("d2=0; ");
+        sb.append(head("规则垃圾清理")).append(tmpInit()).append("d2=0; : > \"$T/white\"; ");
+        for (String w : white) {
+            if (w.startsWith("/") && w.indexOf('\0') < 0) {
+                sb.append("printf '%s\\n' ").append(q(w)).append(" >> \"$T/white\"; ");
+            }
+        }
+        sb.append("ADGOD_WHITE_LIST=\"$T/white\"; export ADGOD_WHITE_LIST; ");
         List<String> roots = new ArrayList<String>();
         for (String d : junk) {
             boolean glob = d.indexOf('*') >= 0 || d.indexOf('?') >= 0;
@@ -650,6 +860,17 @@ public final class Cleaner {
         return l;
     }
 
+    /** 白名单是绝对路径前缀；先消除多余斜线及 . / ..，不展开通配符。 */
+    private static String normalizeWhitePath(String path) {
+        if (path == null || !path.startsWith("/") || path.indexOf('\0') >= 0
+                || path.indexOf('\n') >= 0 || path.indexOf('\r') >= 0) return null;
+        try {
+            return java.nio.file.Paths.get(path).normalize().toString();
+        } catch (RuntimeException invalidPath) {
+            return null;
+        }
+    }
+
     private static boolean isWhite(List<String> white, String path) {
         String p = path.toLowerCase(java.util.Locale.US);
         for (String w : white) {
@@ -882,7 +1103,7 @@ public final class Cleaner {
             + "rm -rf \"$T\"; echo \"删除空文件夹 $d2 个\"; echo \"STAT=$d2|0\"";
     }
 
-    /** 7 天前的日志/临时/备份文件（Download + Android/data），一键模式全删，单项走勾选。 */
+    /** 7 天前的日志/临时/备份文件（Download + Android/data），通用入口只预估，删除必须走单项勾选。 */
     private static String logFilesScript() {
         return head("日志/临时文件清理") + tmpInit()
             + "find '" + SD + "/Download' '" + SD + "/Android/data' -maxdepth 6 -type f "
@@ -924,8 +1145,8 @@ public final class Cleaner {
     }
 
     // ------------------------------------------------- 勾选处理（扫描→勾选→删除）
-    // 输出协议：每行 ADGOD_ITEM<TAB>字节数<TAB>绝对路径。UI 解析后弹勾选框，
-    // 用户勾什么删什么；不勾选绝不删除。删除尊重 config.md 的回收站开关。
+    // 路径字段始终使用规范 Base64；大小、哈希排序等中间文件也不存裸路径。
+    // 完成标记缺失、协议无效或 root 输出截断时，UI 必须拒绝整批候选。
 
     public static boolean isSelectable(String id) {
         return "apkclean".equals(id) || "oldfile".equals(id)
@@ -934,169 +1155,208 @@ public final class Cleaner {
                 || "brokenlink".equals(id);
     }
 
-    public static String scanListScript(Context c, String id) {
-        String item = "printf \"ADGOD_ITEM\\t%s\\t%s\\n\" \"$sz\" \"$f\"; ";
-        String sizeOf = "sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=0; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ";
-        if ("apkclean".equals(id)) {
-            return tmpInit()
-                + "find '" + SD + "/Download' -type f ! -path '*/.adgod-trash/*' "
-                + "\\( -iname '*.apk' -o -iname '*.apks' -o -iname '*.xapk' \\) -print0 2>/dev/null > \"$L\"; "
-                + "xargs -0 -n 64 sh -c 'for f in \"$@\"; do [ -f \"$f\" ] || continue; " + sizeOf + item
-                + "done' sh < \"$L\" 2>/dev/null; rm -rf \"$T\"";
-        }
-        if ("oldfile".equals(id)) return oldFile(c, true);
-        if ("corpse".equals(id)) {
-            return tmpInit()
-                + "pm list packages 2>/dev/null | sed 's/^package://' | tr -d '\\r' | sort -u > \"$T/installed\"; "
-                + "for base in '" + SD + "/Android/data' '" + SD + "/Android/obb' /data/data; do "
-                + "[ -d \"$base\" ] || continue; for d in \"$base\"/*; do [ -d \"$d\" ] || continue; "
-                + "pkg=${d##*/}; case \"$pkg\" in *.*) ;; *) continue;; esac; "
-                + "grep -qx \"$pkg\" \"$T/installed\" && continue; "
-                + "case \"$pkg\" in android|com.android.*|com.google.android.*) continue;; esac; "
-                + "sz=$(du -sb \"$d\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) sz=$(du -sk \"$d\" 2>/dev/null | awk '{print $1*1024}');; esac; "
-                + "case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
-                + "printf \"ADGOD_ITEM\\t%s\\t%s\\n\" \"$sz\" \"$d\"; done; done; rm -rf \"$T\"";
-        }
-        if ("dupscan".equals(id)) {
-            int minMb = valInt(cfg(c, "scan.md"), "重复最小MB", 1);
-            return tmpInit()
-                + "find '" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*' -print0 2>/dev/null > \"$L\"; "
-                + "xargs -0 -n 64 sh -c 'for f in \"$@\"; do s=$(stat -c %s \"$f\" 2>/dev/null); "
-                + "case \"$s\" in \"\"|*[!0-9]*) continue;; esac; printf \"%s\\t%s\\n\" \"$s\" \"$f\"; done' sh < \"$L\" 2>/dev/null "
-                + "| sort -n > \"$T/sized\"; cut -f1 \"$T/sized\" | uniq -d > \"$T/dupsizes\"; : > \"$T/hashed\"; "
-                + "while read -r sz; do awk -F'\\t' -v s=\"$sz\" '$1==s' \"$T/sized\"; done < \"$T/dupsizes\" > \"$T/cand\"; "
-                + "while IFS=$(printf '\\t') read -r sz f; do [ -f \"$f\" ] || continue; "
-                + "h=$(sha256sum \"$f\" 2>/dev/null | cut -d' ' -f1); [ -n \"$h\" ] || continue; "
-                + "printf \"%s\\t%s\\t%s\\n\" \"$h\" \"$sz\" \"$f\" >> \"$T/hashed\"; done < \"$T/cand\"; "
-                + "sort \"$T/hashed\" > \"$T/hsorted\"; "
-                + "awk -F'\\t' '{if($1==ph){printf \"ADGOD_ITEM\\t%s\\t%s\\n\", $2, $3} else {ph=$1}}' \"$T/hsorted\"; "
-                + "rm -rf \"$T\"";
-        }
-        if ("logfiles".equals(id)) {
-            return tmpInit()
-                + "find '" + SD + "/Download' '" + SD + "/Android/data' -maxdepth 6 -type f "
-                + "\\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) "
-                + "-mtime +7 ! -path '*/.adgod-trash/*' -print0 2>/dev/null > \"$L\"; "
-                + "xargs -0 -n 64 sh -c 'for f in \"$@\"; do [ -f \"$f\" ] || continue; " + sizeOf + item
-                + "done' sh < \"$L\" 2>/dev/null; rm -rf \"$T\"";
-        }
-        if ("cachetop".equals(id)) {
-            return tmpInit()
-                + "for base in /data/data '" + SD + "/Android/data'; do [ -d \"$base\" ] || continue; "
-                + "for d in \"$base\"/*/cache \"$base\"/*/code_cache; do [ -d \"$d\" ] || continue; "
-                + "sz=$(du -sk \"$d\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) continue;; esac; "
-                + "[ \"$sz\" -gt 1024 ] && printf '%s\\t%s\\n' \"$((sz*1024))\" \"$d\"; done; done "
-                + "| sort -rn | head -30 | awk -F'\\t' '{printf \"ADGOD_ITEM\\t%s\\t%s\\n\", $1, $2}'; "
-                + "rm -rf \"$T\"";
-        }
-        if ("brokenlink".equals(id)) {
-            return tmpInit()
-                + "find '" + SD + "' -type l -print0 2>/dev/null > \"$L\"; "
-                + "xargs -0 sh -c 'for f in \"$@\"; do [ -e \"$f\" ] && continue; "
-                + "printf \"ADGOD_ITEM\\t0\\t%s\\n\" \"$f\"; done' sh < \"$L\" 2>/dev/null; rm -rf \"$T\"";
-        }
-        return "echo '该任务不支持勾选处理'";
+    private static String selectionProtocolFunctions() {
+        return "adgod_emit_item() { adgod_encoded=$(printf '%s' \"$2\" | base64 2>/dev/null | tr -d '\\r\\n'); [ -n \"$adgod_encoded\" ] || return 1; printf 'ADGOD_ITEM_B64\\t%s\\t%s\\n' \"$1\" \"$adgod_encoded\"; }; adgod_decode_item() { ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null && printf '.') || return 1; ADGOD_DECODED=${ADGOD_DECODED%.}; [ \"$(printf '%s' \"$ADGOD_DECODED\" | base64 | tr -d '\\r\\n')\" = \"$1\" ]; }; ";
     }
 
-    /** 删除用户勾选的路径。dirs=true 时按目录 rm -rf（残留扫描）。路径逐个单引号转义。 */
-    public static String deleteSelectedScript(Context c, List<String> paths, boolean dirs) {
-        boolean trash = "1".equals(val(cfg(c, "config.md"), "回收站"));
-        StringBuilder sb = new StringBuilder();
-        sb.append(prelude(trash));
-        sb.append("n=0; b=0; i=0; ");
-        for (String path : paths) {
-            if (path == null || !path.startsWith("/") || path.indexOf('\n') >= 0) continue;
-            if ("/".equals(path) || SD.equals(path) || "/data".equals(path)) continue;
-            sb.append("f=").append(q(path)).append("; i=$((i+1)); ");
-            if (dirs) {
-                sb.append("if [ -d \"$f\" ]; then sz=$(du -sb \"$f\" 2>/dev/null | cut -f1); ");
-                sb.append("case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
-                if (trash) {
-                    sb.append("dest=\"$ADGOD_TRASH_DIR/$(date +%Y%m%d%H%M%S)_$$_${i}_$(basename \"$f\")\"; ");
-                    sb.append("if mv \"$f\" \"$dest\" 2>/dev/null; then printf \"%s\\t%s\\n\" \"$dest\" \"$f\" >> \"$ADGOD_TRASH_DIR/index.tsv\"; n=$((n+1)); echo \"已移入回收站 $f\"; fi; ");
-                } else {
-                    sb.append("if rm -rf \"$f\" 2>/dev/null; then n=$((n+1)); b=$((b+sz)); echo \"已删除 $f\"; fi; ");
-                }
-                sb.append("fi; ");
-            } else {
-                sb.append("if [ -f \"$f\" ] || [ -L \"$f\" ]; then sz=$(stat -c %s \"$f\" 2>/dev/null); ");
-                sb.append("case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
-                if (trash) {
-                    sb.append("dest=\"$ADGOD_TRASH_DIR/$(date +%Y%m%d%H%M%S)_$$_${i}_$(basename \"$f\")\"; ");
-                    sb.append("if mv \"$f\" \"$dest\" 2>/dev/null; then printf \"%s\\t%s\\n\" \"$dest\" \"$f\" >> \"$ADGOD_TRASH_DIR/index.tsv\"; n=$((n+1)); echo \"已移入回收站 $f\"; fi; ");
-                } else {
-                    sb.append("if rm -f \"$f\" 2>/dev/null; then n=$((n+1)); b=$((b+sz)); echo \"已删除 $f\"; fi; ");
-                }
-                sb.append("fi; ");
-            }
+    private static String selectionTmpInit() {
+        return "command -v base64 >/dev/null 2>&1 && command -v readlink >/dev/null 2>&1 || exit 1; T=$(mktemp -d /data/local/tmp/.adgod-selection.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-selection.XXXXXX) || exit 1; trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; L=\"$T/lst\"; R=\"$T/res\"; : > \"$L\" || exit 1; : > \"$R\" || exit 1; ";
+    }
+
+    private static String selectionPathGuard() {
+        return "adgod_selection_realpath() { ADGOD_REAL=$(readlink -f \"$1\" 2>/dev/null && printf '.') || return 1; ADGOD_REAL=${ADGOD_REAL%.}; ADGOD_REAL=${ADGOD_REAL%?}; [ -n \"$ADGOD_REAL\" ]; }; adgod_selection_safe() { adgod_f=$1; adgod_root=$2; adgod_link=$3; case \"$adgod_f\" in \"$adgod_root\"/*) ;; *) return 1;; esac; adgod_selection_realpath \"$adgod_root\" || return 1; adgod_expected=\"$ADGOD_REAL/${adgod_f#\"$adgod_root\"/}\"; if [ \"$adgod_link\" = 1 ]; then adgod_selection_realpath \"${adgod_f%/*}\" || return 1; [ \"$ADGOD_REAL\" = \"${adgod_expected%/*}\" ]; else adgod_selection_realpath \"$adgod_f\" || return 1; [ \"$ADGOD_REAL\" = \"$adgod_expected\" ]; fi; }; ";
+    }
+
+    /** 规则根必须在扫描和删除两端相同；拒绝路径别名、目录根和回收站。 */
+    private static String selectionRoot(String id, String path) {
+        if (!isSelectable(id) || path == null || !path.startsWith("/")
+                || path.indexOf('\0') >= 0 || path.contains("//") || path.endsWith("/")) return null;
+        for (String part : path.split("/")) {
+            if (".".equals(part) || "..".equals(part) || ".adgod-trash".equals(part)) return null;
         }
-        sb.append("echo \"处理 $n 项, $b 字节\"; echo \"STAT=$n|$b\"");
+        String[] roots;
+        if ("apkclean".equals(id)) roots = new String[]{SD + "/Download"};
+        else if ("oldfile".equals(id)) roots = new String[]{SD + "/Download", SD + "/DCIM/Screenshots", SD + "/Pictures/Screenshots"};
+        else if ("logfiles".equals(id)) roots = new String[]{SD + "/Download", SD + "/Android/data"};
+        else if ("corpse".equals(id)) roots = new String[]{SD + "/Android/data", SD + "/Android/obb", "/data/data"};
+        else if ("cachetop".equals(id)) roots = new String[]{"/data/data", SD + "/Android/data"};
+        else roots = new String[]{SD};
+        for (String root : roots) {
+            if (!path.startsWith(root + "/")) continue;
+            String relative = path.substring(root.length() + 1);
+            if ("corpse".equals(id) && !relative.matches("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+")) continue;
+            if ("cachetop".equals(id) && !relative.matches("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+/(?:cache|code_cache)")) continue;
+            return root;
+        }
+        return null;
+    }
+
+    public static boolean isSelectionPathAllowed(String id, String path) {
+        return selectionRoot(id, path) != null;
+    }
+
+    private static String selectionFind(String root, String predicate, boolean append) {
+        return "if [ -d " + q(root) + " ]; then find " + q(root) + " " + predicate
+                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null "
+                + (append ? ">>" : ">") + " \"$L\" || exit 1; fi; ";
+    }
+
+    private static String selectionWorker(String body) {
+        return "xargs -0 -n 64 sh -c " + q(selectionProtocolFunctions() + body)
+                + " sh < \"$L\" 2>/dev/null || exit 1; ";
+    }
+
+    /** 返回完整、无歧义的当前候选；不做任何文件处理。 */
+    public static String scanListScript(Context c, String id) {
+        if (!isSelectable(id)) return "echo '该任务不支持勾选处理' >&2; exit 1";
+        String item = "adgod_emit_item \"$sz\" \"$f\" || exit 1; ";
+        String sizeOf = "sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=0; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ";
+        String regular = "for f in \"$@\"; do [ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; " + sizeOf + item + "done; ";
+        String body;
+        if ("apkclean".equals(id)) {
+            body = selectionFind(SD + "/Download", "-type f \\( -iname '*.apk' -o -iname '*.apks' -o -iname '*.xapk' \\)", false)
+                    + selectionWorker(regular);
+        } else if ("oldfile".equals(id)) {
+            String config = cfg(c, "scan.md");
+            int dlDays = valInt(config, "旧文件天数", 90), shotDays = valInt(config, "截图天数", 180);
+            body = selectionFind(SD + "/Download", "-type f -size +10M -mtime +" + dlDays, false)
+                    + selectionFind(SD + "/DCIM/Screenshots", "-type f -mtime +" + shotDays, true)
+                    + selectionFind(SD + "/Pictures/Screenshots", "-type f -mtime +" + shotDays, true)
+                    + selectionWorker(regular);
+        } else if ("corpse".equals(id)) {
+            body = "pm list packages > \"$T/packages\" 2>/dev/null || exit 1; "
+                    + "grep -q '^package:' \"$T/packages\" || exit 1; "
+                    + "sed 's/^package://' \"$T/packages\" | tr -d '\\r' | sort -u > \"$T/installed\"; "
+                    + "for base in '" + SD + "/Android/data' '" + SD + "/Android/obb' /data/data; do "
+                    + "[ -d \"$base\" ] || continue; for f in \"$base\"/*; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "
+                    + "pkg=${f##*/}; case \"$pkg\" in *.*) ;; *) continue;; esac; "
+                    + "case \"$pkg\" in *[!A-Za-z0-9_.]*|android|com.android.*|com.google.android.*) continue;; esac; "
+                    + "grep -Fxq \"$pkg\" \"$T/installed\" && continue; "
+                    + "sz=$(du -sk \"$f\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
+                    + item + "done; done; ";
+        } else if ("dupscan".equals(id)) {
+            int minMb = valInt(cfg(c, "scan.md"), "重复最小MB", 1);
+            body = selectionFind(SD, "-type f -size +" + minMb + "M", false)
+                    + "xargs -0 -n 64 sh -c " + q(selectionProtocolFunctions()
+                        + "for f in \"$@\"; do [ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; " + sizeOf
+                        + "e=$(printf '%s' \"$f\" | base64 | tr -d '\\r\\n'); [ -n \"$e\" ] || exit 1; printf '%s\\t%s\\n' \"$sz\" \"$e\"; done;")
+                    + " sh < \"$L\" > \"$T/sized.raw\" 2>/dev/null || exit 1; "
+                    + "sort -n \"$T/sized.raw\" > \"$T/sized\"; cut -f1 \"$T/sized\" | uniq -d > \"$T/dupsizes\"; "
+                    + "while read -r sz; do awk -F'\\t' -v s=\"$sz\" '$1==s' \"$T/sized\"; done < \"$T/dupsizes\" > \"$T/cand\"; "
+                    + ": > \"$T/hashed\"; while IFS=$(printf '\\t') read -r sz e; do "
+                    + "adgod_decode_item \"$e\" || exit 1; f=$ADGOD_DECODED; [ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
+                    + "h=$(sha256sum < \"$f\" 2>/dev/null | cut -d' ' -f1); [ \"${#h}\" -eq 64 ] || continue; "
+                    + "case \"$h\" in *[!a-f0-9]*) continue;; esac; "
+                    + "printf '%s\\t%s\\t%s\\n' \"$h\" \"$sz\" \"$e\" >> \"$T/hashed\" || exit 1; done < \"$T/cand\"; "
+                    + "sort \"$T/hashed\" > \"$T/hsorted\"; "
+                    + "awk -F'\\t' '{if($1==ph){printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $2, $3} else {ph=$1}}' \"$T/hsorted\"; ";
+        } else if ("logfiles".equals(id)) {
+            String predicate = "-maxdepth 6 -type f \\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7";
+            body = selectionFind(SD + "/Download", predicate, false)
+                    + selectionFind(SD + "/Android/data", predicate, true) + selectionWorker(regular);
+        } else if ("cachetop".equals(id)) {
+            body = "for base in /data/data '" + SD + "/Android/data'; do [ -d \"$base\" ] || continue; "
+                    + "for f in \"$base\"/*/cache \"$base\"/*/code_cache; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "
+                    + "sz=$(du -sk \"$f\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) continue;; esac; "
+                    + "[ \"$sz\" -gt 1024 ] || continue; e=$(printf '%s' \"$f\" | base64 | tr -d '\\r\\n'); "
+                    + "printf '%s\\t%s\\n' \"$((sz*1024))\" \"$e\"; done; done > \"$T/top\"; "
+                    + "sort -rn \"$T/top\" | head -30 | awk -F'\\t' '{printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $1, $2}'; ";
+        } else {
+            body = selectionFind(SD, "-type l", false)
+                    + selectionWorker("for f in \"$@\"; do [ -L \"$f\" ] && [ ! -e \"$f\" ] || continue; adgod_emit_item 0 \"$f\" || exit 1; done;");
+        }
+        return selectionTmpInit() + selectionProtocolFunctions() + body + "printf 'ADGOD_SCAN_DONE\\n'; ";
+    }
+
+    /** 仅处理本任务当前候选中的勾选路径；不接受旧的 dirs 布尔授权。 */
+    public static String deleteSelectedScript(Context c, String id, List<String> paths) {
+        if (!isSelectable(id) || paths == null || paths.isEmpty()) return "echo '没有已授权的勾选项目' >&2; exit 1";
+        boolean trash = "1".equals(val(cfg(c, "config.md"), "回收站"));
+        boolean dirs = "corpse".equals(id) || "cachetop".equals(id);
+        boolean link = "brokenlink".equals(id);
+        StringBuilder sb = new StringBuilder(prelude(trash));
+        sb.append(selectionPathGuard());
+        sb.append("ADGOD_SELECTION_DIR=$(mktemp -d /data/local/tmp/.adgod-delete.XXXXXX 2>/dev/null) || ADGOD_SELECTION_DIR=$(mktemp -d /tmp/.adgod-delete.XXXXXX) || exit 1; ");
+        sb.append("trap 'rm -rf \"$ADGOD_SELECTION_DIR\"' EXIT; trap 'exit 1' HUP INT TERM; ");
+        sb.append("if ( ").append(scanListScript(c, id)).append(" ) > \"$ADGOD_SELECTION_DIR/current\"; then :; else echo '候选复验失败，未处理文件' >&2; exit 1; fi; ");
+        sb.append("grep -Fxq 'ADGOD_SCAN_DONE' \"$ADGOD_SELECTION_DIR/current\" || { echo '候选复验不完整' >&2; exit 1; }; ");
+        sb.append("awk -F'\\t' '$1==\"ADGOD_ITEM_B64\" && NF==3 {print $3}' \"$ADGOD_SELECTION_DIR/current\" > \"$ADGOD_SELECTION_DIR/allowed\" || exit 1; n=0; b=0; i=0; adgod_selection_failed=0; ");
+        java.util.Set<String> seen = new java.util.HashSet<String>();
+        for (String path : paths) {
+            String root = selectionRoot(id, path);
+            if (root == null || !seen.add(path)) continue;
+            String encoded = android.util.Base64.encodeToString(path.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+            sb.append("f=").append(q(path)).append("; e=").append(q(encoded)).append("; ");
+            sb.append("if grep -Fxq \"$e\" \"$ADGOD_SELECTION_DIR/allowed\" && adgod_selection_safe \"$f\" ")
+                    .append(q(root)).append(link ? " 1" : " 0").append("; then ");
+            sb.append(link ? "if [ -L \"$f\" ] && [ ! -e \"$f\" ]; then "
+                    : dirs ? "if [ -d \"$f\" ] && [ ! -L \"$f\" ]; then "
+                    : "if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then ");
+            sb.append(dirs ? "sz=$(du -sk \"$f\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
+                    : "sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
+            if (trash) {
+                sb.append("i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/$(date +%Y%m%d%H%M%S)_$$_${i}\"; ");
+                sb.append("if adgod_trash_move \"$f\" \"$dest\"; then n=$((n+1)); printf '已移入回收站 %s\\n' \"$f\"; else adgod_selection_failed=1; printf '移入回收站失败 %s\\n' \"$f\" >&2; fi; ");
+            } else {
+                sb.append(dirs ? "if rm -rf \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then "
+                        : "if rm -f \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then ");
+                sb.append("n=$((n+1)); b=$((b+sz)); printf '已删除 %s\\n' \"$f\"; else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$f\" >&2; fi; ");
+            }
+            sb.append("fi; else printf '跳过不再匹配或越界的候选 %s\\n' \"$f\" >&2; fi; ");
+        }
+        sb.append("echo \"处理 $n 项, $b 字节\"; echo \"STAT=$n|$b\"; [ \"$adgod_selection_failed\" = 0 ]");
         return sb.toString();
     }
+
 
     // ------------------------------------------------- 回收站恢复 / 清空
 
     public static String trashRestoreScript() {
-        String dir = SD + "/.adgod-trash";
-        return "n=0; idx='" + dir + "/index.tsv'; "
-            + "if [ ! -s \"$idx\" ]; then echo '回收站为空或没有恢复索引'; echo 'STAT=0|0'; "
-            + "else while IFS=$(printf '\\t') read -r dest orig; do "
-            + "[ -n \"$dest\" ] && [ -n \"$orig\" ] || continue; [ -e \"$dest\" ] || continue; "
-            + "if [ -e \"$orig\" ]; then echo \"跳过（原位置已有文件）$orig\"; continue; fi; "
-            + "mkdir -p \"$(dirname \"$orig\")\" 2>/dev/null; "
-            + "if mv \"$dest\" \"$orig\" 2>/dev/null; then n=$((n+1)); echo \"已恢复 $orig\"; fi; "
-            + "done < \"$idx\"; rm -f \"$idx\"; echo \"恢复 $n 项\"; echo \"STAT=$n|0\"; fi";
+        return trashShellFunctions() + "adgod_selected() { return 1; }; adgod_consume_index restore 1";
     }
 
+    /** 清空也逐项消费索引，任何失败条目仍可查看及重试。 */
     public static String trashEmptyScript() {
-        String dir = SD + "/.adgod-trash";
-        return "sz=$(du -sb '" + dir + "' 2>/dev/null | cut -f1); "
-            + "case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
-            + "if rm -rf '" + dir + "' 2>/dev/null; then mkdir -p '" + dir + "' 2>/dev/null; "
-            + "echo \"已清空回收站，释放 $sz 字节\"; echo \"STAT=0|$sz\"; "
-            + "else echo '清空回收站失败'; echo 'STAT=0|0'; fi";
+        return trashShellFunctions() + "adgod_selected() { return 1; }; adgod_consume_index delete 1";
     }
 
-    /** 列出回收站内容：ADGOD_ITEM<TAB>字节<TAB>回收站路径<TAB>原路径 */
+    /** 字段使用 Base64；文件名中的 TAB/换行不再影响记录边界。 */
     public static String trashListScript() {
-        String dir = SD + "/.adgod-trash";
-        return "idx='" + dir + "/index.tsv'; "
-            + "if [ -s \"$idx\" ]; then while IFS=$(printf '\\t') read -r dest orig; do "
-            + "[ -n \"$dest\" ] && [ -e \"$dest\" ] || continue; "
+        return trashShellFunctions()
+            + "adgod_lock_index || exit 1; "
+            + "while IFS= read -r adgod_raw || [ -n \"$adgod_raw\" ]; do "
+            + "adgod_parse_index_line \"$adgod_raw\" || continue; dest=$ADGOD_PARSED_DEST; orig=$ADGOD_PARSED_ORIG; "
+            + "adgod_path_present \"$dest\" || continue; "
             + "sz=$(du -sb \"$dest\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
-            + "printf 'ADGOD_ITEM\\t%s\\t%s\\t%s\\n' \"$sz\" \"$dest\" \"$orig\"; "
-            + "done < \"$idx\"; fi; echo 'STAT=0|0'";
+            + "printf 'ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n' \"$sz\" \"$(adgod_b64 \"$dest\")\" \"$(adgod_b64 \"$orig\")\"; "
+            + "done < \"$ADGOD_INDEX_FILE\"; adgod_unlock_index; echo 'STAT=0|0'";
     }
 
-    /** 对勾选的回收站条目恢复或永久删除，并同步更新索引。 */
+    /** 只处理权威索引中与勾选路径对精确匹配的条目。 */
     public static String trashSelectedScript(java.util.List<String[]> items, boolean restore) {
-        String dir = SD + "/.adgod-trash";
-        StringBuilder sb = new StringBuilder();
-        sb.append("idx='").append(dir).append("/index.tsv'; tmp='").append(dir)
-          .append("/index.tmp'; cp \"$idx\" \"$tmp\" 2>/dev/null; n=0; b=0; ");
-        for (String[] it : items) {
-            String dest = it[0], orig = it[1];
-            sb.append("dest=").append(RootShell.quote(dest)).append("; orig=")
-              .append(RootShell.quote(orig)).append("; ");
-            if (restore) {
-                sb.append("if [ -e \"$dest\" ] && [ ! -e \"$orig\" ]; then mkdir -p \"$(dirname \"$orig\")\" 2>/dev/null; ")
-                  .append("if mv \"$dest\" \"$orig\" 2>/dev/null; then n=$((n+1)); echo \"已恢复 $orig\"; fi; ")
-                  .append("elif [ -e \"$orig\" ]; then echo \"跳过（原位置已有文件）$orig\"; fi; ");
-            } else {
-                sb.append("sz=$(du -sb \"$dest\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ")
-                  .append("if rm -rf \"$dest\" 2>/dev/null; then n=$((n+1)); b=$((b+sz)); echo \"已永久删除 $orig\"; fi; ");
-            }
-            sb.append("grep -v -F \"$dest\" \"$tmp\" > \"$tmp.2\" 2>/dev/null; mv \"$tmp.2\" \"$tmp\" 2>/dev/null; ");
+        StringBuilder sb = new StringBuilder(trashShellFunctions());
+        sb.append("adgod_selected() { case \"$1\" in ");
+        boolean any = false;
+        if (items != null) for (String[] item : items) {
+            if (item == null || item.length != 2 || item[0] == null || item[1] == null) continue;
+            if (any) sb.append('|');
+            String key = java.util.Base64.getEncoder().encodeToString(item[0].getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                    + "\t" + java.util.Base64.getEncoder().encodeToString(item[1].getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            sb.append(RootShell.quote(key));
+            any = true;
         }
-        sb.append("mv \"$tmp\" \"$idx\" 2>/dev/null; echo \"处理 $n 项\"; echo \"STAT=$n|$b\"");
+        if (any) sb.append(") return 0;; ");
+        sb.append("*) return 1;; esac; }; adgod_consume_index ")
+                .append(restore ? "restore" : "delete").append(" 0");
         return sb.toString();
     }
 
     public static String trashInfoScript() {
-        String dir = SD + "/.adgod-trash";
-        return "sz=$(du -sb '" + dir + "' 2>/dev/null | cut -f1); "
-            + "case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
-            + "cnt=$(find '" + dir + "' -mindepth 1 -maxdepth 1 ! -name index.tsv 2>/dev/null | wc -l | tr -d ' '); "
-            + "echo \"ADGOD_TRASH $cnt $sz\"";
+        return trashShellFunctions() + "adgod_lock_index || exit 1; cnt=0; sz=0; "
+            + "while IFS= read -r adgod_raw || [ -n \"$adgod_raw\" ]; do "
+            + "adgod_parse_index_line \"$adgod_raw\" || continue; dest=$ADGOD_PARSED_DEST; "
+            + "adgod_path_present \"$dest\" || continue; cnt=$((cnt+1)); "
+            + "v=$(du -sb \"$dest\" 2>/dev/null | cut -f1); case \"$v\" in ''|*[!0-9]*) v=0;; esac; sz=$((sz+v)); "
+            + "done < \"$ADGOD_INDEX_FILE\"; adgod_unlock_index; echo \"ADGOD_TRASH $cnt $sz\"";
     }
 }

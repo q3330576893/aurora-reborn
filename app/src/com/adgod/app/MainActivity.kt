@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Base64
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -107,6 +108,9 @@ import ui.feice.mochi.theme.ThemeController
 import ui.feice.mochi.theme.mochiGlassMaterials
 import ui.feice.mochi.utils.mochiEnableEdgeToEdge
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -166,6 +170,38 @@ internal class ScanSelection(val id: String, val label: String) {
     val checked = mutableStateMapOf<Long, ScanItem>()
 }
 
+/** Decode the versioned root-shell path field without accepting malformed or lossy UTF-8. */
+private fun decodeProtocolPath(encoded: String): String? {
+    if (encoded.isEmpty() || !encoded.matches(Regex("[A-Za-z0-9+/]+={0,2}"))) return null
+    val bytes = try {
+        Base64.decode(encoded, Base64.NO_WRAP)
+    } catch (_: IllegalArgumentException) {
+        return null
+    }
+    // Reject alternate spellings so every path has one protocol representation.
+    if (Base64.encodeToString(bytes, Base64.NO_WRAP) != encoded) return null
+    val path = try {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes)).toString()
+    } catch (_: CharacterCodingException) {
+        return null
+    }
+    if (!path.startsWith('/') || '\u0000' in path) return null
+    return path
+}
+
+private fun displayCandidatePath(path: String): String = buildString(path.length) {
+    for (ch in path) when {
+        ch == '\n' -> append("\\n")
+        ch == '\r' -> append("\\r")
+        ch == '\t' -> append("\\t")
+        Character.isISOControl(ch) -> append("\\u").append(ch.code.toString(16).padStart(4, '0'))
+        else -> append(ch)
+    }
+}
+
 /** 全局状态与业务动作：清理引擎仍是 Java 的 Cleaner/RootShell，UI 全 Compose。 */
 class AppState(private val activity: ComponentActivity) {
     var tab by mutableIntStateOf(0)
@@ -178,8 +214,12 @@ class AppState(private val activity: ComponentActivity) {
     var logLines by mutableStateOf<List<String>>(emptyList())
 
     var confirmTitle by mutableStateOf<String?>(null)
+        private set
     var confirmMsg by mutableStateOf("")
-    var confirmAction: (() -> Unit)? = null
+        private set
+    var confirmRevision by mutableLongStateOf(0L)
+        private set
+    private var confirmAction: (() -> Unit)? = null
 
     var textDialogTitle by mutableStateOf<String?>(null)
     var textDialogBody by mutableStateOf("")
@@ -231,7 +271,7 @@ class AppState(private val activity: ComponentActivity) {
             RootEnv.write(activity, "config.md",
                 cfg.replace(Regex("(?m)^统计清零=1"), "统计清零=0"))
         }
-        log("adgod 3.4.3 就绪 · 28 项任务 · 全部本地执行")
+        log("adgod 3.4.4 就绪 · 28 项任务 · 全部本地执行")
         checkRoot()
     }
 
@@ -312,14 +352,27 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     fun confirm(title: String, msg: String, action: () -> Unit) {
+        if (running) { toast("正在执行，请稍候"); return }
+        confirmRevision++
         confirmMsg = msg
         confirmAction = action
         confirmTitle = title
     }
 
-    fun dismissConfirm() {
+    fun dismissConfirm(revision: Long = confirmRevision) {
+        if (revision != confirmRevision) return
         confirmTitle = null
         confirmAction = null
+        confirmRevision++
+    }
+
+    fun acceptConfirm(revision: Long) {
+        if (revision != confirmRevision || confirmTitle == null) return
+        val action = confirmAction
+        // 先消耗本次授权；旧弹窗的重复点击/关闭回调不能确认或关闭下一阶段。
+        dismissConfirm(revision)
+        if (running) { toast("正在执行，请稍候"); return }
+        action?.invoke()
     }
 
     private fun runAsync(
@@ -399,12 +452,38 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     fun confirmAll() {
+        if (running) { toast("正在执行，请稍候"); return }
+        if (selection != null) return
         if (!requireRoot()) return
-        val ids = enabledIds()
-        if (ids.isEmpty()) { toast("未启用任何清理任务"); return }
-        confirm("开始一键清理", "将执行已开启的 ${ids.size} 项任务。\n删除类动作不可撤销（回收站开启时可恢复）。") {
-            runAsync("一键清理（${ids.size} 项）") {
-                Cleaner.runAllOnce(activity, ids.toTypedArray())
+        val enabled = enabledIds()
+        if (enabled.isEmpty()) { toast("未启用任何清理任务"); return }
+        val ids = enabled.filterNot { Cleaner.isSelectable(it) }
+        val manual = enabled.filter { Cleaner.isSelectable(it) }
+        if (ids.isEmpty()) {
+            toast("已开启的任务都需要先扫描并逐项勾选，未执行一键清理")
+            return
+        }
+        fun taskNames(items: List<String>) = items.map { id ->
+            Cleaner.TASKS.firstOrNull { it[0] == id }?.get(1) ?: id
+        }.joinToString("、")
+        val candidateNames = taskNames(ids)
+        val skippedNames = if (manual.isEmpty()) "无" else taskNames(manual)
+        val preview = "将直接执行 ${ids.size} 项：\n$candidateNames\n\n" +
+            "需要扫描后逐项勾选的任务（本次跳过）：\n$skippedNames\n\n" +
+            "继续后还会出现最后确认。删除类动作不可撤销（回收站开启时可恢复）。"
+        confirm("一键清理候选清单", preview) {
+            confirm("最后确认开始一键清理",
+                "本次只直接执行以下 ${ids.size} 项：\n$candidateNames\n\n" +
+                    "需要逐项勾选的任务仍会跳过：$skippedNames\n\n" +
+                    "删除类动作不可撤销（回收站开启时可恢复）。确认开始？") {
+                val currentEnabled = runCatching { enabledIds() }.getOrNull()
+                if (selection != null || currentEnabled != enabled) {
+                    toast("任务配置已变化，请重新确认一键清理")
+                } else {
+                    runAsync("一键清理（${ids.size} 项）") {
+                        Cleaner.runAllOnce(activity, ids.toTypedArray())
+                    }
+                }
             }
         }
     }
@@ -430,19 +509,35 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     private fun finishScan(batch: ScanSelection, result: RootShell.Result) {
-        // 截断的最后一条可能只有部分路径，不能交给删除操作。
-        val items = if (!result.ok() || result.truncated) emptyList() else {
-            result.out.lineSequence().mapNotNull { line ->
-                val fields = line.split('\t', limit = 3)
-                if (fields.size != 3 || fields[0] != "ADGOD_ITEM" || !fields[2].startsWith('/')) {
+        // 路径使用 Base64 编码，文件名中的 TAB/换行不能伪造协议字段或记录。
+        var invalidProtocol = false
+        val complete = result.out.lineSequence().any { it == "ADGOD_SCAN_DONE" }
+        val items = if (!result.ok() || result.truncated || !complete) emptyList() else {
+            val records = result.out.lineSequence()
+                .filter { it.startsWith("ADGOD_ITEM_B64") }
+                .toList()
+            val parsed = records.mapNotNull { line ->
+                val fields = line.split('\t', limit = 4)
+                if (fields.size != 3 || fields[0] != "ADGOD_ITEM_B64") {
+                    invalidProtocol = true
                     return@mapNotNull null
                 }
-                ScanItem(fields[1].toLongOrNull() ?: 0L, fields[2])
+                val size = fields[1].toLongOrNull()?.takeIf { it >= 0L }
+                    ?: run { invalidProtocol = true; return@mapNotNull null }
+                val path = decodeProtocolPath(fields[2])
+                    ?: run { invalidProtocol = true; return@mapNotNull null }
+                if (!Cleaner.isSelectionPathAllowed(batch.id, path)) {
+                    invalidProtocol = true
+                    return@mapNotNull null
+                }
+                ScanItem(size, path)
             }.toList()
+            if (invalidProtocol) emptyList() else parsed
         }
         val message = when {
             !result.ok() -> "扫描失败（${result.exit}）"
-            result.truncated -> "扫描结果不完整，已停止处理"
+            result.truncated || !complete -> "扫描结果不完整，已停止处理"
+            invalidProtocol -> "扫描协议无效，已停止处理"
             items.isEmpty() -> "无可处理项目"
             else -> "${items.size} 项，勾选后删除"
         }
@@ -466,10 +561,19 @@ class AppState(private val activity: ComponentActivity) {
         val chosen = batch.items.filter { it.rowId in batch.checked }.map { it.path }
         if (chosen.isEmpty()) { toast("未勾选任何项目"); return }
         val id = batch.id
-        runAsync("处理 ${batch.label}（${chosen.size} 项）") {
-            RootShell.run(
-                Cleaner.deleteSelectedScript(activity, chosen,
-                    id == "corpse" || id == "cachetop"), 240000L)
+        val shown = chosen.take(20).joinToString("\n") { displayCandidatePath(it) }
+        val remaining = chosen.size - minOf(chosen.size, 20)
+        val detail = if (remaining > 0) "\n……另有 $remaining 项，完整清单仍显示在勾选列表中" else ""
+        confirm("二次确认处理勾选项", "将处理 ${chosen.size} 项：\n$shown$detail\n\n确认继续？") {
+            val current = batch.items.filter { it.rowId in batch.checked }.map { it.path }
+            if (selection !== batch || running || current != chosen) {
+                toast("候选清单已变化，请重新勾选确认")
+            } else {
+                runAsync("处理 ${batch.label}（${chosen.size} 项）") {
+                    RootShell.run(
+                        Cleaner.deleteSelectedScript(activity, id, chosen), 240000L)
+                }
+            }
         }
     }
 
@@ -479,14 +583,26 @@ class AppState(private val activity: ComponentActivity) {
         Thread {
             val r = RootShell.run(Cleaner.trashListScript(), 60000L)
             val items = mutableListOf<Triple<Long, String, String>>()
-            r.combined().lines().forEach { line ->
-                val p = line.split("\t")
-                if (p.size >= 4 && p[0] == "ADGOD_ITEM") {
-                    items.add(Triple(p[1].toLongOrNull() ?: 0L, p[2], p[3]))
+            var invalidProtocol = false
+            if (r.ok() && !r.truncated) {
+                r.out.lineSequence().filter { it.startsWith("ADGOD_ITEM_B64") }.forEach { line ->
+                    val p = line.split('\t', limit = 5)
+                    val size = p.getOrNull(1)?.toLongOrNull()?.takeIf { it >= 0L }
+                    val dest = p.getOrNull(2)?.let(::decodeProtocolPath)
+                    val orig = p.getOrNull(3)?.let(::decodeProtocolPath)
+                    if (p.size != 4 || p[0] != "ADGOD_ITEM_B64" || size == null || dest == null || orig == null) {
+                        invalidProtocol = true
+                    } else {
+                        items.add(Triple(size, dest, orig))
+                    }
                 }
             }
             activity.runOnUiThread {
                 running = false
+                if (!r.ok() || r.truncated || invalidProtocol) {
+                    toast("回收站清单读取失败或不完整，请重试")
+                    return@runOnUiThread
+                }
                 trashItems.clear(); trashItems.addAll(items)
                 trashChecked.clear(); repeat(items.size) { trashChecked.add(false) }
                 showTrash = true
@@ -725,7 +841,7 @@ private fun TopBar(state: AppState) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge)
-            Text("adgod 3.4.3 · 全部本地执行",
+            Text("adgod 3.4.4 · 全部本地执行",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
         }
@@ -1070,15 +1186,15 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
                     leading = { GoldIcon("recycle") }, chevron = true,
                     onClick = {
                         state.confirm("恢复回收站",
-                            "把回收站里的文件按索引移回原位置。\n原位置已有同名文件时会跳过，是否继续？") {
+                            "把有索引的回收站文件移回原位置。\n同名冲突或恢复失败的条目会保留，之后可重试。是否继续？") {
                             state.runTrash(Cleaner.trashRestoreScript(), "恢复回收站")
                         }
                     })
-                MochiListRow(title = "清空回收站", subtitle = "永久删除回收站内全部文件",
+                MochiListRow(title = "清空回收站", subtitle = "永久删除已索引的条目，失败项保留重试",
                     leading = { GoldIcon("trash") }, chevron = true,
                     destructive = true,
                     onClick = {
-                        state.confirm("清空回收站", "永久删除回收站内全部文件，不可恢复。") {
+                        state.confirm("清空回收站", "永久删除已索引的回收站条目，不可恢复。\n失败项会保留；未索引或无法安全导入的旧文件会保留供手动检查。") {
                             state.runTrash(Cleaner.trashEmptyScript(), "清空回收站", countStats = true)
                         }
                     })
@@ -1118,7 +1234,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
         item {
             StaticCard {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("adgod 3.4.3", style = MochiTheme.textStyles.titleMedium,
+                    Text("adgod 3.4.4", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
                     Text("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" +
                         "界面：mochi-compose + LiquidDock（Apache-2.0）\n" +
@@ -1135,11 +1251,11 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
 private fun CheckRow(path: String, subtitle: String, checked: Boolean,
                      onBrowse: (() -> Unit)? = null, onCheckedChange: (Boolean) -> Unit) {
     StaticRow(
-        title = path.substringAfterLast('/').ifEmpty { path },
+        title = displayCandidatePath(path.substringAfterLast('/').ifEmpty { path }),
         subtitle = subtitle,
         pathLink = {
             if (onBrowse != null) {
-                Text(path, style = MochiTheme.textStyles.footnote.copy(textDecoration = TextDecoration.Underline),
+                Text(displayCandidatePath(path), style = MochiTheme.textStyles.footnote.copy(textDecoration = TextDecoration.Underline),
                     color = Cyan, modifier = Modifier.clickable(onClickLabel = "浏览所在目录", onClick = onBrowse))
             }
         },
@@ -1336,20 +1452,19 @@ private fun StaticRow(
 private fun Dialogs(state: AppState) {
     state.selection?.let { batch -> SelectionDialog(state, batch) }
 
-    // 确认对话框
+    // 每组回调绑定当前授权代次，旧弹窗回调不能跨阶段生效。
+    val confirmRevision = state.confirmRevision
     MochiConfirmationDialog(
         visible = state.confirmTitle != null,
-        onDismissRequest = { state.dismissConfirm() },
+        onDismissRequest = { state.dismissConfirm(confirmRevision) },
         title = state.confirmTitle,
         message = state.confirmMsg,
         actions = persistentListOf(
             MochiDialogAction("取消", MochiDialogActionRole.Cancel) {
-                state.dismissConfirm()
+                state.dismissConfirm(confirmRevision)
             },
             MochiDialogAction("确定", MochiDialogActionRole.Primary) {
-                val a = state.confirmAction
-                state.dismissConfirm()
-                a?.invoke()
+                state.acceptConfirm(confirmRevision)
             },
         ),
     )
