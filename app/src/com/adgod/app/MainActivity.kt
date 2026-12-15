@@ -14,6 +14,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -41,7 +43,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -49,6 +53,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -63,16 +69,25 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import io.github.allenyelgerhash.liquiddock.DockBottomGap
 import io.github.allenyelgerhash.liquiddock.LiquidDock
-import io.github.allenyelgerhash.liquiddock.LiquidDockDefaults
 import io.github.allenyelgerhash.liquiddock.LiquidDockTab
 import io.github.allenyelgerhash.liquiddock.dockClear
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.runInterruptible
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiConfirmationDialog
@@ -89,6 +104,7 @@ import ui.feice.mochi.theme.MochiMaterials
 import ui.feice.mochi.theme.MochiMaterialsScope
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.theme.ThemeController
+import ui.feice.mochi.theme.mochiGlassMaterials
 import ui.feice.mochi.utils.mochiEnableEdgeToEdge
 import java.io.File
 import java.text.SimpleDateFormat
@@ -101,7 +117,6 @@ private val GoldLight = Color(0xFFE8C874)
 private val Cyan = Color(0xFF7EE8D8)
 private val BgTop = Color(0xFF0A0C16)
 private val BgBottom = Color(0xFF05060B)
-private val DockSurface = Color(0xFF22232C)
 private val TabNames = listOf("清理", "优化", "分析", "设置")
 
 class MainActivity : ComponentActivity() {
@@ -184,10 +199,17 @@ class AppState(private val activity: ComponentActivity) {
 
     internal var selection by mutableStateOf<ScanSelection?>(null)
         private set
+    internal var browseTarget by mutableStateOf<File?>(null)
+
+    internal fun browse(path: String) {
+        if (!path.startsWith('/') || '\u0000' in path || browseTarget != null) return
+        if (requireRoot()) browseTarget = File(path)
+    }
 
     fun switchTab(index: Int) {
         if (tab == index) return
         Snapshot.withMutableSnapshot {
+            browseTarget = null
             selection = null
             tab = index
         }
@@ -209,7 +231,7 @@ class AppState(private val activity: ComponentActivity) {
             RootEnv.write(activity, "config.md",
                 cfg.replace(Regex("(?m)^统计清零=1"), "统计清零=0"))
         }
-        log("adgod 3.4.2 就绪 · 28 项任务 · 全部本地执行")
+        log("adgod 3.4.3 就绪 · 28 项任务 · 全部本地执行")
         checkRoot()
     }
 
@@ -633,35 +655,35 @@ fun AdgodApp(state: AppState) {
     }
     MochiTheme(
         controller = controller,
-        materials = MochiMaterials(scrollEdge = null),
+        materials = remember { mochiGlassMaterials() },
     ) {
         // 底栏留白只依赖窗口宽度，页面无需在测量时子组合。
         val bottomPad = dockClear(LocalConfiguration.current.screenWidthDp.dp, hasAction = false)
+        val backdrop = if (Build.VERSION.SDK_INT >= 31) rememberLayerBackdrop() else null
+        val capture = if (backdrop == null) Modifier else Modifier.layerBackdrop(backdrop)
         Box(Modifier.fillMaxSize()) {
-            BackdropArt()
-            Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                TopBar(state)
-                when (state.tab) {
-                    0 -> HomePage(state, bottomPad)
-                    1 -> TaskPage(state, "深度优化", "opt",
-                        "Dex2oat 全量编译耗时较长（3~10 分钟），建议插电时执行；" +
-                            "数据库瘦身先 WAL 合并 + integrity_check 通过才 VACUUM，绝不删库；" +
-                            "安装包与日志文件先扫描勾选，确认后删除。", bottomPad)
-                    2 -> TaskPage(state, "空间分析", "analysis",
-                        "分析本身不会删除任何文件。重复文件用 SHA256 验真、残留与已安装包名比对、" +
-                            "大文件列出 TOP100，缓存与占用排行定位空间占用来源。" +
-                            "重复/残留/旧文件/缓存排行/失效链接可点「处理」勾选删除。", bottomPad)
-                    else -> SettingsPage(state, bottomPad)
+            // 背景和滚动内容一起采样，底栏留在同级，避免透镜采到自身。
+            Box(Modifier.fillMaxSize().then(capture)) {
+                BackdropArt()
+                Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                    TopBar(state)
+                    when (state.tab) {
+                        0 -> HomePage(state, bottomPad)
+                        1 -> TaskPage(state, "深度优化", "opt",
+                            "Dex2oat 全量编译耗时较长（3~10 分钟），建议插电时执行；" +
+                                "数据库瘦身先 WAL 合并 + integrity_check 通过才 VACUUM，绝不删库；" +
+                                "安装包与日志文件先扫描勾选，确认后删除。", bottomPad)
+                        2 -> TaskPage(state, "空间分析", "analysis",
+                            "分析本身不会删除任何文件。重复文件用 SHA256 验真、残留与已安装包名比对、" +
+                                "大文件列出 TOP100，缓存与占用排行定位空间占用来源。" +
+                                "重复/残留/旧文件/缓存排行/失效链接可点「处理」勾选删除。", bottomPad)
+                        else -> SettingsPage(state, bottomPad)
+                    }
                 }
             }
 
-            // 所有系统版本都使用实色底栏。
             LiquidDock(
-                backdrop = null,
-                colors = LiquidDockDefaults.colors(
-                    translucentFallback = DockSurface,
-                    legacyFallback = DockSurface,
-                ),
+                backdrop = backdrop,
                 tabs = remember { TabNames.map { LiquidDockTab(it) } },
                 selectedIndex = state.tab,
                 onSelect = { state.switchTab(it) },
@@ -703,7 +725,7 @@ private fun TopBar(state: AppState) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge)
-            Text("adgod 3.4.2 · 全部本地执行",
+            Text("adgod 3.4.3 · 全部本地执行",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
         }
@@ -780,7 +802,7 @@ private fun Hero(state: AppState) {
                     if (state.running) state.toast("正在执行，请稍候")
                     else state.confirmAll()
                 },
-                style = MochiButtonStyle.Filled,
+                style = MochiButtonStyle.ProminentGlass,
                 modifier = Modifier.fillMaxWidth(),
                 minHeight = 54.dp,
             ) { Text(if (state.running) "执行中…" else "开始一键清理") }
@@ -924,7 +946,7 @@ private fun LogCard(state: AppState, header: String = "执行日志") {
                     state.logExpanded = !state.logExpanded
                 }
             }
-            LogText(body, Modifier.height(if (state.logExpanded) 340.dp else 110.dp), fromEnd = true)
+            LogText(state, body, Modifier.height(if (state.logExpanded) 340.dp else 110.dp), fromEnd = true)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FlatButton("复制", Modifier.weight(1f)) { state.copyLog() }
                 FlatButton("清空", Modifier.weight(1f)) {
@@ -935,13 +957,59 @@ private fun LogCard(state: AppState, header: String = "执行日志") {
     }
 }
 
-// 滚动修饰符和正文共用一个布局节点，追加报告时不增删子节点。
+private val logPath = Regex("""(?m)(?:^|[ \t:：])(/(?!/|[ \t])[^\r\n]*)""")
+private val dfPaths = Regex("""^(/\S+)\s+\S+\s+\S+\s+\S+\s+\d+%\s+(/.*)$""")
+private val duplicateSize = Regex(""" \(\d+ 字节\)$""")
+
+// Cleaner 的路径通常占到行尾。只剥离已知报告格式，文件名中的空格和括号原样保留。
+private fun annotatedLog(body: String) = buildAnnotatedString {
+    append(body)
+    val style = SpanStyle(color = Cyan, textDecoration = TextDecoration.Underline)
+    fun mark(start: Int, path: String) {
+        addStyle(style, start, start + path.length)
+        addStringAnnotation("path", path, start, start + path.length)
+    }
+    for (match in logPath.findAll(body)) {
+        val field = match.groups[1] ?: continue
+        val start = field.range.first
+        val path = field.value
+        val df = dfPaths.matchEntire(path)
+        when {
+            df != null -> {
+                mark(start, df.groupValues[1])
+                val mount = df.groupValues[2]
+                mark(start + path.length - mount.length, mount)
+            }
+            body.startsWith("重复: ", start - 4) -> mark(start, path.replace(duplicateSize, ""))
+            path.endsWith(" TOP20 ==") && body.startsWith("== ", body.lastIndexOf('\n', start) + 1) ->
+                mark(start, path.removeSuffix(" TOP20 =="))
+            else -> mark(start, path)
+        }
+    }
+}
+
+// 保持滚动正文为单个布局节点，不为每条路径创建可点击子布局。点击按实际折行后的字形命中。
 @Composable
-private fun LogText(body: String, modifier: Modifier, fromEnd: Boolean = false) {
+private fun LogText(state: AppState, body: String, modifier: Modifier, fromEnd: Boolean = false) {
+    val text = remember(body) { annotatedLog(body) }
+    var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
     BasicText(
-        text = body,
+        text = text,
+        onTextLayout = { layout = it },
         modifier = modifier.fillMaxWidth().verticalScroll(
-            rememberScrollState(), reverseScrolling = fromEnd, overscrollEffect = null),
+            rememberScrollState(), reverseScrolling = fromEnd, overscrollEffect = null)
+            .pointerInput(text) {
+                detectTapGestures { point ->
+                    val result = layout ?: return@detectTapGestures
+                    val caret = result.getOffsetForPosition(point)
+                    for (i in caret downTo caret - 1) {
+                        if (i !in text.indices || !result.getBoundingBox(i).contains(point)) continue
+                        val link = text.getStringAnnotations("path", i, i + 1).firstOrNull()
+                        if (link != null) state.browse(link.item)
+                        break
+                    }
+                }
+            },
         style = MochiTheme.textStyles.footnote.copy(
             fontFamily = FontFamily.Monospace, lineHeight = 17.sp, color = Color(0xFFD6DBE6)),
     )
@@ -1050,7 +1118,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
         item {
             StaticCard {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("adgod 3.4.2", style = MochiTheme.textStyles.titleMedium,
+                    Text("adgod 3.4.3", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
                     Text("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" +
                         "界面：mochi-compose + LiquidDock（Apache-2.0）\n" +
@@ -1064,10 +1132,17 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
 }
 
 @Composable
-private fun CheckRow(path: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun CheckRow(path: String, subtitle: String, checked: Boolean,
+                     onBrowse: (() -> Unit)? = null, onCheckedChange: (Boolean) -> Unit) {
     StaticRow(
         title = path.substringAfterLast('/').ifEmpty { path },
         subtitle = subtitle,
+        pathLink = {
+            if (onBrowse != null) {
+                Text(path, style = MochiTheme.textStyles.footnote.copy(textDecoration = TextDecoration.Underline),
+                    color = Cyan, modifier = Modifier.clickable(onClickLabel = "浏览所在目录", onClick = onBrowse))
+            }
+        },
         modifier = Modifier.toggleable(value = checked, role = Role.Checkbox, onValueChange = onCheckedChange),
         trailing = {
             Box(Modifier.size(24.dp).border(1.dp, GoldLight, RoundedCornerShape(6.dp)),
@@ -1096,8 +1171,8 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
             overscrollEffect = null,
         ) {
             items(rows, key = { it.rowId }, contentType = { "scan" }) { item ->
-                CheckRow(item.path, "${item.path}\n${AppState.human(item.bytes)}",
-                    checked = item.rowId in batch.checked) { value ->
+                CheckRow(item.path, AppState.human(item.bytes), checked = item.rowId in batch.checked,
+                    onBrowse = { state.browse(item.path) }) { value ->
                     if (value) batch.checked[item.rowId] = item else batch.checked.remove(item.rowId)
                 }
             }
@@ -1106,6 +1181,94 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
             FlatButton("取消", Modifier.weight(1f)) { state.dismissSelection(batch) }
             FlatButton("删除勾选项", Modifier.weight(1f), enabled = rows.isNotEmpty()) {
                 state.deleteSelected(batch)
+            }
+        }
+    }
+}
+
+private class FolderVisit(val target: File) {
+    var index = 0
+    var offset = 0
+}
+
+@Composable
+private fun FolderDialog(target: File, close: () -> Unit) {
+    val visits = remember(target) { mutableStateListOf(FolderVisit(target)) }
+    val visit = visits.last()
+    fun back() {
+        if (visits.size > 1) visits.removeAt(visits.lastIndex) else close()
+    }
+    StaticListDialog("文件夹 · 只读", onDismissRequest = { back() }) {
+        key(visit) {
+            var listing by remember { mutableStateOf<DirectoryListing?>(null) }
+            val listState = rememberLazyListState(visit.index, visit.offset)
+            val sizes = remember { mutableStateMapOf<String, Long?>() }
+            fun navigate(next: File) {
+                if (visits.last() !== visit) return
+                visit.index = listState.firstVisibleItemIndex
+                visit.offset = listState.firstVisibleItemScrollOffset
+                visits.add(FolderVisit(next))
+            }
+            LaunchedEffect(visit) {
+                val page = runInterruptible(Dispatchers.IO) { RootDirectory.read(visit.target) }
+                listing = page
+                snapshotFlow {
+                    listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
+                        page.entries.getOrNull(item.index)?.takeIf { it.isDirectory }?.name
+                    }
+                }.collectLatest { visible ->
+                    val pending = visible.filterNot { it in sizes }
+                    if (pending.isEmpty()) return@collectLatest
+                    delay(250)
+                    for (batch in pending.chunked(4)) {
+                        sizes.putAll(runInterruptible(Dispatchers.IO) { RootDirectory.sizes(page.directory, batch) })
+                    }
+                }
+            }
+
+            val page = listing
+            val directory = page?.directory ?: visit.target
+            val parent = directory.parentFile
+            Text(directory.path, color = Cyan, style = MochiTheme.textStyles.footnote,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 72.dp)
+                    .verticalScroll(rememberScrollState(), reverseScrolling = true, overscrollEffect = null)
+                    .padding(horizontal = 8.dp))
+            Text(page?.notice ?: if (page == null) "正在读取…" else "共 ${page.entries.size} 项",
+                style = MochiTheme.textStyles.footnote, color = MochiTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f), state = listState,
+                verticalArrangement = Arrangement.spacedBy(8.dp), overscrollEffect = null,
+            ) {
+                if (page != null) items(page.entries) { entry ->
+                    val kind = when (entry.type) {
+                        'd' -> "文件夹"
+                        'l' -> "符号链接"
+                        '-' -> "文件"
+                        else -> "特殊文件"
+                    }
+                    val size = when {
+                        !entry.isDirectory -> AppState.human(entry.bytes)
+                        entry.name !in sizes -> "计算中…"
+                        else -> sizes[entry.name]?.let { AppState.human(it) } ?: "大小未知"
+                    }
+                    val prefix = if (entry.name == page.focus) "所选路径 · " else ""
+                    StaticRow(
+                        title = entry.name, subtitle = "$prefix$kind · $size",
+                        leading = { GoldIcon(if (entry.isDirectory) "folder" else "document") },
+                        onClick = if (entry.isDirectory) ({ navigate(File(directory, entry.name)) }) else null,
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlatButton("上一级", Modifier.weight(1f), enabled = parent != null) {
+                    if (visits.last() !== visit) return@FlatButton
+                    if (visits.size > 1) back() else if (parent != null) visits[0] = FolderVisit(parent)
+                }
+                FlatButton("刷新", Modifier.weight(1f), enabled = page != null) {
+                    if (visits.last() === visit) visits[visits.lastIndex] = FolderVisit(visit.target)
+                }
+                FlatButton("关闭", Modifier.weight(1f), onClick = close)
             }
         }
     }
@@ -1143,6 +1306,7 @@ private fun StaticRow(
     modifier: Modifier = Modifier,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    pathLink: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(14.dp)
@@ -1158,6 +1322,7 @@ private fun StaticRow(
         leading?.invoke()
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, style = MochiTheme.textStyles.body, color = MochiTheme.colorScheme.onSurface)
+            pathLink?.invoke()
             if (subtitle.isNotEmpty()) {
                 Text(subtitle, style = MochiTheme.textStyles.footnote,
                     color = MochiTheme.colorScheme.onSurfaceVariant)
@@ -1246,7 +1411,7 @@ private fun Dialogs(state: AppState) {
     // 纯文本对话框（完整日志）
     state.textDialogTitle?.takeUnless { it == "规则说明与模板" }?.let { title ->
         StaticListDialog(title, onDismissRequest = { state.textDialogTitle = null }) {
-            LogText(state.textDialogBody, Modifier.weight(1f).padding(horizontal = 8.dp))
+            LogText(state, state.textDialogBody, Modifier.weight(1f).padding(horizontal = 8.dp))
             FlatButton("关闭", Modifier.fillMaxWidth()) { state.textDialogTitle = null }
         }
     }
@@ -1457,5 +1622,9 @@ private fun Dialogs(state: AppState) {
                 }
             }
         }
+    }
+
+    state.browseTarget?.let { target ->
+        FolderDialog(target) { state.browseTarget = null }
     }
 }

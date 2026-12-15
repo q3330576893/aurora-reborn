@@ -138,7 +138,7 @@ public final class Cleaner {
         else if ("mover".equals(id)) body = sortScript(c, "mounter_mover.md", "MounterMover 归档");
         else if ("apkclean".equals(id)) body = apkClean(c);
         else if ("thumbclean".equals(id)) body = thumbClean(c);
-        else if ("oldfile".equals(id)) body = oldFile(c);
+        else if ("oldfile".equals(id)) body = oldFile(c, false);
         else if ("dbvacuum".equals(id)) body = dbVacuum(c);
         else if ("dupscan".equals(id)) body = dupScan(c);
         else if ("bigfiles".equals(id)) body = bigFiles(c);
@@ -769,7 +769,7 @@ public final class Cleaner {
             + "case \"$pkg\" in android|com.android.*|com.google.android.*) continue;; esac; "
             + "sz=$(du -sb \"$d\" 2>/dev/null | cut -f1); case \"$sz\" in \"\"|*[!0-9]*) sz=$(du -sk \"$d\" 2>/dev/null | awk '{print $1*1024}');; esac; case \"$sz\" in \"\"|*[!0-9]*) sz=0;; esac; "
             + "mt=$(stat -c %y \"$d\" 2>/dev/null | cut -d' ' -f1); "
-            + "echo \"残留 $pkg  $sz 字节  最后修改 ${mt:-?}  $d\"; echo \"1 $sz\" >> \"$R\"; "
+            + "printf '残留 %s  %s 字节  最后修改 %s  %s\\n' \"$pkg\" \"$sz\" \"${mt:-?}\" \"$d\"; echo \"1 $sz\" >> \"$R\"; "
             + "done; done; "
             + "set -- $(adgod_sum \"$R\"); echo \"疑似残留 $1 处，共 $2 字节（只报告，点「处理」可勾选删除）\"; "
             + "echo \"STAT=$1|$2\"; rm -rf \"$T\"";
@@ -809,17 +809,23 @@ public final class Cleaner {
             + "adgod_rm_list \"$L\" \"$R\"; " + tailFiles();
     }
 
-    /** 旧文件只报告：Download 90 天未动大文件 + Screenshots 180 天。 */
-    private static String oldFile(Context c) {
+    /** 报告和勾选使用同一份候选规则，截图也计入报告。 */
+    private static String oldFile(Context c, boolean selection) {
         String scan = cfg(c, "scan.md");
         int dlDays = valInt(scan, "旧文件天数", 90);
         int shotDays = valInt(scan, "截图天数", 180);
-        return head("旧文件报告（只报告）") + tmpInit()
+        String scanFiles = tmpInit()
             + "find '" + SD + "/Download' -type f -size +10M -mtime +" + dlDays
             + " ! -path '*/.adgod-trash/*' -print0 2>/dev/null > \"$L\"; "
             + "find '" + SD + "/DCIM/Screenshots' '" + SD + "/Pictures/Screenshots' "
             + "-type f -mtime +" + shotDays + " -print0 2>/dev/null >> \"$L\"; "
-            + "adgod_rm_list \"$L\" \"$R\"; "
+            + "xargs -0 -n 64 sh -c 'out=$1; shift; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
+            + "sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=0; case \"$sz\" in \"\"|*[!0-9]*) sz=0;; esac; "
+            + (selection ? "printf \"ADGOD_ITEM\\t%s\\t%s\\n\" \"$sz\" \"$f\"; "
+                         : "printf \"%s 字节  %s\\n\" \"$sz\" \"$f\"; printf \"1 %s\\n\" \"$sz\" >> \"$out\"; ")
+            + "done' sh \"$R\" < \"$L\" 2>/dev/null; ";
+        if (selection) return scanFiles + "rm -rf \"$T\"";
+        return head("旧文件报告（只报告）") + scanFiles
             + "set -- $(adgod_sum \"$R\"); echo \"旧文件 $1 个，共 $2 字节（只报告，点「处理」可勾选删除）\"; "
             + "echo \"STAT=$1|$2\"; rm -rf \"$T\"";
     }
@@ -899,13 +905,12 @@ public final class Cleaner {
     }
 
     private static String appTopScan() {
+        String format = "| awk '{kb=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, \"\"); printf \"%8.1f MB  %s\\n\", kb/1024, $0}'; ";
         return head("应用占用排行")
             + "echo '== 内部数据 /data/data TOP20 =='; "
-            + "du -sk /data/data/* 2>/dev/null | sort -rn | head -20 "
-            + "| awk '{printf \"%8.1f MB  %s\\n\", $1/1024, $2}'; "
-            + "echo '== 外部数据 Android/data TOP20 =='; "
-            + "du -sk '" + SD + "/Android/data'/* 2>/dev/null | sort -rn | head -20 "
-            + "| awk '{printf \"%8.1f MB  %s\\n\", $1/1024, $2}'; "
+            + "du -sk /data/data/* 2>/dev/null | sort -rn | head -20 " + format
+            + "echo '== 外部数据 " + SD + "/Android/data TOP20 =='; "
+            + "du -sk '" + SD + "/Android/data'/* 2>/dev/null | sort -rn | head -20 " + format
             + "echo 'STAT=0|0'";
     }
 
@@ -913,7 +918,7 @@ public final class Cleaner {
         return head("失效链接扫描") + tmpInit()
             + "find '" + SD + "' -type l -print0 2>/dev/null > \"$L\"; "
             + "xargs -0 sh -c 'out=$1; shift; n=0; for f in \"$@\"; do [ -e \"$f\" ] && continue; "
-            + "n=$((n+1)); [ \"$n\" -le 50 ] && echo \"失效链接: $f\"; done; echo \"$n\" > \"$out\" ' sh \"$T/n\" < \"$L\" 2>/dev/null; "
+            + "n=$((n+1)); [ \"$n\" -le 50 ] && printf \"失效链接: %s\\n\" \"$f\"; done; echo \"$n\" > \"$out\" ' sh \"$T/n\" < \"$L\" 2>/dev/null; "
             + "n=$(cat \"$T/n\" 2>/dev/null); case \"$n\" in ''|*[!0-9]*) n=0;; esac; "
             + "rm -rf \"$T\"; echo \"共 $n 个失效链接（点「处理」勾选删除）\"; echo \"STAT=$n|0\"";
     }
@@ -939,18 +944,7 @@ public final class Cleaner {
                 + "xargs -0 -n 64 sh -c 'for f in \"$@\"; do [ -f \"$f\" ] || continue; " + sizeOf + item
                 + "done' sh < \"$L\" 2>/dev/null; rm -rf \"$T\"";
         }
-        if ("oldfile".equals(id)) {
-            String scan = cfg(c, "scan.md");
-            int dlDays = valInt(scan, "旧文件天数", 90);
-            int shotDays = valInt(scan, "截图天数", 180);
-            return tmpInit()
-                + "find '" + SD + "/Download' -type f -size +10M -mtime +" + dlDays
-                + " ! -path '*/.adgod-trash/*' -print0 2>/dev/null > \"$L\"; "
-                + "find '" + SD + "/DCIM/Screenshots' '" + SD + "/Pictures/Screenshots' "
-                + "-type f -mtime +" + shotDays + " -print0 2>/dev/null >> \"$L\"; "
-                + "xargs -0 -n 64 sh -c 'for f in \"$@\"; do [ -f \"$f\" ] || continue; " + sizeOf + item
-                + "done' sh < \"$L\" 2>/dev/null; rm -rf \"$T\"";
-        }
+        if ("oldfile".equals(id)) return oldFile(c, true);
         if ("corpse".equals(id)) {
             return tmpInit()
                 + "pm list packages 2>/dev/null | sed 's/^package://' | tr -d '\\r' | sort -u > \"$T/installed\"; "
