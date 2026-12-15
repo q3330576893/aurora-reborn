@@ -70,10 +70,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import io.github.allenyelgerhash.liquiddock.DockBottomGap
 import io.github.allenyelgerhash.liquiddock.LiquidDock
+import io.github.allenyelgerhash.liquiddock.LiquidDockDefaults
 import io.github.allenyelgerhash.liquiddock.LiquidDockTab
 import io.github.allenyelgerhash.liquiddock.dockClear
 import kotlinx.collections.immutable.persistentListOf
@@ -95,7 +94,6 @@ import ui.feice.mochi.theme.MochiMaterials
 import ui.feice.mochi.theme.MochiMaterialsScope
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.theme.ThemeController
-import ui.feice.mochi.theme.mochiGlassMaterials
 import ui.feice.mochi.utils.mochiEnableEdgeToEdge
 import java.io.File
 import java.text.SimpleDateFormat
@@ -108,6 +106,7 @@ private val GoldLight = Color(0xFFE8C874)
 private val Cyan = Color(0xFF7EE8D8)
 private val BgTop = Color(0xFF0A0C16)
 private val BgBottom = Color(0xFF05060B)
+private val DockSurface = Color(0xFF22232C)
 private val TabNames = listOf("清理", "优化", "分析", "设置")
 
 class MainActivity : ComponentActivity() {
@@ -191,7 +190,7 @@ class AppState(private val activity: ComponentActivity) {
             RootEnv.write(activity, "config.md",
                 cfg.replace(Regex("(?m)^统计清零=1"), "统计清零=0"))
         }
-        log("adgod 3.4.0 就绪 · 28 项任务 · 全部本地执行")
+        log("adgod 3.4.1 就绪 · 28 项任务 · 全部本地执行")
         checkRoot()
     }
 
@@ -571,14 +570,12 @@ fun AdgodApp(state: AppState) {
     }
     MochiTheme(
         controller = controller,
-        materials = mochiGlassMaterials(),
+        materials = MochiMaterials(scrollEdge = null),
     ) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val stripWidth = maxWidth
-                val backdrop = if (Build.VERSION.SDK_INT >= 31) rememberLayerBackdrop() else null
-                val capture = if (backdrop == null) Modifier else Modifier.layerBackdrop(backdrop)
 
-                Box(Modifier.fillMaxSize().then(capture)) {
+                Box(Modifier.fillMaxSize()) {
                     BackdropArt()
                     Column(Modifier.fillMaxSize().statusBarsPadding()) {
                         TopBar(state)
@@ -599,8 +596,13 @@ fun AdgodApp(state: AppState) {
                     }
                 }
 
+                // 所有系统版本都使用实色底栏。
                 LiquidDock(
-                    backdrop = backdrop,
+                    backdrop = null,
+                    colors = LiquidDockDefaults.colors(
+                        translucentFallback = DockSurface,
+                        legacyFallback = DockSurface,
+                    ),
                     tabs = TabNames.map { LiquidDockTab(it) },
                     selectedIndex = state.tab,
                     onSelect = { state.tab = it },
@@ -642,7 +644,7 @@ private fun TopBar(state: AppState) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge)
-            Text("adgod 3.4.0 · 全部本地执行",
+            Text("adgod 3.4.1 · 全部本地执行",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
         }
@@ -703,9 +705,11 @@ private fun Hero(state: AppState) {
                 color = MochiTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
             MochiButton(
-                onClick = { state.confirmAll() },
-                enabled = !state.running,
-                style = MochiButtonStyle.ProminentGlass,
+                onClick = {
+                    if (state.running) state.toast("正在执行，请稍候")
+                    else state.confirmAll()
+                },
+                style = MochiButtonStyle.Filled,
                 modifier = Modifier.fillMaxWidth(),
                 minHeight = 54.dp,
             ) { Text(if (state.running) "执行中…" else "开始一键清理") }
@@ -981,7 +985,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
         item {
             MochiListSection {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("adgod 3.4.0", style = MochiTheme.textStyles.titleMedium,
+                    Text("adgod 3.4.1", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
                     Text("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" +
                         "界面：mochi-compose + LiquidDock（Apache-2.0）\n" +
@@ -994,7 +998,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
     }
 }
 
-// Dialog 独立绘制，避开列表卡片的图层裁切、高度动画和跨窗口背景采样。
+// Dialog 独立绘制，避免列表卡片的图层裁切和高度动画影响内容布局。
 @Composable
 private fun StaticListDialog(
     title: String,
@@ -1020,7 +1024,7 @@ private fun StaticListDialog(
 }
 
 @Composable
-private fun DialogGlassRow(
+private fun DialogRow(
     title: String,
     subtitle: String,
     leading: (@Composable () -> Unit)? = null,
@@ -1069,7 +1073,7 @@ private fun Dialogs(state: AppState) {
         ),
     )
 
-    // 规则说明：玻璃行列表，点开看每份文件说明
+    // 规则说明行列表，点开看每份文件说明
     if (state.textDialogTitle == "规则说明与模板") {
         val docs = listOf(
             Triple("settings", "配置文件.md", "一键清理开关、定时、通知、回收站"),
@@ -1093,7 +1097,7 @@ private fun Dialogs(state: AppState) {
                 docs.forEach { (icon, name, desc) ->
                     val expanded = state.ruleDocOpen == name
                     item(key = name, contentType = "header") {
-                        DialogGlassRow(
+                        DialogRow(
                             title = name, subtitle = desc,
                             leading = { GoldIcon(icon) },
                             trailing = {
@@ -1114,7 +1118,7 @@ private fun Dialogs(state: AppState) {
                     }
                 }
                 item(key = "warning", contentType = "warning") {
-                    DialogGlassRow(title = "⚠ 危险项", subtitle = "黑名单路径填写错误将导致真实删除；回收站关闭时删除不可撤销；定时任务默认关闭，启用前请确认开关设置")
+                    DialogRow(title = "⚠ 危险项", subtitle = "黑名单路径填写错误将导致真实删除；回收站关闭时删除不可撤销；定时任务默认关闭，启用前请确认开关设置")
                 }
             }
             MochiButton(onClick = { state.textDialogTitle = null },
@@ -1246,7 +1250,7 @@ private fun Dialogs(state: AppState) {
                 ) {
                     items(visibleLines, key = { it.rowId }, contentType = { it.kind }) { line ->
                         when (line.kind) {
-                            "switch" -> DialogGlassRow(
+                            "switch" -> DialogRow(
                                 title = line.key,
                                 subtitle = line.note,
                                 trailing = {
@@ -1258,7 +1262,7 @@ private fun Dialogs(state: AppState) {
                                     )
                                 },
                             )
-                            "param" -> DialogGlassRow(
+                            "param" -> DialogRow(
                                 title = line.key,
                                 subtitle = line.note,
                                 trailing = {
@@ -1269,7 +1273,7 @@ private fun Dialogs(state: AppState) {
                                     )
                                 },
                             )
-                            "rule", "path" -> DialogGlassRow(
+                            "rule", "path" -> DialogRow(
                                 onClick = { state.editLine = line },
                                 title = line.note.ifEmpty {
                                     line.value.substringBefore("|")
@@ -1288,7 +1292,7 @@ private fun Dialogs(state: AppState) {
                         }
                     }
                     item(key = "add", contentType = "add") {
-                        DialogGlassRow(
+                        DialogRow(
                             title = "添加规则 / 路径",
                             subtitle = "源路径|目标路径，或单个路径条目",
                             leading = { GoldIcon("add") },
