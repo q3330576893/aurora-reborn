@@ -213,24 +213,24 @@ public final class Cleaner {
               + "mkdir -p \"$ADGOD_TRASH_DIR\" 2>/dev/null; export ADGOD_TRASH ADGOD_TRASH_DIR; "
             : "ADGOD_TRASH=0; ADGOD_TRASH_DIR=''; export ADGOD_TRASH ADGOD_TRASH_DIR; ";
         return "ADGOD_EST=${ADGOD_EST:-0}; ADGOD_TAG=${ADGOD_TAG:-}; " + trashInit
-            + "ADGOD_WHITE_LIST=''; export ADGOD_WHITE_LIST; "
+            + "ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; "
             + (trash ? trashShellFunctions() + "adgod_lock_index || exit 1; adgod_unlock_index; " : "")
             + "adgod_size() { adgod_s=$(stat -c %s \"$1\" 2>/dev/null) || adgod_s=$(wc -c < \"$1\" 2>/dev/null) || adgod_s=0; case \"$adgod_s\" in ''|*[!0-9]*) adgod_s=0;; esac; printf '%s' \"$adgod_s\"; }; "
             + "adgod_sum() { adgod_n=0; adgod_b=0; while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; case \"$adgod_y\" in ''|*[!0-9]*) adgod_y=0;; esac; adgod_n=$((adgod_n+adgod_x)); adgod_b=$((adgod_b+adgod_y)); done < \"$1\" 2>/dev/null; echo \"$adgod_n $adgod_b\"; }; "
             + "adgod_count() { [ -s \"$1\" ] || { echo 0; return 0; }; tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c | tr -d ' '; }; "
             + "adgod_rm_list() { adgod_l=$1; adgod_r=$2; [ -s \"$adgod_l\" ] || return 0; "
+            +   "adgod_p=''; if [ \"$ADGOD_TRASH\" != 1 ] && printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then adgod_p='-P 4'; fi; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then "
-            +     "xargs -0 -n 64 sh -c 'for f in \"$@\"; do [ -f \"$f\" ] || continue; "
+            +     "xargs -0 -n 64 $adgod_p sh -c 'for f in \"$@\"; do [ -f \"$f\" ] || continue; "
             +       SKIP_CASE
             +       "sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=$(wc -c < \"$f\" 2>/dev/null) || sz=0; case \"$sz\" in *[!0-9]*|\"\") sz=0;; esac; printf \"1 %s\\n\" \"$sz\"; done' sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; return 0; "
             +   "fi; "
-            +   "adgod_p=''; if [ \"$ADGOD_TRASH\" != 1 ] && printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then adgod_p='-P 4'; fi; "
             +   "xargs -0 -n 64 $adgod_p sh -c " + q((trash ? trashShellFunctions() : "")
-            +     "i=0; for f in \"$@\"; do [ -f \"$f\" ] || continue; " + SKIP_CASE
-            +     "sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=0; case \"$sz\" in *[!0-9]*|\"\") sz=0;; esac; i=$((i+1)); "
-            +     "if [ \"$ADGOD_TRASH\" = 1 ]; then dest=\"$ADGOD_TRASH_DIR/$(date +%Y%m%d%H%M%S)_$$_${i}\"; "
+            +     "i=0; adgod_stamp=''; for f in \"$@\"; do [ -f \"$f\" ] || continue; " + SKIP_CASE
+            +     "if [ \"$ADGOD_TRASH\" = 1 ]; then [ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; "
             +       "if adgod_trash_move \"$f\" \"$dest\"; then printf \"1 0\\n\"; fi; "
-            +     "elif rm -f \"$f\" 2>/dev/null; then printf \"1 %s\\n\" \"$sz\"; fi; done")
+            +     "else sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=0; case \"$sz\" in *[!0-9]*|\"\") sz=0;; esac; "
+            +       "if rm -f \"$f\" 2>/dev/null; then printf \"1 %s\\n\" \"$sz\"; fi; fi; done")
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; "
             + "}; "
             + "adgod_rmdir_list() { adgod_l=$1; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
@@ -414,7 +414,14 @@ public final class Cleaner {
           + "adgod_fp=$(printf \"%s.\" \"$f\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fp=${adgod_fp%.}; "
           + "adgod_fc=$(readlink -f \"$f\" 2>/dev/null && printf \".\"); "
           + "if [ -n \"$adgod_fc\" ]; then adgod_fc=${adgod_fc%.}; adgod_fc=${adgod_fc%?}; else adgod_fc=$f; fi; "
-          + "adgod_fc=$(printf \"%s.\" \"$adgod_fc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fc=${adgod_fc%.}; adgod_ws=0; "
+          + "if [ \"$adgod_fc\" = \"$f\" ]; then adgod_fc=$adgod_fp; else adgod_fc=$(printf \"%s.\" \"$adgod_fc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fc=${adgod_fc%.}; fi; "
+          + "adgod_ws=0; "
+          + "if [ -n \"$ADGOD_WHITE_NORM\" ] && [ -r \"$ADGOD_WHITE_NORM\" ]; then "
+          + "while IFS= read -r adgod_protected; do [ -n \"$adgod_protected\" ] || continue; "
+          + "case \"$adgod_protected\" in /) adgod_ws=1;; *) for adgod_check in \"$adgod_fp\" \"$adgod_fc\"; do "
+          + "case \"$adgod_check\" in \"$adgod_protected\"|\"$adgod_protected\"/*) adgod_ws=1;; esac; done;; esac; "
+          + "[ \"$adgod_ws\" = 1 ] && break; done < \"$ADGOD_WHITE_NORM\"; "
+          + "else "
           + "while IFS= read -r adgod_w; do [ -n \"$adgod_w\" ] || continue; "
           + "adgod_wc=$(readlink -f \"$adgod_w\" 2>/dev/null && printf \".\"); "
           + "if [ -n \"$adgod_wc\" ]; then adgod_wc=${adgod_wc%.}; adgod_wc=${adgod_wc%?}; else adgod_wc=$adgod_w; fi; "
@@ -422,7 +429,8 @@ public final class Cleaner {
           + "adgod_wc=$(printf \"%s.\" \"$adgod_wc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wc=${adgod_wc%.}; "
           + "for adgod_check in \"$adgod_fp\" \"$adgod_fc\"; do for adgod_protected in \"$adgod_w\" \"$adgod_wc\"; do "
           + "case \"$adgod_protected\" in /) adgod_ws=1;; *) case \"$adgod_check\" in \"$adgod_protected\"|\"$adgod_protected\"/*) adgod_ws=1;; esac;; esac; "
-          + "done; done; [ \"$adgod_ws\" = 1 ] && break; done < \"$ADGOD_WHITE_LIST\"; [ \"$adgod_ws\" = 1 ] && continue; fi; ";
+          + "done; done; [ \"$adgod_ws\" = 1 ] && break; done < \"$ADGOD_WHITE_LIST\"; fi; "
+          + "[ \"$adgod_ws\" = 1 ] && continue; fi; ";
 
     /** 统一跳过：数据库/偏好设置/相册与下载非临时文件（任何任务都不能越界）；.thumbnails 例外放行。 */
     private static final String SKIP_CASE =
@@ -491,7 +499,11 @@ public final class Cleaner {
                 sb.append("printf '%s\\n' ").append(q(w)).append(" >> \"$T/white\"; ");
             }
         }
-        sb.append("ADGOD_WHITE_LIST=\"$T/white\"; export ADGOD_WHITE_LIST; ");
+        sb.append(": > \"$T/white.lc\"; while IFS= read -r adgod_w; do [ -n \"$adgod_w\" ] || continue; ");
+        sb.append("adgod_wl=$(printf \"%s.\" \"$adgod_w\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wl=${adgod_wl%.}; printf \"%s\\n\" \"$adgod_wl\" >> \"$T/white.lc\"; ");
+        sb.append("adgod_wc=$(readlink -f \"$adgod_w\" 2>/dev/null && printf \".\"); if [ -n \"$adgod_wc\" ]; then adgod_wc=${adgod_wc%.}; adgod_wc=${adgod_wc%?}; else adgod_wc=$adgod_w; fi; ");
+        sb.append("adgod_wc=$(printf \"%s.\" \"$adgod_wc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wc=${adgod_wc%.}; [ \"$adgod_wc\" = \"$adgod_wl\" ] || printf \"%s\\n\" \"$adgod_wc\" >> \"$T/white.lc\"; done < \"$T/white\"; ");
+        sb.append("ADGOD_WHITE_LIST=\"$T/white\"; ADGOD_WHITE_NORM=\"$T/white.lc\"; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; ");
         List<String> roots = new ArrayList<String>();
         for (String d : junk) {
             boolean glob = d.indexOf('*') >= 0 || d.indexOf('?') >= 0;
@@ -954,9 +966,8 @@ public final class Cleaner {
             + "xargs -0 -n 64 sh -c 'for f in \"$@\"; do s=$(stat -c %s \"$f\" 2>/dev/null); "
             + "case \"$s\" in \"\"|*[!0-9]*) continue;; esac; printf \"%s\\t%s\\n\" \"$s\" \"$f\"; done' sh < \"$L\" 2>/dev/null "
             + "| sort -n > \"$T/sized\"; "
-            + "cut -f1 \"$T/sized\" | uniq -d > \"$T/dupsizes\"; "
             + ": > \"$T/hashed\"; "
-            + "while read -r sz; do awk -F'\\t' -v s=\"$sz\" '$1==s' \"$T/sized\"; done < \"$T/dupsizes\" > \"$T/cand\"; "
+            + "awk -F'\\t' '{if($1==p){if(!s){print b;s=1}print} else {p=$1;b=$0;s=0}}' \"$T/sized\" > \"$T/cand\"; "
             + "while IFS=$(printf '\\t') read -r sz f; do [ -f \"$f\" ] || continue; "
             + "h=$(sha256sum \"$f\" 2>/dev/null | cut -d' ' -f1); [ -n \"$h\" ] || continue; "
             + "printf \"%s\\t%s\\t%s\\n\" \"$h\" \"$sz\" \"$f\" >> \"$T/hashed\"; done < \"$T/cand\"; "
@@ -1350,8 +1361,8 @@ public final class Cleaner {
                         + "for f in \"$@\"; do [ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; " + sizeOf
                         + "e=$(printf '%s' \"$f\" | base64 | tr -d '\\r\\n'); [ -n \"$e\" ] || exit 1; printf '%s\\t%s\\n' \"$sz\" \"$e\"; done;")
                     + " sh < \"$L\" > \"$T/sized.raw\" 2>/dev/null || exit 1; "
-                    + "sort -n \"$T/sized.raw\" > \"$T/sized\"; cut -f1 \"$T/sized\" | uniq -d > \"$T/dupsizes\"; "
-                    + "while read -r sz; do awk -F'\\t' -v s=\"$sz\" '$1==s' \"$T/sized\"; done < \"$T/dupsizes\" > \"$T/cand\"; "
+                    + "sort -n \"$T/sized.raw\" > \"$T/sized\"; "
+                    + "awk -F'\\t' '{if($1==p){if(!s){print b;s=1}print} else {p=$1;b=$0;s=0}}' \"$T/sized\" > \"$T/cand\"; "
                     + ": > \"$T/hashed\"; while IFS=$(printf '\\t') read -r sz e; do "
                     + "adgod_decode_item \"$e\" || exit 1; f=$ADGOD_DECODED; [ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
                     + "h=$(sha256sum < \"$f\" 2>/dev/null | cut -d' ' -f1); [ \"${#h}\" -eq 64 ] || continue; "
@@ -1390,6 +1401,7 @@ public final class Cleaner {
         sb.append("if ( ").append(scanListScript(c, id)).append(" ) > \"$ADGOD_SELECTION_DIR/current\"; then :; else echo '候选复验失败，未处理文件' >&2; exit 1; fi; ");
         sb.append("grep -Fxq 'ADGOD_SCAN_DONE' \"$ADGOD_SELECTION_DIR/current\" || { echo '候选复验不完整' >&2; exit 1; }; ");
         sb.append("awk -F'\\t' '$1==\"ADGOD_ITEM_B64\" && NF==3 {print $3}' \"$ADGOD_SELECTION_DIR/current\" > \"$ADGOD_SELECTION_DIR/allowed\" || exit 1; n=0; b=0; i=0; adgod_selection_failed=0; ");
+        if (trash) sb.append("adgod_stamp=$(date +%Y%m%d%H%M%S); ");
         java.util.Set<String> seen = new java.util.HashSet<String>();
         for (String path : paths) {
             String root = selectionRoot(id, path);
@@ -1404,7 +1416,7 @@ public final class Cleaner {
             sb.append(dirs ? "sz=$(du -sk \"$f\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
                     : "sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
             if (trash) {
-                sb.append("i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/$(date +%Y%m%d%H%M%S)_$$_${i}\"; ");
+                sb.append("i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; ");
                 sb.append("if adgod_trash_move \"$f\" \"$dest\"; then n=$((n+1)); printf '已移入回收站 %s\\n' \"$f\"; else adgod_selection_failed=1; printf '移入回收站失败 %s\\n' \"$f\" >&2; fi; ");
             } else {
                 sb.append(dirs ? "if rm -rf \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then "
