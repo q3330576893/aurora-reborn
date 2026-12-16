@@ -19,5 +19,9 @@ selection, and synchronizes hit testing, cancellation, optical lift, and focus
 handoff with externally owned selection. It includes separate fallbacks for
 blur-capable devices and for devices without live Backdrop support.
 
+BackdropReplay.kt adapts the record-once backdrop replay pattern from
+mochi-compose 0.3.0 (ui.feice.mochi.effect.glass.MochiBackdrop), Copyright 2026
+mochi-compose contributors, licensed under the Apache License, Version 2.0.
+
 No affiliation with or endorsement by the upstream project or any third-party
 application is implied.

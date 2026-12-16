@@ -29,6 +29,12 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.isRuntimeShaderSupported
 import kotlin.math.ceil
 
+// Numeric bounds of the lens shaders' content samples: the farthest probe is the refraction
+// shader's rim environment sample at 0.043 * baseHeight outside the lens outline; the label
+// shader's masked samples stay inside the outline. 0.065 keeps ~50% headroom while cutting
+// the padded destination layer area by ~30-40% compared with the old 0.22 / 0.25 ratios.
+private const val DockLensSamplePadding = 0.065f
+
 /**
  * Shared backdrop for the base bar and circular action button. A fine crest rolls into
  * an illuminated bevel above and below, with a dark grazing edge at the sides.
@@ -79,7 +85,7 @@ internal fun BackdropEffectScope.dockLens(
     baseHalfSize: Offset,
 ) {
     if (!isRuntimeShaderSupported() || size.isUnspecified || size.width <= 0f || size.height <= 0f) return
-    padding = ceil(maxOf(padding, baseHeight * 0.22f))
+    padding = ceil(maxOf(padding, baseHeight * DockLensSamplePadding))
     runtimeShaderEffect("DockM3Refraction", DockRefractionShader, "content") {
         setFloatUniform("size", size.width, size.height)
         setFloatUniform("origin", padding + size.width / 2f, padding + size.height / 2f)
@@ -99,7 +105,7 @@ internal fun BackdropEffectScope.dockLabelLens(
     tabsCount: Int,
 ) {
     if (!isRuntimeShaderSupported() || size.isUnspecified || size.width <= 0f || size.height <= 0f) return
-    padding = ceil(maxOf(padding, baseHeight * 0.25f))
+    padding = ceil(maxOf(padding, baseHeight * DockLensSamplePadding))
     runtimeShaderEffect("DockM3LabelRefraction", DockLabelRefractionShader, "content") {
         setFloatUniform("size", size.width, size.height)
         setFloatUniform("origin", padding + size.width / 2f, padding + size.height / 2f)

@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -343,8 +344,32 @@ internal fun LiquidBottomTabs(
         derivedStateOf { backdrop != null && Build.VERSION.SDK_INT >= 33 && mix() > 0.001f }
     }
     val supportsLiveLens = backdrop != null && Build.VERSION.SDK_INT >= 33
-    val recordedBase = if (supportsLiveLens) rememberLayerBackdrop() else null
-    val recordedLabels = if (supportsLiveLens) rememberLayerBackdrop() else null
+    val baseReplay = remember { BackdropReplay() }
+    val labelReplay = remember { BackdropReplay() }
+    val baseOnDraw: ContentDrawScope.() -> Unit = remember(baseReplay) {
+        val onDraw: ContentDrawScope.() -> Unit = {
+            baseReplay.replay = true
+            try {
+                drawContent()
+            } finally {
+                baseReplay.replay = false
+            }
+        }
+        onDraw
+    }
+    val labelOnDraw: ContentDrawScope.() -> Unit = remember(labelReplay) {
+        val onDraw: ContentDrawScope.() -> Unit = {
+            labelReplay.replay = true
+            try {
+                drawContent()
+            } finally {
+                labelReplay.replay = false
+            }
+        }
+        onDraw
+    }
+    val recordedBase = if (supportsLiveLens) rememberLayerBackdrop(onDraw = baseOnDraw) else null
+    val recordedLabels = if (supportsLiveLens) rememberLayerBackdrop(onDraw = labelOnDraw) else null
     val lensBackdrop = if (backdrop != null && recordedBase != null) {
         rememberCombinedBackdrop(backdrop, recordedBase)
     } else null
@@ -417,7 +442,8 @@ internal fun LiquidBottomTabs(
                                 h = baseHeightPx * sy(),
                             )
                         }
-                        .then(if (lensMounted) Modifier.layerBackdrop(recordedBase) else Modifier),
+                        .then(if (lensMounted) Modifier.layerBackdrop(recordedBase) else Modifier)
+                        .then(if (lensMounted) Modifier.backdropReplay(baseReplay) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
@@ -518,7 +544,8 @@ internal fun LiquidBottomTabs(
                             val path = labelCutoutCache.pathFor(this, w, h, left, top)
                             clipPath(path, ClipOp.Difference) { this@drawWithContent.drawContent() }
                         } else Modifier)
-                        .then(if (lensMounted) Modifier.layerBackdrop(recordedLabels) else Modifier),
+                        .then(if (lensMounted) Modifier.layerBackdrop(recordedLabels) else Modifier)
+                        .then(if (lensMounted) Modifier.backdropReplay(labelReplay) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(

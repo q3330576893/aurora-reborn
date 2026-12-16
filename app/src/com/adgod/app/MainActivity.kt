@@ -45,6 +45,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,6 +65,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -873,8 +875,26 @@ fun AdgodApp(state: AppState) {
         }
         // 底栏留白只依赖窗口宽度，页面无需在测量时子组合。
         val bottomPad = dockClear(LocalConfiguration.current.screenWidthDp.dp, hasAction = false)
-        val backdrop = if (Build.VERSION.SDK_INT >= 31) rememberLayerBackdrop() else null
-        val capture = if (backdrop == null) Modifier else Modifier.layerBackdrop(backdrop)
+        // 页面正文每次绘制只执行一次：RecordOnce 图层负责上屏与 backdrop 回放两遍。
+        val pageReplay = remember { BackdropReplay() }
+        val pageOnDraw: ContentDrawScope.() -> Unit = remember(pageReplay) {
+            val onDraw: ContentDrawScope.() -> Unit = {
+                pageReplay.replay = true
+                try {
+                    drawContent()
+                } finally {
+                    pageReplay.replay = false
+                }
+            }
+            onDraw
+        }
+        val backdrop = if (Build.VERSION.SDK_INT >= 31) {
+            rememberLayerBackdrop(onDraw = pageOnDraw)
+        } else null
+        val capture = if (backdrop == null) Modifier else Modifier
+            .graphicsLayer { }
+            .layerBackdrop(backdrop)
+            .backdropRecordOnce(pageReplay)
         Box(Modifier.fillMaxSize()) {
             // 背景和滚动内容一起采样，底栏留在同级，避免透镜采到自身。
             Box(Modifier.fillMaxSize().then(capture)) {
@@ -1395,6 +1415,7 @@ private fun CheckRow(path: String, subtitle: String, checked: Boolean,
 }
 
 // 扫描和勾选共用一个弹窗，底下的任务页和滚动位置保持不变。
+// 勾选摘要/按钮/行各自订阅勾选状态，切换一项时不再重组整个弹窗。
 @Composable
 private fun SelectionDialog(state: AppState, batch: ScanSelection) {
     StaticListDialog("${batch.label} · 勾选删除", onDismissRequest = { state.dismissSelection(batch) }) {
@@ -1409,16 +1430,8 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
                 matchingRows.sortedWith(compareByDescending<ScanItem> { it.bytes }.thenBy { it.path })
             } else matchingRows
         }
-        val total = batch.checked.values.sumOf { it.bytes }
-        Text(
-            if (rows.isEmpty()) "正在扫描…"
-            else "共 ${rows.size} 项 · 已勾选 ${batch.checked.size} 项 · ${AppState.human(total)}",
-            style = MochiTheme.textStyles.footnote, color = MochiTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-        )
+        SelectionSummary(batch, rows)
         if (rows.isNotEmpty()) {
-            val visibleIds = remember(visibleRows) { visibleRows.mapTo(HashSet<Long>()) { it.rowId } }
-            val hiddenChecked = batch.checked.keys.count { it !in visibleIds }
             MochiTextField(
                 value = filter,
                 onValueChange = { filter = it },
@@ -1427,15 +1440,7 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    buildString {
-                        append("显示 ${visibleRows.size}/${rows.size} 项")
-                        if (hiddenChecked > 0) append(" · 筛选隐藏已勾选 $hiddenChecked 项")
-                    },
-                    style = MochiTheme.textStyles.footnote,
-                    color = MochiTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
+                SelectionCountText(batch, visibleRows, rows.size, Modifier.weight(1f))
                 FlatButton(if (largestFirst) "恢复原序" else "按大小↓") {
                     largestFirst = !largestFirst
                 }
@@ -1447,7 +1452,10 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
             overscrollEffect = null,
         ) {
             items(visibleRows, key = { it.rowId }, contentType = { "scan" }) { item ->
-                CheckRow(item.path, AppState.human(item.bytes), checked = item.rowId in batch.checked,
+                val checked by remember(batch, item.rowId) {
+                    derivedStateOf { item.rowId in batch.checked }
+                }
+                CheckRow(item.path, AppState.human(item.bytes), checked = checked,
                     onBrowse = { state.browse(item.path) }) { value ->
                     if (value) batch.checked[item.rowId] = item else batch.checked.remove(item.rowId)
                 }
@@ -1460,10 +1468,53 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FlatButton("取消", Modifier.weight(1f)) { state.dismissSelection(batch) }
-            FlatButton("删除勾选项", Modifier.weight(1f), enabled = batch.checked.isNotEmpty()) {
-                state.deleteSelected(batch, visibleRows)
-            }
+            SelectionDeleteButton(state, batch, visibleRows, Modifier.weight(1f))
         }
+    }
+}
+
+@Composable
+private fun SelectionSummary(batch: ScanSelection, rows: List<ScanItem>) {
+    val checked = batch.checked
+    val total = checked.values.sumOf { it.bytes }
+    Text(
+        if (rows.isEmpty()) "正在扫描…"
+        else "共 ${rows.size} 项 · 已勾选 ${checked.size} 项 · ${AppState.human(total)}",
+        style = MochiTheme.textStyles.footnote, color = MochiTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+    )
+}
+
+@Composable
+private fun SelectionCountText(
+    batch: ScanSelection,
+    visibleRows: List<ScanItem>,
+    rowsSize: Int,
+    modifier: Modifier = Modifier,
+) {
+    val checked = batch.checked
+    val visibleIds = remember(visibleRows) { visibleRows.mapTo(HashSet<Long>()) { it.rowId } }
+    val hiddenChecked = checked.keys.count { it !in visibleIds }
+    Text(
+        buildString {
+            append("显示 ${visibleRows.size}/$rowsSize 项")
+            if (hiddenChecked > 0) append(" · 筛选隐藏已勾选 $hiddenChecked 项")
+        },
+        style = MochiTheme.textStyles.footnote,
+        color = MochiTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun SelectionDeleteButton(
+    state: AppState,
+    batch: ScanSelection,
+    visibleRows: List<ScanItem>,
+    modifier: Modifier = Modifier,
+) {
+    FlatButton("删除勾选项", modifier, enabled = batch.checked.isNotEmpty()) {
+        state.deleteSelected(batch, visibleRows)
     }
 }
 
@@ -1732,36 +1783,7 @@ private fun Dialogs(state: AppState) {
     }
 
     // 回收站内容：勾选恢复 / 永久删除
-    if (state.showTrash) {
-        val total = state.trashItems.filterIndexed { i, _ ->
-            state.trashChecked.getOrElse(i) { false } }.sumOf { it.first }
-        StaticListDialog("回收站内容", onDismissRequest = { state.showTrash = false }) {
-            Text(
-                if (state.trashItems.isEmpty())
-                    "回收站为空。提示：回收站默认关闭，删除将直接执行；可在配置文件中开启「回收站」，开启后删除文件先移入此处。"
-                else "共 ${state.trashItems.size} 项 · 已勾选 ${AppState.human(total)}",
-                style = MochiTheme.textStyles.footnote,
-                color = MochiTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                overscrollEffect = null,
-            ) {
-                // 打开期间清单顺序固定，按勾选数组的下标区分重复路径。
-                items(state.trashItems.size) { i ->
-                    val item = state.trashItems[i]
-                    CheckRow(item.third, "${AppState.human(item.first)} · 原路径 ${item.third}",
-                        checked = state.trashChecked[i]) { state.trashChecked[i] = it }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FlatButton("取消", Modifier.weight(1f)) { state.showTrash = false }
-                FlatButton("恢复勾选", Modifier.weight(1f)) { state.trashSelected(true) }
-                FlatButton("永久删除", Modifier.weight(1f)) { state.trashSelected(false) }
-            }
-        }
-    }
+    if (state.showTrash) TrashDialog(state)
 
     // 配置编辑器：结构化 UI（开关/参数/规则列表），可切原文
     state.configName?.let { name ->
@@ -1930,4 +1952,47 @@ private fun Dialogs(state: AppState) {
     state.browseTarget?.let { target ->
         FolderDialog(target) { state.browseTarget = null }
     }
+}
+
+@Composable
+private fun TrashDialog(state: AppState) {
+    StaticListDialog("回收站内容", onDismissRequest = { state.showTrash = false }) {
+        TrashSummary(state)
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            overscrollEffect = null,
+        ) {
+            // 打开期间清单顺序固定，按勾选数组的下标区分重复路径。
+            items(state.trashItems.size) { i ->
+                val item = state.trashItems[i]
+                val checked by remember(i) {
+                    derivedStateOf { state.trashChecked.getOrElse(i) { false } }
+                }
+                CheckRow(item.third, "${AppState.human(item.first)} · 原路径 ${item.third}",
+                    checked = checked) { state.trashChecked[i] = it }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlatButton("取消", Modifier.weight(1f)) { state.showTrash = false }
+            FlatButton("恢复勾选", Modifier.weight(1f)) { state.trashSelected(true) }
+            FlatButton("永久删除", Modifier.weight(1f)) { state.trashSelected(false) }
+        }
+    }
+}
+
+@Composable
+private fun TrashSummary(state: AppState) {
+    val items = state.trashItems
+    val total = items.filterIndexed { i, _ ->
+        state.trashChecked.getOrElse(i) { false }
+    }.sumOf { it.first }
+    Text(
+        if (items.isEmpty())
+            "回收站为空。提示：回收站默认关闭，删除将直接执行；可在配置文件中开启「回收站」，开启后删除文件先移入此处。"
+        else "共 ${items.size} 项 · 已勾选 ${AppState.human(total)}",
+        style = MochiTheme.textStyles.footnote,
+        color = MochiTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+    )
 }
