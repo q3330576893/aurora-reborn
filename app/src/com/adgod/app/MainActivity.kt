@@ -293,7 +293,7 @@ class AppState(private val activity: ComponentActivity) {
 
     private val logFile: File get() = File(activity.filesDir, "adgod.log")
 
-    fun setPerformanceRecordingEnabled(enabled: Boolean) {
+    fun updatePerformanceRecordingEnabled(enabled: Boolean) {
         if (performanceRecordingEnabled == enabled) return
         performanceRecordingEnabled = enabled
         prefs.edit().putBoolean("performance_recording_enabled", enabled).apply()
@@ -1260,7 +1260,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
                     trailing = {
                         MochiSwitch(
                             checked = state.performanceRecordingEnabled,
-                            onCheckedChange = state::setPerformanceRecordingEnabled,
+                            onCheckedChange = state::updatePerformanceRecordingEnabled,
                         )
                     },
                 )
