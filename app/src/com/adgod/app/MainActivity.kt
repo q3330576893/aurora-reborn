@@ -11,7 +11,6 @@ import android.util.Base64
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,9 +59,12 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -284,7 +286,7 @@ class AppState(private val activity: ComponentActivity) {
             RootEnv.write(activity, "config.md",
                 cfg.replace(Regex("(?m)^统计清零=1"), "统计清零=0"))
         }
-        log("adgod 3.4.6 就绪 · 28 项任务 · 全部本地执行")
+        log("adgod 3.4.7 就绪 · 28 项任务 · 全部本地执行")
         checkRoot()
     }
 
@@ -293,7 +295,7 @@ class AppState(private val activity: ComponentActivity) {
 
     private val logFile: File get() = File(activity.filesDir, "adgod.log")
 
-    fun updatePerformanceRecordingEnabled(enabled: Boolean) {
+    fun setPerformanceRecordingEnabled(enabled: Boolean) {
         if (performanceRecordingEnabled == enabled) return
         performanceRecordingEnabled = enabled
         prefs.edit().putBoolean("performance_recording_enabled", enabled).apply()
@@ -886,21 +888,29 @@ fun AdgodApp(state: AppState) {
 
 @Composable
 private fun BackdropArt() {
-    Canvas(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(BgTop, BgBottom)))) {
-        val glows = listOf(
-            Triple(Offset(size.width * 0.85f, size.height * 0.08f), size.width * 0.55f, Gold),
-            Triple(Offset(size.width * 0.05f, size.height * 0.35f), size.width * 0.5f, Color(0xFF4ECDC4)),
-            Triple(Offset(size.width * 0.95f, size.height * 0.62f), size.width * 0.5f, Color(0xFFA855F7)),
-            Triple(Offset(size.width * 0.15f, size.height * 0.9f), size.width * 0.55f, Color(0xFFFF2D92)),
-        )
-        for ((c, r, color) in glows) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    listOf(color.copy(alpha = 0.16f), Color.Transparent), center = c, radius = r),
-                radius = r, center = c,
-            )
-        }
-    }
+    Box(
+        Modifier.fillMaxSize()
+            // 静态背景单独保留硬件层；页面滚动和底栏采样复用纹理。
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithCache {
+                val background = Brush.verticalGradient(listOf(BgTop, BgBottom))
+                val glows = listOf(
+                    Triple(Offset(size.width * 0.85f, size.height * 0.08f), size.width * 0.55f, Gold),
+                    Triple(Offset(size.width * 0.05f, size.height * 0.35f), size.width * 0.5f, Color(0xFF4ECDC4)),
+                    Triple(Offset(size.width * 0.95f, size.height * 0.62f), size.width * 0.5f, Color(0xFFA855F7)),
+                    Triple(Offset(size.width * 0.15f, size.height * 0.9f), size.width * 0.55f, Color(0xFFFF2D92)),
+                ).map { (center, radius, color) ->
+                    Triple(center, radius, Brush.radialGradient(
+                        listOf(color.copy(alpha = 0.16f), Color.Transparent), center = center, radius = radius))
+                }
+                onDrawBehind {
+                    drawRect(background)
+                    for ((center, radius, brush) in glows) {
+                        drawCircle(brush = brush, radius = radius, center = center)
+                    }
+                }
+            },
+    )
 }
 
 @Composable
@@ -911,7 +921,7 @@ private fun TopBar(state: AppState) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge)
-            Text("adgod 3.4.6 · 全部本地执行",
+            Text("adgod 3.4.7 · 全部本地执行",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
         }
@@ -1260,7 +1270,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
                     trailing = {
                         MochiSwitch(
                             checked = state.performanceRecordingEnabled,
-                            onCheckedChange = state::updatePerformanceRecordingEnabled,
+                            onCheckedChange = state::setPerformanceRecordingEnabled,
                         )
                     },
                 )
@@ -1323,7 +1333,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
         item {
             StaticCard {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("adgod 3.4.6", style = MochiTheme.textStyles.titleMedium,
+                    Text("adgod 3.4.7", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
                     Text("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" +
                         "界面：mochi-compose + LiquidDock（Apache-2.0）\n" +

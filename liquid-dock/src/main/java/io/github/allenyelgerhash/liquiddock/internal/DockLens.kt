@@ -45,7 +45,9 @@ internal fun BackdropEffectScope.dockBaseGlass(
     val runtimeShaderSupported = isRuntimeShaderSupported()
     val height = size.height
     val blurRatio = if (runtimeShaderSupported) 0.090f else 0.118f
-    vibrancy()
+    // Fold API 33+ vibrancy into DockBaseGlassShader to avoid a separate ColorFilter RenderEffect.
+    // Keep the library effect on the non-shader fallback path.
+    if (!runtimeShaderSupported) vibrancy()
     blur(height * blurRatio)
     lens(height * 0.205f, height * 0.28f, depthEffect = true)
     // Backdrop 2.0.1 rounds layer.topLeft with toInt() while translating by float padding;
@@ -204,6 +206,13 @@ float3 applySelectionTint(float3 rgb, float weight) {
     return rgb * (1.0 - pillAlpha);
 }"""
 
+// Equivalent to Backdrop's colorControls(saturation = 1.5f) ColorMatrix.
+private const val DockVibrancy = """
+float3 applyDockVibrancy(float3 rgb) {
+    float luma = dot(rgb, float3(0.213, 0.715, 0.072));
+    return mix(float3(luma), rgb, 1.5);
+}"""
+
 private val DockBaseGlassShader = """
 uniform shader content;
 uniform float2 size;
@@ -218,6 +227,7 @@ uniform float showRestPill;
 $DockG2CapsuleSDF
 $DockSrgbTransfer
 $DockSelectionTint
+$DockVibrancy
 
 half4 main(float2 coord) {
     half4 c = content.eval(coord);
@@ -234,7 +244,7 @@ half4 main(float2 coord) {
     float tau = mix(0.646, 0.732, pPress);
     float scatter = mix(0.058, 0.092, pPress);
 
-    float3 rgb = float3(c.rgb) * tau + float3(scatter);
+    float3 rgb = applyDockVibrancy(float3(c.rgb)) * tau + float3(scatter);
 
     // 2. Keep a crisp hairline grazing contour at the sides (late-onset quadratic shadow depth so
     //    elev 30..45 deg shoulders stay clean while the 0 deg equator recovers in <0.9dp) and a
@@ -585,26 +595,34 @@ uniform float slotOrigin;
 uniform float slotStep;
 uniform float lastSlot;
 
+float4 sampleLabelSrgb(float2 p) {
+    float4 c = float4(content.eval(p + origin));
+    // The ink capture is mostly empty. Check the actual premultiplied sample before
+    // paying for color-space transfers, including the three encodeSrgb pow calls.
+    if (c.a == 0.0) return float4(0.0);
+    return float4(encodeSrgb(toLinearSrgb(c.rgb / max(c.a, 0.00001))) * c.a, c.a);
+}
+
 float4 sampleSlot(float2 p, float slot) {
     float2 anchor = float2(slotOrigin + slot * slotStep, 0.0);
     float2 local = (p - anchor) / (1.0 + 0.1562 * glassMix);
     float halfWidth = abs(slotStep) * 0.5;
     float mask = 1.0 - smoothstep(halfWidth - 0.55, halfWidth + 0.55, abs(local.x));
-    return mask > 0.0 ? sampleSrgb(anchor + local) * mask : float4(0.0);
+    return mask > 0.0 ? sampleLabelSrgb(anchor + local) * mask : float4(0.0);
 }
 
 float4 sampleLabels(float2 p) {
-    if (glassMix <= 0.001) return sampleSrgb(p);
+    if (glassMix <= 0.001) return sampleLabelSrgb(p);
     float slot = (p.x - slotOrigin) / slotStep;
     float left = floor(slot);
     float k0 = clamp(left, 0.0, lastSlot);
     float k1 = clamp(left + 1.0, 0.0, lastSlot);
-    float4 first = sampleSlot(p, k0);
     // Keep the outside half of the first/last slot open for badge and label overflow.
     if (k0 == k1 && abs(slot - k0) > 0.5) {
         float2 anchor = float2(slotOrigin + k0 * slotStep, 0.0);
-        return sampleSrgb(anchor + (p - anchor) / (1.0 + 0.1562 * glassMix));
+        return sampleLabelSrgb(anchor + (p - anchor) / (1.0 + 0.1562 * glassMix));
     }
+    float4 first = sampleSlot(p, k0);
     return k0 == k1 ? first : max(first, sampleSlot(p, k1));
 }
 
@@ -627,12 +645,18 @@ half4 main(float2 coord) {
     float2 src = p - fold * float2(n.x, 0.84 * n.y);
     float uSpec = safePow(u, 1.15);
     float strength = uSpec * clamp(4.0 * a, 0.0, 1.0);
-    float4 label = sampleLabels(src);
+    float4 label;
     if (strength > 0.01) {
         float2 dispersion = (-0.0032 * n + 0.0260 * tangent) * (h * a * uSpec);
         float4 spectral = spectrum9(src, dispersion, n, tangent, 0.0082 * h * strength, 0.0088 * h * strength);
-        label = mix(label, spectral, min(strength * 2.5, 1.0));
+        float spectralMix = min(strength * 2.5, 1.0);
+        // The edge's full-spectrum result replaces the direct sample completely.
+        // Only fetch that sample in the inner transition where it still contributes.
+        label = spectralMix < 1.0 ? mix(sampleLabels(src), spectral, spectralMix) : spectral;
+    } else {
+        label = sampleLabels(src);
     }
+    if (label.a == 0.0) return half4(0.0);
     // This capture contains only ink. Use the midpoint of the base pass's trench gain.
     return outputSrgb(label.rgb * (1.0 - 0.35 * a * contactTrench(sdf, n.x, h, 0.5)), label.a);
 }
