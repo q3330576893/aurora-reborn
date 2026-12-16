@@ -13,8 +13,8 @@ android {
         applicationId = "com.adgod.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 51
-        versionName = "3.4.8"
+        versionCode = 52
+        versionName = "3.4.9"
     }
 
     buildTypes {

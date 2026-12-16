@@ -44,7 +44,9 @@ internal fun BackdropEffectScope.dockBaseGlass(
     if (size.isUnspecified || size.width <= 0f || size.height <= 0f) return
     val runtimeShaderSupported = isRuntimeShaderSupported()
     val height = size.height
-    val blurRatio = if (runtimeShaderSupported) 0.090f else 0.118f
+    // The shader path adds its own fine surface detail; a slightly tighter source blur
+    // avoids spending bandwidth on a broad kernel that the optical pass subsequently sharpens.
+    val blurRatio = if (runtimeShaderSupported) 0.085f else 0.118f
     // Fold API 33+ vibrancy into DockBaseGlassShader to avoid a separate ColorFilter RenderEffect.
     // Keep the library effect on the non-shader fallback path.
     if (!runtimeShaderSupported) vibrancy()
