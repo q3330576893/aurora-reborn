@@ -6,7 +6,7 @@ adgod 是完全离线的 Android root 清理应用：所有清理通过 root she
 
 - **包名**：`com.adgod.app`
 - **模块 ID**：`adgod`
-- **版本**：3.4.7（versionCode 55）
+- **版本**：3.4.8（versionCode 51）
 - **兼容**：Android 8.0+（minSdk 26 / targetSdk 36）
 - **界面**：Jetpack Compose + mochi-compose 液态玻璃 + LiquidDock 跟手折射底栏（均为 Apache-2.0），黑金配色，分析单独一页
 
@@ -19,7 +19,7 @@ adgod 是完全离线的 Android root 清理应用：所有清理通过 root she
 | 文件 | 说明 |
 |---|---|
 | `adgod.apk` | 独立 APK，直接安装 |
-| `adgod_v3.4.7.zip` | Magisk / KernelSU / APatch 模块，刷入后自动安装 APK |
+| `adgod_v3.4.8.zip` | Magisk / KernelSU / APatch 模块，刷入后自动安装 APK |
 
 > 从旧版升级：包名已改为 `com.adgod.app`，是新应用，请先卸载旧版再装；旧模块也请先移除。
 
@@ -39,6 +39,8 @@ Dex2oat 编译、数据库优化、文件归类、MounterMover、安装包勾选
 ### 空间分析（只报告）
 重复文件（SHA256 验真）、大文件 TOP100、残留扫描（比对已安装包名）、存储分析、旧文件报告、应用缓存排行 TOP30、应用占用排行、失效链接扫描。重复/残留/旧文件/缓存排行/失效链接可点「处理」**勾选删除**，勾什么删什么。
 
+存储分析包含隐藏一级项目、排除回收站，展示测量覆盖率和未完成路径，区分超时、不可读与无效大小；有效的部分结果继续参与 TOP30。目录分类注明依据，残留仅表示未匹配到主用户已安装包名，不能证明可安全删除；包名查询失败时停止推断。勾选处理的最终确认可滚动复查全部已选路径，包含筛选隐藏项与精确大小合计。
+
 ### 全部做实，没有空按钮
 - **定时任务**：配置文件设 `定时任务=1` + 每项时间，到点自动执行，开机自动恢复排程（默认关）
 - **完成通知**：`通知=1` 且授予通知权限后，清理/定时完成发系统通知
@@ -47,6 +49,8 @@ Dex2oat 编译、数据库优化、文件归类、MounterMover、安装包勾选
 - **液态玻璃**：始终开启；页签动效开关真生效
 - **日志**：可展开上下滑动查看全部上下文，复制/清空都有真实动作
 - 每个按钮都有真实动作与结果日志；分析按钮只报告，绝不偷删
+
+本轮源码交付与隔离验收见 [同类项目调研优化续跑报告](docs/RESEARCH_CONTINUATION_2026-12-16.md)；官方资料及本轮网络核验范围见 [调研来源](docs/RESEARCH_SOURCES_2026-12-16.md)。
 
 ---
 
@@ -70,7 +74,7 @@ Dex2oat 编译、数据库优化、文件归类、MounterMover、安装包勾选
 
 ## 安装
 
-**刷模块（推荐）**：Magisk / KernelSU / APatch → 模块 → 从本地安装 → 选 `adgod_v3.4.7.zip` → 重启。自动安装失败时 APK 在 `/sdcard/Download/adgod.apk`，手动点装。
+**刷模块（推荐）**：Magisk / KernelSU / APatch → 模块 → 从本地安装 → 选 `adgod_v3.4.8.zip` → 重启。自动安装失败时 APK 在 `/sdcard/Download/adgod.apk`，手动点装。
 
 **只装 APK**：直接安装 `adgod.apk`，首次打开授予 root。
 
@@ -84,7 +88,7 @@ Dex2oat 编译、数据库优化、文件归类、MounterMover、安装包勾选
 python3 tools/make_icon.py   # 生成五档黑金图标 app/res/mipmap-*/ic_launcher.png
 ./gradlew :app:assembleRelease   # 产出 app/build/outputs/apk/release/app-release.apk
 cp app/build/outputs/apk/release/app-release.apk adgod.apk
-python3 build_module.py          # 产出 adgod_v3.4.7.zip
+python3 build_module.py          # 产出 adgod_v3.4.8.zip
 ```
 
 GitHub Actions（`.github/workflows/build.yml`）在每次 push 到 main 时自动生成图标并构建 APK；`release.yml` 把指定 run 的 APK 打成模块并发布 Release（只放一个 APK + 一个模块 zip）。

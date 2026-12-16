@@ -77,7 +77,7 @@ public final class Cleaner {
         List<String> skippedIds = new ArrayList<String>();
         List<String> scripts = new ArrayList<String>();
         for (String id : ids) {
-            if (isSelectable(id)) {
+            if (isSelectable(id) || isAnalysisTask(id)) {
                 if (!skippedIds.contains(id)) skippedIds.add(id);
                 continue;
             }
@@ -89,12 +89,12 @@ public final class Cleaner {
             }
         }
         if (safeIds.isEmpty()) {
-            return new RootShell.Result(0, "没有可直接执行的任务；需逐项勾选的任务已跳过。", "");
+            return new RootShell.Result(0, "没有可直接执行的任务；只读分析及需逐项勾选的任务已跳过。", "");
         }
         StringBuilder sb = new StringBuilder();
         sb.append("echo '===== adgod 批量清理 (").append(safeIds.size()).append(" 项) ====='\n");
         if (!skippedIds.isEmpty()) {
-            sb.append("echo '已跳过需逐项勾选的任务: ")
+            sb.append("echo '已跳过只读分析及需逐项勾选的任务: ")
               .append(String.join("、", skippedIds)).append("'\n");
         }
         for (String script : scripts) {
@@ -982,34 +982,137 @@ public final class Cleaner {
             + "END{printf \"STAT=%d|%d\\n\", n, b}' \"$T/top\"; rm -rf \"$T\"";
     }
 
-    /** 真残留：目录名与 pm list packages 比对，不在已安装且非系统包才报。 */
+    /** 包名缺席只能作为疑似残留证据；包管理器查询失败时停止推断。 */
     private static String corpseScan(Context c) {
-        return head("残留扫描（比对包名，只报告）") + tmpInit()
-            + "pm list packages 2>/dev/null | sed 's/^package://' | tr -d '\\r' | sort -u > \"$T/installed\"; "
+        return head("疑似残留扫描（归属未确认，只报告）")
+            + "T=$(mktemp -d /data/local/tmp/.adgod-corpse.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-corpse.XXXXXX) || exit 1; "
+            + "trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; "
+            + "if ! pm list packages --user 0 > \"$T/packages\" 2>/dev/null || ! grep -q '^package:' \"$T/packages\"; then "
+            + "echo '包名查询失败或结果为空，无法判断归属；未生成残留结论，未删除文件。'; echo 'STAT=0|0'; exit 1; fi; "
+            + "sed 's/^package://' \"$T/packages\" | tr -d '\\r' | sort -u > \"$T/installed\"; "
+            + "echo '范围：主用户（user 0）的 Android/data、Android/obb 和 /data/data 一级包名目录；不跟随符号链接。'; "
+            + "echo '依据：目录名与 user 0 已安装包名精确比对；未匹配不代表可安全删除，可能是保留数据、其他用户数据或自定义目录。'; "
+            + "echo '体积口径：du -sk 已分配空间估算；测量失败显示未知，不计入已知体积。'; "
+            + "n=0; b=0; unknown=0; matched=0; system=0; skipped=0; bases=0; "
             + "for base in '" + SD + "/Android/data' '" + SD + "/Android/obb' /data/data; do "
-            + "[ -d \"$base\" ] || continue; for d in \"$base\"/*; do [ -d \"$d\" ] || continue; "
-            + "pkg=${d##*/}; case \"$pkg\" in *.*) ;; *) continue;; esac; "
-            + "grep -qx \"$pkg\" \"$T/installed\" && continue; "
-            + "case \"$pkg\" in android|com.android.*|com.google.android.*) continue;; esac; "
-            + "sz=$(du -sb \"$d\" 2>/dev/null | cut -f1); case \"$sz\" in \"\"|*[!0-9]*) sz=$(du -sk \"$d\" 2>/dev/null | awk '{print $1*1024}');; esac; case \"$sz\" in \"\"|*[!0-9]*) sz=0;; esac; "
+            + "if [ ! -d \"$base\" ] || [ ! -r \"$base\" ] || [ ! -x \"$base\" ]; then "
+            + "printf '范围未完成：%s（不存在或不可读）\\n' \"$base\"; bases=$((bases+1)); continue; fi; "
+            + "for d in \"$base\"/*; do [ -d \"$d\" ] && [ ! -L \"$d\" ] || continue; "
+            + "pkg=${d##*/}; case \"$pkg\" in *[!A-Za-z0-9_.]*) skipped=$((skipped+1)); continue;; esac; "
+            + "if ! printf '%s\\n' \"$pkg\" | LC_ALL=C grep -Eq '^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$'; then skipped=$((skipped+1)); continue; fi; "
+            + "if grep -Fxq \"$pkg\" \"$T/installed\"; then matched=$((matched+1)); continue; fi; "
+            + "case \"$pkg\" in android|com.android.*|com.google.android.*) system=$((system+1)); continue;; esac; "
+            + "size_label='大小未知（不可读、命令失败或超时）'; "
+            + "if usage=$(timeout 10 du -sk \"$d\" 2>/dev/null); then kb=$(printf '%s\\n' \"$usage\" | awk 'NR==1 && NF>=2 && $1 ~ /^[0-9]+$/ {print $1}'); "
+            + "case \"$kb\" in ''|*[!0-9]*) ;; *) sz=$((kb*1024)); size_label=\"$sz 字节\"; b=$((b+sz));; esac; fi; "
+            + "case \"$size_label\" in 大小未知*) unknown=$((unknown+1));; esac; n=$((n+1)); "
             + "mt=$(stat -c %y \"$d\" 2>/dev/null | cut -d' ' -f1); "
-            + "printf '残留 %s  %s 字节  最后修改 %s  %s\\n' \"$pkg\" \"$sz\" \"${mt:-?}\" \"$d\"; echo \"1 $sz\" >> \"$R\"; "
+            + "printf '疑似残留 %s  %s  最后修改 %s  %s\\n  归属未确认；依据：该目录名未出现在 user 0 已安装包名列表。\\n' \"$pkg\" \"$size_label\" \"${mt:-未知}\" \"$d\"; "
             + "done; done; "
-            + "set -- $(adgod_sum \"$R\"); echo \"疑似残留 $1 处，共 $2 字节（只报告，点「处理」可勾选删除）\"; "
-            + "echo \"STAT=$1|$2\"; rm -rf \"$T\"";
+            + "printf '疑似残留 %s 处，已知体积 %s 字节；大小未知 %s 处；未完成范围 %s 处。\\n' \"$n\" \"$b\" \"$unknown\" \"$bases\"; "
+            + "printf '已匹配安装包 %s 处；跳过系统目录 %s 处、非标准包名目录 %s 处。\\n' \"$matched\" \"$system\" \"$skipped\"; "
+            + "echo '只报告未删除；需核实归属后再通过「处理」逐项勾选。'; echo \"STAT=$n|$b\"";
     }
 
-    /** 存储：df 分区 + 一级目录 du TOP30（timeout 保护，条形占比）。 */
+    /** 只读存储分析：可枚举一级项目覆盖率、失败原因和总时间预算，路径编码后排名。 */
     private static String storageScan(Context c) {
-        return head("存储空间分析（只报告）") + tmpInit()
-            + "df -h '" + SD + "' /data 2>/dev/null; "
-            + "for d in '" + SD + "'/*; do [ -e \"$d\" ] || continue; "
-            + "sz=$(timeout 10 du -sb \"$d\" 2>/dev/null | cut -f1); "
-            + "case \"$sz\" in \"\"|*[!0-9]*) continue;; esac; printf \"%s\\t%s\\n\" \"$sz\" \"$d\"; done "
-            + "| sort -rn | head -n 30 > \"$T/top\"; "
-            + "awk -F'\\t' 'NR==1{max=$1} {bar=\"\"; k=(max>0?int($1/max*20):0); "
-            + "for(i=0;i<k;i++) bar=bar\"█\"; printf \"%.1fMB %s %s\\n\", $1/1048576, bar, $2; n++; b+=$1} "
-            + "END{printf \"STAT=%d|%d\\n\", n, b}' \"$T/top\"; rm -rf \"$T\"";
+        return head("存储空间分析（只报告）")
+            + "adgod_storage_root='" + SD
+            + "'\n"
+            + "umask 077\n"
+            + "T=$(mktemp -d /data/local/tmp/.adgod-storage.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-storage.XXXXXX) || { echo '分析临时目录创建失败'; exit 1; }\n"
+            + "trap 'rm -rf \"$T\"' EXIT\n"
+            + "trap 'exit 1' HUP INT TERM\n"
+            + "adgod_storage_show() {\n"
+            + "    printf '%s\\n' \"$1\" | LC_ALL=C awk 'NR>1{printf \"\\\\n\"} {for(i=1;i<=length($0);i++){c=substr($0,i,1); if(c==\"\\\\\") printf \"\\\\\\\\\"; else if(c==\"\\t\") printf \"\\\\t\"; else if(c==\"\\r\") printf \"\\\\r\"; else if(c ~ /[[:cntrl:]]/) printf \"?\"; else printf \"%s\", c}}'\n"
+            + "}\n"
+            + "adgod_storage_now() {\n"
+            + "    IFS=' ' read -r adgod_up adgod_rest < /proc/uptime || return 1\n"
+            + "    ADGOD_STORAGE_NOW=${adgod_up%%.*}\n"
+            + "    case \"$ADGOD_STORAGE_NOW\" in ''|*[!0-9]*) return 1;; esac\n"
+            + "}\n"
+            + "for adgod_tool in timeout du base64 sort head awk; do\n"
+            + "    command -v \"$adgod_tool\" >/dev/null 2>&1 || { printf '分析工具不可用：%s；未完成扫描\\n' \"$adgod_tool\"; echo 'STAT=0|0'; exit 1; }\n"
+            + "done\n"
+            + "printf '范围：%s 的一级项目（含隐藏项，排除 .adgod-trash）；不跟随链接。\\n' \"$adgod_storage_root\"\n"
+            + "echo '只报告占用，不判断是否可删除。单项最多10秒，扫描总预算210秒。'\n"
+            + "[ -d \"$adgod_storage_root\" ] && [ -r \"$adgod_storage_root\" ] && [ -x \"$adgod_storage_root\" ] || { echo '共享存储根不可读取：未完成扫描'; echo 'STAT=0|0'; exit 1; }\n"
+            + "adgod_storage_now || { echo '单调计时不可用：未完成扫描'; echo 'STAT=0|0'; exit 1; }\n"
+            + "adgod_deadline=$((ADGOD_STORAGE_NOW+210))\n"
+            + "echo '== 分区容量（df，可能与目录逻辑大小不同）=='\n"
+            + "adgod_df_failed=0\n"
+            + "for adgod_partition in \"$adgod_storage_root\" /data; do\n"
+            + "    timeout 5 df -h \"$adgod_partition\" > \"$T/df\" 2> \"$T/dferr\"\n"
+            + "    adgod_rc=$?\n"
+            + "    if [ \"$adgod_rc\" = 0 ]; then cat \"$T/df\"; else\n"
+            + "        adgod_df_failed=$((adgod_df_failed+1))\n"
+            + "        printf '分区容量读取失败（退出码 %s）：%s\\n' \"$adgod_rc\" \"$adgod_partition\"\n"
+            + "    fi\n"
+            + "done\n"
+            + ": > \"$T/sizes\" && : > \"$T/fail\" || { echo '分析临时记录创建失败'; exit 1; }\n"
+            + "adgod_total=0; adgod_done=0; adgod_failed=0; adgod_sum_bytes=0\n"
+            + "for d in \"$adgod_storage_root\"/* \"$adgod_storage_root\"/.[!.]* \"$adgod_storage_root\"/..?*; do\n"
+            + "    [ -e \"$d\" ] || [ -L \"$d\" ] || continue\n"
+            + "    [ \"$d\" != \"$adgod_storage_root/.adgod-trash\" ] || continue\n"
+            + "    adgod_total=$((adgod_total+1))\n"
+            + "    adgod_reason=''\n"
+            + "    if ! adgod_storage_now; then adgod_reason='未扫描：单调计时不可用';\n"
+            + "    elif [ \"$ADGOD_STORAGE_NOW\" -ge \"$adgod_deadline\" ]; then adgod_reason='未扫描：总时间预算已用尽';\n"
+            + "    elif [ ! -r \"$d\" ] && [ ! -L \"$d\" ]; then adgod_reason='不可读：权限不足';\n"
+            + "    else\n"
+            + "        adgod_limit=$((adgod_deadline-ADGOD_STORAGE_NOW))\n"
+            + "        [ \"$adgod_limit\" -le 10 ] || adgod_limit=10\n"
+            + "        timeout \"$adgod_limit\" du -sb \"$d\" > \"$T/du\" 2> \"$T/duerr\"\n"
+            + "        adgod_rc=$?\n"
+            + "        if [ \"$adgod_rc\" = 124 ] || [ \"$adgod_rc\" = 137 ] || [ \"$adgod_rc\" = 143 ]; then adgod_reason='超时：本项未完成';\n"
+            + "        elif [ \"$adgod_rc\" != 0 ]; then adgod_reason=\"不可读或测量失败（du退出码 $adgod_rc）\";\n"
+            + "        else\n"
+            + "            sz=$(awk 'NR==1{print $1; exit}' \"$T/du\")\n"
+            + "            case \"$sz\" in ''|*[!0-9]*) adgod_reason='无效大小：未取得有效字节数';;\n"
+            + "            *)\n"
+            + "                adgod_encoded=$(printf '%s' \"$d\" | base64 | tr -d '\\r\\n')\n"
+            + "                if [ -z \"$adgod_encoded\" ]; then adgod_reason='路径编码失败'; else\n"
+            + "                    if printf '%s\\t%s\\n' \"$sz\" \"$adgod_encoded\" >> \"$T/sizes\"; then\n"
+            + "                        adgod_done=$((adgod_done+1))\n"
+            + "                        adgod_sum_bytes=$((adgod_sum_bytes+sz))\n"
+            + "                    else adgod_reason='分析临时记录写入失败'; fi\n"
+            + "                fi;;\n"
+            + "            esac\n"
+            + "        fi\n"
+            + "    fi\n"
+            + "    if [ -n \"$adgod_reason\" ]; then\n"
+            + "        adgod_failed=$((adgod_failed+1))\n"
+            + "        printf '%s：%s\\n' \"$adgod_reason\" \"$(adgod_storage_show \"$d\")\" >> \"$T/fail\" || { echo '未完成路径记录写入失败：扫描未完成'; exit 1; }\n"
+            + "    fi\n"
+            + "done\n"
+            + "printf '== 已测量项目 TOP30（相对最大项条形，非全盘占比）==\\n'\n"
+            + "sort -rn \"$T/sizes\" > \"$T/sorted\" && head -n 30 \"$T/sorted\" > \"$T/top\" || { echo '排名生成失败：扫描未完成'; exit 1; }\n"
+            + "adgod_max=0\n"
+            + "while IFS=\"$(printf '\\t')\" read -r sz adgod_encoded; do\n"
+            + "    [ -n \"$sz\" ] || continue\n"
+            + "    adgod_path=$(printf '%s' \"$adgod_encoded\" | base64 -d && printf '.') || { echo '排名路径解码失败：结果不完整'; adgod_failed=$((adgod_failed+1)); continue; }\n"
+            + "    adgod_path=${adgod_path%.}\n"
+            + "    [ \"$adgod_max\" != 0 ] || adgod_max=$sz\n"
+            + "    adgod_bar=$(awk -v size=\"$sz\" -v max=\"$adgod_max\" 'BEGIN{k=(max>0?int(size/max*20):0); for(i=0;i<k;i++) printf \"█\"}')\n"
+            + "    adgod_mb=$(awk -v size=\"$sz\" 'BEGIN{printf \"%.1f\", size/1048576}')\n"
+            + "    case \"$adgod_path\" in\n"
+            + "        \"$adgod_storage_root\"/Android) adgod_tag='应用共享数据（按目录位置，未逐包核验）';;\n"
+            + "        \"$adgod_storage_root\"/DCIM|\"$adgod_storage_root\"/Pictures|\"$adgod_storage_root\"/Movies|\"$adgod_storage_root\"/Music) adgod_tag='媒体（按标准目录位置）';;\n"
+            + "        \"$adgod_storage_root\"/Download|\"$adgod_storage_root\"/Documents) adgod_tag='下载/文档（按标准目录位置）';;\n"
+            + "        *) adgod_tag='归属未知';;\n"
+            + "    esac\n"
+            + "    [ ! -L \"$adgod_path\" ] || adgod_tag='符号链接自身（未跟随目标）'\n"
+            + "    printf '%s MB %s [%s] %s\\n' \"$adgod_mb\" \"$adgod_bar\" \"$adgod_tag\" \"$(adgod_storage_show \"$adgod_path\")\"\n"
+            + "done < \"$T/top\"\n"
+            + "if [ \"$adgod_failed\" = 0 ] && [ \"$adgod_df_failed\" = 0 ]; then\n"
+            + "    printf '扫描完成：一级项目 %s/%s；已测量总量 %s 字节。\\n' \"$adgod_done\" \"$adgod_total\" \"$adgod_sum_bytes\"\n"
+            + "else\n"
+            + "    printf '部分结果：一级项目 %s/%s；未完成 %s 项，分区容量失败 %s 处；已测量总量 %s 字节。\\n' \"$adgod_done\" \"$adgod_total\" \"$adgod_failed\" \"$adgod_df_failed\" \"$adgod_sum_bytes\"\n"
+            + "fi\n"
+            + "[ ! -s \"$T/fail\" ] || { echo '== 未完成路径及原因 =='; cat \"$T/fail\"; }\n"
+            + "echo '覆盖率仅针对本次可枚举的一级项目；子目录变化、已删除项目与不可枚举内容可能影响结果。'\n"
+            + "echo '体积为 du -sb 逻辑大小按项相加，跨项目硬链接可能重复计数；不能据此直接推算 df 可用空间。'\n"
+            + "echo 'STAT=0|0'\n";
     }
 
     // ------------------------------------------------- 新增四项（先报告勾选再删）
@@ -1227,13 +1330,14 @@ public final class Cleaner {
                     + selectionFind(SD + "/Pictures/Screenshots", "-type f -mtime +" + shotDays, true)
                     + selectionWorker(regular);
         } else if ("corpse".equals(id)) {
-            body = "pm list packages > \"$T/packages\" 2>/dev/null || exit 1; "
+            body = "pm list packages --user 0 > \"$T/packages\" 2>/dev/null || exit 1; "
                     + "grep -q '^package:' \"$T/packages\" || exit 1; "
                     + "sed 's/^package://' \"$T/packages\" | tr -d '\\r' | sort -u > \"$T/installed\"; "
                     + "for base in '" + SD + "/Android/data' '" + SD + "/Android/obb' /data/data; do "
                     + "[ -d \"$base\" ] || continue; for f in \"$base\"/*; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "
                     + "pkg=${f##*/}; case \"$pkg\" in *.*) ;; *) continue;; esac; "
                     + "case \"$pkg\" in *[!A-Za-z0-9_.]*|android|com.android.*|com.google.android.*) continue;; esac; "
+                    + "printf '%s\\n' \"$pkg\" | LC_ALL=C grep -Eq '^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$' || continue; "
                     + "grep -Fxq \"$pkg\" \"$T/installed\" && continue; "
                     + "sz=$(du -sk \"$f\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
                     + item + "done; done; ";

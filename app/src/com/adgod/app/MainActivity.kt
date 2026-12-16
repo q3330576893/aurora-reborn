@@ -232,6 +232,8 @@ class AppState(private val activity: ComponentActivity) {
         private set
     var confirmRevision by mutableLongStateOf(0L)
         private set
+    internal var confirmItems by mutableStateOf<List<ScanItem>>(emptyList())
+        private set
     private var confirmAction: (() -> Unit)? = null
 
     var textDialogTitle by mutableStateOf<String?>(null)
@@ -262,6 +264,7 @@ class AppState(private val activity: ComponentActivity) {
     fun switchTab(index: Int) {
         if (tab == index) return
         Snapshot.withMutableSnapshot {
+            if (confirmItems.isNotEmpty()) dismissConfirm()
             browseTarget = null
             selection = null
             tab = index
@@ -269,7 +272,10 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     internal fun dismissSelection(batch: ScanSelection) {
-        if (selection === batch) selection = null
+        if (selection === batch) {
+            if (confirmItems.isNotEmpty()) dismissConfirm()
+            selection = null
+        }
     }
 
     private val prefs get() = activity.getSharedPreferences("adgod_ui", Context.MODE_PRIVATE)
@@ -286,7 +292,7 @@ class AppState(private val activity: ComponentActivity) {
             RootEnv.write(activity, "config.md",
                 cfg.replace(Regex("(?m)^统计清零=1"), "统计清零=0"))
         }
-        log("adgod 3.4.7 就绪 · 28 项任务 · 全部本地执行")
+        log("adgod 3.4.8 就绪 · 28 项任务 · 全部本地执行")
         checkRoot()
     }
 
@@ -295,7 +301,7 @@ class AppState(private val activity: ComponentActivity) {
 
     private val logFile: File get() = File(activity.filesDir, "adgod.log")
 
-    fun updatePerformanceRecordingEnabled(enabled: Boolean) {
+    fun setPerformanceRecordingEnabled(enabled: Boolean) {
         if (performanceRecordingEnabled == enabled) return
         performanceRecordingEnabled = enabled
         prefs.edit().putBoolean("performance_recording_enabled", enabled).apply()
@@ -401,6 +407,7 @@ class AppState(private val activity: ComponentActivity) {
     fun confirm(title: String, msg: String, action: () -> Unit) {
         if (running) { toast("正在执行，请稍候"); return }
         confirmRevision++
+        confirmItems = emptyList()
         confirmMsg = msg
         confirmAction = action
         confirmTitle = title
@@ -409,6 +416,7 @@ class AppState(private val activity: ComponentActivity) {
     fun dismissConfirm(revision: Long = confirmRevision) {
         if (revision != confirmRevision) return
         confirmTitle = null
+        confirmItems = emptyList()
         confirmAction = null
         confirmRevision++
     }
@@ -436,21 +444,22 @@ class AppState(private val activity: ComponentActivity) {
             appendLogLines(listOf(line))
         }
         writeLogEntry(line)
-        val t0 = System.currentTimeMillis()
+        val t0 = System.nanoTime()
         Thread {
             val r = try { block() } catch (t: Throwable) {
                 RootShell.Result(-1, "", t.message ?: "error")
             }
             // 候选清单只交给所属弹窗，不把路径协议当日志或清理统计。
             if (batch != null) {
-                finishScan(batch, r)
+                val elapsed = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(0L)
+                finishScan(batch, r, elapsed)
                 return@Thread
             }
             val body = r.combined().trim()
             val stats = if (countStats) Cleaner.parseStats(body) else null
-            val elapsed = System.currentTimeMillis() - t0
+            val elapsed = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(0L)
             val status = if (r.ok()) "✔ 完成" else "✘ 失败（${r.exit}）"
-            val end = "$status $label  ${now()}"
+            val end = "$status $label · 耗时 ${formatDuration(elapsed)}  ${now()}"
             // 只在后台拆分预览。落盘仍保留完整输出，包括超过 120 行的报告。
             val lines = buildList {
                 if (body.isNotEmpty()) addAll(body.lineSequence().take(120).toList())
@@ -555,7 +564,7 @@ class AppState(private val activity: ComponentActivity) {
         }
     }
 
-    private fun finishScan(batch: ScanSelection, result: RootShell.Result) {
+    private fun finishScan(batch: ScanSelection, result: RootShell.Result, elapsedMs: Long) {
         // 路径使用 Base64 编码，文件名中的 TAB/换行不能伪造协议字段或记录。
         var invalidProtocol = false
         val complete = result.out.lineSequence().any { it == "ADGOD_SCAN_DONE" }
@@ -590,12 +599,14 @@ class AppState(private val activity: ComponentActivity) {
         }
         activity.runOnUiThread {
             val active = selection === batch
-            val line = "扫描 ${batch.label}：" + if (active) message else "已退出勾选"
+            val line = "扫描 ${batch.label}（耗时 ${formatDuration(elapsedMs)}）：" +
+                if (active) message else "已退出勾选"
             Snapshot.withMutableSnapshot {
                 if (active) {
                     if (items.isEmpty()) selection = null else batch.items = items
                 }
                 appendLogLines(listOf(line))
+                lastMs = elapsedMs
                 running = false
             }
             writeLogEntry(line)
@@ -603,15 +614,19 @@ class AppState(private val activity: ComponentActivity) {
         }
     }
 
-    internal fun deleteSelected(batch: ScanSelection) {
+    internal fun deleteSelected(batch: ScanSelection, visibleRows: List<ScanItem>) {
         if (selection !== batch || running) return
-        val chosen = batch.items.filter { it.rowId in batch.checked }.map { it.path }
+        val chosenItems = batch.items.filter { it.rowId in batch.checked }
+        val chosen = chosenItems.map { it.path }
         if (chosen.isEmpty()) { toast("未勾选任何项目"); return }
         val id = batch.id
-        val shown = chosen.take(20).joinToString("\n") { displayCandidatePath(it) }
-        val remaining = chosen.size - minOf(chosen.size, 20)
-        val detail = if (remaining > 0) "\n……另有 $remaining 项，完整清单仍显示在勾选列表中" else ""
-        confirm("二次确认处理勾选项", "将处理 ${chosen.size} 项：\n$shown$detail\n\n确认继续？") {
+        val visibleIds = visibleRows.mapTo(HashSet<Long>()) { it.rowId }
+        val hiddenCount = chosenItems.count { it.rowId !in visibleIds }
+        val totalBytes = chosenItems.fold(java.math.BigInteger.ZERO) { total, item ->
+            total.add(java.math.BigInteger.valueOf(item.bytes))
+        }
+        confirm("二次确认处理勾选项", "将处理 ${chosen.size} 项，扫描大小合计 $totalBytes 字节。\n" +
+            "筛选隐藏已勾选 $hiddenCount 项，全部列在下方。实际释放空间以处理结果为准。") {
             val current = batch.items.filter { it.rowId in batch.checked }.map { it.path }
             if (selection !== batch || running || current != chosen) {
                 toast("候选清单已变化，请重新勾选确认")
@@ -622,6 +637,7 @@ class AppState(private val activity: ComponentActivity) {
                 }
             }
         }
+        confirmItems = chosenItems
     }
 
     fun openTrash() {
@@ -809,6 +825,16 @@ class AppState(private val activity: ComponentActivity) {
             b < 1024L * 1024 * 1024 -> String.format(Locale.US, "%.1f MB", b / 1048576.0)
             else -> String.format(Locale.US, "%.2f GB", b / 1073741824.0)
         }
+
+        fun formatDuration(ms: Long): String {
+            val elapsed = ms.coerceAtLeast(0L)
+            val seconds = elapsed / 1000L
+            return when {
+                seconds < 60L -> String.format(Locale.US, "%.1f 秒", elapsed / 1000.0)
+                seconds < 3600L -> "${seconds / 60} 分 ${seconds % 60} 秒"
+                else -> "${seconds / 3600} 小时 ${seconds % 3600 / 60} 分"
+            }
+        }
     }
 }
 
@@ -921,7 +947,7 @@ private fun TopBar(state: AppState) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge)
-            Text("adgod 3.4.7 · 全部本地执行",
+            Text("adgod 3.4.8 · 全部本地执行",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
         }
@@ -1013,7 +1039,7 @@ private fun StatsRow(state: AppState) {
         StatCell("清理任务", "$cleanCount 项", Modifier.weight(1f))
         StatCell("已释放", AppState.human(state.totalBytes), Modifier.weight(1f))
         StatCell("上次耗时",
-            if (state.lastMs < 0) "—" else String.format(Locale.US, "%.1f s", state.lastMs / 1000.0),
+            if (state.lastMs < 0) "—" else AppState.formatDuration(state.lastMs),
             Modifier.weight(1f))
     }
 }
@@ -1270,7 +1296,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
                     trailing = {
                         MochiSwitch(
                             checked = state.performanceRecordingEnabled,
-                            onCheckedChange = state::updatePerformanceRecordingEnabled,
+                            onCheckedChange = state::setPerformanceRecordingEnabled,
                         )
                     },
                 )
@@ -1333,7 +1359,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
         item {
             StaticCard {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("adgod 3.4.7", style = MochiTheme.textStyles.titleMedium,
+                    Text("adgod 3.4.8", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
                     Text("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" +
                         "界面：mochi-compose + LiquidDock（Apache-2.0）\n" +
@@ -1373,6 +1399,16 @@ private fun CheckRow(path: String, subtitle: String, checked: Boolean,
 private fun SelectionDialog(state: AppState, batch: ScanSelection) {
     StaticListDialog("${batch.label} · 勾选删除", onDismissRequest = { state.dismissSelection(batch) }) {
         val rows = batch.items
+        var filter by remember(batch) { mutableStateOf("") }
+        var largestFirst by remember(batch) { mutableStateOf(false) }
+        val query = filter.trim()
+        val visibleRows = remember(rows, query, largestFirst) {
+            val matchingRows = if (query.isEmpty()) rows else
+                rows.filter { it.path.contains(query, ignoreCase = true) }
+            if (largestFirst) {
+                matchingRows.sortedWith(compareByDescending<ScanItem> { it.bytes }.thenBy { it.path })
+            } else matchingRows
+        }
         val total = batch.checked.values.sumOf { it.bytes }
         Text(
             if (rows.isEmpty()) "正在扫描…"
@@ -1380,22 +1416,52 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
             style = MochiTheme.textStyles.footnote, color = MochiTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
         )
+        if (rows.isNotEmpty()) {
+            val visibleIds = remember(visibleRows) { visibleRows.mapTo(HashSet<Long>()) { it.rowId } }
+            val hiddenChecked = batch.checked.keys.count { it !in visibleIds }
+            MochiTextField(
+                value = filter,
+                onValueChange = { filter = it },
+                placeholder = "按路径筛选",
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    buildString {
+                        append("显示 ${visibleRows.size}/${rows.size} 项")
+                        if (hiddenChecked > 0) append(" · 筛选隐藏已勾选 $hiddenChecked 项")
+                    },
+                    style = MochiTheme.textStyles.footnote,
+                    color = MochiTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                FlatButton(if (largestFirst) "恢复原序" else "按大小↓") {
+                    largestFirst = !largestFirst
+                }
+            }
+        }
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             overscrollEffect = null,
         ) {
-            items(rows, key = { it.rowId }, contentType = { "scan" }) { item ->
+            items(visibleRows, key = { it.rowId }, contentType = { "scan" }) { item ->
                 CheckRow(item.path, AppState.human(item.bytes), checked = item.rowId in batch.checked,
                     onBrowse = { state.browse(item.path) }) { value ->
                     if (value) batch.checked[item.rowId] = item else batch.checked.remove(item.rowId)
                 }
             }
+            if (rows.isNotEmpty() && visibleRows.isEmpty()) {
+                item(key = "no_matches", contentType = "empty") {
+                    Text("没有匹配的候选路径", color = MochiTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FlatButton("取消", Modifier.weight(1f)) { state.dismissSelection(batch) }
-            FlatButton("删除勾选项", Modifier.weight(1f), enabled = rows.isNotEmpty()) {
-                state.deleteSelected(batch)
+            FlatButton("删除勾选项", Modifier.weight(1f), enabled = batch.checked.isNotEmpty()) {
+                state.deleteSelected(batch, visibleRows)
             }
         }
     }
@@ -1553,8 +1619,31 @@ private fun Dialogs(state: AppState) {
 
     // 每组回调绑定当前授权代次，旧弹窗回调不能跨阶段生效。
     val confirmRevision = state.confirmRevision
+    if (state.confirmTitle != null && state.confirmItems.isNotEmpty()) {
+        StaticListDialog(state.confirmTitle.orEmpty(), onDismissRequest = { state.dismissConfirm(confirmRevision) }) {
+            Text(state.confirmMsg, style = MochiTheme.textStyles.footnote,
+                color = MochiTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                overscrollEffect = null,
+            ) {
+                items(state.confirmItems, key = { it.rowId }, contentType = { "confirmation" }) { item ->
+                    StaticRow(
+                        title = displayCandidatePath(item.path),
+                        subtitle = "${AppState.human(item.bytes)} · ${item.bytes} 字节",
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlatButton("返回检查", Modifier.weight(1f)) { state.dismissConfirm(confirmRevision) }
+                FlatButton("确认处理", Modifier.weight(1f)) { state.acceptConfirm(confirmRevision) }
+            }
+        }
+    }
     MochiConfirmationDialog(
-        visible = state.confirmTitle != null,
+        visible = state.confirmTitle != null && state.confirmItems.isEmpty(),
         onDismissRequest = { state.dismissConfirm(confirmRevision) },
         title = state.confirmTitle,
         message = state.confirmMsg,
