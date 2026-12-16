@@ -45,6 +45,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -124,13 +125,20 @@ private val BgBottom = Color(0xFF05060B)
 private val TabNames = listOf("清理", "优化", "分析", "设置")
 
 class MainActivity : ComponentActivity() {
+    private lateinit var appState: AppState
+
     override fun onCreate(savedInstanceState: Bundle?) {
         mochiEnableEdgeToEdge()
         super.onCreate(savedInstanceState)
         RootEnv.ensureAll(this)
-        val state = AppState(this)
-        state.init()
-        setContent { AdgodApp(state) }
+        appState = AppState(this)
+        appState.init()
+        setContent { AdgodApp(appState) }
+    }
+
+    override fun onDestroy() {
+        if (::appState.isInitialized) appState.close()
+        super.onDestroy()
     }
 }
 
@@ -212,6 +220,9 @@ class AppState(private val activity: ComponentActivity) {
     var lastMs by mutableLongStateOf(-1)
     var logExpanded by mutableStateOf(false)
     var logLines by mutableStateOf<List<String>>(emptyList())
+    var performanceRecordingEnabled by mutableStateOf(false)
+        private set
+    private val frameMetricsRecorder = FrameMetricsRecorder(activity)
 
     var confirmTitle by mutableStateOf<String?>(null)
         private set
@@ -264,6 +275,8 @@ class AppState(private val activity: ComponentActivity) {
     fun init() {
         totalItems = prefs.getLong("total_items", 0)
         totalBytes = prefs.getLong("total_bytes", 0)
+        performanceRecordingEnabled = prefs.getBoolean("performance_recording_enabled", false)
+        frameMetricsRecorder.setEnabled(performanceRecordingEnabled)
         val cfg = RootEnv.read(activity, "config.md")
         if ("1" == valueOf(cfg, "统计清零")) {
             totalItems = 0; totalBytes = 0
@@ -271,7 +284,7 @@ class AppState(private val activity: ComponentActivity) {
             RootEnv.write(activity, "config.md",
                 cfg.replace(Regex("(?m)^统计清零=1"), "统计清零=0"))
         }
-        log("adgod 3.4.5 就绪 · 28 项任务 · 全部本地执行")
+        log("adgod 3.4.6 就绪 · 28 项任务 · 全部本地执行")
         checkRoot()
     }
 
@@ -279,6 +292,20 @@ class AppState(private val activity: ComponentActivity) {
     fun toast(s: String) = Toast.makeText(activity, s, Toast.LENGTH_SHORT).show()
 
     private val logFile: File get() = File(activity.filesDir, "adgod.log")
+
+    fun setPerformanceRecordingEnabled(enabled: Boolean) {
+        if (performanceRecordingEnabled == enabled) return
+        performanceRecordingEnabled = enabled
+        prefs.edit().putBoolean("performance_recording_enabled", enabled).apply()
+        frameMetricsRecorder.setEnabled(enabled)
+        log(if (enabled) "🎞 已启用窗口帧时间记录与导出" else "⏸ 已暂停帧时间记录并从导出中排除")
+    }
+
+    internal fun updatePerformanceUiContext(surfaceType: String, uiLocation: String) {
+        frameMetricsRecorder.updateUiContext(surfaceType, uiLocation)
+    }
+
+    fun close() = frameMetricsRecorder.close()
 
     // 清空可发生在后台写入和主线程回调之间，已清空的预览不能重新显示。
     private var logGeneration = 0L
@@ -310,19 +337,37 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     fun fullLogText(): String = try {
-        if (logFile.exists()) logFile.readText().takeLast(200000) else "暂无日志"
+        val logText = if (logFile.exists()) logFile.readText().takeLast(200000) else "暂无日志"
+        if (performanceRecordingEnabled) logText + "\n\n" + frameMetricsRecorder.formatForExport()
+        else logText
     } catch (t: Throwable) { "读取日志失败：${t.message}" }
 
     /** 用 root 把完整日志导出到 Download/adgod.log，文件管理器可直接打开。 */
     fun exportLog() {
+        val includePerformance = performanceRecordingEnabled
         Thread {
             val dst = "/storage/emulated/0/Download/adgod.log"
+            val exportFile = File(activity.cacheDir, "adgod-export.log")
+            val logSnapshot = synchronized(this) {
+                try { if (logFile.exists()) logFile.readText() else "" }
+                catch (t: Throwable) { "日志读取失败：${t.message}\n" }
+            }
+            val performanceSnapshot = if (includePerformance) {
+                "\n\n" + frameMetricsRecorder.formatForExport()
+            } else ""
+            val source = try {
+                exportFile.writeText(logSnapshot + performanceSnapshot)
+                exportFile
+            } catch (t: Throwable) {
+                activity.runOnUiThread { toast("导出失败：${t.message}") }
+                return@Thread
+            }
             val r = RootShell.run(
-                "mkdir -p /storage/emulated/0/Download; cp " +
-                    RootShell.quote(logFile.absolutePath) + " " + dst +
-                    "; chmod 644 " + dst + "; echo OK", 30000L)
+                "mkdir -p /storage/emulated/0/Download && cp " +
+                    RootShell.quote(source.absolutePath) + " " + RootShell.quote(dst) +
+                    " && chmod 644 " + RootShell.quote(dst), 30000L)
             activity.runOnUiThread {
-                if (r.combined().contains("OK")) {
+                if (r.ok()) {
                     toast("已导出到 Download/adgod.log")
                     log("📄 日志已导出到 Download/adgod.log")
                 } else toast("导出失败（需要 ROOT 权限）")
@@ -646,6 +691,7 @@ class AppState(private val activity: ComponentActivity) {
         logGeneration++
         logLines = emptyList()
         try { logFile.writeText("") } catch (_: Throwable) {}
+        frameMetricsRecorder.clear()
         toast("日志已清空（含本地日志文件）")
     }
 
@@ -773,6 +819,30 @@ fun AdgodApp(state: AppState) {
         controller = controller,
         materials = remember { mochiGlassMaterials() },
     ) {
+        SideEffect {
+            val page = when (state.tab) {
+                0 -> "首页 / Column 滚动"
+                1 -> "深度优化 / Column 滚动"
+                2 -> "空间分析 / Column 滚动"
+                else -> "设置页 / LazyColumn"
+            }
+            val overlay = when {
+                state.textDialogTitle != null -> "弹窗 ${state.textDialogTitle}"
+                state.selection != null -> "扫描选择弹窗 ${state.selection?.label}"
+                state.browseTarget != null -> "文件夹浏览弹窗"
+                state.showTrash -> "回收站弹窗"
+                state.configName != null -> "配置编辑弹窗"
+                state.showConfigMenu -> "配置选择弹窗"
+                state.showCmd -> "ROOT 命令弹窗"
+                else -> "无弹窗"
+            }
+            val surfaces = when (state.tab) {
+                0 -> "LiquidDock 液态玻璃 + Mochi mochiGlassMaterials + ProminentGlass"
+                3 -> "LiquidDock 液态玻璃 + Mochi mochiGlassMaterials + MochiListSection"
+                else -> "LiquidDock 液态玻璃 + Mochi mochiGlassMaterials + StaticCard"
+            }
+            state.updatePerformanceUiContext(surfaces, "$page / $overlay")
+        }
         // 底栏留白只依赖窗口宽度，页面无需在测量时子组合。
         val bottomPad = dockClear(LocalConfiguration.current.screenWidthDp.dp, hasAction = false)
         val backdrop = if (Build.VERSION.SDK_INT >= 31) rememberLayerBackdrop() else null
@@ -841,7 +911,7 @@ private fun TopBar(state: AppState) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge)
-            Text("adgod 3.4.5 · 全部本地执行",
+            Text("adgod 3.4.6 · 全部本地执行",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
         }
@@ -1178,6 +1248,25 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
             }
         }
         item {
+            MochiListSection(header = "性能记录") {
+                MochiListRow(
+                    title = "帧时间记录与导出",
+                    subtitle = if (state.performanceRecordingEnabled) {
+                        "已启用：记录帧时间、掉帧位置和玻璃表面类型，并纳入日志导出"
+                    } else {
+                        "已关闭：暂停性能记录，并从日志导出中排除"
+                    },
+                    leading = { GoldIcon("pulse") },
+                    trailing = {
+                        MochiSwitch(
+                            checked = state.performanceRecordingEnabled,
+                            onCheckedChange = state::setPerformanceRecordingEnabled,
+                        )
+                    },
+                )
+            }
+        }
+        item {
             MochiListSection(header = "回收站") {
                 MochiListRow(title = "查看回收站内容", subtitle = "查看文件清单，勾选恢复或永久删除",
                     leading = { GoldIcon("archive") }, chevron = true,
@@ -1234,7 +1323,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
         item {
             StaticCard {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("adgod 3.4.5", style = MochiTheme.textStyles.titleMedium,
+                    Text("adgod 3.4.6", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
                     Text("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" +
                         "界面：mochi-compose + LiquidDock（Apache-2.0）\n" +
