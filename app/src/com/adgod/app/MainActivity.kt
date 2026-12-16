@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.util.Base64
@@ -113,12 +114,14 @@ import ui.feice.mochi.theme.ThemeController
 import ui.feice.mochi.theme.mochiGlassMaterials
 import ui.feice.mochi.utils.mochiEnableEdgeToEdge
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 private val Gold = Color(0xFFC9A227)
@@ -136,8 +139,24 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         RootEnv.ensureAll(this)
         appState = AppState(this)
+        appState.restoreUiState(savedInstanceState)
         appState.init()
         setContent { AdgodApp(appState) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::appState.isInitialized) appState.refreshPerformanceTargetPeriod()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::appState.isInitialized) appState.refreshPerformanceTargetPeriod()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::appState.isInitialized) appState.saveUiState(outState)
     }
 
     override fun onDestroy() {
@@ -159,7 +178,7 @@ class ConfigLine(
     var value by mutableStateOf(initialValue)
     fun serialize(): String = when (kind) {
         "switch", "param" -> "$key=$value"
-        "rule", "path" -> value
+        "rule", "path" -> value.replace("\r", "").replace("\n", "").trim()
         else -> raw
     }
 
@@ -227,6 +246,7 @@ class AppState(private val activity: ComponentActivity) {
     var performanceRecordingEnabled by mutableStateOf(false)
         private set
     private val frameMetricsRecorder = FrameMetricsRecorder(activity)
+    private val exportBusy = AtomicBoolean(false)
 
     var confirmTitle by mutableStateOf<String?>(null)
         private set
@@ -264,7 +284,7 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     fun switchTab(index: Int) {
-        if (tab == index) return
+        if (index !in TabNames.indices || tab == index) return
         Snapshot.withMutableSnapshot {
             if (confirmItems.isNotEmpty()) dismissConfirm()
             browseTarget = null
@@ -282,17 +302,36 @@ class AppState(private val activity: ComponentActivity) {
 
     private val prefs get() = activity.getSharedPreferences("adgod_ui", Context.MODE_PRIVATE)
 
+    fun restoreUiState(state: Bundle?) {
+        if (state == null) return
+        tab = state.getInt(STATE_TAB, 0).coerceIn(0, TabNames.lastIndex)
+        logExpanded = state.getBoolean(STATE_LOG_EXPANDED, false)
+        lastMs = state.getLong(STATE_LAST_MS, -1L)
+    }
+
+    fun saveUiState(state: Bundle) {
+        state.putInt(STATE_TAB, tab.coerceIn(0, TabNames.lastIndex))
+        state.putBoolean(STATE_LOG_EXPANDED, logExpanded)
+        state.putLong(STATE_LAST_MS, lastMs)
+    }
+
+    fun refreshPerformanceTargetPeriod() {
+        if (performanceRecordingEnabled) frameMetricsRecorder.refreshTargetPeriod()
+    }
+
     fun init() {
         totalItems = prefs.getLong("total_items", 0)
         totalBytes = prefs.getLong("total_bytes", 0)
         performanceRecordingEnabled = prefs.getBoolean("performance_recording_enabled", false)
         frameMetricsRecorder.setEnabled(performanceRecordingEnabled)
+        logLines = loadRecentLogLines()
         val cfg = RootEnv.read(activity, "config.md")
         if ("1" == valueOf(cfg, "统计清零")) {
             totalItems = 0; totalBytes = 0
             prefs.edit().putLong("total_items", 0).putLong("total_bytes", 0).apply()
-            RootEnv.write(activity, "config.md",
-                cfg.replace(Regex("(?m)^统计清零=1"), "统计清零=0"))
+            val updated = Regex("(?m)^([ \\t]*统计清零[ \\t]*[=＝][ \\t]*)1([ \\t]*)$")
+                .replace(cfg) { it.groupValues[1] + "0" + it.groupValues[2] }
+            if (updated != cfg) RootEnv.write(activity, "config.md", updated)
         }
         log("adgod 3.4.9 就绪 · 28 项任务 · 全部本地执行")
         checkRoot()
@@ -343,44 +382,69 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     private fun appendLogLines(lines: List<String>) {
-        if (lines.isNotEmpty()) logLines = (logLines + lines).takeLast(400)
+        val visible = lines.filter { it.isNotBlank() }
+        if (visible.isNotEmpty()) logLines = (logLines + visible).takeLast(400)
     }
 
+    private fun loadRecentLogLines(): List<String> = try {
+        if (!logFile.isFile || logFile.length() == 0L) emptyList() else {
+            val maxBytes = 64 * 1024
+            val start = (logFile.length() - maxBytes).coerceAtLeast(0L)
+            val bytes = ByteArray((logFile.length() - start).toInt())
+            RandomAccessFile(logFile, "r").use { raf ->
+                raf.seek(start)
+                raf.readFully(bytes)
+            }
+            var text = String(bytes, Charsets.UTF_8)
+            if (start > 0L) text = text.substringAfter('\n', "")
+            text.lineSequence().filter { it.isNotBlank() }.toList().takeLast(400)
+        }
+    } catch (_: Throwable) { emptyList() }
+
     fun fullLogText(): String = try {
-        val logText = if (logFile.exists()) logFile.readText().takeLast(200000) else "暂无日志"
+        val logText = if (logFile.exists()) logFile.readText().takeLast(200000).ifBlank { "暂无日志" }
+        else "暂无日志"
         if (performanceRecordingEnabled) logText + "\n\n" + frameMetricsRecorder.formatForExport()
         else logText
     } catch (t: Throwable) { "读取日志失败：${t.message}" }
 
     /** 用 root 把完整日志导出到 Download/adgod.log，文件管理器可直接打开。 */
     fun exportLog() {
+        if (!exportBusy.compareAndSet(false, true)) {
+            toast("正在导出，请稍候")
+            return
+        }
         val includePerformance = performanceRecordingEnabled
         Thread {
-            val dst = "/storage/emulated/0/Download/adgod.log"
-            val exportFile = File(activity.cacheDir, "adgod-export.log")
-            val logSnapshot = synchronized(this) {
-                try { if (logFile.exists()) logFile.readText() else "" }
-                catch (t: Throwable) { "日志读取失败：${t.message}\n" }
-            }
-            val performanceSnapshot = if (includePerformance) {
-                "\n\n" + frameMetricsRecorder.formatForExport()
-            } else ""
-            val source = try {
-                exportFile.writeText(logSnapshot + performanceSnapshot)
-                exportFile
+            var exportFile: File? = null
+            try {
+                val dst = "/storage/emulated/0/Download/adgod.log"
+                val logSnapshot = synchronized(this) {
+                    try { if (logFile.exists()) logFile.readText() else "" }
+                    catch (t: Throwable) { "日志读取失败：${t.message}\n" }
+                }
+                val performanceSnapshot = if (includePerformance) {
+                    "\n\n" + frameMetricsRecorder.formatForExport()
+                } else ""
+                val source = File.createTempFile("adgod-export-", ".log", activity.cacheDir).also {
+                    exportFile = it
+                    it.writeText(logSnapshot + performanceSnapshot)
+                }
+                val r = RootShell.run(
+                    "mkdir -p /storage/emulated/0/Download && cp " +
+                        RootShell.quote(source.absolutePath) + " " + RootShell.quote(dst) +
+                        " && chmod 644 " + RootShell.quote(dst), 30000L)
+                activity.runOnUiThread {
+                    if (r.ok()) {
+                        toast("已导出到 Download/adgod.log")
+                        log("📄 日志已导出到 Download/adgod.log")
+                    } else toast("导出失败（需要 ROOT 权限）")
+                }
             } catch (t: Throwable) {
-                activity.runOnUiThread { toast("导出失败：${t.message}") }
-                return@Thread
-            }
-            val r = RootShell.run(
-                "mkdir -p /storage/emulated/0/Download && cp " +
-                    RootShell.quote(source.absolutePath) + " " + RootShell.quote(dst) +
-                    " && chmod 644 " + RootShell.quote(dst), 30000L)
-            activity.runOnUiThread {
-                if (r.ok()) {
-                    toast("已导出到 Download/adgod.log")
-                    log("📄 日志已导出到 Download/adgod.log")
-                } else toast("导出失败（需要 ROOT 权限）")
+                activity.runOnUiThread { toast("导出失败：${t.message ?: "未知错误"}") }
+            } finally {
+                try { exportFile?.delete() } catch (_: Throwable) {}
+                exportBusy.set(false)
             }
         }.start()
     }
@@ -460,7 +524,13 @@ class AppState(private val activity: ComponentActivity) {
             val body = r.combined().trim()
             val stats = if (countStats) Cleaner.parseStats(body) else null
             val elapsed = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(0L)
-            val status = if (r.ok()) "✔ 完成" else "✘ 失败（${r.exit}）"
+            val ok = r.ok() && !r.truncated
+            val status = when {
+                r.timeout -> "✘ 超时（${r.exit}）"
+                !r.ok() -> "✘ 失败（${r.exit}）"
+                r.truncated -> "✘ 输出不完整"
+                else -> "✔ 完成"
+            }
             val end = "$status $label · 耗时 ${formatDuration(elapsed)}  ${now()}"
             // 只在后台拆分预览。落盘仍保留完整输出，包括超过 120 行的报告。
             val lines = buildList {
@@ -483,11 +553,13 @@ class AppState(private val activity: ComponentActivity) {
                         .putLong("total_bytes", totalBytes).apply()
                 }
                 val summary = when {
+                    r.timeout -> "$label：执行超时，请查看日志"
                     !r.ok() -> "$label：执行失败，请查看日志"
+                    r.truncated -> "$label：输出不完整，请查看日志"
                     stats != null -> "$label：处理 ${stats[0]} 项，释放 ${human(stats[1])}"
                     else -> "$label：已完成"
                 }
-                Notifier.maybeNotify(activity, if (r.ok()) "adgod 完成" else "adgod 执行失败", summary)
+                Notifier.maybeNotify(activity, if (ok) "adgod 完成" else "adgod 执行失败", summary)
             }
         }.start()
     }
@@ -646,31 +718,38 @@ class AppState(private val activity: ComponentActivity) {
         if (!requireRoot() || running) return
         running = true
         Thread {
-            val r = RootShell.run(Cleaner.trashListScript(), 60000L)
-            val items = mutableListOf<Triple<Long, String, String>>()
-            var invalidProtocol = false
-            if (r.ok() && !r.truncated) {
-                r.out.lineSequence().filter { it.startsWith("ADGOD_ITEM_B64") }.forEach { line ->
-                    val p = line.split('\t', limit = 5)
-                    val size = p.getOrNull(1)?.toLongOrNull()?.takeIf { it >= 0L }
-                    val dest = p.getOrNull(2)?.let(::decodeProtocolPath)
-                    val orig = p.getOrNull(3)?.let(::decodeProtocolPath)
-                    if (p.size != 4 || p[0] != "ADGOD_ITEM_B64" || size == null || dest == null || orig == null) {
-                        invalidProtocol = true
-                    } else {
-                        items.add(Triple(size, dest, orig))
+            try {
+                val r = RootShell.run(Cleaner.trashListScript(), 60000L)
+                val items = mutableListOf<Triple<Long, String, String>>()
+                var invalidProtocol = false
+                if (r.ok() && !r.truncated) {
+                    r.out.lineSequence().filter { it.startsWith("ADGOD_ITEM_B64") }.forEach { line ->
+                        val p = line.split('\t', limit = 5)
+                        val size = p.getOrNull(1)?.toLongOrNull()?.takeIf { it >= 0L }
+                        val dest = p.getOrNull(2)?.let(::decodeProtocolPath)
+                        val orig = p.getOrNull(3)?.let(::decodeProtocolPath)
+                        if (p.size != 4 || p[0] != "ADGOD_ITEM_B64" || size == null || dest == null || orig == null) {
+                            invalidProtocol = true
+                        } else {
+                            items.add(Triple(size, dest, orig))
+                        }
                     }
                 }
-            }
-            activity.runOnUiThread {
-                running = false
-                if (!r.ok() || r.truncated || invalidProtocol) {
-                    toast("回收站清单读取失败或不完整，请重试")
-                    return@runOnUiThread
+                activity.runOnUiThread {
+                    running = false
+                    if (!r.ok() || r.truncated || invalidProtocol) {
+                        toast("回收站清单读取失败或不完整，请重试")
+                        return@runOnUiThread
+                    }
+                    trashItems.clear(); trashItems.addAll(items)
+                    trashChecked.clear(); repeat(items.size) { trashChecked.add(false) }
+                    showTrash = true
                 }
-                trashItems.clear(); trashItems.addAll(items)
-                trashChecked.clear(); repeat(items.size) { trashChecked.add(false) }
-                showTrash = true
+            } catch (t: Throwable) {
+                activity.runOnUiThread {
+                    running = false
+                    toast("回收站清单读取失败：${t.message ?: "未知错误"}")
+                }
             }
         }.start()
     }
@@ -709,8 +788,8 @@ class AppState(private val activity: ComponentActivity) {
     fun runCmd() {
         val cmd = cmdText.trim()
         if (cmd.isEmpty()) { toast("命令内容为空"); return }
-        showCmd = false
         if (!requireRoot()) return
+        showCmd = false
         runAsync("自定义命令", countStats = false) { RootShell.run(cmd, 120000L) }
     }
 
@@ -735,6 +814,7 @@ class AppState(private val activity: ComponentActivity) {
         configName = display
         configText = RootEnv.read(activity, name)
         configRawMode = false
+        editLine = null
         parseConfig()
         showConfigMenu = false
     }
@@ -745,31 +825,40 @@ class AppState(private val activity: ComponentActivity) {
         for (line in configText.lines()) {
             val t = line.trim()
             when {
-                t.isEmpty() -> configLines.add(ConfigLine("raw", raw = line))
+                t.isEmpty() -> {
+                    pendingNote = ""
+                    configLines.add(ConfigLine("raw", raw = line))
+                }
                 t.startsWith("#") -> {
                     val note = t.removePrefix("#").trim()
                     if (note.isNotEmpty() && !note.startsWith("=") &&
                         !note.startsWith("-")) pendingNote = note
                     configLines.add(ConfigLine("raw", raw = line))
                 }
-                t.contains("=") && !t.contains("|") -> {
-                    val k = t.substringBefore("=").trim()
-                    val v = t.substringAfter("=").trim()
-                    configLines.add(ConfigLine(
-                        if (v == "0" || v == "1") "switch" else "param", k, v,
-                        note = pendingNote.ifEmpty { explainKey(k) }))
-                    pendingNote = ""
-                }
                 t.contains("|") -> {
                     configLines.add(ConfigLine("rule", initialValue = t, note = pendingNote))
                     pendingNote = ""
                 }
                 else -> {
-                    configLines.add(ConfigLine("path", initialValue = t, note = pendingNote))
+                    val kv = parseKeyValue(t)
+                    if (kv != null) {
+                        val (k, v) = kv
+                        configLines.add(ConfigLine(
+                            if (v == "0" || v == "1") "switch" else "param", k, v,
+                            note = pendingNote.ifEmpty { explainKey(k) }))
+                    } else {
+                        configLines.add(ConfigLine("path", initialValue = t, note = pendingNote))
+                    }
                     pendingNote = ""
                 }
             }
         }
+    }
+
+    fun addConfigRule() {
+        val lastStructured = configLines.indexOfLast { it.kind != "raw" }
+        val insertAt = if (lastStructured >= 0) lastStructured + 1 else 0
+        configLines.add(insertAt, ConfigLine("rule", initialValue = "/storage/emulated/0/"))
     }
 
     /** 每个参数的通俗解释，显示在参数名下面；用户只改值，不用懂规则原文。 */
@@ -804,6 +893,7 @@ class AppState(private val activity: ComponentActivity) {
             val n = AdgodScheduler.rescheduleAll(activity)
             toast("已保存 $display" + if (n > 0) "，已排程 $n 个定时任务" else "")
             log("✎ 保存配置 $display")
+            editLine = null
             configName = null
         } else toast("保存失败，请重试")
     }
@@ -814,6 +904,7 @@ class AppState(private val activity: ComponentActivity) {
         if (RootEnv.reset(activity, name)) {
             configText = RootEnv.read(activity, name)
             parseConfig()
+            AdgodScheduler.rescheduleAll(activity)
             toast("已恢复默认 $display")
         } else toast("恢复失败，请重试")
     }
@@ -828,10 +919,30 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     companion object {
+        private const val STATE_TAB = "ui_tab"
+        private const val STATE_LOG_EXPANDED = "ui_log_expanded"
+        private const val STATE_LAST_MS = "ui_last_ms"
+
+        fun parseKeyValue(line: String): Pair<String, String>? {
+            val ascii = line.indexOf('=')
+            val full = line.indexOf('＝')
+            val idx = when {
+                ascii < 0 -> full
+                full < 0 -> ascii
+                else -> minOf(ascii, full)
+            }
+            if (idx <= 0) return null
+            val key = line.substring(0, idx).trim()
+            if (key.isEmpty()) return null
+            return key to line.substring(idx + 1).trim()
+        }
+
         fun valueOf(cfg: String, key: String): String {
             for (line in cfg.lines()) {
                 val t = line.trim()
-                if (t.startsWith("$key=")) return t.substring(key.length + 1).trim()
+                if (t.isEmpty() || t.startsWith("#")) continue
+                val kv = parseKeyValue(t) ?: continue
+                if (kv.first == key) return kv.second
             }
             return ""
         }
@@ -1111,8 +1222,8 @@ private fun taskIcon(id: String): String = when (id) {
     "system" -> "settings"; "wx" -> "chatbubble"; "qq" -> "chatbubbles"
     "dy" -> "play"; "dex2" -> "flash"; "sjk" -> "server"; "guilei" -> "folder-open"
     "mover" -> "archive"; "apkclean" -> "cube"; "thumbclean" -> "image"
-    "dbvacuum" -> "server"; "memtrim" -> "hardware-chip"; "emptydir" -> "folder"
-    "logfiles" -> "document-text"; "dupscan" -> "copy"; "bigfiles" -> "file-tray-full"
+    "dbvacuum" -> "database"; "memtrim" -> "memory-stick"; "emptydir" -> "folder"
+    "logfiles" -> "document-text"; "dupscan" -> "copy"; "bigfiles" -> "file-box"
     "corpse" -> "skull"; "storage" -> "pie-chart"; "oldfile" -> "time"
     "cachetop" -> "trophy"; "apptop" -> "bar-chart"; "brokenlink" -> "unlink"
     else -> "help-circle"
@@ -1368,6 +1479,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
                     onClick = {
                         state.confirm("恢复全部默认", "覆盖 7 份配置文件的全部修改，不可撤销。") {
                             val n = RootEnv.resetAll(ctx)
+                            AdgodScheduler.rescheduleAll(ctx)
                             state.toast("已恢复 $n 个配置文件")
                             state.log("↺ 已恢复全部默认配置（$n 个）")
                         }
@@ -1802,7 +1914,7 @@ private fun Dialogs(state: AppState) {
 
     // 配置编辑器：结构化 UI（开关/参数/规则列表），可切原文
     state.configName?.let { name ->
-        StaticListDialog(name, onDismissRequest = { state.configName = null }) {
+        StaticListDialog(name, onDismissRequest = { state.editLine = null; state.configName = null }) {
             Row(
                 Modifier.padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1887,10 +1999,7 @@ private fun Dialogs(state: AppState) {
                             title = "添加规则 / 路径",
                             subtitle = "源路径|目标路径，或单个路径条目",
                             leading = { GoldIcon("add") },
-                            onClick = {
-                                state.configLines.add(
-                                    ConfigLine("rule", initialValue = "/storage/emulated/0/"))
-                            },
+                            onClick = { state.addConfigRule() },
                         )
                     }
                 }
@@ -1902,7 +2011,7 @@ private fun Dialogs(state: AppState) {
                 MochiButton(onClick = { state.resetConfig() },
                     style = MochiButtonStyle.Tonal,
                     modifier = Modifier.weight(1f)) { Text("恢复默认") }
-                MochiButton(onClick = { state.configName = null },
+                MochiButton(onClick = { state.editLine = null; state.configName = null },
                     style = MochiButtonStyle.Tonal,
                     modifier = Modifier.weight(1f)) { Text("取消") }
                 MochiButton(onClick = { state.saveConfig() },
@@ -1923,13 +2032,19 @@ private fun Dialogs(state: AppState) {
                         color = MochiTheme.colorScheme.onSurfaceVariant)
                     MochiTextField(
                         value = line.value,
-                        onValueChange = { line.value = it },
-                        singleLine = false,
-                        maxLines = 4,
+                        onValueChange = { line.value = it.replace("\r", "").replace("\n", "") },
+                        singleLine = true,
+                        maxLines = 1,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    MochiButton(onClick = { state.editLine = null },
-                        modifier = Modifier.fillMaxWidth()) { Text("完成") }
+                    MochiButton(onClick = {
+                        val trimmed = line.value.trim()
+                        if (trimmed.isEmpty()) state.toast("规则不能为空")
+                        else {
+                            line.value = trimmed
+                            state.editLine = null
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("完成") }
                 }
             }
         }

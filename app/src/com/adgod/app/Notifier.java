@@ -15,6 +15,7 @@ public final class Notifier {
     private Notifier() {}
 
     private static final String CHANNEL = "adgod_clean";
+    private static final int NOTIFICATION_ID = 1001;
 
     public static boolean enabled(Context c) {
         return "1".equals(AdgodScheduler.valueOf(RootEnv.read(c, "config.md"), "通知"));
@@ -49,7 +50,7 @@ public final class Notifier {
                     .setContentText(text)
                     .setAutoCancel(true)
                     .setContentIntent(PendingIntent.getActivity(c, 7, open, flags));
-            nm.notify((int) (System.currentTimeMillis() & 0x7fffffff), b.build());
+            nm.notify(NOTIFICATION_ID, b.build());
         } catch (RuntimeException e) {
             android.util.Log.w("adgod", "发送通知失败", e);
         }

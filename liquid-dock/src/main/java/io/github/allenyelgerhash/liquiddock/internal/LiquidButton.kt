@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -68,10 +69,10 @@ private fun computeButtonTransform(
     val maxDim = size.maxDimension
     val offsetAngle = atan2(offset.y, offset.x)
     val sx = scale +
-        maxDragScale * abs(cos(offsetAngle) * offset.x / maxDim) *
+        maxDragScale * abs(cos(offsetAngle) * tanh(offset.x / maxDim)) *
         (size.width / size.height).fastCoerceAtMost(1f)
     val sy = scale +
-        maxDragScale * abs(sin(offsetAngle) * offset.y / maxDim) *
+        maxDragScale * abs(sin(offsetAngle) * tanh(offset.y / maxDim)) *
         (size.height / size.width).fastCoerceAtMost(1f)
     return ButtonTransform(tx, ty, sx, sy)
 }
@@ -156,6 +157,7 @@ internal fun LiquidButton(
                 role = Role.Button,
                 onClick = onClick
             )
+            .clip(Capsule())
             .then(interactiveHighlight.modifier)
             .then(interactiveHighlight.gestureModifier),
         horizontalArrangement = Arrangement.spacedBy(8f.dp, Alignment.CenterHorizontally),

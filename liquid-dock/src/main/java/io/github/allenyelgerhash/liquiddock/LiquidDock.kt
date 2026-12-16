@@ -84,8 +84,9 @@ public fun LiquidDock(
     colors: LiquidDockColors = LiquidDockDefaults.colors(),
     hapticFeedbackEnabled: Boolean = true,
 ) {
+    if (tabs.isEmpty()) return
     require(tabs.size in 3..5) { "LiquidDock accepts three to five tabs." }
-    require(selectedIndex in tabs.indices) { "selectedIndex must refer to an existing tab." }
+    val safeSelectedIndex = selectedIndex.coerceIn(tabs.indices)
     val supportedBackdrop = backdrop?.takeIf { android.os.Build.VERSION.SDK_INT >= 31 }
     val hasAction = actionIcon != null && onAction != null
     val haptic = LocalHapticFeedback.current
@@ -120,7 +121,7 @@ public fun LiquidDock(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LiquidBottomTabs(
-                selectedTabIndex = { selectedIndex },
+                selectedTabIndex = { safeSelectedIndex },
                 onTabSelected = handleSelect,
                 backdrop = supportedBackdrop,
                 tabsCount = tabs.size,
@@ -131,8 +132,8 @@ public fun LiquidDock(
             ) {
                 tabs.forEachIndexed { index, tab ->
                     LiquidBottomTab(
-                        onClick = { if (selectedIndex != index) handleSelect(index) },
-                        modifier = Modifier.semantics { selected = selectedIndex == index },
+                        onClick = { if (safeSelectedIndex != index) handleSelect(index) },
+                        modifier = Modifier.semantics { selected = safeSelectedIndex == index },
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
