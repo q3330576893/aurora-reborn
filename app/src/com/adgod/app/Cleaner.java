@@ -202,6 +202,21 @@ public final class Cleaner {
      * 所有任务共用的 POSIX sh 函数。
      * 注意：这里全部是 mksh/toybox 可用的语法，不用 [[ ]]、数组、local。
      */
+    /** 重名时生成唯一目标名，配合 mv -n 防止覆盖已有文件或悬空软链接。 */
+    private static String uniqueMvFunction() {
+        return "adgod_unique_dest() { adgod_mv_dir=$1; adgod_mv_src=$2; adgod_mv_base=${adgod_mv_src##*/}; "
+            + "adgod_mv_dest=\"$adgod_mv_dir/$adgod_mv_base\"; "
+            + "if [ -e \"$adgod_mv_dest\" ] || [ -L \"$adgod_mv_dest\" ]; then "
+            + "adgod_mv_stamp=$(date +%Y%m%d%H%M%S); adgod_mv_seq=0; "
+            + "while :; do "
+            + "if [ \"$adgod_mv_seq\" = 0 ]; then adgod_mv_dest=\"$adgod_mv_dir/${adgod_mv_stamp}_$adgod_mv_base\"; "
+            + "else adgod_mv_dest=\"$adgod_mv_dir/${adgod_mv_stamp}_${adgod_mv_seq}_$adgod_mv_base\"; fi; "
+            + "if [ ! -e \"$adgod_mv_dest\" ] && [ ! -L \"$adgod_mv_dest\" ]; then break; fi; "
+            + "adgod_mv_seq=$((adgod_mv_seq+1)); "
+            + "if [ \"$adgod_mv_seq\" -ge 1000 ]; then adgod_mv_dest=\"\"; break; fi; "
+            + "done; fi; ADGOD_MV_DEST=$adgod_mv_dest; }; ";
+    }
+
     /**
      * 公共 shell 前奏。trash=true 时删除改为移入 /storage/emulated/0/.adgod-trash，
      * 并在应用私有目录记录 Base64 路径索引，设置页可恢复/清空。
@@ -215,6 +230,7 @@ public final class Cleaner {
         return "ADGOD_EST=${ADGOD_EST:-0}; ADGOD_TAG=${ADGOD_TAG:-}; " + trashInit
             + "ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; "
             + (trash ? trashShellFunctions() + "adgod_lock_index || exit 1; adgod_unlock_index; " : "")
+            + uniqueMvFunction()
             + "adgod_size() { adgod_s=$(stat -c %s \"$1\" 2>/dev/null) || adgod_s=$(wc -c < \"$1\" 2>/dev/null) || adgod_s=0; case \"$adgod_s\" in ''|*[!0-9]*) adgod_s=0;; esac; printf '%s' \"$adgod_s\"; }; "
             + "adgod_sum() { adgod_n=0; adgod_b=0; while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; case \"$adgod_y\" in ''|*[!0-9]*) adgod_y=0;; esac; adgod_n=$((adgod_n+adgod_x)); adgod_b=$((adgod_b+adgod_y)); done < \"$1\" 2>/dev/null; echo \"$adgod_n $adgod_b\"; }; "
             + "adgod_count() { [ -s \"$1\" ] || { echo 0; return 0; }; tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c | tr -d ' '; }; "
@@ -240,9 +256,12 @@ public final class Cleaner {
             + "}; "
             + "adgod_mv_list() { adgod_l=$1; adgod_d=$2; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_count \"$adgod_l\"; return 0; fi; "
-            +   "xargs -0 -n 32 sh -c 'dst=$1; shift; for f in \"$@\"; do [ -f \"$f\" ] || continue; base=$(basename \"$f\"); dest=\"$dst/$base\"; "
-            +     "if [ -e \"$dest\" ]; then dest=\"$dst/$(date +%Y%m%d%H%M%S)_$base\"; fi; "
-            +     "mv \"$f\" \"$dest\" 2>/dev/null && echo 1; done' sh \"$adgod_d\" < \"$adgod_l\" 2>/dev/null | wc -l | tr -d ' '; "
+            +   "xargs -0 -n 32 sh -c " + q(uniqueMvFunction()
+            +     "dst=$1; shift; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
+            +     "adgod_unique_dest \"$dst\" \"$f\"; [ -n \"$ADGOD_MV_DEST\" ] || continue; "
+            +     "if mv -n \"$f\" \"$ADGOD_MV_DEST\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ] "
+            +     "&& { [ -e \"$ADGOD_MV_DEST\" ] || [ -L \"$ADGOD_MV_DEST\" ]; }; then echo 1; fi; done")
+            +     " sh \"$adgod_d\" < \"$adgod_l\" 2>/dev/null | wc -l | tr -d ' '; "
             + "}; ";
     }
 
@@ -359,6 +378,18 @@ public final class Cleaner {
             + "    fi\n"
             + "    mv -f \"$adgod_new\" \"$ADGOD_INDEX_FILE\" || { rm -f \"$adgod_new\"; return 1; }\n"
             + "}\n"
+            + "adgod_index_drop_record_locked() {\n"
+            + "    adgod_drop_dest=$1; adgod_drop_orig=$2\n"
+            + "    adgod_drop_tmp=$(mktemp \"$ADGOD_INDEX_DIR/.index.XXXXXX\") || return 1\n"
+            + "    while IFS= read -r adgod_raw || [ -n \"$adgod_raw\" ]; do\n"
+            + "        adgod_drop=0\n"
+            + "        if adgod_parse_index_line \"$adgod_raw\"; then\n"
+            + "            if [ \"$ADGOD_PARSED_DEST\" = \"$adgod_drop_dest\" ] && [ \"$ADGOD_PARSED_ORIG\" = \"$adgod_drop_orig\" ]; then adgod_drop=1; fi\n"
+            + "        fi\n"
+            + "        if [ \"$adgod_drop\" = 0 ]; then printf '%s\\n' \"$adgod_raw\" >> \"$adgod_drop_tmp\" || { rm -f \"$adgod_drop_tmp\"; return 1; }; fi\n"
+            + "    done < \"$ADGOD_INDEX_FILE\"\n"
+            + "    mv -f \"$adgod_drop_tmp\" \"$ADGOD_INDEX_FILE\" || { rm -f \"$adgod_drop_tmp\"; return 1; }\n"
+            + "}\n"
             + "adgod_trash_move() {\n"
             + "    adgod_src=$1; adgod_target=$2\n"
             + "    adgod_pair_safe \"$adgod_target\" \"$adgod_src\" && adgod_parent_safe \"$adgod_src\" || return 1\n"
@@ -369,6 +400,7 @@ public final class Cleaner {
             + "    if mv -n \"$adgod_src\" \"$adgod_target\" 2>/dev/null && ! adgod_path_present \"$adgod_src\" && adgod_path_present \"$adgod_target\"; then\n"
             + "        adgod_unlock_index; return 0\n"
             + "    fi\n"
+            + "    if adgod_path_present \"$adgod_src\" && ! adgod_path_present \"$adgod_target\"; then adgod_index_drop_record_locked \"$adgod_target\" \"$adgod_src\" || true; fi\n"
             + "    adgod_unlock_index; return 1\n"
             + "}\n"
             + "adgod_consume_index() {\n"
@@ -486,7 +518,7 @@ public final class Cleaner {
         for (String e : extra) {
             if (!safeJunkPath(e)) continue;
             if (e.indexOf('*') >= 0 || e.indexOf('?') >= 0) {
-                if (!e.startsWith("/data/local/tmp/")) continue;
+                if (!safeGlobPath(e)) continue;
             }
             if (isWhite(white, e)) continue;
             if (!junk.contains(e)) junk.add(e);
@@ -553,8 +585,6 @@ public final class Cleaner {
         }
         sb.append("[ -d ").append(q(SD + "/Android/data")).append(" ] && find ").append(q(SD + "/Android/data"))
           .append(" -maxdepth 5 -type f -path '*/cache/*' ").append(SCAN_EXPR).append(" -print0 >> \"$L\" 2>/dev/null; ");
-        sb.append("[ -d ").append(q(SD + "/Android/obb")).append(" ] && find ").append(q(SD + "/Android/obb"))
-          .append(" -maxdepth 4 -type f ").append(SCAN_EXPR).append(" -print0 >> \"$L\" 2>/dev/null; ");
         sb.append("adgod_rm_list \"$L\" \"$R\"; ").append(tailFiles());
         return sb.toString();
     }
@@ -808,17 +838,17 @@ public final class Cleaner {
             String ns = norm(src), nd = norm(dst);
             if (nd.equals(ns) || nd.startsWith(ns + "/")) continue;
 
-            sb.append("if [ -e ").append(q(src)).append(" ]; then ");
-            sb.append("if [ \"$ADGOD_EST\" != 1 ]; then mkdir -p ").append(q(dst)).append(" 2>/dev/null; fi; ");
-            sb.append("if [ -d ").append(q(src)).append(" ]; then ");
-            sb.append("find ").append(q(src)).append(" -maxdepth 1 -type f -print0 > \"$L2\" 2>/dev/null; ");
-            sb.append("c=$(adgod_mv_list \"$L2\" ").append(q(dst)).append("); moved=$((moved+c)); ");
+            sb.append("if [ -e ").append(q(ns)).append(" ]; then ");
+            sb.append("if [ \"$ADGOD_EST\" != 1 ]; then mkdir -p ").append(q(nd)).append(" 2>/dev/null; fi; ");
+            sb.append("if [ -d ").append(q(ns)).append(" ]; then ");
+            sb.append("find ").append(q(ns)).append(" -maxdepth 1 -type f -print0 > \"$L2\" 2>/dev/null; ");
+            sb.append("c=$(adgod_mv_list \"$L2\" ").append(q(nd)).append("); moved=$((moved+c)); ");
             sb.append("else ");
-            sb.append("if [ \"$ADGOD_EST\" = 1 ]; then [ -f ").append(q(src)).append(" ] && moved=$((moved+1)); ");
-            sb.append("else base=$(basename ").append(q(src)).append("); dest=").append(q(dst))
-              .append("/\"$base\"; [ -e \"$dest\" ] && dest=").append(q(dst))
-              .append("/\"$(date +%Y%m%d%H%M%S)_$base\"; mv ").append(q(src))
-              .append(" \"$dest\" 2>/dev/null && moved=$((moved+1)); fi; ");
+            sb.append("if [ \"$ADGOD_EST\" = 1 ]; then [ -f ").append(q(ns)).append(" ] && moved=$((moved+1)); ");
+            sb.append("else if [ -f ").append(q(ns)).append(" ]; then adgod_unique_dest ").append(q(nd)).append(" ").append(q(ns)).append("; ");
+            sb.append("[ -n \"$ADGOD_MV_DEST\" ] && mv -n ").append(q(ns)).append(" \"$ADGOD_MV_DEST\" 2>/dev/null ");
+            sb.append("&& [ ! -e ").append(q(ns)).append(" ] && [ ! -L ").append(q(ns)).append(" ] ");
+            sb.append("&& { [ -e \"$ADGOD_MV_DEST\" ] || [ -L \"$ADGOD_MV_DEST\" ]; } && moved=$((moved+1)); fi; fi; ");
             sb.append("fi; fi; ");
         }
         sb.append("rm -rf \"$T\"; echo \"归档 $moved 个文件\"; echo \"STAT=$moved|0\"");
@@ -911,12 +941,26 @@ public final class Cleaner {
         return false;
     }
 
+    private static boolean hasUnsafePathComponents(String s) {
+        if (s.indexOf("//") >= 0) return true;
+        for (String part : s.split("/")) {
+            if (".".equals(part) || "..".equals(part)) return true;
+        }
+        return false;
+    }
+
+    private static boolean safeGlobPath(String p) {
+        if (p == null || !p.startsWith("/data/local/tmp/")) return false;
+        if (p.endsWith("/") || hasUnsafePathComponents(p)) return false;
+        return p.matches("/data/local/tmp/[A-Za-z0-9._*?/-]+");
+    }
+
     private static boolean safeJunkPath(String p) {
         if (p == null) return false;
         String s = p.trim();
         if (s.length() < 2) return false;
         if (s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0 || s.indexOf('\0') >= 0) return false;
-        if (s.indexOf("/../") >= 0 || s.endsWith("/..")) return false;
+        if (hasUnsafePathComponents(s)) return false;
         if (s.equals("/") || s.equals("/data") || s.equals("/system") || s.equals("/vendor")
                 || s.equals("/storage") || s.equals("/storage/emulated") || s.equals(SD) || s.equals("/sdcard")) return false;
         // 硬边界：相册/视频/音乐/下载目录不允许作为“垃圾目录”整目录删除；
@@ -936,7 +980,7 @@ public final class Cleaner {
         String s = p.trim();
         if (s.length() < 2) return false;
         if (s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0 || s.indexOf('\0') >= 0) return false;
-        if (s.indexOf("/../") >= 0 || s.endsWith("/..")) return false;
+        if (hasUnsafePathComponents(s)) return false;
         if (s.equals(SD) || s.equals("/") || s.equals("/sdcard")) return false;
         return s.startsWith(SD + "/");
     }

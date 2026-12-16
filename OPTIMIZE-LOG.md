@@ -118,3 +118,73 @@
   - 底栏基础玻璃仍为 blur + kyant lens + `DockAdaptiveBaseGlass` 三 pass；可评估在自定义节点中降采样目标层或合并折射（Haze/Cloudy 思路），但需真机对比视觉与帧时间。
   - 底栏 `recordingCanvasModifier` 的 `padY = opticalInset`（约 0.285h）远大于纯缩放所需，若确认标签/徽标不溢出可缩小，减少底栏来源层尺寸。
   - 滚动期间对底栏玻璃降质并在停下后重绘（mochi `GlassScroll` 思路），需要把各页面滚动状态汇总到共享状态。
+
+## 第 3 轮（2026-12-17）— 主题 C：安全与正确性
+
+### 调研（/tmp/research，未进仓库）
+
+- **SD Maid SE**（`d4rken-org/sdmaid-se`，commit `48f4871`，GPL-3.0）：
+  - 读 `app-tool-swiper/src/main/java/eu/darken/sdmse/swiper/core/deleter/SwiperDeleter.kt:46-78`：删除成功后才把条目置为 `DELETED`，失败标 `DELETE_FAILED` 保留重试。
+  - 读 `app-tool-squeezer/src/main/java/eu/darken/sdmse/squeezer/core/processor/FileTransaction.kt:62-191`：替换前备份、失败恢复备份、遗留槽位可恢复，绝不删除无法恢复的备份。
+  - 采纳：失败移动后回滚写前索引记录（不留下无法列出的僵尸条目），失败条目继续保留重试；不采纳完整备份槽/事务恢复（当前回收站是移动语义，不需要原文件备份）。
+- **ClearBox**（`FLYCOM-E/ClearBox`，commit `16b2968`，GPL-3.0）：
+  - 读 `src/file_manager.c:503-511`：目标已存在时用 `while (access(end_path, F_OK) == 0)` 循环生成 `name (n).ext` 再 rename。
+  - 读 `src/INCLUDE/utils.c:18-72`：`lstat` 判断链接，删除链接本身而不跟随目标。
+  - 采纳：重名时用时间戳+递增序号循环找唯一目标名，并配合 `mv -n` 与移动后存在性校验避免覆盖（ClearBox 是 check-then-rename，仍有竞态；我们用 `mv -n` 补上原子不覆盖语义），同时把悬空软链接视为已占用目标；不照搬 C 侧目录遍历。
+- **AutoPurge-Pro**（`yunyu614/AutoPurge-Pro`，commit `c479bb4`，PolyForm Noncommercial 1.0.0）：
+  - 读 `source/bin/autopurge_ctl.sh:52-101`：`path_is_child_of`、`path_has_symlink_component`、`get_path_val` 拒绝 `..` 和 `"'`|;&$<>` 等 shell 元字符。
+  - 读 `source/engine/autopurge_scan.c:1106-1165`：`cmd_clean` 拒绝非绝对路径、`..`、非法字符、允许根之外路径和符号链接组件。
+  - 读 `source/webroot/app.js:823-838`：清理路径拒绝 CR/LF/NUL 并 Base64 传输，不直接拼入 shell；`app.js:404,504,744,881,913` 在永久删除/清理前弹确认框。
+  - 采纳：黑名单通配符只允许安全字符白名单并拒绝不安全路径组件；路径校验拒绝 `.`/`..`/重复斜杠；回收站永久删除增加二次确认；不采纳 `openat(O_NOFOLLOW)`/C 原生清理引擎（与当前 shell 架构不同，保留并记录已有 TOCTOU 边界）。
+- **BasicCleaner**（`WeirdMidas/BasicCleaner`，commit `190ad0e`，无 LICENSE 文件）与 **Magisk**（`topjohnwu/Magisk`，commit `8f7824a`，GPL-3.0）：
+  - 仅阅读 `BasicCleaner/service.sh` 与 Magisk `scripts/util_functions.sh` 作为反面对照（未引用变量、`rm -rf $MODPATH` 未校验等），未借鉴代码；Magisk 模块规范不适用于本轮路径/索引问题。
+- 只借鉴思路和参数，未复制任何上游代码；GPL-3.0 项目仅作阅读对照，未引入其源码。
+
+### 本轮改动
+
+改动文件：
+- `app/src/com/adgod/app/Cleaner.java`
+- `app/src/com/adgod/app/MainActivity.kt`
+- `app/assets/admin/file_sort.md`
+- `tools/test_security_safety.py`（新增）
+
+1. **规则垃圾黑名单通配符 root 注入与路径组件绕过**
+   - 原 `safeJunkPath` 允许任意 shell 元字符，只要路径含 `*`/`?` 且以 `/data/local/tmp/` 开头，就原样拼进 `for g in ...`；形如 `/data/local/tmp/$(id>...) *` 会在 root shell 中执行命令。
+   - 新增 `safeGlobPath`：仅允许 `/data/local/tmp/[A-Za-z0-9._*?/-]+`，拒绝空格/引号/`;`/`$`/反引号/重定向/括号等，并复用组件校验；非通配符路径继续用 `q()` 单引号引用。
+   - 新增 `hasUnsafePathComponents`，`safeJunkPath` 与 `safeRulePath` 统一拒绝 `/./`、`/../`、尾部 `/.` 与 `//`；此前 `/storage/emulated/0/./Download` 可绕过 Download 保护并删除其中的文件，`/storage/emulated/0/.` 可绕过 `sortScript` 根目录限制。合法 `/data/local/tmp/custom_*.tmp` 仍可工作。
+2. **碎片清理不再扫描 `/Android/obb`**
+   - 原 `scanScript` 对 `Android/obb` 全树套用 `SCAN_EXPR`（临时后缀或小于 4 KiB 且超过 1 天的任意文件），默认开启的一键清理会删除 OBB 数据/元数据；任务说明只要求缓存目录中的临时/残留文件。
+   - 移除 OBB 的 `find` 分支，保留 `Android/data/*/cache` 等缓存路径；OBB 下的 `asset.dat`/`old.tmp` 不再进入候选，缓存目录中的旧临时文件仍按原规则清理。
+3. **文件归类 / MounterMover 归档重名不再覆盖**
+   - 原 `adgod_mv_list` 与 `sortScript` 单文件分支只在首目标重名时改用 `时间戳_basename`，未检查该退路是否存在且 `mv` 未加 `-n`；同一秒内两个源文件或预置退路文件会被覆盖，`[ -e ]` 也漏掉悬空软链接。
+   - 新增 `uniqueMvFunction()` 的 `adgod_unique_dest`：首目标占用时按 `时间戳_basename`、`时间戳_1_basename`…最多 1000 个序号寻找空位，用 `-e`/`-L` 同时识别悬空软链接，并用 `${src##*/}` 代替 `basename` 命令替换避免尾部换行被吞。
+   - 两处移动统一使用 `mv -n` 并校验源消失、目标存在，失败不计入移动数；`sortScript` 使用规范化后的 `ns`/`nd`；同步更新 `file_sort.md` 说明（默认配置资产）。
+4. **回收站写前索引失败回滚**
+   - 原 `adgod_trash_move` 先写索引再 `mv -n`，移动失败后只解锁返回，留下指向不存在目标的 V2 记录；`trashListScript` 不显示该记录，`adgod_consume_index` 也永久保留。
+   - 新增 `adgod_index_drop_record_locked`（持锁下用临时文件重写并原子替换），仅在确认源仍存在且目标不存在时删除刚写入的匹配记录；已有其他索引记录和格式异常行原样保留；成功移动仍保持写前索引。
+5. **回收站永久删除增加二次确认**
+   - 原回收站弹窗“永久删除”直接关闭弹窗并执行 root 删除；现 `trashSelected(false)` 先弹出“确认永久删除”，展示勾选数量、字节合计和不可恢复提示，确认后才执行；恢复勾选保持直接执行。
+   - 拆出 `startTrashSelected`，增加 `running` 保护；将 `TrashDialog` 移到确认弹窗之前组合，保证确认弹窗显示在回收站弹窗之上。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_security_safety.py`：**9 项通过，退出码 0**（修改前 8 项失败，已先验证可复现）。测试从真实 `Cleaner.java` 编译（带最小 Android/RootEnv/RootShell stub）导出实际 shell，先 `sh -n`，在隔离临时文件树执行：
+  - 黑名单通配符命令注入不创建 marker；`/./` 不能绕过 Download 保护；合法 `/data/local/tmp/custom_*.tmp` 仍生效。
+  - `scan` 任务保留 `Android/obb` 下 `asset.dat`/`old.tmp`，仍清理 `Android/data/.../cache/old.tmp`。
+  - 目录归档与单文件归档遇到首目标、`时间戳_basename`、`时间戳_1_basename` 及悬空软链接时均不覆盖，落到下一个唯一名；`/.` 规则被拒绝。
+  - 回收站 helper 注入移动失败时写前记录被回滚且旧索引不变，真实移动成功仍追加记录；静态断言永久删除必须经过 `confirm` 且确认前不关闭弹窗。
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：5 项通过，退出码 0。
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_trash_legacy_warnings.py`：12 项通过，退出码 0。
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_glass_render.py`：3 项通过（`ALL PASS`），退出码 0。
+- `git diff --check`：通过。
+- `javac --release 17` 单独编译 `Cleaner.java` 仅有缺少 `android.content.Context`/同包 `RootShell` 的预期符号错误，无语法错误；带 stub 的完整编译在测试中通过。
+- Kotlin 改动逐行自查语法/类型（无 kotlinc/Android SDK）：`BigInteger.valueOf(Long)`、`confirm` 尾随 lambda、`List<Array<String>>` 与状态赋值类型核对；未构建 APK、未在真机/模拟器运行，`mv -n`/toybox 行为沿用既有实现并需设备验收。
+
+### 下一轮建议
+
+- 按轮换进入 **主题 D：UI 细节与动效**：审查 `MainActivity.kt` 的弹窗/空状态/状态恢复与异常路径（如回收站操作完成后刷新清单、配置编辑状态、折叠/恢复、图标与空行），先跑现有测试基线，再做小而可验证的改动。
+- 主题 C 后续深挖候选（留待再次轮到 C）：
+  - `ScheduleReceiver` 长任务仍在 `goAsync` 线程执行 90–240 秒（OPTIMIZATION.md 未闭环 P1），以及 `AdgodScheduler.onAlarm` 配置读取/排程失败导致续排丢失、时区/时间变更重排。
+  - `Cleaner.cfg` 仍用 `RootEnv.read` 在配置缺失/为空时回落默认（可能关闭回收站或丢失自定义白名单），可评估破坏性任务 fail-closed 或明确拒绝执行。
+  - `runAllOnce` 子任务失败仍整体返回 0；`openTrash` 无完成标记且 `trashListScript` 静默跳过坏索引行；删除输出中的原始文件名可能伪造 `STAT=` 统计；`dex2oat` 的 `强制重新编译=0` 仍硬编码 `-f` 且非法目标模式会退化为编译全部第三方应用。
+  - UI 与定时入口的统一串行 root 队列（OPTIMIZATION.md P2）；`thumbClean` 等仍以换行文本传递路径的分析/清理分支。

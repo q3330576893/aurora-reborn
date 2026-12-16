@@ -676,12 +676,27 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     fun trashSelected(restore: Boolean) {
+        if (running) { toast("正在执行，请稍候"); return }
         val chosen = trashItems.filterIndexed { i, _ -> trashChecked.getOrElse(i) { false } }
         if (chosen.isEmpty()) { toast("未勾选任何项目"); return }
-        showTrash = false
         val pairs = chosen.map { arrayOf(it.second, it.third) }
-        runAsync(if (restore) "恢复勾选项目（${chosen.size} 项）"
-                 else "永久删除勾选项目（${chosen.size} 项）", countStats = !restore) {
+        if (restore) {
+            startTrashSelected(pairs, restore = true, count = chosen.size)
+        } else {
+            val total = chosen.fold(java.math.BigInteger.ZERO) { sum, item ->
+                sum.add(java.math.BigInteger.valueOf(item.first))
+            }
+            confirm("确认永久删除", "将永久删除 ${chosen.size} 项，共 $total 字节。\n" +
+                "永久删除不可恢复；失败项会保留在回收站索引中。是否继续？") {
+                startTrashSelected(pairs, restore = false, count = chosen.size)
+            }
+        }
+    }
+
+    private fun startTrashSelected(pairs: List<Array<String>>, restore: Boolean, count: Int) {
+        showTrash = false
+        runAsync(if (restore) "恢复勾选项目（$count 项）"
+                 else "永久删除勾选项目（$count 项）", countStats = !restore) {
             RootShell.run(Cleaner.trashSelectedScript(pairs, restore), 120000L)
         }
     }
@@ -1668,6 +1683,9 @@ private fun StaticRow(
 private fun Dialogs(state: AppState) {
     state.selection?.let { batch -> SelectionDialog(state, batch) }
 
+    // 回收站内容：勾选恢复 / 永久删除
+    if (state.showTrash) TrashDialog(state)
+
     // 每组回调绑定当前授权代次，旧弹窗回调不能跨阶段生效。
     val confirmRevision = state.confirmRevision
     if (state.confirmTitle != null && state.confirmItems.isNotEmpty()) {
@@ -1781,9 +1799,6 @@ private fun Dialogs(state: AppState) {
             }
         }
     }
-
-    // 回收站内容：勾选恢复 / 永久删除
-    if (state.showTrash) TrashDialog(state)
 
     // 配置编辑器：结构化 UI（开关/参数/规则列表），可切原文
     state.configName?.let { name ->
