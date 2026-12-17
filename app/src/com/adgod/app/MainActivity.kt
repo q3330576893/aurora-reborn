@@ -2140,11 +2140,19 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FlatButton(if (rows.isEmpty()) "关闭窗口" else "取消", Modifier.weight(1f)) {
-                state.dismissSelection(batch)
+        val selectionFontScale = LocalDensity.current.fontScale
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                maxItemsInEachRow = if (maxWidth >= 260.dp * selectionFontScale) 2 else 1,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FlatButton(if (rows.isEmpty()) "关闭窗口" else "取消", Modifier.weight(1f)) {
+                    state.dismissSelection(batch)
+                }
+                SelectionDeleteButton(state, batch, visibleRows, Modifier.weight(1f))
             }
-            SelectionDeleteButton(state, batch, visibleRows, Modifier.weight(1f))
         }
     }
 }

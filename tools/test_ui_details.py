@@ -1494,6 +1494,29 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("val trashItems = mutableStateListOf<Triple<Long, String, String>>()", state)
         self.assertIn("val trashChecked = mutableStateListOf<Boolean>()", state)
 
+    def test_round53_candidate_final_actions_reflow_without_losing_cancel_or_confirmation(self):
+        main = MAIN.read_text()
+        dialog = extract_fun_body(main, "SelectionDialog", marker="private fun ")
+        lazy = extract_kotlin_block(dialog, "LazyColumn(")
+        footer = extract_kotlin_block(dialog, "BoxWithConstraints(")
+        actions = extract_kotlin_block(footer, "FlowRow(")
+        self.assertIn("val selectionFontScale = LocalDensity.current.fontScale", dialog)
+        self.assertIn("maxItemsInEachRow = if (maxWidth >= 260.dp * selectionFontScale) 2 else 1", actions)
+        self.assertIn('FlatButton(if (rows.isEmpty()) "关闭窗口" else "取消", Modifier.weight(1f))', actions)
+        self.assertIn("state.dismissSelection(batch)", actions)
+        self.assertIn("SelectionDeleteButton(state, batch, visibleRows, Modifier.weight(1f))", actions)
+        self.assertEqual(footer.count("SelectionDeleteButton("), 1)
+        self.assertGreater(dialog.index(footer), dialog.index(lazy) + len(lazy))
+        for forbidden in ("LazyColumn", "verticalScroll", "fontSize =", "RootShell", "deleteSelected("):
+            self.assertNotIn(forbidden, footer)
+        action = extract_fun_body(main, "SelectionDeleteButton", marker="private fun ")
+        self.assertIn("state.deleteSelected(batch, visibleRows)", action)
+        self.assertIn("enabled = batch.checked.isNotEmpty()", action)
+        # Independent width budget; not an emulator layout test.
+        for width, scale, columns in ((200, 1, 1), (259, 1, 1), (260, 1, 2),
+                                       (320, 1.5, 1), (390, 1.5, 2), (520, 2, 2)):
+            self.assertEqual(2 if width >= 260 * scale else 1, columns)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)
