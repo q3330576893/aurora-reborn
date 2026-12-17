@@ -22,6 +22,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -1146,7 +1147,8 @@ private fun TopBar(state: AppState) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge)
+            Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge,
+                modifier = Modifier.tabSwap(state.tab))
             Text("adgod 3.4.9 · 全部本地执行",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
@@ -1281,9 +1283,19 @@ private fun Hero(state: AppState) {
             }
             Text("释放 ${AppState.human(released)}",
                 style = MochiTheme.textStyles.body, color = Cyan)
-            Text(if (state.running) "执行中…" else "就绪",
-                style = MochiTheme.textStyles.footnote,
-                color = MochiTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    Modifier.size(7.dp)
+                        .then(if (state.running) Modifier.statusPulse() else Modifier)
+                        .clip(CircleShape)
+                        .background(if (state.running) Cyan
+                            else MochiTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)),
+                )
+                Text(if (state.running) "执行中…" else "就绪",
+                    style = MochiTheme.textStyles.footnote,
+                    color = MochiTheme.colorScheme.onSurfaceVariant)
+            }
             Spacer(Modifier.height(8.dp))
             MochiButton(
                 onClick = {
@@ -1369,14 +1381,19 @@ private val PressIn: AnimationSpec<Float> = tween(durationMillis = 90, easing = 
 private val PressOut: AnimationSpec<Float> = spring(dampingRatio = 0.55f, stiffness = 480f)
 private val EntrySpring: AnimationSpec<Float> = spring(dampingRatio = 0.65f, stiffness = 400f)
 private val RollSpring: AnimationSpec<Float> = spring(dampingRatio = 0.82f, stiffness = 240f)
+// 勾选回弹：mochi-compose MarkSpring response 0.3s / damping 0.6 → 刚度 (2π/0.3)² ≈ 439，
+// 过冲约 9.5%，与 LeiBox 复选框 linear() 的 9.4% 过冲一致。
+private val CheckSpring: AnimationSpec<Float> = spring(dampingRatio = 0.6f, stiffness = 439f)
+private val TabSwap: AnimationSpec<Float> = tween(durationMillis = 220, easing = FastOutSlowInEasing)
 
 // 按压进度 0..1：收集按下状态，只驱动图层，不换布局节点。
 @Composable
 private fun pressProgress(source: MutableInteractionSource): State<Float> {
     val pressed by source.collectIsPressedAsState()
+    val reduceMotion = mochiReduceMotion()
     return animateFloatAsState(
         targetValue = if (pressed) 1f else 0f,
-        animationSpec = if (pressed) PressIn else PressOut,
+        animationSpec = if (reduceMotion) snap() else if (pressed) PressIn else PressOut,
         label = "pressProgress",
     )
 }
@@ -1398,7 +1415,7 @@ private fun Modifier.pressRebound(
 // animate=false 时返回原 Modifier（切回看过的页面不重放）。
 @Composable
 private fun Modifier.enterRise(order: Int, animate: Boolean): Modifier {
-    if (!animate) return this
+    if (!animate || mochiReduceMotion()) return this
     val progress = remember { Animatable(0f) }
     LaunchedEffect(progress) {
         delay((order.coerceIn(0, 6) * 45).toLong())
@@ -1417,6 +1434,7 @@ private fun Modifier.enterRise(order: Int, animate: Boolean): Modifier {
 // 弹窗弹入：0.94→1 缩放 + 渐显，方向与底栏胶囊一致（共享元素展开的轻量版）。
 @Composable
 private fun Modifier.popIn(): Modifier {
+    if (mochiReduceMotion()) return this
     val progress = remember { Animatable(0f) }
     LaunchedEffect(progress) { progress.animateTo(1f, EntrySpring) }
     return graphicsLayer {
@@ -1431,12 +1449,64 @@ private fun Modifier.popIn(): Modifier {
 // 数字滚动：只对数值本身做弹簧插值，再交给原格式化函数，不逐位排版（date-reel 的等价实现）。
 @Composable
 private fun rollingCount(target: Long): Long {
+    if (mochiReduceMotion()) return target
     val animated = animateFloatAsState(
         targetValue = target.toFloat(),
         animationSpec = RollSpring,
         label = "rollingCount",
     )
     return animated.value.toLong()
+}
+
+// 顶栏标题换页：key 变化时从 0.25 透明度 + 6dp 下方位移淡入，只写图层，不参与测量。
+// 首次组合保持稳定，避免首帧闪烁；系统减少动效时直接落在终态。
+@Composable
+private fun Modifier.tabSwap(key: Any): Modifier {
+    val progress = remember { Animatable(1f) }
+    val first = remember { booleanArrayOf(true) }
+    LaunchedEffect(key) {
+        if (mochiReduceMotion()) {
+            progress.snapTo(1f)
+            first[0] = false
+            return@LaunchedEffect
+        }
+        if (first[0]) {
+            first[0] = false
+            progress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        progress.snapTo(0f)
+        progress.animateTo(1f, TabSwap)
+    }
+    return graphicsLayer {
+        val p = progress.value.coerceIn(0f, 1f)
+        alpha = 0.25f + 0.75f * p
+        translationY = (1f - p) * 6.dp.toPx()
+    }
+}
+
+// 执行中状态点呼吸：只有运行中且未开启减少动效才创建无期限动画；亮度 0.45↔1，
+// 缩放 0.94↔1.04，往返 1.8s；只在图层阶段变化，不触发重组或测量。
+@Composable
+private fun Modifier.statusPulse(): Modifier {
+    if (mochiReduceMotion()) return this
+    val transition = rememberInfiniteTransition(label = "statusPulse")
+    val pulse: State<Float> = transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "statusPulseAlpha",
+    )
+    return graphicsLayer {
+        val value = pulse.value.coerceIn(0f, 1f)
+        alpha = value
+        val scale = 0.86f + 0.18f * value
+        scaleX = scale
+        scaleY = scale
+    }
 }
 
 // 液态玻璃沿边高光：金→青→紫 1.2dp 渐变描边 + 顶部 0.42 高度白色高光。
@@ -1557,7 +1627,7 @@ private fun TaskPage(state: AppState, title: String, group: String,
     ) {
         if (group == "analysis") LogCard(state, "分析结果与执行日志")
         TaskSection(state, title, group)
-        StaticCard {
+        StaticCard(rim = true) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("说明", style = MochiTheme.textStyles.titleMedium, color = GoldLight)
                 Text(tip, style = MochiTheme.textStyles.body,
@@ -1574,7 +1644,7 @@ private fun LogCard(state: AppState, header: String = "执行日志") {
     val text = remember(lines) {
         state.logAnnotationCache.annotate(if (lines.isEmpty()) listOf("暂无日志") else lines)
     }
-    StaticCard {
+    StaticCard(rim = true) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(header, style = MochiTheme.textStyles.body, color = GoldLight,
@@ -1790,7 +1860,7 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
             }
         }
         item {
-            StaticCard {
+            StaticCard(rim = true) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("adgod 3.4.9", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
@@ -1818,13 +1888,44 @@ private fun CheckRow(path: String, subtitle: String, checked: Boolean,
             }
         },
         modifier = Modifier.toggleable(value = checked, role = Role.Checkbox, onValueChange = onCheckedChange),
-        trailing = {
-            Box(Modifier.size(24.dp).border(1.dp, GoldLight, RoundedCornerShape(6.dp)),
-                contentAlignment = Alignment.Center) {
-                Text(if (checked) "✓" else "", color = GoldLight)
-            }
-        },
+        trailing = { CheckMark(checked) },
     )
+}
+
+// 勾选框：填充/描边在 draw 阶段插值，✓ 用 CheckSpring 从 0.55 弹到 1（可过冲），
+// 只驱动图层与绘制；减少动效时直接 snap 到终态。
+@Composable
+private fun CheckMark(checked: Boolean, modifier: Modifier = Modifier) {
+    val reduceMotion = mochiReduceMotion()
+    val progress by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = if (reduceMotion) snap() else CheckSpring,
+        label = "checkMark",
+    )
+    Box(
+        modifier.size(24.dp).drawBehind {
+            val p = progress.coerceIn(0f, 1f)
+            val radius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+            drawRoundRect(color = Gold.copy(alpha = 0.08f + 0.18f * p), cornerRadius = radius)
+            drawRoundRect(
+                color = GoldLight.copy(alpha = (0.5f + 0.45f * p).coerceIn(0f, 1f)),
+                cornerRadius = radius,
+                style = Stroke(width = 1.dp.toPx()),
+            )
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "✓",
+            color = GoldLight.copy(alpha = progress.coerceIn(0f, 1f)),
+            modifier = Modifier.graphicsLayer {
+                val p = progress
+                val scale = 0.55f + 0.45f * p
+                scaleX = scale
+                scaleY = scale
+            },
+        )
+    }
 }
 
 // 扫描和勾选共用一个弹窗，底下的任务页和滚动位置保持不变。
@@ -1890,9 +1991,11 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
 private fun SelectionSummary(batch: ScanSelection, rows: List<ScanItem>) {
     val checked = batch.checked
     val total = checked.values.sumOf { it.bytes }
+    val count = rollingCount(checked.size.toLong())
+    val rolledTotal = rollingCount(total)
     DialogNote(
         if (rows.isEmpty()) "正在扫描…"
-        else "共 ${rows.size} 项 · 已勾选 ${checked.size} 项 · ${AppState.human(total)}",
+        else "共 ${rows.size} 项 · 已勾选 $count 项 · ${AppState.human(rolledTotal)}",
     )
 }
 
@@ -2392,9 +2495,12 @@ private fun TrashSummary(state: AppState) {
     val total = items.filterIndexed { i, _ ->
         state.trashChecked.getOrElse(i) { false }
     }.sumOf { it.first }
+    val checkedCount = items.indices.count { state.trashChecked.getOrElse(it) { false } }
+    val count = rollingCount(checkedCount.toLong())
+    val rolledTotal = rollingCount(total)
     DialogNote(
         if (items.isEmpty())
             "回收站为空。提示：回收站默认关闭，删除将直接执行；可在配置文件中开启「回收站」，开启后删除文件先移入此处。"
-        else "共 ${items.size} 项 · 已勾选 ${AppState.human(total)}",
+        else "共 ${items.size} 项 · 已勾选 $count 项 · ${AppState.human(rolledTotal)}",
     )
 }

@@ -370,7 +370,8 @@ class UiDetailsTest(unittest.TestCase):
         press = extract_fun_body(main, "pressProgress", marker="private fun ")
         self.assertIn("val pressed by source.collectIsPressedAsState()", press)
         self.assertIn("targetValue = if (pressed) 1f else 0f", press)
-        self.assertIn("animationSpec = if (pressed) PressIn else PressOut", press)
+        self.assertIn("animationSpec = if (reduceMotion) snap() else if (pressed) PressIn else PressOut", press)
+        self.assertIn("val reduceMotion = mochiReduceMotion()", press)
 
         # FlatButton：图层缩放 + 绘制阶段底色插值，不再在按下时重组或改尺寸。
         button = extract_fun_body(main, "FlatButton", marker="private fun ")
@@ -398,7 +399,7 @@ class UiDetailsTest(unittest.TestCase):
 
         # 2) 弹性入场：0..6 级 45ms 错峰，只驱动图层；每页只播一次。
         rise = extract_fun_body(main, "enterRise", marker="private fun Modifier.")
-        self.assertIn("if (!animate) return this", rise)
+        self.assertIn("if (!animate || mochiReduceMotion()) return this", rise)
         self.assertIn("delay((order.coerceIn(0, 6) * 45).toLong())", rise)
         self.assertIn("progress.animateTo(1f, EntrySpring)", rise)
         self.assertIn("translationY = (1f - p) * 14.dp.toPx()", rise)
@@ -427,6 +428,7 @@ class UiDetailsTest(unittest.TestCase):
         # 3) 数字滚动：只插值数值本身，Hero 与 StatsRow 共用 rollingCount。
         roll = extract_fun_body(main, "rollingCount", marker="private fun ")
         self.assertIn("animateFloatAsState(", roll)
+        self.assertIn("if (mochiReduceMotion()) return target", roll)
         self.assertIn("animationSpec = RollSpring", roll)
         self.assertIn("return animated.value.toLong()", roll)
         self.assertIn("val items = rollingCount(state.totalItems)", hero)
@@ -454,6 +456,7 @@ class UiDetailsTest(unittest.TestCase):
 
         # 5) 弹窗弹入与日志展开弹簧，取代硬跳。
         pop = extract_fun_body(main, "popIn", marker="private fun Modifier.")
+        self.assertIn("if (mochiReduceMotion()) return this", pop)
         self.assertIn("progress.animateTo(1f, EntrySpring)", pop)
         self.assertIn("val scale = 0.94f + 0.06f * p", pop)
         form = extract_fun_body(main, "FormDialog", marker="private fun ")
@@ -472,6 +475,132 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("pressRebound(pill, depth = 0.04f)", top)
         self.assertIn("interactionSource = pill, indication = indication", top)
         self.assertIn("contentDescription = \"ROOT 状态：$label，点击重新检测\"", top)
+
+    def test_round16_reduce_motion_check_mark_tab_swap_and_summary_roll(self):
+        """Round 16 (themes D/B): reduce-motion gate on every animation, spring check mark,
+        tab-title layer swap, running-dot breathing, and rolled selection/trash summaries.
+
+        CheckBox overshoot derives from mochi MarkSpring response 0.3 / damping 0.6
+        (stiffness (2π/0.3)^2 ≈ 439), matching LeiBox checkbox linear() ~9.4% overshoot.
+        """
+        main = MAIN.read_text()
+
+        # 1) 参数单一来源 + 数值核验。
+        self.assertIn(
+            "private val CheckSpring: AnimationSpec<Float> = spring(dampingRatio = 0.6f, stiffness = 439f)",
+            main)
+        self.assertIn(
+            "private val TabSwap: AnimationSpec<Float> = tween(durationMillis = 220, easing = FastOutSlowInEasing)",
+            main)
+        response_stiffness = (2 * math.pi / 0.3) ** 2
+        self.assertAlmostEqual(439.0, response_stiffness, delta=1.0)
+        zeta = 0.6
+        overshoot = math.exp(-math.pi * zeta / math.sqrt(1 - zeta * zeta))
+        self.assertGreater(overshoot, 0.08)
+        self.assertLess(overshoot, 0.11)
+
+        # 2) 所有无期限/入场/按压/滚动动效均受 mochiReduceMotion 闸门保护。
+        self.assertEqual(main.count("rememberInfiniteTransition(label ="), 2)
+        for name, marker in (
+            ("glassRim", "private fun Modifier."),
+            ("statusPulse", "private fun Modifier."),
+            ("pressProgress", "private fun "),
+            ("enterRise", "private fun Modifier."),
+            ("popIn", "private fun Modifier."),
+            ("rollingCount", "private fun "),
+            ("tabSwap", "private fun Modifier."),
+        ):
+            body = extract_fun_body(main, name, marker=marker)
+            self.assertIn("mochiReduceMotion()", body, name)
+            self.assertLess(body.index("mochiReduceMotion()"),
+                            body.index("rememberInfiniteTransition") if "rememberInfiniteTransition" in body else 10**9,
+                            name)
+        self.assertIn("import androidx.compose.animation.core.snap", main)
+
+        # 3) 勾选框：CheckSpring + drawBehind 插值 + 图层缩放，不再写死 Text(if(checked) "✓")。
+        self.assertNotIn('Text(if (checked) "✓" else "", color = GoldLight)', main)
+        check_row = extract_fun_body(main, "CheckRow", marker="private fun ")
+        self.assertIn("trailing = { CheckMark(checked) }", check_row)
+        self.assertIn("Modifier.toggleable(value = checked, role = Role.Checkbox", check_row)
+        mark = extract_fun_body(main, "CheckMark", marker="private fun ")
+        self.assertIn("animationSpec = if (reduceMotion) snap() else CheckSpring", mark)
+        self.assertIn("val progress by animateFloatAsState(", mark)
+        self.assertIn(".drawBehind {", mark)
+        self.assertIn("Gold.copy(alpha = 0.08f + 0.18f * p)", mark)
+        self.assertIn("style = Stroke(width = 1.dp.toPx())", mark)
+        self.assertIn("val scale = 0.55f + 0.45f * p", mark)
+        self.assertIn('"✓"', mark)
+        self.assertIn("modifier.size(24.dp).drawBehind", mark)
+
+        # 4) 顶栏标题换页：key 变化时只写图层；首次组合不闪；减少动效直接终态。
+        top = extract_fun_body(main, "TopBar", marker="private fun ")
+        self.assertIn("modifier = Modifier.tabSwap(state.tab)", top)
+        swap = extract_fun_body(main, "tabSwap", marker="private fun Modifier.")
+        self.assertIn("private fun Modifier.tabSwap(key: Any): Modifier", main)
+        self.assertIn("val first = remember { booleanArrayOf(true) }", swap)
+        self.assertIn("progress.snapTo(0f)", swap)
+        self.assertIn("progress.animateTo(1f, TabSwap)", swap)
+        self.assertIn("alpha = 0.25f + 0.75f * p", swap)
+        self.assertIn("translationY = (1f - p) * 6.dp.toPx()", swap)
+
+        # 5) 执行中状态点：仅在 running 时接 statusPulse；呼吸走图层，无模糊。
+        hero = extract_fun_body(main, "Hero", marker="private fun ")
+        self.assertIn(".then(if (state.running) Modifier.statusPulse() else Modifier)", hero)
+        self.assertIn("if (state.running) Cyan", hero)
+        pulse = extract_fun_body(main, "statusPulse", marker="private fun Modifier.")
+        self.assertIn('rememberInfiniteTransition(label = "statusPulse")', pulse)
+        self.assertIn("alpha = value", pulse)
+        self.assertIn("val scale = 0.86f + 0.18f * value", pulse)
+        self.assertIn("缩放 0.94↔1.04", main)
+        self.assertNotIn("Modifier.blur", pulse)
+
+        # 6) 勾选摘要与回收站摘要：数量与字节都走 rollingCount。
+        summary = extract_fun_body(main, "SelectionSummary", marker="private fun ")
+        self.assertIn("val total = checked.values.sumOf { it.bytes }", summary)
+        self.assertIn("val count = rollingCount(checked.size.toLong())", summary)
+        self.assertIn("val rolledTotal = rollingCount(total)", summary)
+        self.assertIn("已勾选 $count 项 · ${AppState.human(rolledTotal)}", summary)
+        self.assertEqual(len(re.findall(r"\brollingCount\s*\(", summary)), 2)
+        trash_summary = extract_fun_body(main, "TrashSummary", marker="private fun ")
+        self.assertIn("val checkedCount = items.indices.count", trash_summary)
+        self.assertIn("val count = rollingCount(checkedCount.toLong())", trash_summary)
+        self.assertIn("val rolledTotal = rollingCount(total)", trash_summary)
+        self.assertIn("已勾选 $count 项 · ${AppState.human(rolledTotal)}", trash_summary)
+        self.assertEqual(len(re.findall(r"\brollingCount\s*\(", trash_summary)), 2)
+
+        # 7) 静态玻璃高光也覆盖日志卡、任务说明卡和设置页信息卡（不增加布局层级）。
+        log_card = extract_fun_body(main, "LogCard", marker="private fun ")
+        self.assertIn("StaticCard(rim = true)", log_card)
+        task_page = extract_fun_body(main, "TaskPage", marker="private fun ")
+        self.assertIn("StaticCard(rim = true)", task_page)
+        settings = extract_fun_body(main, "SettingsPage", marker="private fun ")
+        self.assertIn("StaticCard(rim = true)", settings)
+
+        # 8) 数值模型：勾选弹簧过冲峰值在 1 附近（约 1.095），透明度/绘制端始终裁剪。
+        self.assertIn("progress.coerceIn(0f, 1f)", mark)
+        def spring_overshoot_peak(ratio: float) -> float:
+            decay = math.exp(-math.pi * ratio / math.sqrt(1 - ratio * ratio))
+            return 1.0 + decay
+        peak = spring_overshoot_peak(0.6)
+        self.assertAlmostEqual(peak, 1.09478022484, places=8)
+        # 未裁剪的图层缩放保留过冲：1 - 0.45 + 0.45 * peak ≈ 1.04265。
+        self.assertAlmostEqual(1.0 - 0.45 + 0.45 * peak, 1.04265110118, places=8)
+        self.assertGreater(peak, 1.08)
+        self.assertLess(peak, 1.11)
+
+        # 9) 动效辅助函数只用图层/绘制，不新增布局动画。
+        for name, marker in (
+            ("enterRise", "private fun Modifier."),
+            ("popIn", "private fun Modifier."),
+            ("rollingCount", "private fun "),
+            ("CheckMark", "private fun "),
+            ("statusPulse", "private fun Modifier."),
+            ("tabSwap", "private fun Modifier."),
+        ):
+            body = extract_fun_body(main, name, marker=marker)
+            for banned in ("animateContentSize", "animateDpAsState", "AnimatedContent",
+                           "AnimatedVisibility", "animateBounds"):
+                self.assertNotIn(banned, body, f"{name} uses {banned}")
 
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()

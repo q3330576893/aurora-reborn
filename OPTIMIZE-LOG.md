@@ -932,3 +932,81 @@
 - 下一轮 **主题 B（玻璃 GPU 渲染）** 接着做动效的成本侧：用 `FrameMetricsRecorder` 已有的 stage/掉帧探针，核对本轮 4 类动效在录制层（`backdropRecordOnce`）下是否会额外重放；重点看 `graphicsLayer` alpha 的 Hero 卡片与 LiquidDock 透镜采样是否产生 2× 录制。
 - UI 候选（继续按 LeiBox 映射）：底栏胶囊换页的 label 淡入淡出错峰、扫描选择弹窗行勾选时的数字滚动（已勾选合计）、任务行执行中状态点的光晕呼吸（复用 `glassRim` 的 reduce-motion 闸门）。
 - 清理引擎候选（A）：`dupScan` 选择流程串行 `sha256sum` 的受限并发评估（保序 + 错误传播）；`emptyDirScript` 每轮最多 3 次全存储 `find` 的合并。
+
+## 第 16 轮（2026-12-17）— 主题 D/B：减少动效闸门、弹簧勾选、标题换页、状态点呼吸与玻璃沿边扩展
+
+### 调研（只读；本地克隆沿用 `research-repo-wb`，未进仓库）
+
+- **LeiBox 动效收藏**（本地 `leibox/motion/*.html`，逐条目许可不同，只取数值与手法，全部 Compose 自写）：
+  - `liquid-glass-checkbox.html`：`transition: opacity .2s ease-out, scale .6s linear(...)` 的 scale 曲线峰值 1.094（约 **9.4% 过冲**）；`translate/scale/height .45s cubic-bezier(.22,1,.36,1)`，`opacity .25s ease-out`；`--glass-swap-time .38s cubic-bezier(.2,.8,.2,1)`，起始 `scale .92`。
+  - `liquid-glass-dialog.html`：`data-[starting-style]` `scale .92 / opacity 0`，进入 `opacity .2s / scale .6s linear(...)`；离开 `scale .97 / opacity 0`，`.15s cubic-bezier(.23,1,.32,1)`；`motion-reduce:scale-100`，`active:scale-[0.97]` 且 reduce 下禁用。
+  - `liquid-glass-toast.html`：进入 `translate/scale/height .45s cubic-bezier(.22,1,.36,1)`、`opacity .2s`；离开 `scale 1.03 / opacity .15s ease-out`；`prefers-reduced-motion:reduce` 下只保留 0.15s 淡入淡出。
+  - `liquid-glass-date-reel.html`：滚轮弹簧 `omega 17.5 / zeta 1.04`，落位 `12.75/1.04`，滚轮 `52.5/1.18`；每行错峰 `stagger .07s`，揭示 `opacity .36s cubic-bezier(.22,1,.36,1)`（`turn .12`）；`this.reduced` 时直接落到目标。
+  - `nav-bouncy-bar.html` / `elastic-panel-resize.html`：二阶弹簧用 omega/zeta 表示（`press {omega:16,zeta:.6}`、`slide {14,.75}`、`drag {40,.999}`），与第 15 轮 400/26 ≈ zeta 0.65 一致。
+- **mochi-compose 0.3.0 源码**（Apache-2.0，`mochi-compose/`）：
+  - `example/.../pages/ListPage.kt:378`：`MarkSpring = MochiMotions.responseSpring(0.3f, 0.6f)`（刚度 `(2π/0.3)² ≈ 439`，过冲 `e^{-π·0.6/√(1-0.36)} ≈ 9.478%`，与 LeiBox 复选框 9.4% 实测一致）；`MarkDot` 只在 `animateFloatAsState` 进度层做 scale/alpha。
+  - `anim/MochiMotionTokens.kt`：位置/尺寸走弹簧、透明度走独立短时长（Fade 150ms / FadeOut 120ms）；`Settle` 0.28s 临界阻尼用于高度/勾选，`Pop` 0.36s/0.78、`Bounce` 0.34s/0.55。
+  - `effect/content/MochiCounterText.kt`：逐位滚动新数字 `dampingRatio 0.58 / stiffness 380`、旧数字约 300ms；外层禁再加 `animateContentSize`。
+  - `anim/MochiReduceMotion.kt`：先读 `LocalMochiReduceMotion` 覆盖，再跟随系统动画关闭；无期限动画在 reduce 下不创建，一次性动画直接到终态。
+  - `navigation/MochiTitleBar.kt` 用 8dp 模糊交叉替换标题；结合本仓"不做实时模糊"的既有约束，改为**纯图层透明度 + 位移**换页。
+- **android/compose-samples**（Apache-2.0，`cs15/`）：Jetchat `Conversation.kt:738-770` 用 `graphicsLayer` 做点赞缩放（只影响绘制，LazyColumn 不重排）；`UserInput.kt:221-245` 快进 + 弹簧回落；Jetsnack `QuantitySelector.kt:59` 用 `Crossfade` 做数量切换；`Home.kt:320` 单值进度驱动底栏选中。
+- 许可证核对：mochi-compose Apache-2.0、compose-samples Apache-2.0、LiquidDock 既有 Apache-2.0；LeiBox 逐条目来源/许可不同 → 仅借鉴公开数值与手法，未复制 Web 代码或大段上游代码。
+- 子代理：`jarvisai2/gpt-6.1-sol`（mochi 参数摘录）与 `omniai/gpt-6.1-sol`（测试设计）exit=0 并产出；`openminds/gpt-6-astra`（LeiBox 参数）与 `jarvisai/gpt-6.1-sol`（UI 审查）跑到 420s 超时（exit=124）留部分日志。记录在 `subagents/2026-12-17-round16-dispatch.txt`、日志在 `subagents/round16/`。
+
+### 本轮改动
+
+改动文件：`app/src/com/adgod/app/MainActivity.kt`（+126/−14）、`tools/test_ui_details.py`（+~140）
+
+1. **动效参数与新 spec**
+   - 新增 `CheckSpring = spring(0.6f, 439f)`（mochi MarkSpring 0.3s/0.6 换算，过冲约 9.48%）、`TabSwap = tween(220ms, FastOutSlowInEasing)`；保留第 15 轮 4 个 spec 单一来源。
+2. **减少动效（mochiReduceMotion）全量闸门**
+   - `pressProgress`：reduce 时 `snap()` 直接切换按下进度；`enterRise`、`popIn`：reduce 直接返回原 Modifier，不创建 `Animatable`/`LaunchedEffect` 动画。
+   - `rollingCount`：reduce 在 `target.toFloat()` **之前**直接返回 `target`，保留 Long 精度。
+   - `glassRim`、`statusPulse`、`tabSwap` 均先读取 `mochiReduceMotion()` 再做无期限/一次性动画；`CheckMark` reduce 用 `snap()`。
+3. **弹簧勾选（CheckMark）**
+   - `CheckRow` 的 trailing 从静态 `Box + Text(if (checked) "✓" else "")` 换成 `CheckMark(checked)`。
+   - 填充/描边在 `drawBehind` 中按 0..1 进度插值（金底 alpha 0.08→0.26、金边 alpha 0.50→0.95），`✓` 用 `graphicsLayer` 从 0.55 弹到 1（保留 CheckSpring 过冲），透明度/绘制进度裁剪到 0..1；固定 24dp，不参与测量，语义仍由整行 `toggleable(role=Checkbox)` 提供。
+4. **勾选摘要与回收站摘要数字滚动**
+   - `SelectionSummary`：已勾选数量与总字节都走 `rollingCount`（保留 `checked.values.sumOf { it.bytes }` 订阅局部性）。
+   - `TrashSummary`：新增已勾选数量统计 + 数量/字节滚动，仍按索引 `getOrElse(i){false}` 订阅。
+5. **运行状态点呼吸（Hero）**
+   - Hero 状态行改为状态点 + 文案；只有 `state.running` 时接入 `statusPulse()`（金色之外转青色）。`statusPulse`: 亮度 0.45↔1、缩放 0.94↔1.04、900ms Reverse（往返 1.8s），只在 `graphicsLayer` 内读取动画值；reduce 或未运行时不创建无限动画。
+6. **顶栏标题换页（TopBar）**
+   - 标题接入 `Modifier.tabSwap(state.tab)`：key 变化时 220ms 从 alpha 0.25 + 6dp 下方位移到终态，只写 `graphicsLayer`；首次组合用 `booleanArrayOf(true)` 跳过，避免首帧闪烁；reduce 直接终态。
+7. **静态玻璃沿边高光扩展**
+   - `StaticCard(rim = true)` 额外用于 `LogCard`、`TaskPage` 说明卡、设置页底部信息卡（与 Hero 同一 `drawWithCache` 缓存 brush，无模糊、无额外布局层级）；仅 Hero 仍在运行时呼吸。
+
+### 回归锁定（tools/test_ui_details.py，11 → 12 项）
+
+- 更新第 15 轮动效合约：press 双段 spec 新写法、enterRise/popIn/rollingCount 的 reduce 早退、rollingCount 早退在 `toFloat()` 之前。
+- 新增 `test_round16_reduce_motion_check_mark_tab_swap_and_summary_roll`：
+  - 校验 CheckSpring/TabSwap 常量；数值复算 `(2π/0.3)² ≈ 439`、过冲峰值 `1.09478022484`、缩放峰值 `1.04265110118`。
+  - 校验 `rememberInfiniteTransition(label =` 仅 2 处（glassRim/statusPulse）且 7 个动效辅助函数均在创建动画前读 `mochiReduceMotion()`。
+  - 校验 CheckRow→CheckMark、drawBehind 插值、图层 scale、删除静态 `✓` 条件渲染。
+  - 校验 TopBar→tabSwap、首次组合/减少动效分支 `snapTo(1f)` 且无 `animateTo`，后续 `snapTo(0f)→animateTo(1f, TabSwap)`。
+  - 校验 Hero 仅在 running 时接 `statusPulse`，亮度/缩放公式与注释一致（0.94↔1.04）。
+  - 校验两个摘要各有且仅有 2 次 `rollingCount` 调用并真实展示 `$count`/`rolledTotal`。
+  - 校验 LogCard/TaskPage 说明卡/Settings 信息卡 `StaticCard(rim = true)`；6 个动效辅助函数内禁 `animateContentSize/animateDpAsState/AnimatedContent/AnimatedVisibility/animateBounds`。
+
+### 验证结果
+
+- 串行执行全部 `tools/test_*.py`（`PYTHONDONTWRITEBYTECODE=1`，逐个 `timeout 1200`，PATH 前置工作区便携 Temurin JDK 17；因 `/tmp` 被外部 nllb 下载占满，本轮设 `TMPDIR=~/workspace/adgod-codex-loop/tmp-tests`，日志在 `logs/r16/`）：
+  - `test_battery_background.py` 9 项 OK（10.5s）
+  - `test_cleanup_perf.py` 15 项 OK（35.5s）
+  - `test_code_quality.py` 7 项 OK（43.8s）
+  - `test_common.py` 辅助模块 rc=0
+  - `test_core_logic.py` 24 项 OK（67.3s）
+  - `test_glass_render.py` ALL PASS
+  - `test_module_installer.py` 7 项 + `--check` 全过
+  - `test_security_safety.py` 9 项 OK（15.3s）
+  - `test_size_startup.py` 3 项 OK（9.8s）
+  - `test_trash_legacy_warnings.py` 12 项 OK（21.9s）
+  - `test_ui_details.py` 12 项 OK（24.5s，新增 1 项）
+  - 合计 98 项 unittest（含 `test_module_installer.py` 7 项）+ glass 脚本全部退出码 0。
+- 本机仍无 Android SDK / Gradle 缓存，Kotlin 未编译；逐条核对 Compose 标准 API（`snap()`、`animateFloatAsState`、`booleanArrayOf`、`Animatable.snapTo`、`graphicsLayer` 状态读、`drawBehind`、`Color.copy(alpha=coerceIn)`）；未在真机/模拟器运行，动效观感与帧时间待真机确认。
+- `git diff --check` 通过；未 push、未改版本号、未构建 APK。
+
+### 下一轮建议
+
+- 继续 **主题 B/D**：核对 `backdropRecordOnce` 录制层在本轮 `CheckMark/statusPulse/tabSwap` 下是否产生额外重放；可选 UI 候选：底栏胶囊换页时标签淡入淡出错峰（LiquidBottomTabs 内，需保持显式 API 与既有 Dock 测试）、设置页 LazyColumn 首项轻量入场、扫描选择按钮在勾选数量变化时的标签/图标状态过渡。
+- 清理引擎候选（A）：工作区外部 `patches/round16-wip-sharded-dupscan.patch` 存有中断的 `dupScan` 4 分片 SHA256 草案，下一轮主题 A 可精修 awk 重定向歧义、保留失败协议与完整回归后纳入。
