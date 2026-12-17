@@ -1690,12 +1690,18 @@ private fun TaskRow(
         trailing = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (selectable) {
-                    FlatButton(if (analysis) "处理" else "选择", enabled = !state.running) {
+                    FlatButton(if (analysis) "处理" else "选择",
+                        modifier = Modifier.semantics { contentDescription = "$title：选择候选项目" },
+                        enabled = !state.running) {
                         state.runTask(id, title, select = true)
                     }
                 }
                 if (analysis || !selectable) {
-                    FlatButton(if (analysis) "分析" else "清理", enabled = !state.running) { state.runTask(id, title) }
+                    FlatButton(if (analysis) "分析" else "清理",
+                        modifier = Modifier.semantics {
+                            contentDescription = if (analysis) "$title：只分析不删除" else "$title：开始清理"
+                        },
+                        enabled = !state.running) { state.runTask(id, title) }
                 }
             }
         },
@@ -1896,6 +1902,7 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
                         MochiSwitch(
                             checked = state.performanceRecordingEnabled,
                             onCheckedChange = state::updatePerformanceRecordingEnabled,
+                            modifier = Modifier.semantics { contentDescription = "帧时间记录与导出" },
                         )
                     },
                 )
@@ -2637,6 +2644,7 @@ private fun Dialogs(state: AppState) {
                                 trailing = {
                                     MochiSwitch(
                                         checked = line.value == "1",
+                                        modifier = Modifier.semantics { contentDescription = line.key },
                                         onCheckedChange = {
                                             line.value = if (it) "1" else "0"
                                         },
@@ -2665,6 +2673,9 @@ private fun Dialogs(state: AppState) {
                                 trailing = {
                                     MochiButton(
                                         onClick = { state.configLines.remove(line) },
+                                        modifier = Modifier.semantics {
+                                            contentDescription = "删除规则：${displayCandidatePath(line.value)}"
+                                        },
                                         style = MochiButtonStyle.Text,
                                         minHeight = 36.dp,
                                     ) { Text("删除") }

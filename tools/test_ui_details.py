@@ -1092,8 +1092,8 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("state.confirmAll()", hero)
         task = extract_fun_body(main, "TaskRow", marker="private fun ")
         self.assertEqual(task.count("enabled = !state.running"), 2)
-        self.assertIn('FlatButton(if (analysis) "处理" else "选择", enabled = !state.running)', task)
-        self.assertIn('FlatButton(if (analysis) "分析" else "清理", enabled = !state.running)', task)
+        self.assertRegex(task, r'FlatButton\(if \(analysis\) "处理" else "选择",[\s\S]*?enabled = !state.running\)')
+        self.assertRegex(task, r'FlatButton\(if \(analysis\) "分析" else "清理",[\s\S]*?enabled = !state.running\)')
         self.assertIn("state.runTask(id, title, select = true)", task)
         self.assertIn("state.runTask(id, title)", task)
         for name in ("confirmAll", "runTask", "runAsync"):
@@ -1259,6 +1259,26 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn('FlatButton("刷新", Modifier.weight(1f), enabled = page != null)', folder)
         pulse = extract_fun_body(main, "statusPulse", marker="private fun Modifier.")
         self.assertLess(pulse.index("if (mochiReduceMotion()) return this"), pulse.index("rememberInfiniteTransition"))
+
+    def test_round44_repeated_actions_and_switches_have_context_without_erasing_native_semantics(self):
+        main = MAIN.read_text()
+        task = extract_fun_body(main, "TaskRow", marker="private fun ")
+        self.assertIn('contentDescription = "$title：选择候选项目"', task)
+        self.assertIn('contentDescription = if (analysis) "$title：只分析不删除" else "$title：开始清理"', task)
+        self.assertEqual(task.count("enabled = !state.running"), 2)
+        settings = extract_fun_body(main, "SettingsPage", marker="private fun ")
+        self.assertIn('modifier = Modifier.semantics { contentDescription = "帧时间记录与导出" }', settings)
+        self.assertIn("onCheckedChange = state::updatePerformanceRecordingEnabled", settings)
+        dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
+        self.assertIn("modifier = Modifier.semantics { contentDescription = line.key }", dialogs)
+        self.assertIn('contentDescription = "删除规则：${displayCandidatePath(line.value)}"', dialogs)
+        self.assertIn("onClick = { state.configLines.remove(line) }", dialogs)
+        self.assertIn('line.value = if (it) "1" else "0"', dialogs)
+        for block in (task, settings, dialogs):
+            self.assertNotIn("clearAndSetSemantics", block)
+        flat = extract_fun_body(main, "FlatButton", marker="private fun ")
+        self.assertIn("role = Role.Button, onClick = onClick", flat)
+        self.assertIn("enabled = enabled", flat)
 
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
