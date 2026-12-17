@@ -2063,6 +2063,19 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
                     if (value) batch.checked[item.rowId] = item else batch.checked.remove(item.rowId)
                 }
             }
+            if (rows.isEmpty()) {
+                item(key = "scanning", contentType = "pending") {
+                    Column(Modifier.fillMaxWidth().padding(top = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(12.dp).semantics {
+                            contentDescription = "扫描进度"
+                            progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+                        }.statusPulse().clip(CircleShape).background(Cyan))
+                        ListEmptyState("search", "正在扫描候选文件",
+                            "只生成候选清单，不删除文件。关闭窗口不会中断扫描，但会放弃本次勾选结果。")
+                    }
+                }
+            }
             if (rows.isNotEmpty() && visibleRows.isEmpty()) {
                 item(key = "no_matches", contentType = "empty") {
                     ListEmptyState("search", "没有匹配的候选路径", "试试更短的路径，或清除筛选。已勾选项目仍会保留。")
@@ -2070,7 +2083,9 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FlatButton("取消", Modifier.weight(1f)) { state.dismissSelection(batch) }
+            FlatButton(if (rows.isEmpty()) "关闭窗口" else "取消", Modifier.weight(1f)) {
+                state.dismissSelection(batch)
+            }
             SelectionDeleteButton(state, batch, visibleRows, Modifier.weight(1f))
         }
     }
