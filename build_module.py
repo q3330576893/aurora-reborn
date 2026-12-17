@@ -58,8 +58,11 @@ CUSTOMIZE = r"""#!/sbin/sh
 SKIPUNZIP=0
 
 MODPATH="${MODPATH:-/data/adb/modules/adgod}"
-PKG="com.adgod.app"
-TMP_APK="/data/local/tmp/adgod.apk"
+# 每次安装用独立临时目录（$$ 区分并发安装），装完即删；绝不复用 /data/local/tmp
+# 里的旧残留 APK（旧版脚本的固定路径 adgod.apk 有装到陈旧文件的风险）。
+INSTALL_ROOT="/data/local/tmp"
+TMP_DIR="$INSTALL_ROOT/.adgod-install.$$"
+TMP_APK="$TMP_DIR/adgod.apk"
 DL_APK="/sdcard/Download/adgod.apk"
 MODULE_APK="$MODPATH/adgod.apk"
 
@@ -138,31 +141,28 @@ else
     say "recovery 环境：不调用 pm，直接复制 APK"
     copy_to_download "$MODULE_APK"
   else
-    rm -f /data/local/tmp/adgod_* 2>/dev/null
-    cp -f "$MODULE_APK" "$TMP_APK" 2>/dev/null
-    chmod 0644 "$TMP_APK" 2>/dev/null
-    if [ ! -f "$TMP_APK" ]; then
-      ui_print "  ! 无法写入 $TMP_APK"
-      copy_to_download "$MODULE_APK"
-    else
+    # 旧版本残留的一次性清理（旧脚本固定路径 /data/local/tmp/adgod.apk 不被
+    # adgod_* 通配命中，需单独清理）；本次安装一律使用独立临时目录。
+    rm -f "$INSTALL_ROOT/adgod.apk" "$INSTALL_ROOT"/adgod_* 2>/dev/null
+    rm -rf "$TMP_DIR" 2>/dev/null
+    if mkdir -p "$TMP_DIR" 2>/dev/null \
+       && cp -f "$MODULE_APK" "$TMP_APK" 2>/dev/null \
+       && [ -f "$TMP_APK" ] && cmp -s "$MODULE_APK" "$TMP_APK" 2>/dev/null; then
+      chmod 0644 "$TMP_APK" 2>/dev/null
       say "安装控制面板（pm install -r -d --user 0）..."
       if pm install -r -d --user 0 "$TMP_APK" >/dev/null 2>&1; then
         say "安装成功，用户数据已保留"
-        rm -f "$TMP_APK" 2>/dev/null
       else
-        say "覆盖安装失败，先卸载旧版本再重装"
-        pm uninstall "$PKG" >/dev/null 2>&1
-        sleep 1
-        if pm install -r -d --user 0 "$TMP_APK" >/dev/null 2>&1; then
-          say "重装成功"
-          rm -f "$TMP_APK" 2>/dev/null
-        else
-          ui_print "  ! 自动安装失败，改走手动兜底"
-          copy_to_download "$TMP_APK"
-          rm -f "$TMP_APK" 2>/dev/null
-        fi
+        # 安装失败绝不卸载旧版应用：失败只中止本次更新，旧版本与用户数据
+        # （规则/统计/日志）保持不动，APK 复制到 Download 供手动安装。
+        ui_print "  ! 自动安装失败，旧版本与用户数据保持不动"
+        copy_to_download "$MODULE_APK"
       fi
+    else
+      ui_print "  ! 无法复制并校验 APK 到临时目录"
+      copy_to_download "$MODULE_APK"
     fi
+    rm -rf "$TMP_DIR" 2>/dev/null
   fi
 fi
 
@@ -199,7 +199,8 @@ README = """adgod 3.4.9
 刷入方式
 --------
 Magisk / KernelSU / APatch 里直接刷这个 ZIP，脚本会自动 pm install 安装控制面板。
-如果自动安装失败，APK 在 /sdcard/Download/adgod.apk，手动点一下即可。
+如果自动安装失败，不会卸载旧版本，用户数据不受影响；APK 会复制到
+/sdcard/Download/adgod.apk，手动点一下即可。
 recovery 下刷入不会调用 pm，同样会把 APK 放到 /sdcard/Download/adgod.apk。
 
 首次使用
@@ -237,14 +238,17 @@ REQUIRED_CUST = (
     "SKIPUNZIP=0",
     'MODPATH="',
     "pm install -r -d --user 0",
-    'pm uninstall "$PKG"',
     '"/sdcard/Download/adgod.apk"',
     "BOOTMODE",
     "in_recovery",
+    "cmp -s",
     "0644",
     "0755",
     "ui_print",
 )
+# customize.sh 禁止出现的片段：安装失败路径不得卸载旧应用（会把用户的
+# 规则/统计/日志连数据一起删掉）；pm uninstall 只允许出现在 uninstall.sh。
+REQUIRED_CUST_ABSENT = ("pm uninstall",)
 
 
 def fail(msg):
@@ -311,7 +315,8 @@ def check_apk(path):
             fail("APK 内缺少 AndroidManifest.xml：%s" % path)
         if "classes.dex" not in names:
             fail("APK 内缺少 classes.dex：%s" % path)
-    data = open(path, "rb").read()
+    with open(path, "rb") as fh:
+        data = fh.read()
     if not data:
         fail("APK 是空文件：%s" % path)
     return data
@@ -442,6 +447,9 @@ def main():
     lost = [s for s in REQUIRED_CUST if s not in cust_text]
     if lost:
         fail("customize.sh 缺少关键片段：%s" % ", ".join(lost))
+    banned = [s for s in REQUIRED_CUST_ABSENT if s in cust_text]
+    if banned:
+        fail("customize.sh 出现禁止片段（安装失败不得卸载旧应用）：%s" % ", ".join(banned))
     log("customize.sh 自检通过（%d 字）" % len(cust_text))
 
     entries, aliases = build_entries(apk_bytes, MODULE_PROP, cust_text, README, UNINSTALL)
@@ -465,7 +473,8 @@ def main():
     write_zip(OUT, entries)
     audit_zip(OUT, expected)
 
-    data = open(OUT, "rb").read()
+    with open(OUT, "rb") as fh:
+        data = fh.read()
     print("\n" + "=" * 64)
     log("模块 ZIP: %s" % OUT)
     log("大小: %d B（%.1f KB）" % (len(data), len(data) / 1024.0))

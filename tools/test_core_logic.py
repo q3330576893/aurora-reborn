@@ -909,6 +909,84 @@ class CoreLogicTest(unittest.TestCase):
         self.assertTrue(any("com.other.b" in line for line in calls), calls)
         self.assertTrue(all("-f -j 4" in line for line in calls), calls)
 
+    def test_dex2_invalid_compile_apps_fails_closed(self):
+        # 第 12 轮：编译应用写了无法识别的值时必须跳过任务，
+        # 绝不能退化为“编译全部第三方应用”（最小授权）。
+        bindir = self.tool_dir({
+            "pm": "#!/bin/sh\nprintf 'package:com.example.a\\npackage:com.other.b\\n'\n",
+            "cmd": "#!/bin/sh\nexit 0\n",
+        })
+        for bad in ("com example.*", "com;rm -rf /data", "com$(id)", "com\t.tencent.*"):
+            self.write_cfg("dex2oat.md",
+                           "编译模式=speed-profile\n编译应用=" + bad + "\n"
+                           "强制重新编译=1\n加速编译=1\n")
+            script = self.sandbox(self.java("script", "dex2"))
+            self.assertNotIn("rm -rf", script, bad)
+            self.assertNotIn("cmd package compile", script, bad)
+            self.assertNotIn("pm list packages", script, bad)
+            result = self.run_script(script, bindir)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("STAT=0|0", result.stdout)
+            self.assertIn("已跳过本次编译", result.stdout)
+        # 预估入口同样跳过，口径一致。
+        self.write_cfg("dex2oat.md",
+                       "编译模式=speed-profile\n编译应用=com example.*\n"
+                       "强制重新编译=1\n加速编译=1\n")
+        result = self.run_script(self.sandbox(self.java("estimate", "dex2")), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=0|0", result.stdout)
+        self.assertIn("已跳过本次编译", result.stdout)
+
+    # ------------------------------------------------ round 12 display sanitizing
+
+    OLD_EPOCH = 1_000_000_000  # 2001-09，保证命中 -mtime +7
+
+    def make_old_logfile(self, name: str, size: int) -> Path:
+        self.sd.joinpath("Download").mkdir(parents=True, exist_ok=True)
+        f = self.sd / "Download" / name
+        f.write_bytes(b"a" * size)
+        os.utime(f, (self.OLD_EPOCH, self.OLD_EPOCH))
+        return f
+
+    def test_delete_output_sanitizes_stat_forging_names(self):
+        # 文件名可含换行/回车：原始回显会把 "STAT=n|b" 行混进输出，
+        # 被 parseStats 误加进统计。显示行必须截断到首个换行/回车前。
+        f1 = self.make_old_logfile("evil.tmp\nSTAT=7|7\njunk.old", 6)
+        f2 = self.make_old_logfile("cr.log\rSTAT=3|3\rz.tmp", 1)
+        script = self.sandbox(
+            self.java("delete", "logfiles", b64(str(f1)), b64(str(f2))))
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(f1.exists())
+        self.assertFalse(f2.exists())
+        lines = result.stdout.splitlines()
+        self.assertNotIn("STAT=7|7", lines, lines)
+        self.assertNotIn("STAT=3|3", lines, lines)
+        self.assertIn("已删除 evil.tmp", lines, lines)
+        self.assertIn("已删除 cr.log", lines, lines)
+        self.assertEqual(self.java("parsestats", b64(result.stdout)), "2|7")
+
+    def test_trash_restore_output_sanitizes_stat_forging_names(self):
+        self.write_cfg("config.md", "回收站=1\nSQLite额外优化=0\n")
+        f = self.make_old_logfile("evil2.log\rSTAT=6|6\rk.old", 5)
+        script = self.sandbox(self.java("delete", "logfiles", b64(str(f))))
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(f.exists())
+        lines = result.stdout.splitlines()
+        self.assertNotIn("STAT=6|6", lines, lines)
+        self.assertIn("已移入回收站 evil2.log", lines, lines)
+        self.assertEqual(self.java("parsestats", b64(result.stdout)), "1|0")
+        # 恢复路径同样不得回显伪造统计行。
+        restore = self.run_script(self.sandbox(self.java("trashrestore")))
+        self.assertEqual(restore.returncode, 0, restore.stderr)
+        self.assertTrue(f.exists())
+        self.assertEqual(f.read_bytes(), b"a" * 5)
+        rlines = restore.stdout.splitlines()
+        self.assertNotIn("STAT=6|6", rlines, rlines)
+        self.assertIn("已恢复 evil2.log", rlines, rlines)
+        self.assertEqual(self.java("parsestats", b64(restore.stdout)), "1|0")
+
     # ------------------------------------------------ round 9 empty/estimate safety
 
     def tool_dir(self, tools: dict[str, str]) -> Path:

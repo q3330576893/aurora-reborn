@@ -234,6 +234,17 @@ public final class Cleaner {
     }
 
     /**
+     * 显示用路径清洗：截断到首个换行/回车之前。
+     * 文件名可以合法包含换行；原始回显会把 "STAT=9|9" 这类行混进任务输出，
+     * 被 parseStats 误加进统计，也会拆乱日志行。仅清洗显示，真实删除/恢复路径不变。
+     */
+    private static String displayShFunction() {
+        return "ADGOD_LF='\n'; ADGOD_CR='\r'; "
+            + "adgod_disp() { adgod_disp_v=$1; adgod_disp_v=${adgod_disp_v%%\"$ADGOD_LF\"*}; "
+            + "adgod_disp_v=${adgod_disp_v%%\"$ADGOD_CR\"*}; printf '%s\\n' \"$adgod_disp_v\"; }; ";
+    }
+
+    /**
      * 公共 shell 前奏。trash=true 时删除改为移入 /storage/emulated/0/.adgod-trash，
      * 并在应用私有目录记录 Base64 路径索引，设置页可恢复/清空。
      * 回收站模式串行执行，避免并行写索引互相覆盖。
@@ -243,7 +254,8 @@ public final class Cleaner {
             ? "ADGOD_TRASH=1; ADGOD_TRASH_DIR='" + SD + "/.adgod-trash'; "
               + "mkdir -p \"$ADGOD_TRASH_DIR\" 2>/dev/null; export ADGOD_TRASH ADGOD_TRASH_DIR; "
             : "ADGOD_TRASH=0; ADGOD_TRASH_DIR=''; export ADGOD_TRASH ADGOD_TRASH_DIR; ";
-        return "ADGOD_EST=${ADGOD_EST:-0}; ADGOD_TAG=${ADGOD_TAG:-}; " + trashInit
+        return displayShFunction()
+            + "ADGOD_EST=${ADGOD_EST:-0}; ADGOD_TAG=${ADGOD_TAG:-}; " + trashInit
             + "ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; "
             + (trash ? trashShellFunctions() + "adgod_lock_index || exit 1; adgod_unlock_index; " : "")
             + uniqueMvFunction()
@@ -286,7 +298,8 @@ public final class Cleaner {
      * mksh 可能在执行外部命令时关闭 FD 9。shell 保留它持锁，仅为 flock 复制到 FD 1。
      */
     private static String trashShellFunctions() {
-        return "ADGOD_TRASH_DIR='/storage/emulated/0/.adgod-trash'\n"
+        return displayShFunction()
+            + "ADGOD_TRASH_DIR='/storage/emulated/0/.adgod-trash'\n"
             + "ADGOD_INDEX_DIR='/data/data/com.adgod.app/files/.adgod-recycle'\n"
             + "ADGOD_SD='/storage/emulated/0'\n"
             + "ADGOD_TAB=$(printf '\\t')\n"
@@ -430,17 +443,17 @@ public final class Cleaner {
             + "            dest=$ADGOD_PARSED_DEST; orig=$ADGOD_PARSED_ORIG\n"
             + "            adgod_key=\"$(adgod_b64 \"$dest\")$ADGOD_TAB$(adgod_b64 \"$orig\")\"\n"
             + "            if [ \"$adgod_all\" = 1 ] || adgod_selected \"$adgod_key\"; then\n"
-            + "                if ! adgod_path_present \"$dest\"; then echo \"跳过（回收站对象不存在）$orig\" >&2\n"
+            + "                if ! adgod_path_present \"$dest\"; then echo \"跳过（回收站对象不存在）$(adgod_disp \"$orig\")\" >&2\n"
             + "                elif [ \"$adgod_mode\" = restore ]; then\n"
-            + "                    if adgod_path_present \"$orig\"; then echo \"跳过（原位置已有文件）$orig\"\n"
+            + "                    if adgod_path_present \"$orig\"; then echo \"跳过（原位置已有文件）$(adgod_disp \"$orig\")\"\n"
             + "                    elif adgod_parent_safe \"$orig\" && mkdir -p \"${orig%/*}\" 2>/dev/null && adgod_parent_safe \"$orig\" && mv -n \"$dest\" \"$orig\" 2>/dev/null && ! adgod_path_present \"$dest\" && adgod_path_present \"$orig\"; then\n"
-            + "                        n=$((n+1)); adgod_keep=0; echo \"已恢复 $orig\"\n"
-            + "                    else adgod_failure=1; echo \"恢复失败，索引已保留 $orig\" >&2; fi\n"
+            + "                        n=$((n+1)); adgod_keep=0; echo \"已恢复 $(adgod_disp \"$orig\")\"\n"
+            + "                    else adgod_failure=1; echo \"恢复失败，索引已保留 $(adgod_disp \"$orig\")\" >&2; fi\n"
             + "                else\n"
             + "                    adgod_sz=$(du -sb \"$dest\" 2>/dev/null | cut -f1); case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac\n"
             + "                    if rm -rf \"$dest\" 2>/dev/null && ! adgod_path_present \"$dest\"; then\n"
-            + "                        n=$((n+1)); b=$((b+adgod_sz)); adgod_keep=0; echo \"已永久删除 $orig\"\n"
-            + "                    else adgod_failure=1; echo \"删除失败，索引已保留 $orig\" >&2; fi\n"
+            + "                        n=$((n+1)); b=$((b+adgod_sz)); adgod_keep=0; echo \"已永久删除 $(adgod_disp \"$orig\")\"\n"
+            + "                    else adgod_failure=1; echo \"删除失败，索引已保留 $(adgod_disp \"$orig\")\" >&2; fi\n"
             + "                fi\n"
             + "            fi\n"
             + "        fi\n"
@@ -804,8 +817,17 @@ public final class Cleaner {
         String apps = val(cfg, "编译应用");
         if (apps.length() == 0) apps = "app";
         String pattern = null;
+        boolean appsInvalid = false;
         if (!"app".equalsIgnoreCase(apps) && !"all".equalsIgnoreCase(apps)) {
             if (apps.matches("[A-Za-z0-9._*?,-]+")) pattern = apps;
+            else appsInvalid = true;
+        }
+        if (appsInvalid) {
+            // fail-closed：编译应用写了无法识别的值时绝不退化为全量编译。
+            StringBuilder skip = new StringBuilder();
+            skip.append(head("Dex2oat 编译 (已跳过)"));
+            skip.append("echo '编译应用配置无法识别（支持 app/all/包名通配），已跳过本次编译'; echo 'STAT=0|0'");
+            return skip.toString();
         }
         boolean accel = "1".equals(val(cfg, "加速编译"));
         String force = "0".equals(val(cfg, "强制重新编译")) ? "" : " -f";
@@ -1490,13 +1512,13 @@ public final class Cleaner {
                     : "sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
             if (trash) {
                 sb.append("i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; ");
-                sb.append("if adgod_trash_move \"$f\" \"$dest\"; then n=$((n+1)); printf '已移入回收站 %s\\n' \"$f\"; else adgod_selection_failed=1; printf '移入回收站失败 %s\\n' \"$f\" >&2; fi; ");
+                sb.append("if adgod_trash_move \"$f\" \"$dest\"; then n=$((n+1)); printf '已移入回收站 %s\\n' \"$(adgod_disp \"$f\")\"; else adgod_selection_failed=1; printf '移入回收站失败 %s\\n' \"$(adgod_disp \"$f\")\" >&2; fi; ");
             } else {
                 sb.append(dirs ? "if rm -rf \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then "
                         : "if rm -f \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then ");
-                sb.append("n=$((n+1)); b=$((b+sz)); printf '已删除 %s\\n' \"$f\"; else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$f\" >&2; fi; ");
+                sb.append("n=$((n+1)); b=$((b+sz)); printf '已删除 %s\\n' \"$(adgod_disp \"$f\")\"; else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$(adgod_disp \"$f\")\" >&2; fi; ");
             }
-            sb.append("fi; else printf '跳过不再匹配或越界的候选 %s\\n' \"$f\" >&2; fi; ");
+            sb.append("fi; else printf '跳过不再匹配或越界的候选 %s\\n' \"$(adgod_disp \"$f\")\" >&2; fi; ");
         }
         sb.append("echo \"处理 $n 项, $b 字节\"; echo \"STAT=$n|$b\"; [ \"$adgod_selection_failed\" = 0 ]");
         return sb.toString();
