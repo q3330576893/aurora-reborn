@@ -188,3 +188,431 @@
   - `Cleaner.cfg` 仍用 `RootEnv.read` 在配置缺失/为空时回落默认（可能关闭回收站或丢失自定义白名单），可评估破坏性任务 fail-closed 或明确拒绝执行。
   - `runAllOnce` 子任务失败仍整体返回 0；`openTrash` 无完成标记且 `trashListScript` 静默跳过坏索引行；删除输出中的原始文件名可能伪造 `STAT=` 统计；`dex2oat` 的 `强制重新编译=0` 仍硬编码 `-f` 且非法目标模式会退化为编译全部第三方应用。
   - UI 与定时入口的统一串行 root 队列（OPTIMIZATION.md P2）；`thumbClean` 等仍以换行文本传递路径的分析/清理分支。
+
+## 第 4 轮补记（commit `0a7115c`，原日志缺失，基于提交与 `tools/test_ui_details.py` 补记）— 主题 D：UI 细节与动效
+
+- 改动文件：`app/AndroidManifest.xml`、`MainActivity.kt`、`Notifier.java`、`RuleDoc.java`、`liquid-dock/.../LiquidDock.kt`、`liquid-dock/.../internal/LiquidButton.kt`、`tools/test_ui_details.py`（新增）。
+- 摘要：Activity 状态保存/恢复（tab、日志展开、上次耗时）与配置变更/回前台刷新帧记录周期；日志启动时读取尾部 64KB、保留空行过滤与完整日志导出并发保护；配置解析支持空行/注释/全角等号并修正规则插入位置与单行字段；补齐 28 项任务图标；修复回收站打开异常路径与命令弹窗状态；LiquidDock 空 tabs/越界 selectedIndex 保护与 FAB 按压裁切；FAB 拖拽缩放由线性改为 `tanh` 饱和；RuleDoc/Notifier 文案与固定通知 ID；manifest 补全 `configChanges`。
+
+## 第 5 轮（2026-12-17）— 主题 E：代码质量
+
+### 调研（/tmp/research，未进仓库）
+
+- **Now in Android**（`android/nowinandroid`，commit `2982e63`，Apache-2.0）：
+  - 读 `AGENTS.md`、`docs/ModularizationLearningJourney.md`：按单一职责拆分 feature/core，公共辅助放到可复用位置；读 `core/common/.../Result.kt` 与 `core/common/.../ResultKtTest.kt`：小而纯的辅助逻辑配直接单测；读 `app/.../NiaApp.kt:282` 的 `private fun Modifier.notificationDot()` 与 `core/designsystem/.../AppScrollbars.kt:171` 的 `private fun Modifier.scrollThumb(...)`：同文件重复的 Modifier/UI 链抽成命名扩展。
+  - 采纳：`Modifier.pageScroll(bottomPad)`、`DialogNote`、`FormDialog`、`guardIdle()` 等小范围命名辅助；把扫描模型/协议解码拆到独立 `ScanModels.kt`（单 Activity 工程不引入 Gradle 模块，避免无谓结构膨胀）。
+  - 不采纳：NiA 的多模块 Gradle 拆分与 ViewModel/UDF 重构（当前是单 Activity + AppState 架构，且本机无 Android 构建链，整模块拆分风险远大于本轮收益）。
+- **compose-samples**（`android/compose-samples`，commit `924e1b5`，Apache-2.0）：
+  - 读 `JetNews/.../ui/home/HomeScreens.kt:556` `PostListDivider`、`HomeScreens.kt` 多个小 composable、`PostCards.kt:55,69` `AuthorAndReadTime`/`PostImage`：把重复的展示片段拆成同文件私有小组件，调用点保持语义不变。
+  - 采纳：弹窗说明文字/表单壳/确认清空日志等重复 UI 片段抽成 `DialogNote`/`FormDialog`/`confirmClearLog()`，不改变布局顺序与样式参数。
+  - 不采纳：新增 Preview/测试模块（无 Android 编译器与截图测试环境）。
+- **SD Maid SE**（`d4rken-org/sdmaid-se`，commit `48f4871`，GPL-3.0）：
+  - 读 `app-common-shell/.../cmd/FlowCmdExtensions.kt`、`FlowCmd.kt`：把命令执行/结果/错误拼装收口为共享类型与扩展，避免各工具重复拼装；读 `app-common/.../StringExtensions.kt:14,32`：公共字符串辅助集中放置。
+  - 采纳：Cleaner 的重复 shell 片段收口为 `APP_DATA_BASES`、`COMMON_SCAN_DIRS`、`LOG_FIND`、`TMP_LOG_FIND` 常量，并删除无调用 helper/API；保留生成脚本逐字节不变（`adgod_size` 移除除外）。
+  - 不采纳：FlowShell/FlowCmd 抽象与并发哈希命令管线（会改动执行协议、超时与错误传播语义，留待有真机/构建环境再评估）。
+- **Magisk**（`topjohnwu/Magisk`，commit `8f7824a`，GPL-3.0）：
+  - 读 `scripts/util_functions.sh`：通用 shell 能力集中在 helper 段（`ui_print`/`set_perm` 等），脚本正文不重复内联实现。
+  - 采纳：只保留实际被调用的 shell helper（删除 `adgod_size` 死代码），重复查找片段集中定义。
+  - 不采纳：Magisk 的 `eval`/全局变量式 shell 风格（与 Cleaner 的 POSIX/mksh 兼容与引号安全边界不一致）。
+- 只借鉴思路与参数，未复制任何上游代码；GPL-3.0 项目仅作阅读对照，未引入其源码。
+
+### 本轮改动
+
+改动文件：
+- `app/src/com/adgod/app/Cleaner.java`
+- `app/src/com/adgod/app/RootEnv.java`
+- `app/src/com/adgod/app/RootShell.java`
+- `app/src/com/adgod/app/Notifier.java`
+- `app/src/com/adgod/app/AdgodScheduler.java`
+- `app/src/com/adgod/app/RuleDoc.java`
+- `app/src/com/adgod/app/MainActivity.kt`
+- `app/src/com/adgod/app/ScanModels.kt`（新增）
+- `app/AndroidManifest.xml`
+- `app/assets/admin/blacklist.md`、`dex2oat.md`、`file_sort.md`、`scan.md`
+- `liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/DockGeometry.kt`
+- `liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/LiquidDockColors.kt`
+- `liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/BackdropReplay.kt`
+- `liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/DampedDragAnimation.kt`
+- `liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/DockLensScale.kt`
+- `liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/DragGestureInspector.kt`
+- `liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/InteractiveHighlight.kt`
+- `liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/LiquidBottomTabs.kt`
+- `liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/LiquidButton.kt`
+- `tools/test_glass_render.py`、`tools/test_ui_details.py`
+- `tools/test_code_quality.py`（新增）
+
+1. **Cleaner.java：死代码清理、重复 shell 片段收口、注释与文档对齐**
+   - 删除未调用：`adgod_size` shell helper、`coversWhite`、`trashInfoScript()`、单 id `estimateScript(Context, String)` 重载；`oldFile` 去掉未使用的 `selection` 分支/参数；`corpseScan/storageScan/apkClean/thumbClean/dbVacuum` 去掉未使用的 `Context` 参数；`memTrimScript` 去掉未输出的 `diff` 计算。
+   - 提取 `APP_DATA_BASES`（4 处复用）、`COMMON_SCAN_DIRS`（scan/empty 复用）、`LOG_FIND`/`TMP_LOG_FIND`（logcat/system 复用）；导出全部 28 项任务脚本与 7 项勾选脚本对比修改前，除删除 `adgod_size` 与 memtrim 未用变量外逐字节一致。
+   - 修复 `dex2Script` 的死局部变量：`强制重新编译=0` 现在真正省略 `-f`（此前 `force` 未使用、两条 `cmd package compile` 硬编码 `-f`）；默认 `=1` 输出与旧版一致。
+   - 修正误导注释：`SKIP_CASE` 不再声称保护 Download 非临时文件、`dupScan` 改为“排序首份”而非“最旧”、`estimateScript` 标明调试/回归用途；`oldfile` 报告注释与实际行为对齐。
+2. **Java 工具类死 API/不可达分支与命名**
+   - `RootEnv`：删除无调用的 `dirOf/fileOf/readRaw/readDefault/exists/writeRaw`；去掉 `resolveName` 被 `equalsIgnoreCase` 覆盖的精确比较与 `adoptLegacy` 恒假自比较；类注释说明各方法名字映射范围。
+   - `RootShell`：删除无调用的 `code()`、`execSh`、`execQuiet`、`which`、`suAvailable`、`runOnce`、`rootCheck`、`pathExists`、`SH`、重复的 `closeQuietly(OutputStream)`；`SU_CANDIDATES` 与 `PATH_DIRS` 合并为 `whichInPath("su")`（搜索顺序不变）；退出码注释补 `-101`。
+   - `Notifier`：minSdk=26 下删除不可达的 `SDK_INT >= 26`/`>= 23` 分支，固定使用带 channel 的 Builder 与 `FLAG_IMMUTABLE`。
+   - `AdgodScheduler`：`nextTrigger` 删除正则后不可达的长度/解析/负数判断；`valueOf` 重命名为 `configValue`（配置键读取语义，更新 Notifier 调用）。
+   - `AndroidManifest.xml`：移除与 Gradle 冲突的过期 `versionCode=55`/`versionName=3.3.5`，版本只保留 `app/build.gradle.kts` 单一来源；保留 `VIBRATE`（LiquidDock haptic 可能依赖，未在本轮冒险删除）。
+3. **RuleDoc 与默认资产文档一致**
+   - `RuleDoc` 删除无调用的 `templateFor`；配置模板补齐全部 12 个时间键；MounterMover 模板补齐应用宝规则；黑名单说明改为实际行为（白名单子路径删除时受保护，而非“祖先整条跳过”）。
+   - 同步修正 `scan.md`（分析八项及五个可处理入口）、`dex2oat.md`（补 `quicken`、`all` 等同 `app`、包名通配而非正则）、`file_sort.md`（时间戳前置而非追加）、`blacklist.md`（明确不支持 `/data/data` 且会被忽略）。
+4. **MainActivity.kt：拆分模型、消除重复 UI/守卫代码**
+   - 新增 `ScanModels.kt`：迁出 `ScanItem`、`ScanSelection`、`decodeProtocolPath`、`displayCandidatePath`（改为 `internal`），移除 MainActivity 中对应 import；主文件缩小并保持同包引用。
+   - 删除“规则说明与模板”点击时计算却从未显示的 `textDialogBody`（连带 `RuleDoc.templateFor` 死调用），标题收口为 `RULE_DOC_TITLE` 常量。
+   - 抽取 `confirmClearLog()`（日志卡片/设置页 2 处）、`DialogNote`（5 处弹窗说明样式）、`FormDialog`（规则编辑/自定义命令 2 处）、`guardIdle()`（6 处运行中提示返回）、`pageScroll(bottomPad)`（首页/任务页滚动链）。
+   - `enabledIds()` 的任务键列表提升为顶层 `OneClickTaskConfigKeys` 并注明第二项是 config 键；导入 `Dp`/`BigInteger` 替换全限定名；`TrashDialog` 原路径副标题使用 `displayCandidatePath` 转义控制字符。
+5. **liquid-dock：死代码、重复绘制与手势签名清理**
+   - `DockGeometry` 删除无调用的 `horizontalOverhang` 与未使用构造默认值；`DockLensScale` 复用 `usableMaxWidth = Math.nextDown(maxWidth)`（3 处）。
+   - 删除未写入的 `DockSettledPage` 语义键；`InteractiveHighlight` 删除 shader 未使用的 `size` uniform 与 setter、成员改私有、局部变量改名避免遮蔽；`DragGestureInspector` 去掉未使用的 `dragAmount`/`onDragEnd` 参数并更新两处调用点；`DockMotion.lift(slot)` 合并原 `release(slot)+lift()` 两次状态切换（最终状态一致）。
+   - 抽取 `DrawScope.drawDockFallbackSurface`（LiquidButton/LiquidBottomTabs 复用）、`replayOnDraw(replay)`（底栏 base/labels 复用）、LiquidButton `buttonTransform` 本地辅助、`DockFloatingShadowCache` 阴影层绘制辅助；更新 `LiquidBottomTabs` 过时注释（移除已删除类名/不存在的 AnimatedVisibility/Slot 3 描述）。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_code_quality.py`：**6 项通过，退出码 0**（新增）。
+  - 用最小 Android stub 一次性 `javac --release 17` 编译全部 8 个真实 Java 源文件（含 Cleaner/RootEnv/RootShell/Notifier/AdgodScheduler/RuleDoc/ScheduleReceiver/BootReceiver），无语法/类型错误。
+  - 导出 28 项任务脚本 + 7 项勾选脚本 + estimate 脚本，全部 `sh -n` 通过；校验旧文件报告不再含 `ADGOD_ITEM` 旧分支、`adgod_size` 不再生成。
+  - `强制重新编译=0/1` 两种配置下 `cmd package compile` 的 `-f` 行为符合文档。
+  - 运行 RuleDoc 文档、RootEnv 名字映射、RootShell quote/Result、AdgodScheduler.nextTrigger 合法/非法输入；校验 12 个时间键与 MounterMover 规则均在模板中；校验文档/资产旧错误表述已移除。
+  - 校验 manifest 不再含过期版本属性、Gradle 版本仍为 3.4.9/52；校验 MainActivity 拆分与去重静态接线、liquid-dock 死代码/辅助函数接线。
+- 既有回归全部通过：`tools/test_cleanup_perf.py` 5 项 OK；`tools/test_security_safety.py` 9 项 OK；`tools/test_trash_legacy_warnings.py` 12 项 OK；`tools/test_glass_render.py` ALL PASS（更新 `replayOnDraw` 静态断言）；`tools/test_ui_details.py` 8 项 OK（因 `FormDialog` 抽取调整一处缩进正则断言）。
+- `git diff --check`：通过。
+- 修改前/后对比全部 Cleaner 导出脚本：除删除 `adgod_size` 与 memtrim 未用 `diff` 变量外逐字节一致；默认 `强制重新编译=1` 下 dex2 脚本与旧版一致。
+- 无 kotlinc/Android SDK：Kotlin 改动未编译，已逐行核对语法/类型、import 使用与括号配对；未构建 APK、未在真机运行。
+
+### 下一轮建议
+
+- 按轮换进入 **主题 F：体积与启动**：先调研成熟项目的启动路径/懒加载/资源裁剪做法（如 Now in Android 启动与 baseline profile、compose-samples 延迟初始化、LiquidDock/Haze 的按需加载），再审查 `MainActivity.onCreate`（`RootEnv.ensureAll`、`AppState.init` 日志读取、`checkRoot` 线程、Compose 首帧）与 `app/build.gradle.kts` 的 release 混淆/裁剪、assets、未用资源；先跑现有测试基线再改。
+- 主题 E 后续可继续深入（留待再次轮到 E）：
+  - `MainActivity.finishScan/openTrash` 的 `ADGOD_ITEM_B64` 协议解析仍有重复，可在保留 `invalidProtocol` 语义下提取解析 helper。
+  - `MainActivity` 版本号/任务数/配置份数仍有多处硬编码；`RuleDoc` 与 `RootEnv` 各维护一份配置名映射；`Cleaner.imScript/videoScript` 包缓存循环可继续收口。
+  - `LiquidBottomTabs` 可把阴影缓存拆到独立文件（需 Kotlin 构建验证）；`LiquidDockDefaults.occupiedHeight/contentClearance` 未暴露 `hasAction` 参数；`dbVacuum` 预估包含 `com.adgod.app` 而执行跳过，可统一口径。
+  - 本轮未做真机/构建验证；涉及 Kotlin 可见性/Compose 行为的改动建议在 Android 构建环境编译并跑一次底栏/弹窗冒烟。
+
+## 第 6 轮（2026-12-17）— 主题 F：体积与启动
+
+### 调研（/tmp/research，未进仓库）
+
+- **Now in Android**（`android/nowinandroid`，commit `2982e63`，Apache-2.0）：
+  - 读 `app/src/main/kotlin/com/google/samples/apps/nowinandroid/NiaApplication.kt`：`ImageLoader` 用 `dagger.Lazy` 延迟实例化；debug 下 StrictMode 的 `detectAll()` 用来发现主线程磁盘/网络访问。
+  - 读 `app/src/main/kotlin/com/google/samples/apps/nowinandroid/MainActivity.kt`：SplashScreen 保持到异步 UI 状态就绪，`onCreate` 不阻塞等待数据；读 `benchmarks/.../StartupBaselineProfile.kt`、`app/build.gradle.kts`：启动 profile 通过 `includeInStartupProfile = true`、`dexLayoutOptimization = true` 与 `androidx.profileinstaller` 落地。
+  - 采纳：把启动关键路径上的磁盘 IO/进程启动移出主线程、重对象按需初始化；不采纳 Baseline Profile/宏基准模块（本机无 Android 构建与真机基准链，无法生成、验证 profile 收益）。
+- **SD Maid SE**（`d4rken-org/sdmaid-se`，commit `48f4871`，GPL-3.0）：
+  - 读 `app/src/main/java/eu/darken/sdmse/main/ui/MainActivity.kt`：在 `super.onCreate` 前先按主题设置 `window.decorView` 背景色，避免 Compose 首帧前白/黑闪；读 `app/.../MainViewModel.kt`：首屏状态用阻塞初值播种，避免首帧先渲染默认值再跳变；读 `app/.../App.kt`：非 UI 初始化通过 `appScope.launch` 等异步展开，不阻塞 `onCreate`。
+  - 采纳：`window.setBackgroundDrawable(ColorDrawable(BgTop.toArgb()))` 提前到 `mochiEnableEdgeToEdge()`/`super.onCreate` 前，窗口底色与页面 `BgTop` 一致；启动日志与默认配置释放异步化。不采纳 Hilt/DataStore/多组件初始化架构（与当前单 Activity + AppState 结构差异过大）；仅阅读 GPL-3.0 项目，未复制代码。
+- **mochi-compose**（`feice11/mochi-compose`，commit `018fe69`，Apache-2.0；另核 `mochi-icons/api/android/mochi-icons.api`）：
+  - 读 `mochi-compose/src/androidMain/kotlin/ui/feice/mochi/theme/MochiGraphics.kt`：`MochiRendererEffect` 只登记生命周期、不提前创建 EGL 上下文；`MochiGraphicsWindowEffect` 把 `MochiBlurWarmup.run()` 放到 `Dispatchers.Default` 后台预热。
+  - 读 `mochi-icons/src/androidMain/kotlin/ui/feice/mochi/icons/MochiIonicons.android.kt` 与 `IconStore.kt`：首次取图标时 `IconStore.data()` 在主线程同步读取 `lucide.txt`（约 500KB）+ `lucide-aliases.txt`（约 20KB）并建 2170 项索引；`lucide-index.txt`（约 324KB）与 `lucide-zh.txt`（约 104KB）只在 `catalog()`/`search()` 使用；`preload()` 会同时预热数据表与搜索索引。
+  - 采纳：用 `MochiIonicons.exists(applicationContext, "trash")` 在后台线程只预热图标数据表（不读 428KB 的 catalog 索引资源），并捕获 `Throwable` 防止后台线程异常退出进程；不采纳 `preload(context)`（会额外解析当前页面不用的搜索索引，且与主线程共用同一把锁，收益不确定）。
+- **compose-samples**（`android/compose-samples`，commit `924e1b5`，Apache-2.0）：
+  - 读 `JetNews/app/src/main/java/com/example/jetnews/ui/home/HomeScreens.kt`、`PostContent.kt`：列表状态用 `rememberLazyListState`/`remember` 保持，避免重建；当前 adgod 首页/任务页固定任务数仍沿用第 2/4 轮的 Column 方案，不因本轮体积主题改动列表结构。
+  - 不采纳：把固定任务页改成 LazyColumn（会改变此前验证过的滚动/保留状态语义，无真机滚动数据支持）。
+- 许可证核对：上述项目为 Apache-2.0 或 GPL-3.0；本轮只借鉴思路与参数，未复制任何上游代码。另核对本仓库 `mochi-compose` 源码：`mochi-compose`/`mochi-icons` 不依赖 `material3`，`androidx.compose.material3` 只被 `LiquidDock.kt` 的 `Text`/`Icon` 使用。
+
+### 本轮改动
+
+改动文件：
+- `app/src/com/adgod/app/RootEnv.java`
+- `app/src/com/adgod/app/MainActivity.kt`
+- `liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/LiquidDock.kt`
+- `liquid-dock/build.gradle.kts`
+- `app/build.gradle.kts`
+- `gradle/libs.versions.toml`
+- `tools/test_ui_details.py`
+- `tools/test_size_startup.py`（新增）
+
+1. **启动路径主线程减负**
+   - `RootEnv.ensureAllAsync(Context)`：每进程启动一次后台线程执行 `ensureAll`，把首次启动 7 份默认配置的读取 + 原子写 + fsync 移出主线程；`readForTask` 在读取前 `awaitEnsure(5000)`，保证任务脚本不会因配置尚未释放而误报失败；同步 `ensureAll` 保留给测试/显式调用方。`MainActivity` 改调 `RootEnv.ensureAllAsync(applicationContext)`。
+   - `AppState.init()` 的 `loadRecentLogLines()`（最多 64KB 日志读取）与“adgod 3.4.9 就绪”日志追加移到 daemon 线程 `adgod-startup-log`；先读旧日志再写新日志，保持原有顺序；日志预览赋值仍用 `logGeneration` 校验，清空日志后旧读取不会回填；线程体捕获 `Throwable`。`init()` 仍同步读 `config.md`，保留 `统计清零` 首次启动立即生效的语义。
+   - `checkRoot()` 从 `init()` 移到 `AppState.onUiReady()`，由 `AdgodApp` 的 `LaunchedEffect(Unit)` 在首次组合提交后触发，避免 `su` 进程启动与首帧组合争抢；顶栏/设置页手动重新检测入口不变。
+   - `MainActivity.onCreate` 在 `mochiEnableEdgeToEdge()` 与 `super.onCreate` 前设置窗口背景为 `BgTop`，消除主题默认底色到首帧的闪屏。
+   - 启动时后台线程 `adgod-icon-warmup` 调用 `MochiIonicons.exists(applicationContext, "trash")` 预热图标数据表，减少首帧主线程解析 500KB `lucide.txt` 的阻塞；不调用 `preload`，不读取未使用的搜索索引资源；异常全部吞掉。
+2. **APK 体积：移除未用依赖，liquid-dock 去掉 material3**
+   - `LiquidDock.kt` 的 `Text` 改为 foundation `BasicText`（`labelStyle`/`badgeStyle` 显式合并 color/fontSize/fontWeight/lineHeight/shadow，保持原 `DockTextStyle`、行高、省略与徽标样式）；`Icon` 改为 foundation `Image` + `rememberVectorPainter` + `ColorFilter.tint`，保留 `contentDescription` 与 `Role.Image` 语义，`foreground == Color.Unspecified` 时不加 tint。
+   - `liquid-dock/build.gradle.kts` 删除 `implementation(libs.compose.material3)`；`app/build.gradle.kts` 删除未使用的 `implementation(libs.mochi.ios)`；`gradle/libs.versions.toml` 删除 `compose-material3`、`mochi-ios` 条目。`mochi-compose`/`mochi-icons` 自身不依赖 material3，移除后该依赖不再进入应用运行时类路径。
+3. **不采纳项与理由**
+   - 不把 `MochiConfirmationDialog(visible = false)` 改成条件组合：mochi 的对话框关闭依赖保持组合时的退出动画，提前移除会截断动画。
+   - 不移除 `compose-animation`：mochi-compose 源码使用 `AnimatedContent` 等完整 animation API，保留显式依赖避免构建解析风险。
+   - 不引入 Baseline Profile/宏基准模块：当前环境无 Android SDK/真机，无法生成与验证。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_size_startup.py`：**3 项通过，退出码 0**（新增）。
+  - 从真实 `RootEnv.java` 编译（stub `Context`/`AssetManager`，每次 asset 读取人为延迟 60ms）：`ensureAllAsync` 立即返回（<250ms），`readForTask("config.md")` 等待后台释放完成（>=300ms）并读到正确内容，7 份配置全部落盘，第二次 `ensureAllAsync` 立即返回（<100ms）。
+  - 静态校验：`MainActivity` 窗口背景在 `mochiEnableEdgeToEdge`/`super.onCreate` 前且颜色取 `BgTop`；`ensureAllAsync(applicationContext)` 已接线；`init` 不再直接读日志/调 `checkRoot`；`initStartupLog` 用 daemon 线程 + generation 守卫 + try/catch；`onUiReady` 由 `LaunchedEffect(Unit)` 调用；图标预热只调 `exists` 不调 `preload`。
+  - 静态校验依赖与渲染替代：`mochi-ios`/`compose-material3` 已从构建与版本目录移除；`LiquidDock.kt` 不再 import `androidx.compose.material3`，使用 `BasicText`×2、`rememberVectorPainter`、`ColorFilter.tint`、`Role.Image`；全仓库 Kotlin 源码无 material3 import。
+- 既有回归全部通过：`tools/test_cleanup_perf.py` 5 项 OK；`tools/test_code_quality.py` 6 项 OK（含全部 8 个 Java 源文件带 stub `javac --release 17` 编译）；`tools/test_glass_render.py` ALL PASS；`tools/test_security_safety.py` 9 项 OK；`tools/test_trash_legacy_warnings.py` 12 项 OK；`tools/test_ui_details.py` 8 项 OK（日志断言改为异步 `val recent = loadRecentLogLines()` + generation 守卫）。合计 46 项通过。
+- `git diff --check`：通过。
+- `javac --release 17` 单独编译 `RootEnv.java` 仅有缺少 `android.content.Context`/`AssetManager` 的预期符号错误，无语法错误；带 stub 全量编译通过。
+- 无 kotlinc/Android SDK：Kotlin 改动未编译，已逐行核对 `BasicText`/`Image`/`rememberVectorPainter`/`ColorFilter`/`semantics` 签名与类型、import 无重复、括号配对；未构建 APK、未在真机/模拟器运行，启动耗时与 APK 体积变化尚未实测。
+
+### 下一轮建议
+
+- 按轮换进入 **主题 G：电池与后台**：审查 `AdgodScheduler`/`ScheduleReceiver`/`BootReceiver`/`Notifier` 的唤醒与闹钟续排、`goAsync` 长任务、时区/时间变更重排、通知 channel 重复创建、root 命令并发队列与 IO 频率；先跑现有测试基线再改。
+- 主题 F 后续可继续深入（留待再次轮到 F，最好先有真机冷启动/APK 体积数据）：
+  - 用 `FrameMetrics` 对比本轮前后冷启动首帧与主线程阻塞，确认图标数据表后台预热是否与首帧有效重叠；若首帧仍有图标解析成本，可评估在后台预解析首页用到的少量 `ImageVector`（注意缓存 key 的 style/weight/optical）。
+  - 评估把 `AppState.init` 的 `config.md` 读取与 `统计清零` 处理也移出主线程（需处理与用户编辑配置的竞态，以及 legacy 中文配置迁移时的首次读取顺序）。
+  - 在可构建 Android 环境核对 `material3` 移除后的实际 APK 体积、`BasicText`/`Image` 底栏视觉与无障碍语义，并验证 `MochiIonicons.exists` 预热线程与 mochi 内部 `IconStore` 锁竞争；可再评估排除 `mochi-icons` 未用的 `lucide-index.txt`/`lucide-zh.txt` 资源（约 428KB 未压缩）是否值得。
+  - `RootEnv.ensureAllAsync` 在旧版中文文件名迁移场景下，`init()` 读取 `config.md` 可能先回退 assets（影响一次启动的 `统计清零` 判定）；后续可让 `init` 等待或先同步迁移 `config.md`。
+
+## 第 7 轮（2026-12-17）— 主题 G：电池与后台
+
+### 调研（/tmp/research，未进仓库）
+
+- **SD Maid SE**（`d4rken-org/sdmaid-se`，commit `48f4871`，GPL-3.0）：
+  - 读 `app-tool-scheduler/src/main/java/eu/darken/sdmse/scheduler/core/SchedulerRestoreReceiver.kt`：恢复广播白名单包含 `MY_PACKAGE_REPLACED` 与 `BOOT_COMPLETED`；只做幂等重排，不执行清理；用 `goAsync()` 但仅等待调度状态就绪后迅速 `finish()`。
+  - 读 `SchedulerManager.kt`：按唯一 work 名 `enqueueUniqueWork(..., REPLACE/APPEND_OR_REPLACE)` 保证每项只留一个待执行；可选 `setRequiresBatteryNotLow`/`setRequiresCharging` 约束；调度状态与配置变化统一对账。
+  - 读 `SchedulerWorker.kt`：长任务交给 WorkManager worker；`finally` 里无条件重排下一次；失败/重试也不返回 `Result.failure` 以免切断循环链；需要长时运行时声明 foreground info。
+  - 读 `SchedulerNotifications.kt`：通知 channel 在组件初始化时只创建一次；进度/结果通知分离。
+  - 读 `Schedule.kt`：用本地时区 + `plusDays` 日历运算保持本地 H:mm（含 DST 说明）；对“过早重排”有保护。
+  - 采纳：恢复广播幂等重排；配置/排程失败不静默停排；通知 channel 每进程只建一次；错误在 `finally` 之后仍可恢复续排的思路。
+  - 不采纳：WorkManager + Hilt + foreground worker 整套迁移（需新增依赖/前台服务类型/通知与真机验证，本轮无 Android 构建与设备环境）；电量/充电约束（会改变用户明确设定的定时合同，且当前无对应配置项）。
+- **Now in Android**（`android/nowinandroid`，commit `2982e63`，Apache-2.0）：
+  - 读 `core/data/src/main/kotlin/com/google/samples/apps/nowinandroid/core/data/util/TimeZoneMonitor.kt`：监听 `ACTION_TIMEZONE_CHANGED`，Android R+ 读取 `EXTRA_TIMEZONE`，用 `distinctUntilChanged`/`conflate`/`shareIn` 合并重复通知，说明时区变化必须触发本地时间重算。
+  - 读 `sync/work/src/main/kotlin/com/google/samples/apps/nowinandroid/sync/initializers/SyncInitializer.kt` 与 `SyncWorkHelpers.kt`：唯一工作名 + `ExistingWorkPolicy.KEEP` 去重；通知 channel 在构建通知时按需创建。
+  - 读 `sync/workers/SyncWorker.kt`：`OneTimeWorkRequest` 的 `setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)`，配额不足时退化为普通任务而不是失败。
+  - 采纳：时区/手动改时后重排；重排使用同 requestCode + `FLAG_UPDATE_CURRENT` 保持幂等，每个任务始终只有一个 PendingIntent 闹钟；不监听 `DATE_CHANGED`（每天午夜唤醒一次得不偿失）。
+  - 不采纳：引入 WorkManager/Expedited 工作（同上，需构建与真机验证）。
+- **Magisk**（`topjohnwu/Magisk`，commit `8f7824a`，GPL-3.0）：
+  - 读 `app/core/src/main/java/com/topjohnwu/magisk/core/Receiver.kt`：广播按 action 白名单分发，`MY_PACKAGE_REPLACED` 有独立处理分支。
+  - 读 `app/core/src/main/java/com/topjohnwu/magisk/core/JobService.kt`：长时后台工作用 `JobScheduler`/`JobService` + `jobFinished`，可声明周期/网络/空闲约束。
+  - 采纳：广播 action 白名单 + 幂等恢复；`MY_PACKAGE_REPLACED` 只恢复排程、不触发清理。
+  - 不采纳：本轮不把清理直接迁到 `JobService`（同 SD Maid 迁移理由；且 `setAndAllowWhileIdle` 触发后普通 Job 在 Doze 下可能延迟，需真机确认前台执行路径）。
+- 只借鉴思路与参数，未复制任何上游代码；SD Maid SE/Magisk 为 GPL-3.0 仅作阅读对照，Now in Android 为 Apache-2.0。
+
+### 本轮改动
+
+改动文件：
+- `app/src/com/adgod/app/AdgodScheduler.java`
+- `app/src/com/adgod/app/BootReceiver.java`
+- `app/src/com/adgod/app/ScheduleReceiver.java`
+- `app/src/com/adgod/app/Notifier.java`
+- `app/src/com/adgod/app/MainActivity.kt`
+- `app/src/com/adgod/app/RuleDoc.java`
+- `app/AndroidManifest.xml`
+- `app/assets/admin/config.md`
+- `tools/test_code_quality.py`（补齐 Intent/Log stub）
+- `tools/test_battery_background.py`（新增）
+
+1. **系统时间/时区/应用更新后幂等重排**
+   - `AndroidManifest.xml` 的 `BootReceiver` intent-filter 增加 `MY_PACKAGE_REPLACED`、`TIME_SET`、`TIMEZONE_CHANGED`（保留 `BOOT_COMPLETED`）；不加 `DATE_CHANGED`，避免每天午夜无意义唤醒耗电。
+   - `BootReceiver` 新增 `handlesAction` 白名单（4 个系统受保护广播），只调用 `rescheduleAll` 重排、绝不执行清理；非白名单直接返回；保留 `goAsync()` + 后台线程 + `finally pending.finish()`。`rescheduleAll` 用同 requestCode + `FLAG_UPDATE_CURRENT`，重复触发保持每任务仅一个闹钟。
+2. **配置读取失败不再静默永久停排 / 不再被默认配置误取消**
+   - `AdgodScheduler.rescheduleAll` 改用 `RootEnv.readForTask`（严格读取）；读取失败返回 `-1` 并保留现有闹钟，不再用 assets 默认 `定时任务=0` 取消用户排程。保存配置/手动重排 toast 与设置页文案分别提示“读取配置失败”或“总开关/任务开关未开，或时间格式无效”。
+   - `onAlarm` 改为返回结构化状态码（`SKIP/RUN/CONFIG_RETRY/CONFIG_STOPPED/RUN_RESCHEDULE_FAILED`）；配置读取失败时 fail-closed 不执行清理，按 30 分钟间隔最多重试 3 次（`MAX_CONFIG_RETRIES=3`），重试序号写入 PendingIntent extra `retry_attempt`（随进程重启保留，无需额外 SharedPreferences/IO），总唤醒次数有上限；成功读取后正常排下一天并重置 extra=0。
+   - 检查 `schedule()` 返回值：`setAndAllowWhileIdle` 抛错时不再忽略，返回 `RESULT_RUN_RESCHEDULE_FAILED`，本次任务仍执行但通知文案明确提示“下次排程失败，请手动重新排程”。
+3. **Receiver/通知路径的后台健壮性与耗电细节**
+   - `ScheduleReceiver` 读取 `retry_attempt` 并按状态处理：首次配置失败通知“已延后”（后续重试不重复打扰），达到上限通知“已暂停”；`Cleaner.run` 抛 RuntimeException 也发失败通知；`pending.finish()` 仍在 `finally`；已有“先续排下一天再执行清理”的顺序保持不变。
+   - `Notifier` 每进程只创建一次通知 channel（`channelReady`），避免每次通知重复 binder 调用；保留原 `IMPORTANCE_LOW`、固定通知 ID 与不可变 PendingIntent。
+   - `MainActivity.runAsync` 把 `Notifier.maybeNotify` 移出 `runOnUiThread`，在后台线程完成读配置与通知调用，避免主线程磁盘 IO/系统服务绑定；`explainKey` 时间键说明补充“省电时可能延后”。
+4. **Doze/非精确闹钟文案修正**
+   - `AdgodScheduler` 类注释、`config.md`、`RuleDoc` 配置说明统一改为“非精确闹钟，省电/Doze 下可能延后数分钟至一小时以上；开机、时区/时间变更、应用更新后自动重排；配置读取失败会延后重试并通知”，替换原来“延迟几分钟”的过窄描述。
+5. **不采纳项与理由**
+   - 不把 90–240 秒清理从 `goAsync` 迁到 WorkManager/JobScheduler/前台服务：需新增依赖或前台服务类型、权限、通知与 Doze 行为验证，当前环境无 Android 构建与真机，贸然改会引入不可验证的后台执行风险；留作下一轮 G 深化项。
+   - 不按同时间合并闹钟/串行化定时任务：默认配置 2:35 有三项任务，合并或串行会改变广播时限与通知行为，需真机验证后再做；也不做“运行中跳过”以免默认同刻任务被静默丢弃。
+   - 不监听 `DATE_CHANGED`：每天午夜唤醒只为重排属于净增耗电；时区/手动改时/包更新已覆盖实际偏移场景。
+   - 不新增“低电量/充电时才运行”约束：当前配置无此合同，自动跳过会改变用户明确开启的定时清理行为；如后续增加配置键再评估。
+   - `Notifier.enabled` 保留配置缺失时回退 assets 默认（`通知=1`）：这样配置损坏时“配置读取失败/已暂停”告警仍能送达用户。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_battery_background.py`：**9 项通过，退出码 0**（新增）。
+  - 用最小 Android stub 编译真实 `AdgodScheduler.java`、`BootReceiver.java`、`ScheduleReceiver.java`、`Notifier.java`、`RootEnv.java` 并运行真实逻辑（fake AlarmManager/PendingIntent/NotificationManager/Context）。
+  - 覆盖：`onAlarm` 正常续排（`retry=0`、`RTC_WAKEUP`、次日时间未来且合理）与禁用任务取消；配置缺失时 30 分钟延迟、`retry_attempt` 递增 1→2→3、第 4 次停止且不再排闹钟、`rescheduleAll` 返回 -1 且不取消/不新增闹钟；`AlarmManager` 抛错时返回 `RESULT_RUN_RESCHEDULE_FAILED`；BootReceiver 四类系统广播白名单/非法广播忽略/重排计数；ScheduleReceiver 成功/失败/超时/异常通知、配置重试与停止通知（首次与最终各一次，中间重试不重复）、排程失败仍执行任务并在通知带提示；通知 channel 两次通知只创建一次。
+  - 静态校验：manifest 新增 4 个 action 且无 `DATE_CHANGED`；`rescheduleAll`/`onAlarm` 均用严格 `readForTask`、检查 `schedule` 返回值；`Notifier.maybeNotify` 位于 `runOnUiThread` 之后；文案不再含“延迟几分钟”。
+- 既有回归全部通过：`tools/test_cleanup_perf.py` 5 项 OK；`tools/test_code_quality.py` 6 项 OK（含全部 8 个 Java 源文件带 stub `javac --release 17` 编译）；`tools/test_glass_render.py` ALL PASS；`tools/test_security_safety.py` 9 项 OK；`tools/test_size_startup.py` 3 项 OK；`tools/test_trash_legacy_warnings.py` 12 项 OK；`tools/test_ui_details.py` 8 项 OK。合计 52 项 unittest + glass 脚本全部通过。
+- `git diff --check`：通过。
+- 单独 `javac --release 17` 检查改动的 4 个 Java 文件仅有缺少 `android.*` 的预期符号错误，无语法错误；带 stub 全量编译通过。
+- 无 kotlinc/Android SDK：Kotlin 改动仅 `MainActivity.kt` 的 `runAsync` 通知顺序、toast 文案与 `explainKey` 文本，已逐行核对括号/缩进/字符串与 `when` 表达式类型；未构建 APK、未在真机/模拟器验证闹钟、Doze、通知与广播时限。
+
+### 下一轮建议
+
+- 按轮换进入 **主题 H：测试覆盖**：给核心逻辑补 Python 回归测试并运行；可优先覆盖尚未有直接测试的 `RootDirectory` 路径/大小解析、`ScanModels` 协议解码边界、`FrameMetricsRecorder` 统计/导出格式、`Cleaner` 关键 shell 函数边界，以及 `MainActivity` 配置解析/状态恢复的静态与逻辑回归；先跑现有 8 个脚本基线。
+- 主题 G 后续可继续深入（留待再次轮到 G）：
+  - 在可构建 Android/真机环境把定时清理从 `ScheduleReceiver` 的 `goAsync` 长任务迁到 `JobScheduler`/WorkManager 前台 worker（参考 SD Maid `SchedulerWorker`），验证 Doze 投递延迟、10 分钟 job 上限、进程回收续跑与通知权限拒绝路径；不要用唤醒锁硬扛。
+  - 评估同一 `H:mm` 多个任务的闹钟合并/批处理（默认配置 2:35 有 logcat/数据库/短视频三项），减少唤醒与并发 root；需先设计单广播多任务协议与失败通知汇总，并在真机验证广播时限。
+  - 统一 UI 手动清理与定时清理的串行 root 队列/互斥（`OPTIMIZATION.md` P2），避免回收站索引并发；需保证 UI 不被后台长任务无限阻塞。
+  - 继续细化 `rescheduleAll` 结构化返回（scheduled/disabled/invalid/failed 分项）与 UI 失败条目展示；评估 `nextTrigger` 在 DST/时区边界用 `java.time`（minSdk 26 可用）替换 `Calendar` 的跨时区单测。
+  - `RootShell` 超时路径仍存在“`kill()` 后再 `finally` 重复强杀”和只杀直系 `su` 子进程的问题，可在真机确认进程组清理方案后再改。
+
+## 第 8 轮（2026-12-17）— 主题 H：测试覆盖
+
+### 调研（/tmp/research，未进仓库）
+
+- **SD Maid SE**（`d4rken-org/sdmaid-se`，commit `48f4871`，GPL-3.0）：
+  - 读 `app-common/src/test/java/eu/darken/sdmse/common/hashing/HasherTest.kt`：对字符串与文件两种入口分别做直接输入/输出断言（MD5/SHA1/SHA256 固定向量），边界样例放在同一测试类中逐条断言。
+  - 读 `app-common-io/src/test/java/eu/darken/sdmse/common/files/local/ipc/FileOpsHostTest.kt`：用真实临时目录跑文件操作，类注释明确列出因依赖设备 `android.system.Os`/Robolectric 而**不覆盖**的路径及原因；测试结束统一 `cancelAndJoin` 后清理目录。
+  - 读 `app-common-io/src/test/java/eu/darken/sdmse/common/pkgs/PkgExtensionsTest.kt`：用小 fixture builder 覆盖纯分类逻辑的启用/禁用/系统/隐藏/归档矩阵。
+  - 读 `app-tool-scheduler/src/test/java/eu/darken/sdmse/scheduler/core/ScheduleTest.kt`：按时间边界（时区、冲突、刚好错过、重排）列矩阵逐条断言；读 `app-common-io/src/test/java/eu/darken/sdmse/common/root/RootManagerTest.kt`：用计数 probe 验证记忆化与刷新失效。
+  - 采纳：真实临时文件系统 + 边界矩阵 + 明确声明“本环境不覆盖的设备路径”；不采纳 kotest/mockk/Robolectric（本机无 Android 测试依赖与构建链），仅阅读 GPL-3.0 源码未复制。
+- **Now in Android**（`android/nowinandroid`，commit `2982e63`，Apache-2.0）：
+  - 读 `core/common/src/test/kotlin/com/google/samples/apps/nowinandroid/core/common/result/ResultKtTest.kt`：纯 JVM 测试只覆盖无 Android 依赖的公共逻辑，直接断言结果状态与错误分支，不启动 UI。
+  - 采纳：把可执行的 Java/Shell 核心逻辑与无法在本机编译的 Kotlin UI 逻辑分开测试；不采纳其 JUnit/Turbine 依赖栈。
+- **compose-samples**（`android/compose-samples`，commit `924e1b5`，Apache-2.0）：
+  - 读 `Jetcaster/core/domain/src/test/kotlin/com/example/jetcaster/core/domain/PodcastCategoryFilterUseCaseTest.kt`：用 test double 驱动纯领域逻辑，覆盖空输入与正常输入分支；不依赖 Compose 渲染即可回归业务规则。
+  - 采纳：对无 Kotlin 编译器的 Kotlin 逻辑采用“可执行 shell 模板 + 源码契约断言”的双层回归，并明确不把翻译后的 Python 模型当生产代码测试。
+- 只借鉴思路与参数，未复制任何上游代码。
+
+### 本轮改动
+
+改动文件：
+- `tools/test_core_logic.py`（新增，14 项 unittest）
+- `app/src/com/adgod/app/Cleaner.java`（4 处边界修复）
+- `OPTIMIZE-LOG.md`
+
+1. **新增 `tools/test_core_logic.py`（14 项回归）**
+   - **真实 Java 可执行测试**：用最小 Android stub `javac --release 17` 编译真实 `Cleaner.java`/`RootEnv.java`/`RootShell.java`/`AdgodScheduler.java` 与 `LogicHarness`，覆盖：
+     - `Cleaner.parseStats` 空/多行/CRLF/非法数字/行首锚定/饱和累加；
+     - `val`/`valInt`/`readList`/`normalizeWhitePath`/`isWhite`/`safeJunkPath`/`safeRulePath`/`selectionRoot`/`isSelectionPathAllowed`/`norm`/`classify` 边界矩阵；
+     - `RootEnv` 名字映射（null/大小写/简写/穿越/未知）、BOM 读写、缺失/空/超 8MB 回退与 `readForTask` 失败关闭、`reset` 恢复默认与未知名校验、`ensureAll` 旧中文名迁移且不覆盖已有文件；
+     - `RootShell.quote`/`Result` 字段与 `combined()`、`AdgodScheduler.configValue`（CRLF/全角等号/注释/重复键首项生效）；
+     - `Cleaner.TASKS` 28 项分组、`SCHEDULE` 12 项、`MainActivity.OneClickTaskConfigKeys` 20 项与 `config.md` 键的三方一致性。
+   - **真实生成 shell 沙盒执行**：覆盖 `deleteSelectedScript`（非回收站去重、范围/扩展名/软链/越界拒绝、含单引号/制表符/换行文件名、空列表拒绝）、`trashSelectedScript`（恢复/永久删除/字节统计/非法项忽略/Base64 键含特殊路径）、`trashRestoreScript`（尾斜杠原路径拒绝）、`trashListScript`（跳过缺失对象与非法记录）、`trash1`（黑名单尾斜杠根目录被拒绝）、`dex2`（实际编译按 `编译应用` 通配过滤并排除 `com.adgod.app`）、协议函数（空 Base64 拒绝、`adgod_pair_safe` 尾斜杠/穿越/保留叶名拒绝）。
+   - **Kotlin 内嵌 shell 模板执行**：从 `RootDirectory.kt` 提取真实 `read`/`sizes` 模板在临时目录执行，覆盖空格/制表符/换行/中文/引号/短横线文件名、文件目标 `F` 头、缺失父目录退出 3、`sizes` 的 `?` 失败行与 `lines()` 尾空行契约；并静态锁定解析分支顺序、排序比较器与提示优先级。
+   - **Kotlin 纯逻辑源码契约**：`ScanModels.kt` 的 Base64 正则/规范重编码/严格 UTF-8/路径与 NUL 校验、`displayCandidatePath` 分支顺序与 `\uXXXX` 小写格式；`FrameMetricsRecorder.kt` 的 22 列导出表头与逐行 22 字段、摘要/空标记、统计公式/阈值/阶段顺序/清理与关闭路径；`MainActivity.kt` 的 `logPath`/`dfPaths`/`duplicateSize` 实际正则用例，以及配置解析、状态恢复、日志保留/轮转、协议解析、`human`/`formatDuration` 契约。
+2. **写测试时发现并修复的 4 处边界缺陷（均有回归覆盖）**
+   - `Cleaner.parseStats` 改为仅匹配行首 `STAT=`/`EST=` 整行，并使用饱和加法：避免文件名中的 `/tmp/STAT=9|99` 被误计、`Long` 溢出回绕为负数。
+   - `safeJunkPath`/`safeRulePath` 拒绝末尾 `/`：此前黑名单 `/storage/emulated/0/` 或 `/data/local/tmp/` 会绕过根目录/受保护目录判断，被当作整目录清理根；规则源/目标 `/storage/emulated/0/` 同样绕过根目录保护。
+   - `selectionProtocolFunctions` 的 `adgod_decode_item` 拒绝空输入与解码后空路径：与 `adgod_decode_path` 和 `ScanModels.decodeProtocolPath` 的非空约定一致。
+   - `trashShellFunctions` 的 `adgod_pair_safe` 拒绝原路径以 `/` 结尾：此前恢复时 `mkdir -p "${orig%/*}"` + `mv` 会把对象移进目录却报告成功并删除索引记录。
+3. **不采纳项与理由**
+   - 不引入 kotest/mockk/Robolectric/JUnit 测试栈：本机无 Android 构建链与依赖缓存，新增测试应能直接 `python3 tools/test_core_logic.py` 运行。
+   - 不把 Kotlin 纯函数翻译成 Python 模型当作“生产代码测试”：Python 模型只能测模型自身；本轮仅对可执行的真实 Java/Shell 做行为测试，对 Kotlin 采用源码契约与真实 shell 模板执行，并在文件头明确列出设备专属未覆盖项。
+   - 本轮未改 `MainActivity.kt`/其他 Kotlin 文件，避免无编译器环境下引入 UI 回归。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_core_logic.py`：**14 项通过，退出码 0**（新增；约 19s）。
+  - 覆盖上述 Java 可执行边界、沙盒 shell 脚本、`RootDirectory` 真实模板执行、Kotlin 源码契约与跨文件配置一致性。
+- 既有回归全部通过：`tools/test_cleanup_perf.py` 5 项 OK；`tools/test_security_safety.py` 9 项 OK；`tools/test_trash_legacy_warnings.py` 12 项 OK；`tools/test_code_quality.py` 6 项 OK（含全部 8 个 Java 源文件带 stub `javac --release 17` 编译与 28 项任务脚本 `sh -n`）；`tools/test_ui_details.py` 8 项 OK；`tools/test_size_startup.py` 3 项 OK；`tools/test_battery_background.py` 9 项 OK；`tools/test_glass_render.py` ALL PASS。合计 66 项 unittest + glass 脚本全部通过。
+- `git diff --check`：通过。
+- 单独 `javac --release 17` 检查 `Cleaner.java` 仅有缺少 `android.*`/`RootShell`/`RootEnv` 的预期符号错误，无语法错误；带 stub 全量编译通过。
+- 本轮未改 Kotlin 源码，无需 Kotlin 语法自查；未构建 APK、未在真机/模拟器运行（真机行为仍以设备测试为准）。
+
+### 下一轮建议
+
+- 按轮换进入 **主题 I：调研轮**：深挖一个成熟开源项目（可结合本轮已读的 SD Maid SE 调度/去重/文件操作或 mochi-compose 渲染/主题），产出对比清单并落地性价比最高的一项；候选切入点包括 `Cleaner` 任务脚本的预估/实际口径统一（`dex2` 预估未按 `编译应用` 过滤且含自身、`dbvacuum` 预估含 `com.adgod.app`、`adgod_rmdir_list` 预估未套白名单）、`empty` 的 Android/data `.nomedia` 与 `.adgod.*` 保护、`loadRecentLogLines` 窗口起始行边界。
+- 主题 H 后续可继续深入（留待再次轮到 H，最好在有 Android 构建环境后）：
+  - 把 `MainActivity` 的配置解析/协议解析提取为可执行纯 Java 辅助并用现有 harness 做行为测试；目前 `parseKeyValue`/`valueOf`/`parseConfig`、`decodeProtocolPath`、`displayCandidatePath`、`FrameMetricsRecorder` 仅源码契约覆盖，Kotlin 编译型单测仍需 kotlinc/JVM 环境。
+  - 继续补 Cleaner 未执行脚本的边界：`empty`/`logfiles`/`corpse`/`cachetop`/`brokenlink`/`oldfile`/`dbvacuum`/`storage` 的异常路径、超时/截断/符号链接与白名单交互；给 `deleteSelectedScript`/`trashSelectedScript` 增加路径含换行/单引号/超长/重复项的更多 fuzz 样例。
+  - 评估把 `MainActivity` 配置解析中 `parseKeyValue` 与 `Cleaner.val`/`AdgodScheduler.configValue` 的混合分隔符语义统一（当前 `a＝b=c` 在三处结果不同），并为 `统计清零` 正则补全角空白（U+3000）与 CRLF 用例；修复前先确认旧配置兼容策略。
+  - 在真机/Android 构建环境补 `FrameMetricsRecorder` 回调线程/导出格式与 LiquidDock 底栏冒烟测试，并记录基线（avg 10.9ms / p95 21.2ms）复测结果。
+
+## 第 9 轮（2026-12-17）— 主题 I：调研轮（空文件/空目录清理保护与预估口径）
+
+### 调研（/tmp/research，未进仓库）
+
+- **SD Maid SE**（`d4rken-org/sdmaid-se`，commit `48f4871`，GPL-3.0）：
+  - 读 `app-tool-systemcleaner/src/main/java/eu/darken/sdmse/systemcleaner/core/filter/stock/EmptyDirectoryFilter.kt`：`protectedBaseDirs` 保护 DCIM/Pictures/Movies/Music/Download/Documents 等顶层目录及 `Android/data`、`Android/media`、`Android/obb`；`pkgAreas` 排除 Android/data、Android/media、Android/obb 下的一级包名目录与二级 `files`/`cache`；`pathExclusions` 排除 `.stfolder`（Syncthing 标记）与 `.trash-storage`（Android 17 MediaProvider 回收站）；空目录判定递归检查子树并用 `subtreeCache` 合并同一目录的重复列举，遇到首个文件即停止列举。
+  - 读 `app-tool-systemcleaner/src/test/java/eu/darken/sdmse/systemcleaner/core/filter/stock/EmptyDirectoryFilterTest.kt`：用例明确断言顶层受保护目录、Android/data 包名目录与 `files`/`cache` 不删，嵌套空目录只列一次，不可读目录阻断祖先。
+  - 读 `app-tool-appcleaner/src/main/java/eu/darken/sdmse/appcleaner/core/forensics/filter/DefaultCachesPublicFilter.kt`、`ThumbnailsFilter.kt`：`IGNORED_FILES = listOf(".nomedia")`，匹配到 `.nomedia` 直接返回 null；读 `app-tool-corpsefinder/src/main/java/eu/darken/sdmse/corpsefinder/core/filter/PublicDataCorpseFilter.kt`：`excludedNames` 含 `.nomedia`、`hosts`、`lost+found`。
+  - 采纳：`.nomedia` 作为媒体标记文件不参与删除（对应 adgod 的共享 `SKIP_CASE` 与 `empty` 的 Android/data 分支）；空目录清理保护 Android 子树与 `.stfolder`/`.trash-storage` 标记目录；清理前统一应用白名单/保护规则，而不是预估与实际各一套口径。
+  - 不采纳：`subtreeCache`/递归空树单次列举与 `filterDistinctRoots` 删除框架（需要常驻状态和 Kotlin 侧文件系统抽象，当前纯 shell 脚本用有界 3 轮 `find -depth -empty` + `rmdir` 已可验证）；也不引入其 Hilt/DataStore/排除规则配置体系。
+- **ClearBox**（`FLYCOM-E/ClearBox`，commit `16b2968`，GPL-3.0）：
+  - 读 `src/storage_clean.c`：`storage_clear` 在内部存储根跳过 `Android` 目录（由专门缓存清理函数按白名单处理）；删除空文件时明确跳过 `.nomedia`；跳过符号链接；只在子目录清空后才 `remove` 目录本身，`home == 0` 不删除存储根；`.thumbnails` 单独处理。
+  - 读 `src/INCLUDE/utils.c`：`s_remove` 返回实际删除字节数、`get_path_size` 跳过符号链接；`src/app_cache_clean.c` 通过包名白名单决定是否清缓存。
+  - 采纳：空目录深度清理跳过整个 `SD/Android` 子树（宁可少删，不碰应用私有布局）；`empty` 的 Android/data 零字节扫描显式排除 `.nomedia`；共享 `SKIP_CASE` 统一保护 `.nomedia`。
+  - 不采纳：ClearBox 的 C 程序整体架构、包名缓存白名单语义（与 adgod 现有 whitelist.md 前缀白名单不同）；仅阅读 GPL-3.0 源码，未复制代码。
+
+### 本轮改动
+
+改动文件：
+- `app/src/com/adgod/app/Cleaner.java`
+- `tools/test_core_logic.py`
+- `OPTIMIZE-LOG.md`
+
+1. **`.nomedia` 媒体标记保护**
+   - `SKIP_CASE` 增加 `*/.nomedia|.nomedia` 跳过：所有走 `adgod_rm_list` 的任务（`trash1`/`app`/`system`/`wx`/`qq`/`dy`/`thumbclean`/`logfiles` 等）都不再删除 `.nomedia`，避免缓存目录被媒体扫描器重新索引；`empty` 的 `COMMON_SCAN_DIRS` 分支原本已有 `! -name '.nomedia'`，本轮补齐 Android/data `*/cache/*` 分支缺失的 `! -name '.nomedia'`，使两处规则一致。
+   - `adgod_rm_list` 的 `ADGOD_EST=1` 分支复用同一 `SKIP_CASE`，预估与实际删除口径一致。
+2. **空目录清理保护 Android 子树与系统标记目录**
+   - `emptyDirScript` 的 `find` 增加 `! -path '<SD>/Android' ! -path '<SD>/Android/*'`，不再删除 `Android/data`、`Android/obb`、`Android/media` 根目录、一级包名目录及 `files`/`cache` 等应用私有目录（对齐 ClearBox 跳过 Android 目录与 SD Maid 保护包目录/子目录的思路）。
+   - 新增 `RMDIR_SKIP_CASE`，在 `adgod_rmdir_list` 实际删除与预估计数两条路径统一跳过 `*/.adgod-trash`、`*/.stfolder`、`*/.trash-storage` 及其子树；覆盖 `emptyDir`、`empty`、`trash1` 的空目录清理。
+   - `emptyDirScript` 预估模式（`ADGOD_EST=1`）只跑一轮 `find`，修复原三轮回环把同一批空目录重复计入 3 次的问题。
+3. **预估口径与实际执行对齐**
+   - `adgod_rmdir_list` 的 `ADGOD_EST=1` 分支不再直接 `adgod_count` 列表项数，而是逐项套用 `RMDIR_SKIP_CASE` 与 `WHITE_SKIP_CASE` 后计数，白名单目录不再被算入预估。
+   - `dex2Script` 预估分支复用实际执行的 `编译应用` 通配过滤、排除 `com.adgod.app`，并在 `cmd` 不存在时返回 `STAT=0|0`（原预估直接统计全部第三方包且不过滤）。
+   - `dbVacuum` 预估分支改为与实际相同的 `/data/data/*/databases/*.db` 一级 glob，并排除 `*com.adgod.app*`（原 `find -path '*/databases/*.db'` 会统计嵌套子目录数据库和自身数据库）。
+4. **不采纳项与理由**
+   - 不把 `emptyDir` 改为 SD Maid 的递归子树缓存/单次根目录删除：当前 3 轮有界 `find -depth -empty` 已由回归覆盖嵌套空目录，且无需引入跨任务状态；深度超过 3 层的空链留待后续评估。
+   - 不对 `emptydir` 增加更多相册目录白名单细化：现有 `*/DCIM*` 等整子树排除偏保守，本轮只补 Android 子树与标记目录，避免放宽既有保护。
+   - 未改 `MainActivity`/Kotlin 源码：本轮聚焦清理引擎可执行 shell 逻辑，避免无 Kotlin 编译器环境下引入 UI 风险。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_core_logic.py`：**20 项通过，退出码 0**（新增 6 项，约 20s）。
+  - 新增覆盖：`empty` 预估/实际一致保留 Android/data 与 `.cache` 的 `.nomedia`，删除零字节文件与空目录（`STAT=4|0`）；`trash1` 保留 `.thumbnails/.nomedia`（预估/实际均 `STAT=1|3`）；`emptydir` 保护 Android 子树、`.stfolder`、`.trash-storage`、`.adgod-trash`、DCIM，预估 `STAT=1|0` 不重复计数、实际两轮删除嵌套空目录 `STAT=2|0`；`trash1` 空目录预估尊重白名单（`STAT=2|1`）；`dex2` 预估按 `编译应用=com.example.*` 过滤并排除自身（`STAT=1|0`，`app` 模式 `STAT=2|0`）；`dbvacuum` 预估只计 `/data/data/*/databases/*.db` 且排除自身（`STAT=1|0`）。
+  - 同步修正测试沙盒 `sandbox()` 对根 `/cache` 的替换，避免把 `find` 的 `'*/cache/*'` 模式误改；不改变生产代码。
+- 既有回归全部通过：`tools/test_cleanup_perf.py` 5 项 OK；`tools/test_security_safety.py` 9 项 OK；`tools/test_trash_legacy_warnings.py` 12 项 OK；`tools/test_code_quality.py` 6 项 OK（含全部 8 个 Java 源文件带 stub `javac --release 17` 编译与 28 项任务脚本 `sh -n`）；`tools/test_ui_details.py` 8 项 OK；`tools/test_size_startup.py` 3 项 OK；`tools/test_battery_background.py` 9 项 OK；`tools/test_glass_render.py` ALL PASS。合计 72 项 unittest + glass 脚本全部通过。
+- `git diff --check`：通过。
+- 单独 `javac --release 17` 检查 `Cleaner.java` 仅有缺少 `android.content.Context`/`RootShell` 的预期符号错误，无语法错误；带 stub 全量编译通过。
+- 本轮未改 Kotlin 源码，无需 Kotlin 语法自查；未构建 APK、未在真机/模拟器运行（`.nomedia`/Android 目录保护与预估口径均通过生成的真实 shell 脚本在临时文件系统执行验证，设备行为仍需真机确认）。
+
+### 下一轮建议
+
+- 按轮换进入 **主题 A：清理引擎性能（更深标准）**：先跑现有测试基线，再审查剩余重复遍历与 IO：
+  - `trash1` 对每个 junk 根分别 `find` 文件与空目录，可评估合并遍历或一次 `find` 同时收集文件/目录；`empty` 对每个 COMMON 目录做文件+目录两次 `find`，可评估复用扫描结果。
+  - `app`/`wx`/`qq`/`dy` 每个包循环 `find` 两个外部 cache 目录 + 两个内部 base，可评估合并 `find` 路径参数或减少子进程；`dupscan`/`bigFiles` 的 `stat` 与排序流程可对照 SD Maid `ChecksumSleuth` 继续评估。
+  - 主题 A 关注点：保持预估/实际口径一致（本轮已对齐 `rmdir`/`dex2`/`dbvacuum`），性能优化后回归测试需同时锁定脚本输出与 `STAT`。
+- 主题 I 后续可继续深入（留待再次轮到 I）：
+  - 评估 `emptyDir` 深度超过 3 层的空目录链（当前 3 轮上限），参考 SD Maid `EmptyDirectoryFilter` 的递归空树判定设计单次 shell 方案，并用 4–6 层嵌套空目录做回归。
+  - 评估 `trash1` 规则垃圾对 `Android/data` 广扫与白名单的交互是否还有可收紧处（例如 `.nomedia` 保护后空目录根保留行为），以及 `empty` 目录扫描是否应排除 `.stfolder`/`.trash-storage` 的 `find` 输出以减少无效 rmdir 尝试。
+- 其他轮次可继续跟进：`MainActivity.loadRecentLogLines` 窗口起始字节恰在换行后的边界（当前 `substringAfter('\n', "")` 会丢第一条完整行，可用 `start > 0` 时读取 `start-1` 字节判断前驱是否为换行修复）；`FrameMetricsRecorder` 真机复测；主题 G 的串行 root 队列与 WorkManager/JobScheduler 评估仍待 Android 构建环境。
+
+## 第 10 轮（2026-12-17）— 主题 A：清理引擎性能（更深标准：合并重复遍历，减少子进程孵化）
+
+### 调研（/tmp/research，未进仓库）
+
+- **SD Maid SE**（`d4rken-org/sdmaid-se`，commit `48f4871`，GPL-3.0）：
+  - 读 `app-tool-systemcleaner/.../core/SystemCrawler.kt` 的 `crawl()`：把所有 filter 声明的 `targetAreas()` 求并集（`filters.map { it.targetAreas() }.flatten().toSet()`），对每个目标区域**只 `walk()` 一遍**（`onFilter` 内联全局跳过与排除规则），条目再经 `flatMapMerge` 喂给全部 filter 匹配——"一次遍历，多方消费"，避免每个 filter 各自遍历文件系统。
+  - 采纳：把"每个垃圾根/扫描目录各孵化一次 `find`"改为"全部根作为一次 `find` 的多个路径参数"（shell 版的单次遍历多方消费）；不采纳其 Kotlin Flow/Hilt 框架与并发遍历参数（当前纯 shell 保序与错误传播更可验证）。
+- **BasicCleaner**（commit `190ad0e`）：读 `service.sh:138-139`：`for dir in \`find /data/data -type d -iname "*cache*"\`; do find "$dir" -type f -delete; done`——N+1 循环 `find` + 反引号替换不引号（路径含空格即碎）的反面教材。
+  - 采纳为反例：确认本轮方向（合并批量调用、避免逐项孵化）；未复制任何代码。
+- **toybox**（`landley/toybox`，本次新克隆，为语义验证而读源码）：
+  - `toys/posix/find.c:719-722`：多路径 `for (i...) dirtree_flagread(ss[i], ...)` 逐路径独立遍历；缺失路径走 STATLESS 分支（`find.c:223-229`）仅 `perror_msg`（stderr）后 `return 0` 继续——**合并多根后某根缺失不阻断其余根**，与旧逐根 `[ -e ]` 守卫等价（错误已被 `2>/dev/null` 丢弃）。
+  - `find.c:447-459`：`-mindepth`/`-maxdepth` 用 parent 链计数，**深度相对每个路径根独立计算**，多根合并不影响深度语义。
+  - `find.c:220-229` + `lib/dirtree.c:40-46`：默认 `-P` 不跟随根 symlink，文件根自身参与 `-type f` 判定（`find.c:410-422`）。
+  - `toys/posix/xargs.c:31,199`：无 `-r` 时空输入仍执行一次命令（`if (pid || FLAG(r)) break`）——因此批处理包装必须用 `sh -c '[ $# -gt 0 ] && ...' sh` 守卫而非依赖空输入不执行（`-r` 非 POSIX，未采用）。
+  - `toys/posix/du.c:72-75,147,160`：`du -sk` 输出 `KB\t路径`（单 TAB），多参数每参数一行，`-s` 只报顶层——支持把逐目录 `du` 合并为一次多参数 `du` 且保持下游 `awk -F'\t'` 口径。
+  - 采纳以上全部语义作为合并改动的依据；仅阅读源码，未复制代码。
+
+### 本轮改动
+
+改动文件：`app/src/com/adgod/app/Cleaner.java`、`tools/test_cleanup_perf.py`、`OPTIMIZE-LOG.md`
+
+1. **合并重复遍历（同一批根从 N 次 `find`/`du` 孵化合并为 1 次）**
+   - `trash1` 文件阶段：11 个非 glob 根 + glob 根逐根 `find`（每根 1-2 次）→ 一次 `find <全部根> -type f -print0`；glob 根不加引号由 shell 展开（未匹配时字面量传入仅产生被抑制的错误）。目录根被遍历、文件根自身匹配 `-type f`（等价旧 `-maxdepth 0` 回退）、symlink 根不跟随，均与旧行为一致。
+   - `trash1` 空目录阶段：逐根 `find -depth -mindepth 1 -type d -empty` + 逐根 `adgod_rmdir_list`（约 22 次孵化）→ 1 次 `find` + 1 次 `rmdir_list`；roots 全部被白名单移除时整段跳过（旧循环体不执行，等价）；glob 根仍不参与空目录清理（与旧一致）。
+   - `trash1` Android/data 外部 cache 阶段：2 次循环 `find` → 1 次 `find` 两个 glob 路径。
+   - `scan`：7 个 COMMON 目录逐个 `find -maxdepth 4` → 1 次 `find` 多路径（`-mindepth 1 -maxdepth 4`）。
+   - `empty` 文件阶段：7 次 → 1 次；空目录阶段：7 次 `find` + 7 次 `rmdir_list` → 1 + 1。
+   - `logcat`：3 个崩溃目录 3 次 → 1 次（LOG_FIND/TMP_LOG_FIND 谓词不同，保持独立）。
+   - `system`：5 个目录 5 次 → 1 次。
+   - `app`：每包 2 次 `find`（数百包 × 2 base ≈ 数百次孵化）→ 累积 `adgod_dirs`（新增 `case "$p" in *[!A-Za-z0-9_.]*)` 字符集守卫，保证无引号展开按词切分安全）后每 base 1 次 `find`。
+   - `wx`/`qq`：每包 2 外部 + 4 内部共 6 次（qq 12 次）→ 1 次 `find`（静态外部路径 + `$bases` 运行期拼接内部路径，均无 IFS 字符）；`dy`：20 次 → 1 次。
+   - `thumbclean`：3 个静态目录 3 次 → 1 次；`image_manager_disk_cache` 二级发现从 `| while read -r d; do find "$d"`（按行读取，目录名含换行会错，且每目录孵化一次）改为 `-print0 | xargs -0 -n 64 sh -c '[ $# -gt 0 ] && find "$@" ...' sh`（NUL 安全 + 批量）。
+   - `cachetop`：逐目录 `du -sk`（数百次孵化）→ `find -mindepth 2 -maxdepth 2 -type d \( -name cache -o -name code_cache \) -print0 | xargs -0 -n 256 sh -c '... du -sk "$@" ...'`，每 base 1 次 `du`；`>1024` 过滤移入 `awk -F'\t' '$1 ~ /^[0-9]+$/ && $1+0 > 1024'`，仍在 `sort`/`head` 之前（口径不变）。
+2. **子代理审查发现并修复的真实回归（均有回归锁定）**
+   - 合并 `find` 丢失旧 `[ -d ]` 守卫：若根位置是**普通文件**（如包目录下名为 `cache` 的文件），`find <文件> -type f` 会把它自身匹配并删除。修复：app/scan/empty/logcat/system/wx/qq/dy/thumbclean 静态段与 trash1 的 Android/data 段统一加 `-mindepth 1`（文件根深度 0 被排除，目录根子项深度 ≥1 不受影响）；**trash1 主根 find 不加**——旧设计本就删除文件型垃圾根（`-maxdepth 0 -type f`）。
+   - `cachetop` 新口径差异（记录不修复）：`find` 会包含旧 glob 不匹配的隐藏目录 `.pkg/cache`（设备包名不可能以 `.` 开头，实际无差异）；目录名含 TAB/换行时 TOP30 显示列仍会错位（旧实现同样错位，只报告任务）。
+   - `app` 的 `ls -1` 回退 + 字符集守卫：含空格等非法字符的非包目录从"加引号仍扫描"变为"跳过"（设备上包名由 PM 约束不可能含空格；宁可漏扫不越界）。
+3. **不采纳项与理由**
+   - 不把 `trash1` 的 Android/data 两个 glob 并入主根 `find`：主根需匹配文件型垃圾根（无 `-mindepth 1`），并进去会让名为 `cache` 的普通文件被误删，需拆开各自保语义。
+   - 不给批处理 `xargs` 用 `-r`（toybox 支持但非 POSIX，仓库一贯按 POSIX 子集写）：用 `sh -c '[ $# -gt 0 ] && ...'` 守卫（toybox `xargs.c` 证实空输入会执行一次，守卫必要）。
+   - 不动 `dupscan` 的逐候选 `sha256sum`（仅在等大小组内执行，候选量小；`sha256sum` 对特殊文件名的转义输出格式在 toybox 与 GNU 间不可证一致，收益/风险比不划算）；不动 `corpse`/`storageScan` 的逐项 `du`+timeout（失败归因是有意设计）；不动 `appTopScan`（已是 2 次 `du`，合并会破坏内/外分节 TOP20）。
+   - 未改 Kotlin 源码；预估（`ADGOD_EST=1`）与实际口径不受影响（合并只改变收集方式，`rm_list`/`rmdir_list` 的 est 分支逐条计数逻辑不变；重叠 blacklist 根的重复条目与旧逐根遍历同样存在，实际删除由 rmdir 失败天然去重）。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**15 项通过，退出码 0**（新增 10 项，约 17s）。
+  - 新增锁定：`trash1` 合并后 glob 根匹配目录（文件删、目录留下）与普通文件、blacklist 文件根删除、`find` 调用数=3；白名单清空全部内置根后跳过空目录阶段（`find` 调用数=2）；`app` 每 base 1 次 `find`（调用数=2）、`ls -1` 回退、字符集守卫跳过空格包名、自身包跳过、名为 `code_cache` 的普通文件不删；`dy` 全部 4 个候选根（SD ext cache/files-cache、user0、user_de）一次 `find` 收齐（调用数=1）；`qq` 两包 12 路径 1 次 `find`、`wx` 合并 `find`+MicroMsg 专项 `find`（调用数=2）、`keep/chat.db` 不删；`system`/`logcat` 各 3 次 `find`（含合并崩溃目录）与 STAT=5|200、STAT=4|150（旧文件 mtime 两天前触发 `-mtime +0`）；`scan` 2 次 `find` 且 `SD/cache` 位置的普通文件不动；`cachetop` 每 base 1 次 `du`（调用数=2）、>1024KB 过滤与 TOP30 格式；`thumbclean` 3 次 `find`、文件型 `image_manager_disk_cache` 与 `Pictures/.thumbnails` 位置的普通文件不动。
+- 既有回归全部通过：`tools/test_core_logic.py` 20 项（含第 9 轮 empty/trash1/emptydir 的 STAT 与保护契约）、`tools/test_security_safety.py` 9 项、`tools/test_trash_legacy_warnings.py` 12 项、`tools/test_code_quality.py` 6 项（含全部 Java 带 stub 编译与 28 项脚本 `sh -n`）、`tools/test_ui_details.py` 8 项、`tools/test_size_startup.py` 3 项、`tools/test_battery_background.py` 9 项、`tools/test_glass_render.py` ALL PASS。合计 81 项 unittest + glass 脚本全部通过。
+- `javac --release 17` 单独检查 `Cleaner.java`：28 个错误全部为缺 `android.*`/`RootShell`/`RootEnv` 符号（cannot find symbol / package does not exist），无语法错误；带 stub 全量编译在测试套件内通过。
+- `git diff --check`：通过。本轮未改 Kotlin 源码；未构建 APK、未在真机运行（合并 find 的多根/缺失根/文件根语义已由 toybox 源码验证 + 沙盒真实脚本执行双重覆盖，设备端 find/du 行为仍以真机为准）。
+
+### 下一轮建议
+
+- 按轮换进入 **主题 B：玻璃 GPU 渲染（更深标准）**（基线 avg 10.9ms / p95 21.2ms）：`FrameMetricsRecorder` 已有 22 列导出契约，可先审查 `MainActivity` 渲染路径与 LiquidDock 底栏的重组热点（`derivedStateOf`/`remember` 粒度、`graphicsLayer` 参数稳定性），对照 mochi-compose/Haze 的采样与弹簧参数再动手；改动需逐行自查 Kotlin 语法。
+- 主题 A 后续可继续深入（留待再次轮到 A）：
+  - `dupscan`：评估把逐候选 `sha256sum` 改为 `xargs -n 8 sha256sum` 批量哈希——先在沙盒验证 toybox `sha256sum` 对含反斜杠/引号文件名的输出转义与 GNU 一致后再改，否则不改。
+  - `empty`/`emptydir` 深层空目录链（>3 层）与 `trash1` 多轮 `rmdir` 的单次化方案（SD Maid `EmptyDirectoryFilter` 递归空树判定思路）。
+  - `oldFile` 的 xargs 报告与 `apkClean` 已是单 `find`，无需再动；`memtrim`/`f2fs`/`dex2`/`dbvacuum` 非遍历型任务本轮未涉及。
+  - 真机验证项：合并 `find` 在真机 toybox 上的错误抑制与多根行为、`cachetop` TOP30 输出、`app` 任务在大包量设备上的耗时对比（预期从数百次孵化降到 2-4 次）。
+- 其他轮次遗留：`MainActivity.loadRecentLogLines` 窗口起始边界修复（见第 9 轮建议）仍未处理，适合并入 D 或 E 轮；`FrameMetricsRecorder` 真机复测待 B 轮。

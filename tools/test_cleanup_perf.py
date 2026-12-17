@@ -326,6 +326,259 @@ class CleanupPerfTest(unittest.TestCase):
         dates = [l for l in log.read_text().splitlines() if l.startswith("date ")]
         self.assertEqual(len(dates), 1, dates)
 
+    # ------------------------------------------------ round 10 merged find passes
+
+    def find_calls(self, log):
+        return [l for l in log.read_text().splitlines() if l.startswith("find ")]
+
+    def test_trash1_merged_find_roots_glob_and_file_root(self):
+        # Glob root matches a directory (traversed) and a plain file (matched by
+        # -type f like the old -maxdepth 0 fallback); a blacklist plain-file root
+        # is deleted too; all roots go through ONE find invocation.
+        (self.restricted / "adgod_dir").mkdir()
+        (self.restricted / "adgod_dir" / "in.tmp").write_bytes(b"a" * 5)
+        (self.restricted / "adgod_file").write_bytes(b"b" * 7)
+        custom_file = self.sd / "custom_file.bin"
+        custom_file.write_bytes(b"c" * 11)
+        self.write_cfg("blacklist.md", "/storage/emulated/0/custom_file.bin\n")
+        bindir, log = self.wrappers("find")
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # 3 files: glob dir file + glob plain file + blacklist file root.
+        self.assertIn("STAT=3|23", result.stdout)
+        self.assertFalse((self.restricted / "adgod_dir" / "in.tmp").exists())
+        # The glob dir itself stays (only files are deleted; glob roots are not
+        # part of the empty-dir pass) but must be empty afterwards.
+        self.assertTrue((self.restricted / "adgod_dir").is_dir())
+        self.assertEqual(list((self.restricted / "adgod_dir").iterdir()), [])
+        self.assertFalse((self.restricted / "adgod_file").exists())
+        self.assertFalse(custom_file.exists())
+        # One find for junk roots (incl. glob), one for Android/data caches,
+        # one for the empty-dir pass.
+        self.assertEqual(len(self.find_calls(log)), 3, self.find_calls(log))
+
+    def test_trash1_whitelisted_roots_skip_empty_dir_pass(self):
+        # Whitelist every builtin root: the empty-dir pass must be skipped
+        # entirely (no second/third find), glob root still handled.
+        (self.restricted / "adgod_solo").write_bytes(b"d" * 3)
+        builtins = ["/storage/emulated/0/.thumbnails", "/storage/emulated/0/.trash",
+                    "/storage/emulated/0/LOST.DIR", "/storage/emulated/0/.nomedia_tmp",
+                    "/storage/emulated/0/tmp", "/storage/emulated/0/.cache",
+                    "/storage/emulated/0/cache", "/storage/emulated/0/Download/.tmp",
+                    "/storage/emulated/0/tencent/QQfile_recv/.tmp",
+                    "/storage/emulated/0/tencent/Timfile_recv/.tmp",
+                    "/storage/emulated/0/Tencent/MicroMsg/Download/.tmp"]
+        self.write_cfg("whitelist.md", "\n".join(builtins) + "\n")
+        bindir, log = self.wrappers("find")
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|3", result.stdout)
+        self.assertFalse((self.restricted / "adgod_solo").exists())
+        # Only the roots find + the Android/data caches find remain.
+        self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
+
+    def test_app_cache_single_find_per_base_and_guards(self):
+        # pm missing -> `ls -1` fallback; charset guard skips non-pkg names;
+        # self package skipped; a plain file named code_cache is NOT collected
+        # (-mindepth 1 mirrors the old [ -d ] guard); both bases scanned.
+        good = self.user0 / "com.good.app"
+        (good / "cache").mkdir(parents=True)
+        (good / "cache" / "f1").write_bytes(b"1" * 4)
+        (good / "code_cache").mkdir()
+        (good / "code_cache" / "f2").write_bytes(b"2" * 6)
+        other = self.user0 / "com.other.app"
+        (other / "cache").mkdir(parents=True)
+        (other / "cache" / "f3").write_bytes(b"3" * 8)
+        self_pkg = self.user0 / "com.adgod.app"
+        (self_pkg / "cache").mkdir(parents=True)
+        (self_pkg / "cache" / "self").write_bytes(b"s" * 10)
+        bad = self.user0 / "com bad pkg"
+        (bad / "cache").mkdir(parents=True)
+        (bad / "cache" / "x").write_bytes(b"x" * 2)
+        fileapp = self.user0 / "com.fileapp"
+        fileapp.mkdir()
+        (fileapp / "code_cache").write_bytes(b"not a dir" )
+        (self.user_de / "com.good.app" / "cache").mkdir(parents=True)
+        (self.user_de / "com.good.app" / "cache" / "f4").write_bytes(b"4" * 16)
+        bindir, log = self.wrappers("find")
+        result = self.run_script(self.export("script", "app"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=4|34", result.stdout)
+        self.assertFalse((good / "cache" / "f1").exists())
+        self.assertFalse((good / "code_cache" / "f2").exists())
+        self.assertFalse((other / "cache" / "f3").exists())
+        self.assertFalse((self.user_de / "com.good.app" / "cache" / "f4").exists())
+        self.assertTrue((self_pkg / "cache" / "self").exists())
+        self.assertTrue((bad / "cache" / "x").exists())
+        self.assertTrue((fileapp / "code_cache").exists())
+        # One batched find per base (user0 + user_de), no per-package finds.
+        self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
+
+    def test_video_cache_one_find_across_all_bases(self):
+        pkg = "com.ss.android.ugc.aweme"
+        ext = self.sd / "Android" / "data" / pkg
+        (ext / "cache").mkdir(parents=True)
+        (ext / "cache" / "v1").write_bytes(b"1" * 100)
+        (ext / "files" / "cache").mkdir(parents=True)
+        (ext / "files" / "cache" / "v2").write_bytes(b"2" * 200)
+        (self.user0 / pkg / "cache").mkdir(parents=True)
+        (self.user0 / pkg / "cache" / "v3").write_bytes(b"3" * 300)
+        (self.user_de / pkg / "cache").mkdir(parents=True)
+        (self.user_de / pkg / "cache" / "v4").write_bytes(b"4" * 400)
+        bindir, log = self.wrappers("find")
+        result = self.run_script(self.export("script", "dy"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=4|1000", result.stdout)
+        for p in (ext / "cache" / "v1", ext / "files" / "cache" / "v2",
+                  self.user0 / pkg / "cache" / "v3",
+                  self.user_de / pkg / "cache" / "v4"):
+            self.assertFalse(p.exists())
+        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
+
+    def test_im_wx_qq_merged_find_and_micromsg_special(self):
+        # qq: two packages, all four candidate roots per package, single find.
+        for pkg in ("com.tencent.mobileqq", "com.tencent.tim"):
+            base = self.sd / "Android" / "data" / pkg
+            (base / "cache").mkdir(parents=True)
+            (base / "cache" / "q1").write_bytes(b"q")
+            (base / "files" / "cache").mkdir(parents=True)
+            (base / "files" / "cache" / "q2").write_bytes(b"q")
+        bindir, log = self.wrappers("find")
+        result = self.run_script(self.export("script", "qq"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=4|4", result.stdout)
+        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
+        # wx: merged find for pkg caches plus the dedicated MicroMsg subtree find.
+        mm = self.sd / "tencent" / "MicroMsg"
+        (mm / "cache").mkdir(parents=True)
+        (mm / "cache" / "m1").write_bytes(b"m")
+        (mm / "emoji").mkdir()
+        (mm / "emoji" / "m2").write_bytes(b"m")
+        (mm / "keep").mkdir()
+        (mm / "keep" / "chat.db").write_bytes(b"keep")
+        wx_ext = self.sd / "Android" / "data" / "com.tencent.mm" / "cache"
+        wx_ext.mkdir(parents=True)
+        (wx_ext / "w1").write_bytes(b"w")
+        bindir2, log2 = self.wrappers("find")
+        log.unlink()  # wrappers share one calls.log; drop the qq run's entries.
+        result = self.run_script(self.export("script", "wx"), bindir2)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=3|3", result.stdout)
+        self.assertTrue((mm / "keep" / "chat.db").exists(), "chat library was deleted")
+        self.assertEqual(len(self.find_calls(log2)), 2, self.find_calls(log2))
+
+    def test_system_merged_finds(self):
+        old = __import__("time").time() - 2 * 86400
+        dropbox = self.data / "system" / "dropbox"
+        dropbox.mkdir(parents=True)
+        (dropbox / "drop.bin").write_bytes(b"d" * 20)
+        tombs = self.data / "tombstones"
+        tombs.mkdir()
+        (tombs / "tomb.bin").write_bytes(b"t" * 30)
+        anr = self.data / "anr"
+        anr.mkdir()
+        (anr / "anr.bin").write_bytes(b"a" * 40)
+        dcache = self.data / "cache"
+        dcache.mkdir(parents=True, exist_ok=True)
+        (dcache / "sys.bin").write_bytes(b"c" * 50)
+        datalog = self.data / "log"
+        datalog.mkdir()
+        (datalog / "old.log").write_bytes(b"l" * 60)
+        os.utime(datalog / "old.log", (old, old))
+        bindir, log = self.wrappers("find")
+        result = self.run_script(self.export("script", "system"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=5|200", result.stdout)
+        # merged 5-dir find + LOG_FIND + TMP_LOG_FIND = 3 invocations.
+        self.assertEqual(len(self.find_calls(log)), 3, self.find_calls(log))
+
+    def test_logcat_merged_finds(self):
+        old = __import__("time").time() - 2 * 86400
+        dropbox = self.data / "system" / "dropbox"
+        dropbox.mkdir(parents=True)
+        (dropbox / "drop.bin").write_bytes(b"d" * 20)
+        tombs = self.data / "tombstones"
+        tombs.mkdir()
+        (tombs / "tomb.bin").write_bytes(b"t" * 30)
+        anr = self.data / "anr"
+        anr.mkdir()
+        (anr / "anr.bin").write_bytes(b"a" * 40)
+        datalog = self.data / "log"
+        datalog.mkdir()
+        (datalog / "old.log").write_bytes(b"l" * 60)
+        os.utime(datalog / "old.log", (old, old))
+        bindir, log = self.wrappers("find")
+        result = self.run_script(self.export("script", "logcat"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=4|150", result.stdout)
+        # merged 3-crash-dir find + LOG_FIND + TMP_LOG_FIND = 3 invocations.
+        self.assertEqual(len(self.find_calls(log)), 3, self.find_calls(log))
+
+    def test_scan_merged_find_and_file_root_untouched(self):
+        (self.sd / ".cache").mkdir()
+        (self.sd / ".cache" / "a.tmp").write_bytes(b"x" * 100)
+        (self.sd / "tmp").mkdir()
+        (self.sd / "tmp" / "b.part").write_bytes(b"y" * 100)
+        # A plain FILE at a scan-root position must not be matched (-mindepth 1).
+        (self.sd / "cache").write_bytes(b"root file")
+        (self.sd / "Android" / "data" / "com.app" / "cache").mkdir(parents=True)
+        (self.sd / "Android" / "data" / "com.app" / "cache" / "c.tmp").write_bytes(b"z" * 100)
+        bindir, log = self.wrappers("find")
+        result = self.run_script(self.export("script", "scan"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=3|300", result.stdout)
+        self.assertEqual((self.sd / "cache").read_bytes(), b"root file")
+        # merged common-dirs find + Android/data find.
+        self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
+
+    def test_cachetop_batched_du_and_size_filter(self):
+        internal = self.data / "data"
+        big = internal / "com.big.app"
+        (big / "cache").mkdir(parents=True)
+        (big / "cache" / "blob").write_bytes(b"B" * (1100 * 1024))
+        small = internal / "com.small.app"
+        (small / "cache").mkdir(parents=True)
+        (small / "cache" / "tiny").write_bytes(b"s" * (500 * 1024))
+        ext = self.sd / "Android" / "data" / "com.big.ext" / "cache"
+        ext.mkdir(parents=True)
+        (ext / "blob").write_bytes(b"E" * (2000 * 1024))
+        bindir, log = self.wrappers("du")
+        result = self.run_script(self.export("script", "cachetop"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=0|0", result.stdout)
+        out = result.stdout
+        self.assertIn("com.big.app", out)
+        self.assertIn("com.big.ext", out)
+        self.assertNotIn("com.small.app", out)
+        du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
+        # One batched du per base (/data/data and Android/data), not per dir.
+        self.assertEqual(len(du_calls), 2, du_calls)
+
+    def test_thumbclean_batched_image_cache_and_mindepth(self):
+        (self.sd / ".thumbnails").mkdir()
+        (self.sd / ".thumbnails" / "t1").write_bytes(b"1" * 10)
+        (self.sd / "DCIM" / ".thumbnails").mkdir(parents=True)
+        (self.sd / "DCIM" / ".thumbnails" / "t2").write_bytes(b"2" * 20)
+        glide = self.sd / "Android" / "data" / "com.glide.app" / "image_manager_disk_cache"
+        glide.mkdir(parents=True)
+        (glide / "g1").write_bytes(b"3" * 30)
+        # A plain file named image_manager_disk_cache is not a dir: skipped.
+        (self.sd / "Android" / "data" / "com.notdir" ).mkdir(parents=True)
+        (self.sd / "Android" / "data" / "com.notdir" / "image_manager_disk_cache").write_bytes(b"x")
+        # A plain file at a static-root position: skipped (-mindepth 1).
+        (self.sd / "Pictures").mkdir()
+        (self.sd / "Pictures" / ".thumbnails").write_bytes(b"root file")
+        bindir, log = self.wrappers("find")
+        result = self.run_script(self.export("script", "thumbclean"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=3|60", result.stdout)
+        self.assertEqual((self.sd / "Pictures" / ".thumbnails").read_bytes(), b"root file")
+        self.assertEqual(
+            (self.sd / "Android" / "data" / "com.notdir" / "image_manager_disk_cache").read_bytes(),
+            b"x")
+        # static find + outer discovery find + one batched inner find.
+        self.assertEqual(len(self.find_calls(log)), 3, self.find_calls(log))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
