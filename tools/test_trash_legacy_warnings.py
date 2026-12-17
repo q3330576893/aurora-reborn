@@ -29,10 +29,15 @@ class LegacyWarningTest(unittest.TestCase):
             r"    private static String trashShellFunctions\(\) \{\n.*?^    \}",
             source, re.M | re.S,
         ).group()
+        # trashShellFunctions() 复用 displayShFunction()（显示路径清洗），提取时一并编译。
+        display = re.search(
+            r"    private static String displayShFunction\(\) \{\n.*?^    \}",
+            source, re.M | re.S,
+        ).group()
         cls.compiled = tempfile.TemporaryDirectory(prefix="adgod-trash-java-")
         java = Path(cls.compiled.name) / "TrashShell.java"
         java.write_text(
-            "public class TrashShell {\n" + method
+            "public class TrashShell {\n" + display + "\n" + method
             + "\npublic static void main(String[] args) {"
             + "System.out.print(trashShellFunctions());}\n}\n"
         )

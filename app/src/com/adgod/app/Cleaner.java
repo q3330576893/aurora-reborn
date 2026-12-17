@@ -109,17 +109,29 @@ public final class Cleaner {
         if (safeIds.isEmpty()) {
             return new RootShell.Result(0, "没有可直接执行的任务；只读分析及需逐项勾选的任务已跳过。", "");
         }
+        return RootShell.run(runAllScript(safeIds, skippedIds, scripts), 900000L);
+    }
+
+    /** 保留逐任务隔离与继续执行，同时把子脚本明确的非零退出状态传回 UI。 */
+    private static String runAllScript(List<String> safeIds, List<String> skippedIds, List<String> scripts) {
         StringBuilder sb = new StringBuilder();
         sb.append("echo '===== adgod 批量清理 (").append(safeIds.size()).append(" 项) ====='\n");
         if (!skippedIds.isEmpty()) {
             sb.append("echo '已跳过只读分析及需逐项勾选的任务: ")
               .append(String.join("、", skippedIds)).append("'\n");
         }
-        for (String script : scripts) {
-            sb.append("(\n").append(script).append("\n)\n");
+        sb.append("adgod_batch_failed=0\n");
+        for (int i = 0; i < scripts.size(); i++) {
+            sb.append("(\n").append(scripts.get(i)).append("\n)\n");
+            sb.append("adgod_batch_status=$?\n")
+              .append("if [ \"$adgod_batch_status\" -ne 0 ]; then adgod_batch_failed=1; ")
+              .append("printf '任务失败：%s（退出码 %s）\\n' ")
+              .append(RootShell.quote(safeIds.get(i)))
+              .append(" \"$adgod_batch_status\" >&2; fi\n");
         }
+        sb.append("if [ \"$adgod_batch_failed\" -ne 0 ]; then echo '批量清理结束，但有任务失败'; exit 1; fi\n");
         sb.append("echo '===== 全部完成 ====='\n");
-        return RootShell.run(sb.toString(), 900000L);
+        return sb.toString();
     }
 
     /** 预估模式：只统计，不删除、不修改系统设置；输出 STAT=n|b 供调试/回归预估。 */

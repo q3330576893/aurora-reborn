@@ -278,6 +278,15 @@ public class LogicHarness {
       System.out.print(RootEnv.write(ctx(), "config.md", new String(big)));
     } else if ("script".equals(mode)) {
       System.out.print(Cleaner.scriptFor(ctx(), args[1]));
+    } else if ("batchscript".equals(mode)) {
+      int count = Integer.parseInt(args[1]);
+      java.util.List<String> ids = new java.util.ArrayList<>();
+      java.util.List<String> scripts = new java.util.ArrayList<>();
+      for (int i = 0; i < count; i++) ids.add(args[2 + i]);
+      for (int i = 0; i < count; i++) scripts.add(unb64(args[2 + count + i]));
+      System.out.print(call("runAllScript",
+          new Class<?>[]{List.class, List.class, List.class}, ids,
+          new java.util.ArrayList<String>(), scripts));
     } else if ("estimate".equals(mode)) {
       String[] ids = new String[args.length - 1];
       System.arraycopy(args, 1, ids, 0, ids.length);
@@ -375,15 +384,20 @@ class CoreLogicTest(unittest.TestCase):
     def write_cfg(self, name: str, text: str):
         (self.admin / name).write_text(text, encoding="utf-8")
 
+    def device_path(self, path: Path) -> str:
+        return "/storage/emulated/0/" + str(path.relative_to(self.sd))
+
     def java(self, *args: str, files_dir: Path | None = None, assets_dir: Path | None = None) -> str:
         fd = files_dir if files_dir is not None else self.files_dir
         ad = assets_dir if assets_dir is not None else ASSETS
+        # 字节模式解码：text=True 的 universal newlines 会把脚本里的 \r 文件名转成 \n，
+        # 与 base64 编码的真实路径不一致，导致安全守卫把候选当作越界跳过。
         result = subprocess.run(
             ["java", "-Dadgod.files.dir=" + str(fd), "-Dadgod.assets.dir=" + str(ad),
              "-cp", str(self.classes), "com.adgod.app.LogicHarness"] + list(args),
-            check=True, capture_output=True, text=True,
+            check=True, capture_output=True,
         )
-        return result.stdout
+        return result.stdout.decode("utf-8", errors="replace")
 
     def sandbox(self, script: str) -> str:
         mapping = {
@@ -406,12 +420,18 @@ class CoreLogicTest(unittest.TestCase):
         return re.sub(r"(?<![A-Za-z0-9_.*])/cache(?![A-Za-z0-9_])", str(self.cache), script)
 
     def run_script(self, script: str, bindir: Path | None = None):
-        syntax = subprocess.run(SHELL + ["-n"], input=script, text=True, capture_output=True)
-        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+        script_bytes = script.encode("utf-8")
+        syntax = subprocess.run(SHELL + ["-n"], input=script_bytes, capture_output=True)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr.decode("utf-8", errors="replace"))
         env = os.environ.copy()
         if bindir is not None:
             env["PATH"] = str(bindir) + ":" + env.get("PATH", "")
-        return subprocess.run(SHELL, input=script, text=True, capture_output=True, env=env)
+        result = subprocess.run(SHELL, input=script_bytes, capture_output=True, env=env)
+        return subprocess.CompletedProcess(
+            result.args, result.returncode,
+            result.stdout.decode("utf-8", errors="replace"),
+            result.stderr.decode("utf-8", errors="replace"),
+        )
 
     # ------------------------------------------------------------- Java core
 
@@ -430,6 +450,31 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(self.java("parsestatsnull"), "0|0")
         for text, expected in cases:
             self.assertEqual(self.java("parsestats", b64(text)), expected, repr(text))
+
+    def test_run_all_reports_child_failures_and_continues(self):
+        failed_batch = self.java(
+            "batchscript", "3", "app", "system", "trash1",
+            b64("echo first-ran"), b64("echo failed-ran; exit 7"),
+            b64("echo last-ran"),
+        )
+        failed = self.run_script(failed_batch)
+        self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+        self.assertIn("first-ran", failed.stdout)
+        self.assertIn("failed-ran", failed.stdout)
+        self.assertIn("last-ran", failed.stdout)
+        self.assertIn("system", failed.stderr)
+        self.assertIn("退出码 7", failed.stderr)
+        self.assertIn("批量清理结束，但有任务失败", failed.stdout)
+        self.assertNotIn("===== 全部完成 =====", failed.stdout)
+
+        successful_batch = self.java(
+            "batchscript", "2", "app", "system",
+            b64("echo first-ran"), b64("echo last-ran"),
+        )
+        successful = self.run_script(successful_batch)
+        self.assertEqual(successful.returncode, 0, successful.stdout + successful.stderr)
+        self.assertIn("===== 全部完成 =====", successful.stdout)
+        self.assertNotIn("任务失败", successful.stderr)
 
     def test_cleaner_config_and_path_helpers(self):
         j = self.java
@@ -953,8 +998,10 @@ class CoreLogicTest(unittest.TestCase):
         # 被 parseStats 误加进统计。显示行必须截断到首个换行/回车前。
         f1 = self.make_old_logfile("evil.tmp\nSTAT=7|7\njunk.old", 6)
         f2 = self.make_old_logfile("cr.log\rSTAT=3|3\rz.tmp", 1)
-        script = self.sandbox(
-            self.java("delete", "logfiles", b64(str(f1)), b64(str(f2))))
+        script = self.java("delete", "logfiles", b64(self.device_path(f1)), b64(self.device_path(f2)))
+        script = self.sandbox(script)
+        for path in (f1, f2):
+            script = script.replace(b64(self.device_path(path)), b64(str(path)))
         result = self.run_script(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(f1.exists())
@@ -962,29 +1009,30 @@ class CoreLogicTest(unittest.TestCase):
         lines = result.stdout.splitlines()
         self.assertNotIn("STAT=7|7", lines, lines)
         self.assertNotIn("STAT=3|3", lines, lines)
-        self.assertIn("已删除 evil.tmp", lines, lines)
-        self.assertIn("已删除 cr.log", lines, lines)
+        self.assertTrue(any(l.startswith("已删除 ") and l.endswith("evil.tmp") for l in lines), lines)
+        self.assertTrue(any(l.startswith("已删除 ") and l.endswith("cr.log") for l in lines), lines)
         self.assertEqual(self.java("parsestats", b64(result.stdout)), "2|7")
 
     def test_trash_restore_output_sanitizes_stat_forging_names(self):
         self.write_cfg("config.md", "回收站=1\nSQLite额外优化=0\n")
         f = self.make_old_logfile("evil2.log\rSTAT=6|6\rk.old", 5)
-        script = self.sandbox(self.java("delete", "logfiles", b64(str(f))))
+        script = self.java("delete", "logfiles", b64(self.device_path(f)))
+        script = self.sandbox(script).replace(b64(self.device_path(f)), b64(str(f)))
         result = self.run_script(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(f.exists())
         lines = result.stdout.splitlines()
         self.assertNotIn("STAT=6|6", lines, lines)
-        self.assertIn("已移入回收站 evil2.log", lines, lines)
+        self.assertTrue(any(l.startswith("已移入回收站 ") and l.endswith("evil2.log") for l in lines), lines)
         self.assertEqual(self.java("parsestats", b64(result.stdout)), "1|0")
         # 恢复路径同样不得回显伪造统计行。
         restore = self.run_script(self.sandbox(self.java("trashrestore")))
         self.assertEqual(restore.returncode, 0, restore.stderr)
         self.assertTrue(f.exists())
         self.assertEqual(f.read_bytes(), b"a" * 5)
-        rlines = restore.stdout.splitlines()
-        self.assertNotIn("STAT=6|6", rlines, rlines)
-        self.assertIn("已恢复 evil2.log", rlines, rlines)
+        restore_lines = restore.stdout.splitlines()
+        self.assertNotIn("STAT=6|6", restore_lines, restore_lines)
+        self.assertTrue(any(l.startswith("已恢复 ") and l.endswith("evil2.log") for l in restore_lines), restore_lines)
         self.assertEqual(self.java("parsestats", b64(restore.stdout)), "1|0")
 
     # ------------------------------------------------ round 9 empty/estimate safety

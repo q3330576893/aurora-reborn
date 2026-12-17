@@ -681,3 +681,59 @@
   - `LiquidBottomTabs.kt` semantics 配置块（:371-379）逐帧读取 `animation.frame`：两个审查代理对"语义配置是否逐帧重算"结论不一致（未确认），动它之前需 Compose 源码或真机确认。
   - `DampedDragAnimation`/`DockMotion.step` 每帧 `DockMotionFrame` 分配可评估原地复用（mochi `LiquidFrame` 模式）；透镜目标层每帧 resize+重录为形变固有，如真机显示 GPU 仍是瓶颈再评估运动期尺寸量化实验。
   - 真机复测基线 avg 10.9ms / p95 21.2ms，对比本轮三项改动（阴影核重建、按钮变换共享、dominantStage 分配）。
+
+## 第 12 轮（2026-12-17）— 主题 C：安全与正确性（批量任务失败状态回传 + 显示路径清洗回归）
+
+### 调研（~/workspace/adgod-codex-loop/research-repo-wb，硬盘，未进仓库）
+
+- **Magisk**（`topjohnwu/Magisk`，`8f7824a`，GPL-3.0）：
+  - 读 `scripts/util_functions.sh:75-81` 的 `abort()`：`ui_print "$1"` 后清理临时目录并立刻 `exit 1`（fail-fast）。本仓库批量清理必须在单个任务失败后继续执行其余已勾选任务（否则用户要人工拆批重跑），不采纳 fail-fast；但采纳"失败必须回传非零退出码"这一契约本身。
+  - 读 `scripts/util_functions.sh` / `scripts/boot_patch.sh`：`ui_print` 直接 `echo "$1"` 原文输出、无控制字符清洗——其输出只面向人眼；本仓库输出会被 `parseStats` 机器解析 `STAT=n|bytes`，因此不能照搬，必须保留显示层截断。
+  - 读 `scripts/module_installer.sh:10-16`：错误提示用 `exit 1` 终止并输出明确原因，作为"错误信息带任务名 + 退出码"的参照。
+- **termux-packages**（`termux/termux-packages`，`dd93619`，脚本/补丁随各包许可证，build 脚本为 GPL 兼容开源）：
+  - 读 `scripts/build/termux_error_exit.sh`：`termux_error_exit()` 把 `ERROR: %s` 与 stdin 内容统一输出到 **stderr** 并 `exit 1`。采纳"诊断走 stderr、成功/统计走 stdout"的分流（本仓库此前把失败也只在 stderr 无退出码，或会破坏 stdout 的 STAT 行解析）；未复制任何脚本片段。
+- **toybox / POSIX sh 语义**（沿用第 10 轮对 `toys/posix/xargs.c` 等的精读结论）：子 shell `( ... )` 内 `exit 7` 不影响外层脚本继续执行，外层 `$?` 可捕获子 shell 末尾退出状态；这是本轮 `adgod_batch_status=$?` 方案的基础。
+- 许可证核对：Magisk 为 GPL-3.0、termux-packages 为脚本随包许可；本轮只借鉴约定与思路，未复制上游代码。
+
+### 本轮改动
+
+改动文件：
+- `app/src/com/adgod/app/Cleaner.java`
+- `tools/test_core_logic.py`
+- `tools/test_security_safety.py`
+- `tools/test_trash_legacy_warnings.py`
+- 删除误入仓库的 `mid.err`（已确认不属于交付物）
+
+1. **批量脚本回传子任务失败（Cleaner.java）**
+   - 把 `runAll` 中的脚本拼装抽成 `runAllScript(...)` 便于回归调用；每个任务子 shell 结束后立即 `adgod_batch_status=$?`，非零则累计 `adgod_batch_failed=1`，向 stderr `printf '任务失败：%s（退出码 %s）\n'`（任务 id 用 `RootShell.quote` 转义，避免注入），并继续执行后续任务。
+   - 全部任务跑完后：有失败则输出 `批量清理结束，但有任务失败` 并 `exit 1`（不再打印 `===== 全部完成 =====`）；无失败保持原输出与退出码 0。逐任务隔离语义、stdout 的 `STAT=n|b` 统计格式不变。
+2. **回归锁定（tools/test_core_logic.py）**
+   - 新增 `test_run_all_reports_child_failures_and_continues`：3 项中第 2 项 `exit 7`，断言第 1、3 项仍执行、stderr 含失败任务 id 与退出码、stdout 有失败总结且无「全部完成」、脚本退出码 1；成功批次退出码 0 且无失败提示。
+   - 显示路径清洗两项（`test_delete_output_sanitizes_stat_forging_names`、`test_trash_restore_output_sanitizes_stat_forging_names`）此前未通过，根因与修复见下条：改为经 `device_path()` 生成真实设备路径以通过 `selectionRoot` 校验，并断言伪造的 `STAT=7|7`/`STAT=3|3`/`STAT=6|6` 不出现在输出行、`parseStats` 只统计真实数量与字节、恢复路径输出同样截断且不含伪造统计行；新增 `device_path()` 辅助与恢复断言。
+   - **测试夹具字节模式**：`java()`（原 `text=True`）受 Python universal newlines 影响会把脚本内的 `\r` 文件名改写成 `\n`，导致 `f=<路径>` 与 `e=<base64 路径>` 不一致、安全守卫把候选按"不再匹配或越界"跳过；改为 `capture_output` + 显式 UTF-8 解码（与 `run_script` 的字节模式一致）。
+3. **回归夹具修复（tools/test_security_safety.py、tools/test_trash_legacy_warnings.py）**
+   - 两个套件从 `Cleaner.java` 正则提取 `trashShellFunctions()` 单独编译，但该函数现在复用 `displayShFunction()`（第 7 轮起），提取代码缺依赖导致 `javac` 报 `cannot find symbol`、整套 0 项 error。现同时提取并编译 `displayShFunction()`，套件恢复 9 项 / 12 项。
+
+### 验证结果
+
+- 串行执行全部 `tools/*.py`（`PYTHONDONTWRITEBYTECODE=1`，逐个 `timeout 1200`）：
+  - `test_battery_background.py` 9 项 OK
+  - `test_cleanup_perf.py` 15 项 OK
+  - `test_code_quality.py` 6 项 OK（含 Java 带 stub 编译、脚本 `sh -n`）
+  - `test_core_logic.py` 24 项 OK（含新增批量失败回传 + 两项显示清洗）
+  - `test_glass_render.py` ALL PASS
+  - `test_module_installer.py` 通过（--check 全过，未写 ZIP/目录）
+  - `test_security_safety.py` 9 项 OK
+  - `test_size_startup.py` 3 项 OK
+  - `test_trash_legacy_warnings.py` 12 项 OK
+  - `test_ui_details.py` 8 项 OK
+  - 合计 85+ 项 unittest + glass 脚本全部退出码 0。
+- `git diff --check` 通过；未 push、未改版本号、未构建 APK。批量失败回传与显示清洗由真实脚本执行覆盖；真机 toybox `find`/`rm` 行为仍以真机为准。
+
+### 下一轮建议
+
+- 按轮换进入 **主题 D：UI 细节与动效（更深标准）**：
+  - 修复 `MainActivity.loadRecentLogLines` 窗口起始边界（`start > 0` 时 `substringAfter('\n', "")` 丢第一条完整行，第 9/10 轮遗留）；
+  - 评估 `LogCard` 流式日志期间主线程全量 `joinToString`（≤400 行）+ `annotatedLog` 正则扫描，改为增量注解或移出主线程；
+  - 其余：弹窗关闭动画截断路径、图标/空状态、配置编辑状态恢复。
+- 主题 C 后续候选：`Cleaner` 各 `isSelectionPathAllowed`/`selectionRoot` 与 `deleteSelectedScript` 的路径校验边界补一轮系统化回归；Magisk/termux 风格的 stderr 错误前缀可用于 UI 错误聚合展示。
