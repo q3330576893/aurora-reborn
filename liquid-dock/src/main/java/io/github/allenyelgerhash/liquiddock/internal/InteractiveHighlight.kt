@@ -37,8 +37,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 internal class InteractiveHighlight(
-    val animationScope: CoroutineScope,
-    val position: (size: Size, offset: Offset) -> Offset = { _, offset -> offset }
+    private val animationScope: CoroutineScope,
+    private val position: (size: Size, offset: Offset) -> Offset = { _, offset -> offset }
 ) {
 
     private val pressProgressAnimationSpec =
@@ -61,7 +61,6 @@ internal class InteractiveHighlight(
         if (isRuntimeShaderSupported()) {
             RuntimeShader(
                 """
-uniform float2 size;
 layout(color) uniform half4 color;
 uniform float radius;
 uniform float2 position;
@@ -86,14 +85,13 @@ half4 main(float2 coord) {
                         blendMode = BlendMode.Plus
                     )
                     shader.apply {
-                        val position = position(size, positionAnimation.value)
-                        setFloatUniform("size", size.width, size.height)
+                        val shaderPosition = position(size, positionAnimation.value)
                         setColorUniform("color", Color.White.copy(0.15f * progress))
                         setFloatUniform("radius", size.minDimension * 1.5f)
                         setFloatUniform(
                             "position",
-                            position.x.fastCoerceIn(0f, size.width),
-                            position.y.fastCoerceIn(0f, size.height)
+                            shaderPosition.x.fastCoerceIn(0f, size.width),
+                            shaderPosition.y.fastCoerceIn(0f, size.height)
                         )
                     }
                     drawRect(
@@ -127,7 +125,7 @@ half4 main(float2 coord) {
                 onDragCancel = {
                     release()
                 }
-            ) { change, _ ->
+            ) { change ->
                 positionJob?.cancel()
                 positionJob = animationScope.launch { positionAnimation.snapTo(change.position) }
             }

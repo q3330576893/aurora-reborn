@@ -1,5 +1,6 @@
 package io.github.allenyelgerhash.liquiddock
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,19 +12,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
@@ -109,12 +114,21 @@ public fun LiquidDock(
         // Subtle ambient halo keeps white labels crisp when the raised lens crosses pure light pages,
         // while staying virtually imperceptible over dark/colorful video feeds.
         val labelStyle = DockTextStyle.copy(
+            color = foreground,
+            fontSize = labelFontSize,
+            fontWeight = FontWeight.SemiBold,
             lineHeight = labelLineHeight,
             shadow = Shadow(
                 color = Color.Black.copy(alpha = 0.16f),
                 offset = Offset(0f, 0.5f),
                 blurRadius = 2.2f,
             ),
+        )
+        val badgeStyle = DockTextStyle.copy(
+            color = colors.badgeContent,
+            fontSize = badgeFontSize,
+            lineHeight = badgeLineHeight,
+            fontWeight = FontWeight.SemiBold,
         )
         Row(
             horizontalArrangement = Arrangement.spacedBy(geometry.actionGap),
@@ -136,24 +150,17 @@ public fun LiquidDock(
                         modifier = Modifier.semantics { selected = safeSelectedIndex == index },
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(
+                            BasicText(
                                 text = tab.label,
-                                color = foreground,
-                                fontSize = labelFontSize,
-                                fontWeight = FontWeight.SemiBold,
+                                style = labelStyle,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
-                                style = labelStyle,
                             )
                             if (tab.badgeCount > 0) {
-                                Text(
+                                BasicText(
                                     text = if (tab.badgeCount > 99) "99+" else tab.badgeCount.toString(),
-                                    color = colors.badgeContent,
-                                    fontSize = badgeFontSize,
-                                    lineHeight = badgeLineHeight,
-                                    fontWeight = FontWeight.SemiBold,
-                                    style = DockTextStyle,
+                                    style = badgeStyle,
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .offset(x = geometry.height * 0.24f, y = -geometry.height * 0.145f)
@@ -167,18 +174,32 @@ public fun LiquidDock(
                 }
             }
             if (hasAction) {
-                LiquidButton(
-                    onClick = onAction,
-                    backdrop = supportedBackdrop,
-                    modifier = Modifier.size(geometry.fabSize),
-                    surfaceColor = surfaceColor,
-                ) {
-                    Icon(
-                        imageVector = actionIcon,
-                        contentDescription = actionLabel,
-                        tint = foreground,
-                        modifier = Modifier.size(geometry.fabSize * 0.415f),
-                    )
+                val icon = actionIcon
+                val click = onAction
+                if (icon != null && click != null) {
+                    LiquidButton(
+                        onClick = click,
+                        backdrop = supportedBackdrop,
+                        modifier = Modifier.size(geometry.fabSize),
+                        surfaceColor = surfaceColor,
+                    ) {
+                        val label = actionLabel
+                        val iconModifier = if (label != null) {
+                            Modifier.size(geometry.fabSize * 0.415f).semantics {
+                                contentDescription = label
+                                role = Role.Image
+                            }
+                        } else {
+                            Modifier.size(geometry.fabSize * 0.415f)
+                        }
+                        Image(
+                            painter = rememberVectorPainter(icon),
+                            contentDescription = null,
+                            modifier = iconModifier,
+                            colorFilter = if (foreground == Color.Unspecified) null
+                            else ColorFilter.tint(foreground),
+                        )
+                    }
                 }
             }
         }

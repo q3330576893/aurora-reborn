@@ -9,13 +9,14 @@
 #   speed-profile  只编译热点方法（默认，速度与收益平衡）
 #   speed          全量编译（最流畅，耗时最长）
 #   verify         只校验（几乎瞬时，提升很小）
+#   quicken        快速编译（兼容旧版 ART）
 #   everything     编译所有方法（最激进）
 编译模式=speed-profile
 
 # 编译应用：
 #   app    仅第三方应用（默认）
-#   all    全部第三方应用逐个编译（等价 app，但会打印明细）
-#   或填包名正则，例如：com.tencent.*
+#   all    等同于 app（保留兼容写法）
+#   或填包名通配（shell glob），例如：com.tencent.*
 编译应用=app
 
 # 1 = 强制重新编译（忽略已有 oat）

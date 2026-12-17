@@ -61,7 +61,8 @@ internal data class DockMotionDimensions(
     val restArea = capsuleArea(restWidth, restHeight)
     val holdArea = capsuleArea(holdWidth, holdHeight)
     val holdRatio = holdWidth / holdHeight
-    val tapWidth = minOf(holdWidth * 1.1153f, Math.nextDown(maxWidth))
+    private val usableMaxWidth = Math.nextDown(maxWidth)
+    val tapWidth = minOf(holdWidth * 1.1153f, usableMaxWidth)
     private val minHeight = 0.93f * restHeight
 
     fun rubberBand(delta: Float): Float {
@@ -71,7 +72,7 @@ internal data class DockMotionDimensions(
 
     fun boundPanel(panel: SpringState) = panel.bounded(-maxPanelShift, maxPanelShift)
 
-    fun boundWidth(w: SpringState) = w.bounded(minHeight, Math.nextDown(maxWidth))
+    fun boundWidth(w: SpringState) = w.bounded(minHeight, usableMaxWidth)
 
     fun boundHeight(h: SpringState, width: Float) = h.bounded(minHeight, minOf(maxHeight, width))
 
@@ -85,7 +86,7 @@ internal data class DockMotionDimensions(
     }
 
     fun dragShape(area: SpringState, strain: SpringState): Pair<SpringState, SpringState> {
-        val usableWidth = Math.nextDown(maxWidth)
+        val usableWidth = usableMaxWidth
         val raw = holdRatio * exp(2f * strain.position)
         val lowerHeight = area.position / (usableWidth + sqrt((usableWidth * usableWidth -
             4f * CapCorrection * area.position).coerceAtLeast(0f))) * 2f

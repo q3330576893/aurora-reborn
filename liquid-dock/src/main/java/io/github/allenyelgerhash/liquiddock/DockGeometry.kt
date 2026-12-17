@@ -20,11 +20,11 @@ private const val K_PRESSED_WIDTH_RATIO = (1.4150f * K_LENS_H) / K_SLOT_4 // 1.6
 internal data class DockGeometry(
     val stripWidth: Dp,
     val bodyWidth: Dp,
-    val height: Dp = 64.dp,
-    val fabSize: Dp = height,
-    val listInsetH: Dp = height * K_INSET_H,
-    val pillHeight: Dp = height * K_PILL_H,
-    val actionGap: Dp = height * K_DOCK_GAP,
+    val height: Dp,
+    val fabSize: Dp,
+    val listInsetH: Dp,
+    val pillHeight: Dp,
+    val actionGap: Dp,
     val hasAction: Boolean = true,
 ) {
     val baseExpansionX: Float get() = 0.045f
@@ -44,7 +44,6 @@ internal data class DockGeometry(
     val layoutHeight: Dp get() = height + opticalInset * 2
     val maxPillHeight: Dp get() = pressedPillHeight * 1.04f
     fun maxPillWidth(tabCount: Int): Dp = slotWidth(tabCount) * pressedWidthRatio * (1f + maxVelocityStretch)
-    fun horizontalOverhang(tabCount: Int): Dp = ((maxPillWidth(tabCount) - slotWidth(tabCount)) / 2 - listInsetH).coerceAtLeast(0.dp)
     val pillInsetY: Dp get() = (height - pillHeight) / 2
     fun slotWidth(tabCount: Int): Dp = (bodyWidth - listInsetH * 2) / tabCount
 }

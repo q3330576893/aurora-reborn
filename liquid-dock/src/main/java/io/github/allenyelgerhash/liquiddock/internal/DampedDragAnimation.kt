@@ -141,7 +141,8 @@ internal class DockMotion(private val dimensions: DockMotionDimensions, initialS
         isSettled = true,
     )
 
-    fun lift() {
+    fun lift(slot: Float) {
+        targetSlot = slot
         phase = DockMotionPhase.Lift
         needsFrame = true
     }
@@ -357,7 +358,7 @@ internal class DampedDragAnimation(
             onDragStart = { handleDragStart(it.position) },
             onDragEnd = { handleDragEnd() },
             onDragCancel = { handleDragCancel() },
-        ) { change, _ -> handleDrag(change.position) }
+        ) { change -> handleDrag(change.position) }
     }
 
     fun handleDragStart(position: Offset) {
@@ -386,8 +387,7 @@ internal class DampedDragAnimation(
     }
 
     fun lift(slot: Float) {
-        motion.release(slot)
-        motion.lift()
+        motion.lift(slot)
         runFrames()
     }
 

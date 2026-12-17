@@ -4,7 +4,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.lang.reflect.Method;
 import java.nio.charset.Charset;
 import java.util.concurrent.TimeUnit;
@@ -29,17 +28,13 @@ import java.util.concurrent.TimeUnit;
  * 二进制输出误命中，超时后整条会话状态也不可信。Cleaner 的一键清理本来就把所有任务拼成
  * 一段脚本，单次 fork 可忽略，所以这里回到一次性执行，换来可预期的超时与零残留 fd。
  *
- * 兼容：run(String)、run(String,long)、runOnce(String,long)、rootCheck()、hasRoot()、
- * pathExists(String)、quote(String)、Result(int,String,String) 全部保留。
+ * 入口：exec/run(String)、run(String,long)、hasRoot()、quote(String)、Result(int,String,String)。
  */
 public final class RootShell {
 
     private RootShell() {}
 
     private static final Charset UTF8 = Charset.forName("UTF-8");
-
-    /** 非 root 直通 shell；与 su 一样只作为 argv[0]，不参与拼串。 */
-    public static final String SH = "/system/bin/sh";
 
     /** 默认超时。 */
     public static final long DEFAULT_TIMEOUT_MS = 30000L;
@@ -51,13 +46,7 @@ public final class RootShell {
     private static final int KILL_WAIT_MS = 2000;
     private static final int DRAIN_JOIN_MS = 1500;
 
-    /** su 的常见安装位置，按顺序探测。 */
-    private static final String[] SU_CANDIDATES = {
-            "/system/bin/su", "/system/xbin/su", "/sbin/su", "/su/bin/su",
-            "/vendor/bin/su", "/system/sbin/su", "/data/local/bin/su", "/data/local/xbin/su"
-    };
-
-    /** which() 的默认搜索目录，不依赖进程环境变量。 */
+    /** whichInPath() 的默认搜索目录，不依赖进程环境变量。 */
     private static final String[] PATH_DIRS = {
             "/system/bin", "/system/xbin", "/sbin", "/su/bin", "/vendor/bin",
             "/system/sbin", "/data/local/bin", "/data/local/xbin"
@@ -68,7 +57,7 @@ public final class RootShell {
 
     // ---------------------------------------------------------------- Result
 
-    /** 执行结果。exit 约定：0 成功；-1 没有 su；-99 超时；-100 启动失败。 */
+    /** 执行结果。exit 约定：0 成功；-1 没有 su；-99 超时；-100 启动失败；-101 中断。 */
     public static final class Result {
 
         public static final int OK = 0;
@@ -105,9 +94,6 @@ public final class RootShell {
         }
 
         public boolean ok() { return exit == OK; }
-
-        /** 退出码别名，方便按 {code, out, err} 的写法取用。 */
-        public int code() { return exit; }
 
         public String combined() {
             if (err.length() == 0) return out;
@@ -230,31 +216,6 @@ public final class RootShell {
         return exec(cmd, DEFAULT_TIMEOUT_MS);
     }
 
-    /**
-     * 以 /system/bin/sh 执行（非 root 场景 / 本地探测用）。
-     * 依然是 String[] 传参，不拼整串。
-     */
-    public static Result execSh(String cmd, long timeoutMs) {
-        if (cmd == null || cmd.length() == 0) {
-            return new Result(Result.NO_SU, "", "命令为空");
-        }
-        if (timeoutMs <= 0) timeoutMs = DEFAULT_TIMEOUT_MS;
-        return spawn(new String[]{SH, "-c", cmd}, timeoutMs);
-    }
-
-    public static Result execSh(String cmd) {
-        return execSh(cmd, DEFAULT_TIMEOUT_MS);
-    }
-
-    /** 只关心退出码的静默执行：输出读完即弃，不在内存里留副本。 */
-    public static int execQuiet(String cmd) {
-        return execQuiet(cmd, DEFAULT_TIMEOUT_MS);
-    }
-
-    public static int execQuiet(String cmd, long timeoutMs) {
-        return exec(cmd, timeoutMs).exit;
-    }
-
     /** 是否已拿到 root：su -c "id -u" 输出 0 才算。 */
     public static boolean isRoot() {
         Result r = exec("id -u", 6000L);
@@ -263,21 +224,6 @@ public final class RootShell {
         int nl = s.lastIndexOf('\n');
         if (nl >= 0) s = s.substring(nl + 1).trim();
         return "0".equals(s);
-    }
-
-    /** 命令的绝对路径；找不到返回空串（永不返回 null）。 */
-    public static String which(String cmd) {
-        if (cmd == null) return "";
-        String local = whichInPath(cmd);
-        if (local.length() > 0) return local;
-        if (suPath().length() == 0) return "";
-        Result r = exec("command -v " + quote(cmd) + " 2>/dev/null", 5000L);
-        String[] lines = r.out.split("\n");
-        for (String line : lines) {
-            String s = line.trim();
-            if (s.startsWith("/")) return s;
-        }
-        return "";
     }
 
     /** 不走 su，只在已知目录 + PATH 里找可执行文件。 */
@@ -309,18 +255,12 @@ public final class RootShell {
         if (cached != null) return cached;
         synchronized (SU_LOCK) {
             if (suCache != null) return suCache;
-            String found = "";
-            for (String cand : SU_CANDIDATES) {
-                if (isExecutable(cand)) { found = cand; break; }
-            }
-            if (found.length() == 0) found = whichInPath("su");
+            String found = whichInPath("su");
             // 只缓存成功结果：用户可能稍后才在 Magisk 里授权
             if (found.length() > 0) suCache = found;
             return found;
         }
     }
-
-    public static boolean suAvailable() { return suPath().length() > 0; }
 
     /** 清掉 su 路径缓存（授权状态变化、或启动失败换候选时调用）。 */
     public static void forgetSu() {
@@ -341,25 +281,9 @@ public final class RootShell {
         return exec(script, timeoutMs);
     }
 
-    /** 兼容旧 API：一次性执行，等价于 exec。 */
-    public static Result runOnce(String script, long timeoutMs) {
-        return exec(script, timeoutMs);
-    }
-
-    /** 兼容旧 API：id 输出（含 uid=0 时说明是 root）。 */
-    public static Result rootCheck() {
-        return exec("id", 6000L);
-    }
-
     /** 只检查成功命令的实际 uid，不使用 stderr。 */
     public static boolean hasRoot() {
         return isRoot();
-    }
-
-    /** 兼容旧 API：路径是否存在。 */
-    public static boolean pathExists(String path) {
-        Result r = exec("[ -e " + quote(path) + " ] && echo YES || echo NO", 5000L);
-        return r.ok() && !r.truncated && "YES".equals(r.out.trim());
     }
 
     /** 单引号转义，供拼 shell 片段的调用方使用。 */
@@ -485,11 +409,6 @@ public final class RootShell {
     private static void closeQuietly(java.io.Closeable c) {
         if (c == null) return;
         try { c.close(); } catch (Throwable ignored) {}
-    }
-
-    private static void closeQuietly(OutputStream os) {
-        if (os == null) return;
-        try { os.close(); } catch (Throwable ignored) {}
     }
 
     private static String merge(String first, String second) {

@@ -60,15 +60,6 @@ public final class RuleDoc {
         return intro();
     }
 
-    /** 只取「【可复制模板】」之后的内容。 */
-    public static String templateFor(String displayName) {
-        String doc = docFor(displayName);
-        String mark = "【可复制模板】";
-        int i = doc.indexOf(mark);
-        if (i < 0) return doc;
-        return doc.substring(i + mark.length()).trim();
-    }
-
     private static String toDisplay(String name) {
         if (name == null) return "";
         String d = name.trim();
@@ -100,7 +91,8 @@ public final class RuleDoc {
                 + "【定时任务】定时任务=1 才生效；每项还要自己的开关=1。\n"
                 + "时间键：垃圾时间/扫描时间/空文件时间/脏块检查时间/logcat时间/\n"
                 + "应用缓存时间/系统缓存时间/微信时间/QQ时间/短视频时间/\n"
-                + "数据库时间/归类时间，格式 H:mm，每天到点执行，重启自动恢复。\n\n"
+                + "数据库时间/归类时间，格式 H:mm，每天到点执行，重启自动恢复。\n"
+                + "系统省电/Doze 下可能延后数分钟至一小时以上；时区/时间变更、应用更新后自动重排。\n\n"
                 + "【其它】\n"
                 + "脏段完成阈值=100  脏段低于此数跳过 GC（读不到则照常执行）\n"
                 + "通知=1            清理完成后发系统通知（需通知权限）\n"
@@ -112,7 +104,9 @@ public final class RuleDoc {
                 + "应用缓存清理=0\n系统缓存清理=0\n微信清理=0\nQQ清理=0\n短视频清理=0\n"
                 + "数据库优化=0\n自动编译=0\n文件归类=0\n文件归档=0\n"
                 + "安装包清理=0\n缩略图清理=0\n数据库瘦身=0\n内存整理=0\n空文件夹清理=0\n日志文件清理=0\n"
-                + "定时任务=0\n垃圾时间=1:21\n扫描时间=02:30\n"
+                + "定时任务=0\n垃圾时间=1:21\n扫描时间=02:30\n脏块检查时间=1:25\n空文件时间=1:20\n"
+                + "logcat时间=2:35\n数据库时间=2:35\n短视频时间=2:35\n微信时间=1:35\nQQ时间=1:30\n"
+                + "应用缓存时间=3:30\n系统缓存时间=7:35\n归类时间=02:36\n"
                 + "脏段完成阈值=100\n通知=1\n统计清零=0\n回收站=0\nSQLite额外优化=0";
     }
 
@@ -148,7 +142,8 @@ public final class RuleDoc {
                 + "/storage/emulated/0/tencent/QQfile_recv|/storage/emulated/0/Download/QQ\n"
                 + "/storage/emulated/0/tencent/Timfile_recv|/storage/emulated/0/Download/QQ\n"
                 + "/storage/emulated/0/tencent/MicroMsg/Download|/storage/emulated/0/Download/WeChat\n"
-                + "/storage/emulated/0/Telegram|/storage/emulated/0/Download/Telegram";
+                + "/storage/emulated/0/Telegram|/storage/emulated/0/Download/Telegram\n"
+                + "/storage/emulated/0/tencent/yingyongbao|/storage/emulated/0/Download/应用宝";
     }
 
     private static String white() {
@@ -168,7 +163,7 @@ public final class RuleDoc {
                 + "只接受 /storage/emulated/0/ 与 /data/local/tmp/ 下路径；\n"
                 + "相册/视频/音乐/Download 整目录会被安全边界拒绝。\n"
                 + "通配符只有 /data/local/tmp/ 下支持，如 /data/local/tmp/adgod_*。\n"
-                + "命中白名单或作为白名单祖先的整条跳过。首行 开关=0 整份忽略。\n\n"
+                + "命中白名单的条目跳过；目录内的白名单子路径在删除时仍受保护。首行 开关=0 整份忽略。\n\n"
                 + "【可复制模板】\n"
                 + "/storage/emulated/0/Android/data/com.tencent.mm/cache\n"
                 + "/storage/emulated/0/.thumbnails\n/storage/emulated/0/.trash\n"

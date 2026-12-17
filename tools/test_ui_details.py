@@ -95,7 +95,9 @@ class UiDetailsTest(unittest.TestCase):
 
     def test_log_restore_blank_lines_and_full_log_fallback(self):
         main = MAIN.read_text()
-        self.assertIn("logLines = loadRecentLogLines()", main)
+        self.assertIn("val recent = loadRecentLogLines()", main)
+        self.assertIn("if (generation == logGeneration) logLines = recent", main)
+        self.assertIn("Thread({", main)
         self.assertIn("RandomAccessFile(logFile, \"r\")", main)
         self.assertIn("64 * 1024", main)
         self.assertIn("text.substringAfter('\\n', \"\")", main)
@@ -116,7 +118,7 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("configLines.indexOfLast { it.kind != \"raw\" }", add_rule)
         self.assertIn("configLines.add(insertAt, ConfigLine(\"rule\"", add_rule)
         self.assertIn("onClick = { state.addConfigRule() }", main)
-        self.assertIn("singleLine = true,\n                        maxLines = 1,", main)
+        self.assertRegex(main, r"singleLine = true,\s+maxLines = 1,")
         self.assertIn("it.replace(\"\\r\", \"\").replace(\"\\n\", \"\")", main)
         self.assertIn("if (trimmed.isEmpty()) state.toast(\"规则不能为空\")", main)
         self.assertIn('"rule", "path" -> value.replace("\\r", "").replace("\\n", "").trim()', main)

@@ -3,6 +3,7 @@ package io.github.allenyelgerhash.liquiddock
 import android.os.Build
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.Dp
 
 /**
@@ -63,3 +64,11 @@ public object LiquidDockDefaults {
 
 internal fun dockContainerColor(colors: LiquidDockColors = LiquidDockDefaults.colors()): Color =
     if (Build.VERSION.SDK_INT >= 31) colors.translucentFallback else colors.legacyFallback
+
+/** API <33 (or missing backdrop) has no runtime-shader glass, so draw the flat fallback tint. */
+internal fun DrawScope.drawDockFallbackSurface(surfaceColor: Color) {
+    if (Build.VERSION.SDK_INT < 33) {
+        drawRect(surfaceColor)
+        if (Build.VERSION.SDK_INT >= 31) drawRect(Color.White.copy(alpha = 0.08f))
+    }
+}

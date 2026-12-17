@@ -15,7 +15,6 @@ core = "1.13.1"
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
 compose-animation = { module = "androidx.compose.animation:animation" }
 compose-foundation = { module = "androidx.compose.foundation:foundation" }
-compose-material3 = { module = "androidx.compose.material3:material3" }
 compose-icons = { module = "androidx.compose.material:material-icons-core" }
 compose-ui = { module = "androidx.compose.ui:ui" }
 compose-ui-graphics = { module = "androidx.compose.ui:ui-graphics" }
@@ -33,7 +32,6 @@ media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
 
 mochi = { module = "io.github.feice11:mochi-compose", version = "0.3.0" }
 mochi-icons = { module = "io.github.feice11:mochi-icons", version = "0.3.0" }
-mochi-ios = { module = "io.github.feice11:mochi-ios", version = "0.3.0" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

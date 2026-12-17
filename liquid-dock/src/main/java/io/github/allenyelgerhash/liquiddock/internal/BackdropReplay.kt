@@ -20,6 +20,15 @@ internal class BackdropReplay {
     var replay: Boolean = false
 }
 
+internal fun replayOnDraw(replay: BackdropReplay): ContentDrawScope.() -> Unit = {
+    replay.replay = true
+    try {
+        drawContent()
+    } finally {
+        replay.replay = false
+    }
+}
+
 private data class BackdropReplayElement(
     val replay: BackdropReplay,
 ) : ModifierNodeElement<BackdropReplayNode>() {

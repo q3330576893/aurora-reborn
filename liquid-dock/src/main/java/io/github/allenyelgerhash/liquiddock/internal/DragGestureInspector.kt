@@ -18,22 +18,20 @@ package io.github.allenyelgerhash.liquiddock.internal
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.util.fastFirstOrNull
 
 internal suspend fun PointerInputScope.inspectDragGestures(
     consume: Boolean = false,
     onDragStart: (down: PointerInputChange) -> Unit = {},
-    onDragEnd: (change: PointerInputChange) -> Unit = {},
+    onDragEnd: () -> Unit = {},
     onDragCancel: () -> Unit = {},
-    onDrag: (change: PointerInputChange, dragAmount: Offset) -> Unit
+    onDrag: (change: PointerInputChange) -> Unit
 ) {
     awaitEachGesture {
         val down = awaitFirstDown(false, if (consume) PointerEventPass.Initial else PointerEventPass.Main)
@@ -43,17 +41,17 @@ internal suspend fun PointerInputScope.inspectDragGestures(
         var completed = false
         try {
             onDragStart(down)
-            onDrag(drag, Offset.Zero)
+            onDrag(drag)
             val upEvent = drag(
                 pointerId = drag.id,
                 onDrag = {
-                    onDrag(it, it.positionChange())
+                    onDrag(it)
                     if (consume) it.consume()
                 }
             )
             if (upEvent != null) {
                 completed = true
-                onDragEnd(upEvent)
+                onDragEnd()
             }
         } finally {
             // Includes ACTION_CANCEL and pointer-input cancellation when this node leaves.

@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.adgod.app"
-    android:versionCode="55"
-    android:versionName="3.3.5">
+    package="com.adgod.app">
 
 
     <!-- 定时任务开机恢复排程；清理完成通知。无网络权限，物理上无法联网。 -->
@@ -39,6 +37,9 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
     </application>

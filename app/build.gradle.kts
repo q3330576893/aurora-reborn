@@ -57,6 +57,5 @@ dependencies {
     implementation(libs.core.ktx)
     implementation(libs.mochi)
     implementation(libs.mochi.icons)
-    implementation(libs.mochi.ios)
     implementation(project(":liquid-dock"))
 }

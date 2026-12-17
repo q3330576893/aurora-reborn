@@ -18,7 +18,7 @@ import java.util.List;
  * 设计要点：
  *  1) 权威副本放在应用私有目录 filesDir/admin/，app 自己可读写，不依赖 root，改配置不会失败。
  *  2) 磁盘上统一用 ASCII 内部名（config.md / scan.md ...），界面用中文显示名；
- *     所有对外方法既接受内部名也接受显示名（fileNameOf 负责映射），旧调用方不用改。
+ *     read/write/reset/fileNameOf 既接受内部名也接受显示名，displayNameOf 只接受内部名。
  *  3) 首次启动或文件缺失时从 assets/admin 释放；已有文件绝不覆盖，保留用户修改。
  *     旧版本若把文件存成了中文名，会自动把内容迁移到内部名，不丢编辑。
  *  4) 写入是原子的：先写独立临时文件并 fsync，再 rename 覆盖；失败返回 false，旧内容不受影响。
@@ -62,14 +62,6 @@ public final class RootEnv {
         return d;
     }
 
-    /** 配置目录的对外别名，方便调用方列举/备份。 */
-    public static File dirOf(Context c) { return dir(c); }
-
-    /** 显示名或内部名 → File。未知名字按原样落到目录下（保留旧行为）。 */
-    public static File fileOf(Context c, String name) {
-        return new File(dir(c), resolveName(name));
-    }
-
     /**
      * 中文显示名 → 内部文件名（ASCII）。
      * 内部名、去掉 .md 的简写、带路径前缀的写法都能识别；未知名字原样返回。
@@ -104,7 +96,7 @@ public final class RootEnv {
         String d = baseName(name);
         if (d.length() == 0) return "";
         for (String[] p : CONF) {
-            if (p[0].equals(d) || p[1].equals(d) || p[0].equalsIgnoreCase(d)) return p[0];
+            if (p[1].equals(d) || p[0].equalsIgnoreCase(d)) return p[0];
         }
         if (!d.endsWith(".md")) {
             for (String[] p : CONF) {
@@ -125,6 +117,10 @@ public final class RootEnv {
     }
 
     // ------------------------------------------------------------ 生命周期
+
+    private static final Object ENSURE_LOCK = new Object();
+    private static volatile boolean ensureStarted;
+    private static volatile boolean ensureDone;
 
     /**
      * 首次运行/补齐缺失：assets/admin 里有的，私有目录没有（或为空）才释放。
@@ -148,9 +144,49 @@ public final class RootEnv {
         return n;
     }
 
+    /**
+     * 在后台线程释放缺失的默认配置，避免首次启动在主线程执行 7 次 fsync。
+     * 每进程只启动一次；执行任务的入口在读取配置前通过 awaitEnsure() 等待完成。
+     */
+    public static void ensureAllAsync(Context c) {
+        if (c == null) return;
+        synchronized (ENSURE_LOCK) {
+            if (ensureStarted) return;
+            ensureStarted = true;
+        }
+        Thread t = new Thread(() -> {
+            try {
+                ensureAll(c);
+            } catch (Throwable ignored) {
+            } finally {
+                ensureDone = true;
+                synchronized (ENSURE_LOCK) { ENSURE_LOCK.notifyAll(); }
+            }
+        }, "adgod-config-init");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** 若后台默认配置尚未释放完成则等待；仅后台任务线程调用。 */
+    private static void awaitEnsure(long timeoutMs) {
+        if (!ensureStarted || ensureDone) return;
+        long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+        synchronized (ENSURE_LOCK) {
+            while (!ensureDone) {
+                long leftMs = (deadline - System.nanoTime()) / 1_000_000L;
+                if (leftMs <= 0L) return;
+                try {
+                    ENSURE_LOCK.wait(leftMs);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+    }
+
     /** 旧版本可能把配置存成中文名：内部名缺失时把内容迁过来，不丢用户编辑。 */
     private static void adoptLegacy(File d, String[] pair) {
-        if (pair[0].equals(pair[1])) return;
         File legacy = new File(d, pair[1]);
         if (!legacy.isFile() || legacy.length() == 0) return;
 
@@ -207,35 +243,11 @@ public final class RootEnv {
     static String readForTask(Context c, String name) {
         String internal = resolveName(name);
         if (c == null || !isKnown(internal)) throw new IllegalArgumentException("配置文件无效");
+        awaitEnsure(5000L);
         File d = dir(c);
         byte[] data = readFileBytes(d, internal);
         if (data == null || data.length == 0) throw new IllegalStateException("读取配置失败：" + displayNameOf(internal));
         return decode(data);
-    }
-
-    /**
-     * 按内部名读（不做显示名映射，但仍是安全文件名）。
-     * 语义与 read 一致：文件缺失/为空时回退 assets 默认。
-     */
-    public static String readRaw(Context c, String internalName) {
-        String n = baseName(internalName);
-        if (n.length() == 0) return "";
-        byte[] data = readFileBytes(dir(c), n);
-        if (data == null || data.length == 0) data = readAssetBytes(c, n);
-        return decode(data);
-    }
-
-    /** 只读 assets 里的出厂默认。 */
-    public static String readDefault(Context c, String name) {
-        return decode(readAssetBytes(c, resolveName(name)));
-    }
-
-    /** 私有目录里是否已有非空副本。 */
-    public static boolean exists(Context c, String name) {
-        String internal = resolveName(name);
-        if (internal.length() == 0) return false;
-        File f = new File(dir(c), internal);
-        return f.isFile() && f.length() > 0;
     }
 
     // ------------------------------------------------------------ 写
@@ -248,13 +260,6 @@ public final class RootEnv {
         String internal = resolveName(name);
         if (internal.length() == 0) return false;
         return writeFileBytes(new File(dir(c), internal), encode(content));
-    }
-
-    /** 按内部名写，语义与 write 相同。 */
-    public static boolean writeRaw(Context c, String internalName, String content) {
-        String n = baseName(internalName);
-        if (n.length() == 0) return false;
-        return writeFileBytes(new File(dir(c), n), encode(content));
     }
 
     /** 7 份配置的中文显示名列表（顺序与 CONF 一致）。 */

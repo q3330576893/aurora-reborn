@@ -9,14 +9,28 @@ import java.util.Calendar;
 
 /**
  * 定时清理排程：读 config.md 的「定时任务」总开关 + 每项开关 + 时间键，
- * 用 AlarmManager 非精确闹钟（省电策略下可延迟几分钟）每天触发。
- * 保存配置、开机、每次触发后都会重新排程；总开关关时全部取消。
+ * 用 AlarmManager 非精确闹钟（setAndAllowWhileIdle；省电/Doze 下可能延后数分钟到一小时以上）每天触发。
+ * 保存配置、开机、时区/时间变更、应用更新、每次触发后都会重新排程；总开关关时全部取消。
+ * 触发时若配置读取失败，不执行清理，按 30 分钟间隔最多重试 3 次并通知，避免静默永久停排。
  */
 public final class AdgodScheduler {
 
     private AdgodScheduler() {}
 
     static final String ACTION = "com.adgod.app.SCHEDULED_CLEAN";
+    static final String EXTRA_TASK_ID = "task_id";
+    static final String EXTRA_RETRY = "retry_attempt";
+
+    /** 配置读取失败后的重试间隔与上限（次数有上限，避免无限唤醒耗电）。 */
+    static final long RETRY_DELAY_MS = 30L * 60L * 1000L;
+    static final int MAX_CONFIG_RETRIES = 3;
+
+    /** onAlarm 结果：跳过、已续排并执行、配置失败稍后重试、配置失败停止重试、已执行但下次排程失败。 */
+    static final int RESULT_SKIP = 0;
+    static final int RESULT_RUN = 1;
+    static final int RESULT_CONFIG_RETRY = 2;
+    static final int RESULT_CONFIG_STOPPED = 3;
+    static final int RESULT_RUN_RESCHEDULE_FAILED = 4;
 
     /** 任务 id, config 开关键, config 时间键 */
     static final String[][] SCHEDULE = {
@@ -34,38 +48,79 @@ public final class AdgodScheduler {
             {"guilei", "文件归类", "归类时间"},
     };
 
-    /** 重新排全部定时任务，返回已排程数量。 */
+    /**
+     * 重新排全部定时任务，返回已排程数量；配置读取失败返回 -1 并保留现有闹钟，
+     * 不用 assets 默认值（定时任务=0）静默取消用户排程。
+     */
     public static synchronized int rescheduleAll(Context c) {
-        String cfg = RootEnv.read(c, "config.md");
+        String cfg;
+        try {
+            cfg = RootEnv.readForTask(c, "config.md");
+        } catch (RuntimeException e) {
+            android.util.Log.w("adgod", "读取配置失败，保留现有定时排程", e);
+            return -1;
+        }
         int n = 0;
         for (int i = 0; i < SCHEDULE.length; i++) {
-            if (schedule(c, i, trigger(cfg, i))) n++;
+            long at = trigger(cfg, i);
+            if (at > 0) {
+                if (schedule(c, i, at)) n++;
+            } else {
+                schedule(c, i, at);
+            }
         }
         return n;
     }
 
-    /** 只续排本次触发的任务，不取消同一时间尚待投递的其他闹钟。 */
-    static synchronized boolean onAlarm(Context c, String id) {
+    /** 兼容旧调用：视为正常首次触发（非配置失败重试）。 */
+    static int onAlarm(Context c, String id) {
+        return onAlarm(c, id, 0);
+    }
+
+    /**
+     * 只续排本次触发的任务，不取消同一时间尚待投递的其他闹钟。
+     * retryAttempt 为配置读取失败后的重试序号（0=正常触发）。
+     */
+    static synchronized int onAlarm(Context c, String id, int retryAttempt) {
         for (int i = 0; i < SCHEDULE.length; i++) {
             if (!SCHEDULE[i][0].equals(id)) continue;
-            long at = trigger(RootEnv.readForTask(c, "config.md"), i);
-            schedule(c, i, at);
-            return at > 0;
+            String cfg;
+            try {
+                cfg = RootEnv.readForTask(c, "config.md");
+            } catch (RuntimeException e) {
+                android.util.Log.w("adgod", "定时任务配置读取失败：" + id, e);
+                if (retryAttempt < MAX_CONFIG_RETRIES
+                        && scheduleRetry(c, i, id, retryAttempt + 1)) {
+                    return RESULT_CONFIG_RETRY;
+                }
+                return RESULT_CONFIG_STOPPED;
+            }
+            long at = trigger(cfg, i);
+            if (at <= 0) {
+                schedule(c, i, at); // 取消已关闭/时间非法的任务闹钟
+                return RESULT_SKIP;
+            }
+            boolean armed = schedule(c, i, at);
+            if (!armed) {
+                android.util.Log.w("adgod", "下次定时排程失败：" + id);
+                return RESULT_RUN_RESCHEDULE_FAILED;
+            }
+            return RESULT_RUN;
         }
-        return false;
+        return RESULT_SKIP;
     }
 
     private static long trigger(String cfg, int index) {
         String[] task = SCHEDULE[index];
-        if (!"1".equals(valueOf(cfg, "定时任务")) || !"1".equals(valueOf(cfg, task[1]))) return -1;
-        return nextTrigger(valueOf(cfg, task[2]));
+        if (!"1".equals(configValue(cfg, "定时任务")) || !"1".equals(configValue(cfg, task[1]))) return -1;
+        return nextTrigger(configValue(cfg, task[2]));
     }
 
     private static boolean schedule(Context c, int index, long at) {
         try {
             AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
             if (am == null) return false;
-            PendingIntent pi = pending(c, SCHEDULE[index][0], index);
+            PendingIntent pi = pending(c, SCHEDULE[index][0], index, 0);
             if (at <= 0) {
                 am.cancel(pi);
                 return false;
@@ -78,10 +133,26 @@ public final class AdgodScheduler {
         }
     }
 
-    private static PendingIntent pending(Context c, String id, int code) {
+    /** 配置暂时不可读时延后重试；重试序号写入 PendingIntent extra，随进程重启保留。 */
+    private static boolean scheduleRetry(Context c, int index, String id, int attempt) {
+        try {
+            AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return false;
+            long at = System.currentTimeMillis() + RETRY_DELAY_MS;
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at,
+                    pending(c, id, index, attempt));
+            return true;
+        } catch (RuntimeException e) {
+            android.util.Log.w("adgod", "配置重试排程失败：" + id, e);
+            return false;
+        }
+    }
+
+    private static PendingIntent pending(Context c, String id, int code, int retryAttempt) {
         Intent it = new Intent(c, ScheduleReceiver.class);
         it.setAction(ACTION);
-        it.putExtra("task_id", id);
+        it.putExtra(EXTRA_TASK_ID, id);
+        it.putExtra(EXTRA_RETRY, retryAttempt);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getBroadcast(c, 1000 + code, it, flags);
     }
@@ -90,15 +161,9 @@ public final class AdgodScheduler {
     static long nextTrigger(String hhmm) {
         if (hhmm == null || !hhmm.trim().matches("[0-9]{1,2}:[0-9]{2}")) return -1;
         String[] p = hhmm.trim().split(":");
-        if (p.length != 2) return -1;
-        int h, m;
-        try {
-            h = Integer.parseInt(p[0].trim());
-            m = Integer.parseInt(p[1].trim());
-        } catch (Throwable t) {
-            return -1;
-        }
-        if (h < 0 || h > 23 || m < 0 || m > 59) return -1;
+        int h = Integer.parseInt(p[0]);
+        int m = Integer.parseInt(p[1]);
+        if (h > 23 || m > 59) return -1;
         Calendar cal = Calendar.getInstance();
         cal.set(Calendar.HOUR_OF_DAY, h);
         cal.set(Calendar.MINUTE, m);
@@ -110,7 +175,7 @@ public final class AdgodScheduler {
         return cal.getTimeInMillis();
     }
 
-    static String valueOf(String text, String key) {
+    static String configValue(String text, String key) {
         if (text == null) return "";
         for (String raw : text.split("\n")) {
             String line = raw.trim();

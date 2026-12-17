@@ -6,9 +6,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
-import android.util.Base64
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -81,6 +82,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -106,6 +108,7 @@ import ui.feice.mochi.basic.Text
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.theme.ColorSchemeMode
+import ui.feice.mochi.icons.MochiIonicons
 import ui.feice.mochi.icons.MochiIonicon
 import ui.feice.mochi.theme.MochiMaterials
 import ui.feice.mochi.theme.MochiMaterialsScope
@@ -115,9 +118,7 @@ import ui.feice.mochi.theme.mochiGlassMaterials
 import ui.feice.mochi.utils.mochiEnableEdgeToEdge
 import java.io.File
 import java.io.RandomAccessFile
-import java.nio.ByteBuffer
-import java.nio.charset.CharacterCodingException
-import java.nio.charset.CodingErrorAction
+import java.math.BigInteger
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -129,15 +130,37 @@ private val GoldLight = Color(0xFFE8C874)
 private val Cyan = Color(0xFF7EE8D8)
 private val BgTop = Color(0xFF0A0C16)
 private val BgBottom = Color(0xFF05060B)
+private const val RULE_DOC_TITLE = "规则说明与模板"
 private val TabNames = listOf("清理", "优化", "分析", "设置")
+
+// 第二项是 config.md 的键名（与界面显示名不同）。
+private val OneClickTaskConfigKeys = listOf(
+    "trash1" to "清理垃圾", "scan" to "扫描清理", "empty" to "清理空文件",
+    "f2fs" to "清理脏块", "logcat" to "logcat清理", "app" to "应用缓存清理",
+    "system" to "系统缓存清理", "wx" to "微信清理", "qq" to "QQ清理",
+    "sjk" to "数据库优化", "dy" to "短视频清理", "dex2" to "自动编译",
+    "guilei" to "文件归类", "mover" to "文件归档", "apkclean" to "安装包清理",
+    "thumbclean" to "缩略图清理", "dbvacuum" to "数据库瘦身",
+    "memtrim" to "内存整理", "emptydir" to "空文件夹清理",
+    "logfiles" to "日志文件清理",
+)
 
 class MainActivity : ComponentActivity() {
     private lateinit var appState: AppState
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // 首帧前窗口底色与页面背景一致，避免主题默认底色闪现。
+        window.setBackgroundDrawable(ColorDrawable(BgTop.toArgb()))
         mochiEnableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        RootEnv.ensureAll(this)
+        RootEnv.ensureAllAsync(applicationContext)
+        // 只预热图标数据表（lucide.txt + 别名）；catalog 搜索索引当前页面不用，避免额外读取。
+        Thread({
+            try {
+                MochiIonicons.exists(applicationContext, "trash")
+            } catch (_: Throwable) {
+            }
+        }, "adgod-icon-warmup").apply { isDaemon = true }.start()
         appState = AppState(this)
         appState.restoreUiState(savedInstanceState)
         appState.init()
@@ -184,52 +207,6 @@ class ConfigLine(
 
     private companion object {
         val nextRowId = AtomicLong()
-    }
-}
-
-// 同一路径可能出现多次。每次扫描独立持有结果和勾选，行标识不随滚动或勾选改变。
-internal class ScanItem(val bytes: Long, val path: String) {
-    val rowId = nextRowId.incrementAndGet()
-
-    private companion object {
-        val nextRowId = AtomicLong()
-    }
-}
-
-internal class ScanSelection(val id: String, val label: String) {
-    var items by mutableStateOf<List<ScanItem>>(emptyList())
-    val checked = mutableStateMapOf<Long, ScanItem>()
-}
-
-/** Decode the versioned root-shell path field without accepting malformed or lossy UTF-8. */
-private fun decodeProtocolPath(encoded: String): String? {
-    if (encoded.isEmpty() || !encoded.matches(Regex("[A-Za-z0-9+/]+={0,2}"))) return null
-    val bytes = try {
-        Base64.decode(encoded, Base64.NO_WRAP)
-    } catch (_: IllegalArgumentException) {
-        return null
-    }
-    // Reject alternate spellings so every path has one protocol representation.
-    if (Base64.encodeToString(bytes, Base64.NO_WRAP) != encoded) return null
-    val path = try {
-        Charsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(bytes)).toString()
-    } catch (_: CharacterCodingException) {
-        return null
-    }
-    if (!path.startsWith('/') || '\u0000' in path) return null
-    return path
-}
-
-private fun displayCandidatePath(path: String): String = buildString(path.length) {
-    for (ch in path) when {
-        ch == '\n' -> append("\\n")
-        ch == '\r' -> append("\\r")
-        ch == '\t' -> append("\\t")
-        Character.isISOControl(ch) -> append("\\u").append(ch.code.toString(16).padStart(4, '0'))
-        else -> append(ch)
     }
 }
 
@@ -324,7 +301,6 @@ class AppState(private val activity: ComponentActivity) {
         totalBytes = prefs.getLong("total_bytes", 0)
         performanceRecordingEnabled = prefs.getBoolean("performance_recording_enabled", false)
         frameMetricsRecorder.setEnabled(performanceRecordingEnabled)
-        logLines = loadRecentLogLines()
         val cfg = RootEnv.read(activity, "config.md")
         if ("1" == valueOf(cfg, "统计清零")) {
             totalItems = 0; totalBytes = 0
@@ -333,12 +309,37 @@ class AppState(private val activity: ComponentActivity) {
                 .replace(cfg) { it.groupValues[1] + "0" + it.groupValues[2] }
             if (updated != cfg) RootEnv.write(activity, "config.md", updated)
         }
-        log("adgod 3.4.9 就绪 · 28 项任务 · 全部本地执行")
+        initStartupLog()
+    }
+
+    // 读取历史日志和追加“就绪”日志都在后台线程，避免启动路径上打开/写入日志文件。
+    private fun initStartupLog() {
+        val generation = logGeneration
+        Thread({
+            try {
+                val recent = loadRecentLogLines()
+                activity.runOnUiThread {
+                    if (generation == logGeneration) logLines = recent
+                }
+                log("adgod 3.4.9 就绪 · 28 项任务 · 全部本地执行")
+            } catch (_: Throwable) {
+            }
+        }, "adgod-startup-log").apply { isDaemon = true }.start()
+    }
+
+    /** 首次组合提交后再检测 root，避免与首帧组合/绘制争抢启动资源。 */
+    fun onUiReady() {
         checkRoot()
     }
 
 
     fun toast(s: String) = Toast.makeText(activity, s, Toast.LENGTH_SHORT).show()
+
+    private fun guardIdle(): Boolean {
+        if (!running) return true
+        toast("正在执行，请稍候")
+        return false
+    }
 
     private val logFile: File get() = File(activity.filesDir, "adgod.log")
 
@@ -471,7 +472,7 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     fun confirm(title: String, msg: String, action: () -> Unit) {
-        if (running) { toast("正在执行，请稍候"); return }
+        if (!guardIdle()) return
         confirmRevision++
         confirmItems = emptyList()
         confirmMsg = msg
@@ -492,7 +493,7 @@ class AppState(private val activity: ComponentActivity) {
         val action = confirmAction
         // 先消耗本次授权；旧弹窗的重复点击/关闭回调不能确认或关闭下一阶段。
         dismissConfirm(revision)
-        if (running) { toast("正在执行，请稍候"); return }
+        if (!guardIdle()) return
         action?.invoke()
     }
 
@@ -502,7 +503,7 @@ class AppState(private val activity: ComponentActivity) {
         batch: ScanSelection? = null,
         block: () -> RootShell.Result,
     ) {
-        if (running) { toast("正在执行，请稍候"); return }
+        if (!guardIdle()) return
         val line = "▶ $label  ${now()}"
         Snapshot.withMutableSnapshot {
             running = true
@@ -538,6 +539,14 @@ class AppState(private val activity: ComponentActivity) {
                 add(end)
             }
             val generation = writeLogEntry(end, body)
+            val summary = when {
+                r.timeout -> "$label：执行超时，请查看日志"
+                !r.ok() -> "$label：执行失败，请查看日志"
+                r.truncated -> "$label：输出不完整，请查看日志"
+                stats != null -> "$label：处理 ${stats[0]} 项，释放 ${human(stats[1])}"
+                else -> "$label：已完成"
+            }
+            val notifyTitle = if (ok) "adgod 完成" else "adgod 执行失败"
             activity.runOnUiThread {
                 Snapshot.withMutableSnapshot {
                     if (stats != null) {
@@ -552,37 +561,22 @@ class AppState(private val activity: ComponentActivity) {
                     prefs.edit().putLong("total_items", totalItems)
                         .putLong("total_bytes", totalBytes).apply()
                 }
-                val summary = when {
-                    r.timeout -> "$label：执行超时，请查看日志"
-                    !r.ok() -> "$label：执行失败，请查看日志"
-                    r.truncated -> "$label：输出不完整，请查看日志"
-                    stats != null -> "$label：处理 ${stats[0]} 项，释放 ${human(stats[1])}"
-                    else -> "$label：已完成"
-                }
-                Notifier.maybeNotify(activity, if (ok) "adgod 完成" else "adgod 执行失败", summary)
             }
+            // 通知需要读配置并调用系统服务，留在后台线程，避免主线程磁盘 IO/绑定调用。
+            Notifier.maybeNotify(activity, notifyTitle, summary)
         }.start()
     }
 
     fun enabledIds(): List<String> {
         val cfg = RootEnv.read(activity, "config.md")
-        val map = listOf(
-            "trash1" to "清理垃圾", "scan" to "扫描清理", "empty" to "清理空文件",
-            "f2fs" to "清理脏块", "logcat" to "logcat清理", "app" to "应用缓存清理",
-            "system" to "系统缓存清理", "wx" to "微信清理", "qq" to "QQ清理",
-            "sjk" to "数据库优化", "dy" to "短视频清理", "dex2" to "自动编译",
-            "guilei" to "文件归类", "mover" to "文件归档", "apkclean" to "安装包清理",
-            "thumbclean" to "缩略图清理", "dbvacuum" to "数据库瘦身",
-            "memtrim" to "内存整理", "emptydir" to "空文件夹清理",
-            "logfiles" to "日志文件清理",
-        )
-        return map.filter { (_, k) ->
-            val v = valueOf(cfg, k); v.isEmpty() || v == "1"
+        return OneClickTaskConfigKeys.filter { (_, configKey) ->
+            val value = valueOf(cfg, configKey)
+            value.isEmpty() || value == "1"
         }.map { it.first }
     }
 
     fun confirmAll() {
-        if (running) { toast("正在执行，请稍候"); return }
+        if (!guardIdle()) return
         if (selection != null) return
         if (!requireRoot()) return
         val enabled = enabledIds()
@@ -619,7 +613,7 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     fun runTask(id: String, label: String, select: Boolean = false) {
-        if (running) { toast("正在执行，请稍候"); return }
+        if (!guardIdle()) return
         if (selection != null) return
         if (!requireRoot()) return
         when {
@@ -696,8 +690,8 @@ class AppState(private val activity: ComponentActivity) {
         val id = batch.id
         val visibleIds = visibleRows.mapTo(HashSet<Long>()) { it.rowId }
         val hiddenCount = chosenItems.count { it.rowId !in visibleIds }
-        val totalBytes = chosenItems.fold(java.math.BigInteger.ZERO) { total, item ->
-            total.add(java.math.BigInteger.valueOf(item.bytes))
+        val totalBytes = chosenItems.fold(BigInteger.ZERO) { total, item ->
+            total.add(BigInteger.valueOf(item.bytes))
         }
         confirm("二次确认处理勾选项", "将处理 ${chosen.size} 项，扫描大小合计 $totalBytes 字节。\n" +
             "筛选隐藏已勾选 $hiddenCount 项，全部列在下方。实际释放空间以处理结果为准。") {
@@ -755,15 +749,15 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     fun trashSelected(restore: Boolean) {
-        if (running) { toast("正在执行，请稍候"); return }
+        if (!guardIdle()) return
         val chosen = trashItems.filterIndexed { i, _ -> trashChecked.getOrElse(i) { false } }
         if (chosen.isEmpty()) { toast("未勾选任何项目"); return }
         val pairs = chosen.map { arrayOf(it.second, it.third) }
         if (restore) {
             startTrashSelected(pairs, restore = true, count = chosen.size)
         } else {
-            val total = chosen.fold(java.math.BigInteger.ZERO) { sum, item ->
-                sum.add(java.math.BigInteger.valueOf(item.first))
+            val total = chosen.fold(BigInteger.ZERO) { sum, item ->
+                sum.add(BigInteger.valueOf(item.first))
             }
             confirm("确认永久删除", "将永久删除 ${chosen.size} 项，共 $total 字节。\n" +
                 "永久删除不可恢复；失败项会保留在回收站索引中。是否继续？") {
@@ -807,6 +801,10 @@ class AppState(private val activity: ComponentActivity) {
         try { logFile.writeText("") } catch (_: Throwable) {}
         frameMetricsRecorder.clear()
         toast("日志已清空（含本地日志文件）")
+    }
+
+    fun confirmClearLog() {
+        confirm("清空执行日志", "删除全部记录（含本地日志文件）？") { clearLog() }
     }
 
     fun openConfig(display: String) {
@@ -863,7 +861,7 @@ class AppState(private val activity: ComponentActivity) {
 
     /** 每个参数的通俗解释，显示在参数名下面；用户只改值，不用懂规则原文。 */
     private fun explainKey(k: String): String = when {
-        k.endsWith("时间") -> "每天自动执行（时:分）"
+        k.endsWith("时间") -> "每天自动执行（时:分，省电时可能延后）"
         k == "定时任务" -> "总开关：开启后按设定时间自动执行"
         k == "通知" -> "任务完成后发通知提醒"
         k == "回收站" -> "开启后删除文件先移入回收站，可恢复"
@@ -873,10 +871,10 @@ class AppState(private val activity: ComponentActivity) {
         k == "大文件阈值MB" -> "超过该大小判定为大文件"
         k == "旧文件天数" -> "超过该天数未修改判定为旧文件"
         k == "截图天数" -> "超过该天数的截图判定为旧截图"
-        k == "编译模式" -> "speed-profile 均衡 / speed 最快 / everything 全量"
+        k == "编译模式" -> "speed-profile 均衡 / speed 最快 / verify 校验 / quicken 快速 / everything 全量"
         k == "编译应用" -> "app：仅第三方应用；all：全部应用"
         k == "加速编译" -> "多线程并行编译，提升速度"
-        k == "强制重新编译" -> "忽略已有编译结果，全部重新编译"
+        k == "强制重新编译" -> "1=强制全部重编；0=只补编译未编译的"
         k == "SQLite额外优化" -> "额外执行 ANALYZE 优化查询"
         else -> "开启后纳入一键清理执行"
     }
@@ -891,7 +889,11 @@ class AppState(private val activity: ComponentActivity) {
             if (configRawMode) configText else serializeConfig())
         if (ok) {
             val n = AdgodScheduler.rescheduleAll(activity)
-            toast("已保存 $display" + if (n > 0) "，已排程 $n 个定时任务" else "")
+            toast(when {
+                n < 0 -> "已保存 $display，定时排程失败：读取配置失败"
+                n > 0 -> "已保存 $display，已排程 $n 个定时任务"
+                else -> "已保存 $display"
+            })
             log("✎ 保存配置 $display")
             editLine = null
             configName = null
@@ -968,6 +970,7 @@ class AppState(private val activity: ComponentActivity) {
 
 @Composable
 fun AdgodApp(state: AppState) {
+    LaunchedEffect(Unit) { state.onUiReady() }
     val controller = remember {
         ThemeController(ColorSchemeMode.Dark, keyColor = Gold)
     }
@@ -1121,10 +1124,41 @@ private fun TopBar(state: AppState) {
 }
 
 @Composable
-private fun HomePage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp) {
+private fun Modifier.pageScroll(bottomPad: Dp): Modifier =
+    fillMaxSize().verticalScroll(rememberScrollState(), overscrollEffect = null)
+        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPad)
+
+@Composable
+private fun DialogNote(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        style = MochiTheme.textStyles.footnote,
+        color = MochiTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+    )
+}
+
+@Composable
+private fun FormDialog(
+    title: String,
+    onDismissRequest: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Dialog(onDismissRequest = onDismissRequest) {
+        MochiListSection(header = title) {
+            Column(
+                Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = content,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomePage(state: AppState, bottomPad: Dp) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState(), overscrollEffect = null)
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPad),
+        Modifier.pageScroll(bottomPad),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         Hero(state)
@@ -1277,11 +1311,10 @@ private fun TaskRow(state: AppState, id: String, title: String, desc: String) {
 
 @Composable
 private fun TaskPage(state: AppState, title: String, group: String,
-                     tip: String, bottomPad: androidx.compose.ui.unit.Dp) {
+                     tip: String, bottomPad: Dp) {
     // 任务数固定，滚动时保留任务行、说明和日志，避免离屏预取和复用。
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState(), overscrollEffect = null)
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPad),
+        Modifier.pageScroll(bottomPad),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (group == "analysis") LogCard(state, "分析结果与执行日志")
@@ -1317,9 +1350,7 @@ private fun LogCard(state: AppState, header: String = "执行日志") {
             LogText(state, body, Modifier.height(if (state.logExpanded) 340.dp else 110.dp), fromEnd = true)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FlatButton("复制", Modifier.weight(1f)) { state.copyLog() }
-                FlatButton("清空", Modifier.weight(1f)) {
-                    state.confirm("清空执行日志", "删除全部记录（含本地日志文件）？") { state.clearLog() }
-                }
+                FlatButton("清空", Modifier.weight(1f)) { state.confirmClearLog() }
             }
         }
     }
@@ -1384,7 +1415,7 @@ private fun LogText(state: AppState, body: String, modifier: Modifier, fromEnd: 
 }
 
 @Composable
-private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp) {
+private fun SettingsPage(state: AppState, bottomPad: Dp) {
     val ctx = LocalContext.current
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -1395,13 +1426,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
             MochiListSection(header = "规则与配置") {
                 MochiListRow(title = "规则说明与模板", subtitle = "7 份配置文件的填写说明",
                     leading = { GoldIcon("book-open") }, chevron = true,
-                    onClick = {
-                        state.textDialogTitle = "规则说明与模板"
-                        state.textDialogBody = RuleDoc.intro() + "\n\n" +
-                            RootEnv.displayNames().joinToString("\n\n") {
-                                RuleDoc.docFor(it) + "\n" + RuleDoc.templateFor(it)
-                            }
-                    })
+                    onClick = { state.textDialogTitle = RULE_DOC_TITLE })
                 MochiListRow(title = "编辑配置文件", subtitle = "规则、名单与清理参数",
                     leading = { GoldIcon("pencil") }, chevron = true,
                     onClick = { state.showConfigMenu = true })
@@ -1420,8 +1445,11 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
                     leading = { GoldIcon("clock") }, chevron = true,
                     onClick = {
                         val n = AdgodScheduler.rescheduleAll(ctx)
-                        val msg = if (n > 0) "已排程 $n 个定时任务"
-                        else "未排程：定时任务总开关或任务开关未开（配置文件.md）"
+                        val msg = when {
+                            n > 0 -> "已排程 $n 个定时任务"
+                            n < 0 -> "排程失败：读取配置文件.md 失败"
+                            else -> "未排程：总开关/任务开关未开，或时间格式无效（配置文件.md）"
+                        }
                         state.toast(msg); state.log("⏰ $msg")
                     })
                 MochiListRow(title = "通知权限", subtitle = "清理完成通知所需权限",
@@ -1496,11 +1524,7 @@ private fun SettingsPage(state: AppState, bottomPad: androidx.compose.ui.unit.Dp
                 MochiListRow(title = "清空执行日志", subtitle = "删除全部记录（含本地日志文件）",
                     leading = { GoldIcon("trash") }, chevron = true,
                     destructive = true,
-                    onClick = {
-                        state.confirm("清空执行日志", "删除全部记录（含本地日志文件）？") {
-                            state.clearLog()
-                        }
-                    })
+                    onClick = { state.confirmClearLog() })
             }
         }
         item {
@@ -1604,11 +1628,9 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
 private fun SelectionSummary(batch: ScanSelection, rows: List<ScanItem>) {
     val checked = batch.checked
     val total = checked.values.sumOf { it.bytes }
-    Text(
+    DialogNote(
         if (rows.isEmpty()) "正在扫描…"
         else "共 ${rows.size} 项 · 已勾选 ${checked.size} 项 · ${AppState.human(total)}",
-        style = MochiTheme.textStyles.footnote, color = MochiTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
     )
 }
 
@@ -1692,9 +1714,7 @@ private fun FolderDialog(target: File, close: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().heightIn(max = 72.dp)
                     .verticalScroll(rememberScrollState(), reverseScrolling = true, overscrollEffect = null)
                     .padding(horizontal = 8.dp))
-            Text(page?.notice ?: if (page == null) "正在读取…" else "共 ${page.entries.size} 项",
-                style = MochiTheme.textStyles.footnote, color = MochiTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+            DialogNote(page?.notice ?: if (page == null) "正在读取…" else "共 ${page.entries.size} 项")
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f), state = listState,
                 verticalArrangement = Arrangement.spacedBy(8.dp), overscrollEffect = null,
@@ -1802,9 +1822,7 @@ private fun Dialogs(state: AppState) {
     val confirmRevision = state.confirmRevision
     if (state.confirmTitle != null && state.confirmItems.isNotEmpty()) {
         StaticListDialog(state.confirmTitle.orEmpty(), onDismissRequest = { state.dismissConfirm(confirmRevision) }) {
-            Text(state.confirmMsg, style = MochiTheme.textStyles.footnote,
-                color = MochiTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+            DialogNote(state.confirmMsg)
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1839,7 +1857,7 @@ private fun Dialogs(state: AppState) {
     )
 
     // 规则说明行列表，点开看每份文件说明
-    if (state.textDialogTitle == "规则说明与模板") {
+    if (state.textDialogTitle == RULE_DOC_TITLE) {
         val docs = listOf(
             Triple("settings", "配置文件.md", "一键清理开关、定时、通知、回收站"),
             Triple("flash", "Dex2oat.md", "编译模式、目标应用、强制重编"),
@@ -1849,11 +1867,8 @@ private fun Dialogs(state: AppState) {
             Triple("trash", "黑名单.md", "额外要清理的垃圾路径"),
             Triple("search", "扫描规则.md", "分析阈值：重复/大文件/旧文件"),
         )
-        StaticListDialog("规则说明与模板", onDismissRequest = { state.textDialogTitle = null }) {
-            Text("7 份本地规则文件驱动全部清理行为，保存后下一次执行立即生效；保存配置文件会自动重排定时任务。",
-                style = MochiTheme.textStyles.footnote,
-                color = MochiTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+        StaticListDialog(RULE_DOC_TITLE, onDismissRequest = { state.textDialogTitle = null }) {
+            DialogNote("7 份本地规则文件驱动全部清理行为，保存后下一次执行立即生效；保存配置文件会自动重排定时任务。")
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1893,7 +1908,7 @@ private fun Dialogs(state: AppState) {
     }
 
     // 纯文本对话框（完整日志）
-    state.textDialogTitle?.takeUnless { it == "规则说明与模板" }?.let { title ->
+    state.textDialogTitle?.takeUnless { it == RULE_DOC_TITLE }?.let { title ->
         StaticListDialog(title, onDismissRequest = { state.textDialogTitle = null }) {
             LogText(state, state.textDialogBody, Modifier.weight(1f).padding(horizontal = 8.dp))
             FlatButton("关闭", Modifier.fillMaxWidth()) { state.textDialogTitle = null }
@@ -2023,58 +2038,48 @@ private fun Dialogs(state: AppState) {
     // 规则/路径单行编辑
     if (state.editLine != null) {
         val line = state.editLine!!
-        Dialog(onDismissRequest = { state.editLine = null }) {
-            MochiListSection(header = "编辑规则") {
-                Column(Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("格式：源路径|目标路径；名单类填写单个路径",
-                        style = MochiTheme.textStyles.footnote,
-                        color = MochiTheme.colorScheme.onSurfaceVariant)
-                    MochiTextField(
-                        value = line.value,
-                        onValueChange = { line.value = it.replace("\r", "").replace("\n", "") },
-                        singleLine = true,
-                        maxLines = 1,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    MochiButton(onClick = {
-                        val trimmed = line.value.trim()
-                        if (trimmed.isEmpty()) state.toast("规则不能为空")
-                        else {
-                            line.value = trimmed
-                            state.editLine = null
-                        }
-                    }, modifier = Modifier.fillMaxWidth()) { Text("完成") }
+        FormDialog("编辑规则", onDismissRequest = { state.editLine = null }) {
+            Text("格式：源路径|目标路径；名单类填写单个路径",
+                style = MochiTheme.textStyles.footnote,
+                color = MochiTheme.colorScheme.onSurfaceVariant)
+            MochiTextField(
+                value = line.value,
+                onValueChange = { line.value = it.replace("\r", "").replace("\n", "") },
+                singleLine = true,
+                maxLines = 1,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            MochiButton(onClick = {
+                val trimmed = line.value.trim()
+                if (trimmed.isEmpty()) state.toast("规则不能为空")
+                else {
+                    line.value = trimmed
+                    state.editLine = null
                 }
-            }
+            }, modifier = Modifier.fillMaxWidth()) { Text("完成") }
         }
     }
 
     // 自定义命令
     if (state.showCmd) {
-        Dialog(onDismissRequest = { state.showCmd = false }) {
-            MochiListSection(header = "自定义 ROOT 命令") {
-                Column(Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("以 ROOT 权限直接执行，输出写入执行日志。",
-                        style = MochiTheme.textStyles.footnote,
-                        color = MochiTheme.colorScheme.onSurfaceVariant)
-                    MochiTextField(
-                        value = state.cmdText,
-                        onValueChange = { state.cmdText = it },
-                        placeholder = "例如：df -h /data",
-                        singleLine = false,
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MochiButton(onClick = { state.showCmd = false },
-                            style = MochiButtonStyle.Tonal,
-                            modifier = Modifier.weight(1f)) { Text("取消") }
-                        MochiButton(onClick = { state.runCmd() },
-                            modifier = Modifier.weight(1f)) { Text("执行") }
-                    }
-                }
+        FormDialog("自定义 ROOT 命令", onDismissRequest = { state.showCmd = false }) {
+            Text("以 ROOT 权限直接执行，输出写入执行日志。",
+                style = MochiTheme.textStyles.footnote,
+                color = MochiTheme.colorScheme.onSurfaceVariant)
+            MochiTextField(
+                value = state.cmdText,
+                onValueChange = { state.cmdText = it },
+                placeholder = "例如：df -h /data",
+                singleLine = false,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MochiButton(onClick = { state.showCmd = false },
+                    style = MochiButtonStyle.Tonal,
+                    modifier = Modifier.weight(1f)) { Text("取消") }
+                MochiButton(onClick = { state.runCmd() },
+                    modifier = Modifier.weight(1f)) { Text("执行") }
             }
         }
     }
@@ -2099,7 +2104,8 @@ private fun TrashDialog(state: AppState) {
                 val checked by remember(i) {
                     derivedStateOf { state.trashChecked.getOrElse(i) { false } }
                 }
-                CheckRow(item.third, "${AppState.human(item.first)} · 原路径 ${item.third}",
+                CheckRow(item.third,
+                    "${AppState.human(item.first)} · 原路径 ${displayCandidatePath(item.third)}",
                     checked = checked) { state.trashChecked[i] = it }
             }
         }
@@ -2117,12 +2123,9 @@ private fun TrashSummary(state: AppState) {
     val total = items.filterIndexed { i, _ ->
         state.trashChecked.getOrElse(i) { false }
     }.sumOf { it.first }
-    Text(
+    DialogNote(
         if (items.isEmpty())
             "回收站为空。提示：回收站默认关闭，删除将直接执行；可在配置文件中开启「回收站」，开启后删除文件先移入此处。"
         else "共 ${items.size} 项 · 已勾选 ${AppState.human(total)}",
-        style = MochiTheme.textStyles.footnote,
-        color = MochiTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
     )
 }
