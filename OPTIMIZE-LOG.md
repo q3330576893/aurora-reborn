@@ -1497,3 +1497,25 @@
 ### 后续
 
 - 空目录/错误页复用“没有可显示的项目”但错误语义仍可更清楚；结合 DirectoryListing.notice 区分正常空目录、失败和不完整结果，避免用户误读。
+
+## 第 38 轮（2026-12-17）— 主题 D/H：目录错误不是成功空目录
+
+### 调研
+
+- 精读 Primer SelectPanelMessage.test.tsx:45-77、93-108（MIT，同第 19 轮硬盘 commit）：empty/warning/error 共享结构但保留明确状态、原始说明和 Retry 操作。对照 Magisk 后台错误分支与取消区分（GPL-3.0，LICENSE 已核对，只借鉴模式）。
+- 不通过中文 notice contains/startsWith 猜业务状态，防止文案调整改变错误分类；不新增通用状态框架。
+
+### 改动
+
+- DirectoryListing 增加默认 false 的 failed；RootDirectory 明确读取失败与 UI effect 普通异常标 true，正常空目录、原路径已移除、部分可读清单继续保留原 notice 合同。
+- 空列表失败页使用警示图标与“无法读取目录”，正常空列表保持文件夹图标与原标题；原始失败原因和刷新按钮保留。不将不完整但可用条目全部藏起来。
+- 新增 UI/模型接线契约锁定失败标记来源、正常返回默认状态、无文案猜测、刷新和部分条目保留。
+
+### 验证
+
+- 串行全部 12 个 tools/*.py rc=0；**120 项 unittest 通过**（UI 31），glass ALL PASS、installer --check 通过，图标隔离；git diff --check 通过。
+- 无 Android/Kotlin 构建或设备故障注入，错误显示仍为源码契约；不改版本、不发包、不 push。
+
+### 后续
+
+- 顶栏 ROOT 胶囊实际高度仍可能小于 48dp，补真实布局触摸目标并保持状态文字清晰；长标题/字体放大需要继续对照组件能力。

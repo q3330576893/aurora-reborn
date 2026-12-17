@@ -2228,7 +2228,7 @@ private fun FolderDialog(target: File, close: () -> Unit) {
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    DirectoryListing(visit.target, notice = "目录读取失败，请检查 ROOT 授权后刷新。")
+                    DirectoryListing(visit.target, notice = "目录读取失败，请检查 ROOT 授权后刷新。", failed = true)
                 }
                 listing = page
                 snapshotFlow {
@@ -2266,7 +2266,11 @@ private fun FolderDialog(target: File, close: () -> Unit) {
             ) {
                 if (page != null && page.entries.isEmpty()) {
                     item(key = "empty", contentType = "empty") {
-                        ListEmptyState("folder", "没有可显示的项目", page.notice ?: "此目录为空，可以返回上一级或刷新。")
+                        ListEmptyState(
+                            if (page.failed) "alert-circle" else "folder",
+                            if (page.failed) "无法读取目录" else "没有可显示的项目",
+                            page.notice ?: "此目录为空，可以返回上一级或刷新。",
+                        )
                     }
                 }
                 if (page != null) items(page.entries, key = { it.name }, contentType = { it.type }) { entry ->

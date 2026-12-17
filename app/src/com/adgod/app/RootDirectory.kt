@@ -11,6 +11,7 @@ internal data class DirectoryListing(
     val entries: List<DirectoryEntry> = emptyList(),
     val focus: String? = null,
     val notice: String? = null,
+    val failed: Boolean = false,
 )
 
 /** 只读。调用方在 IO 线程执行，不走清理任务、日志或统计。 */
@@ -36,7 +37,7 @@ internal object RootDirectory {
             header != "D\n" && header != "F\n" -> "无法读取目录，请检查 ROOT 授权"
             else -> null
         }
-        if (failure != null) return DirectoryListing(target, notice = failure)
+        if (failure != null) return DirectoryListing(target, notice = failure, failed = true)
 
         val focus = if (header == "F\n") target.name else null
         val directory = if (focus == null) target else target.parentFile ?: File("/")
