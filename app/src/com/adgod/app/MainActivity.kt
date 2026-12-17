@@ -2831,8 +2831,16 @@ private fun TrashDialog(state: AppState) {
                     ListEmptyState("archive", "回收站暂无文件", "开启回收站后，移入的文件会显示在这里。")
                 }
             }
+            if (state.trashItems.isNotEmpty()) {
+                item(key = "selection", contentType = "controls") {
+                    Column(Modifier.fillMaxWidth()) {
+                        TrashSelectionToggle(state)
+                        DialogNote("只更改本次清单的勾选；恢复或永久删除前仍会显示确认清单。")
+                    }
+                }
+            }
             // 打开期间清单顺序固定，按勾选数组的下标区分重复路径。
-            items(state.trashItems.size) { i ->
+            items(state.trashItems.size, key = { it }, contentType = { "trash" }) { i ->
                 val item = state.trashItems[i]
                 val checked by remember(i) {
                     derivedStateOf { state.trashChecked.getOrElse(i) { false } }
@@ -2846,6 +2854,23 @@ private fun TrashDialog(state: AppState) {
             FlatButton("取消", Modifier.weight(1f)) { state.showTrash = false }
             TrashActionButton(state, restore = true, modifier = Modifier.weight(1f))
             TrashActionButton(state, restore = false, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun TrashSelectionToggle(state: AppState) {
+    val allSelected by remember(state) {
+        derivedStateOf {
+            state.trashItems.isNotEmpty() && state.trashItems.indices.all { state.trashChecked.getOrElse(it) { false } }
+        }
+    }
+    FlatButton(if (allSelected) "取消全选" else "全选清单",
+        modifier = Modifier.fillMaxWidth(), enabled = !state.running && state.trashItems.isNotEmpty()) {
+        if (!state.showTrash || state.running || state.trashItems.isEmpty()) return@FlatButton
+        Snapshot.withMutableSnapshot {
+            val select = !state.trashItems.indices.all { state.trashChecked.getOrElse(it) { false } }
+            for (i in state.trashItems.indices) state.trashChecked[i] = select
         }
     }
 }

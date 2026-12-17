@@ -1403,6 +1403,32 @@ class UiDetailsTest(unittest.TestCase):
         self.assertGreater(confirm.index(footer), confirm.index(lazy) + len(lazy))
         self.assertEqual(confirm.count("DialogNote(state.confirmMsg)"), 1)
 
+    def test_round50_trash_bulk_selection_is_explicit_scoped_and_never_executes_tasks(self):
+        main = MAIN.read_text()
+        trash = extract_fun_body(main, "TrashDialog", marker="private fun ")
+        lazy = extract_kotlin_block(trash, "LazyColumn(")
+        controls = extract_kotlin_block(lazy, 'item(key = "selection", contentType = "controls")')
+        self.assertIn("TrashSelectionToggle(state)", controls)
+        self.assertIn("恢复或永久删除前仍会显示确认清单", controls)
+        self.assertIn('items(state.trashItems.size, key = { it }, contentType = { "trash" })', lazy)
+        toggle = extract_fun_body(main, "TrashSelectionToggle", marker="private fun ")
+        self.assertIn("derivedStateOf", toggle)
+        self.assertIn('FlatButton(if (allSelected) "取消全选" else "全选清单"', toggle)
+        self.assertIn("enabled = !state.running && state.trashItems.isNotEmpty()", toggle)
+        self.assertIn("if (!state.showTrash || state.running || state.trashItems.isEmpty()) return@FlatButton", toggle)
+        self.assertIn("Snapshot.withMutableSnapshot", toggle)
+        self.assertIn("for (i in state.trashItems.indices) state.trashChecked[i] = select", toggle)
+        for forbidden in ("RootShell", "trashSelected(", "runAsync", "showTrash =", ".clear()"):
+            self.assertNotIn(forbidden, toggle)
+        opened = extract_fun_body(main, "openTrash")
+        self.assertIn("repeat(items.size) { trashChecked.add(false) }", opened)
+        # Independent list model; same original path may occupy separate index identities.
+        def toggle_all(values):
+            return [not all(values)] * len(values) if values else []
+        for before, after in (([], []), ([False], [True]), ([True], [False]),
+                              ([True, False, True], [True] * 3), ([True] * 3, [False] * 3)):
+            self.assertEqual(toggle_all(before), after)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)
