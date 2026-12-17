@@ -2075,39 +2075,43 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
             } else matchingRows
         }
         SelectionSummary(batch, rows)
-        if (rows.isNotEmpty()) {
-            DialogNote("筛选路径")
-            MochiTextField(
-                keyboardOptions = LiteralInputOptions,
-                value = filter,
-                onValueChange = { changeFilter(it) },
-                placeholder = "按路径筛选",
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            )
-            SelectionCountText(batch, visibleRows, rows.size, Modifier.padding(horizontal = 8.dp))
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                SelectionVisibleToggle(state, batch, visibleRows)
-                if (filter.isNotEmpty()) {
-                    FlatButton("清除筛选") { changeFilter("") }
-                }
-                FlatButton(if (largestFirst) "恢复原序" else "按大小↓") {
-                    largestFirst = !largestFirst
-                    listState.requestScrollToItem(0)
-                }
-            }
-            DialogNote("全选/取消当前只更改当前筛选结果，隐藏勾选保留；删除前仍需确认。")
-        }
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxWidth().weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             overscrollEffect = null,
         ) {
+            if (rows.isNotEmpty()) {
+                item(key = "filters", contentType = "controls") {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        DialogNote("筛选路径")
+                        MochiTextField(
+                            keyboardOptions = LiteralInputOptions,
+                            value = filter,
+                            onValueChange = { changeFilter(it) },
+                            placeholder = "按路径筛选",
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        )
+                        SelectionCountText(batch, visibleRows, rows.size, Modifier.padding(horizontal = 8.dp))
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            SelectionVisibleToggle(state, batch, visibleRows)
+                            if (filter.isNotEmpty()) {
+                                FlatButton("清除筛选") { changeFilter("") }
+                            }
+                            FlatButton(if (largestFirst) "恢复原序" else "按大小↓") {
+                                largestFirst = !largestFirst
+                                listState.requestScrollToItem(0)
+                            }
+                        }
+                        DialogNote("全选/取消当前只更改当前筛选结果，隐藏勾选保留；删除前仍需确认。")
+                    }
+                }
+            }
             items(visibleRows, key = { it.rowId }, contentType = { "scan" }) { item ->
                 val checked by remember(batch, item.rowId) {
                     derivedStateOf { item.rowId in batch.checked }

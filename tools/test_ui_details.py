@@ -1360,6 +1360,28 @@ class UiDetailsTest(unittest.TestCase):
             with self.subTest(width=width, scale=scale):
                 self.assertEqual(2 if width >= 240 * scale else 1, expected)
 
+    def test_round48_candidate_controls_scroll_without_hiding_summary_or_final_actions(self):
+        selection = extract_fun_body(MAIN.read_text(), "SelectionDialog", marker="private fun ")
+        lazy = extract_kotlin_block(selection, "LazyColumn(")
+        controls = extract_kotlin_block(lazy, 'item(key = "filters", contentType = "controls")')
+        for control in ('DialogNote("筛选路径")', 'value = filter',
+                        "SelectionCountText(batch, visibleRows", "SelectionVisibleToggle(state, batch, visibleRows)",
+                        'FlatButton("清除筛选")', 'FlatButton(if (largestFirst) "恢复原序"'):
+            self.assertIn(control, controls)
+        self.assertIn("隐藏勾选保留；删除前仍需确认", controls)
+        self.assertNotIn("SelectionSummary", lazy)
+        self.assertNotIn("SelectionDeleteButton", lazy)
+        self.assertLess(selection.index("SelectionSummary(batch, rows)"), selection.index("LazyColumn("))
+        self.assertGreater(selection.index("SelectionDeleteButton(state, batch"), selection.index(lazy) + len(lazy))
+        self.assertEqual(selection.count("LazyColumn("), 1)
+        self.assertNotIn(".verticalScroll(", selection)
+        self.assertIn("var filter by remember(batch)", selection)
+        self.assertIn("var largestFirst by remember(batch)", selection)
+        self.assertIn("val listState = rememberLazyListState()", selection)
+        self.assertEqual(selection.count("requestScrollToItem(0)"), 2)
+        self.assertIn('items(visibleRows, key = { it.rowId }, contentType = { "scan" })', lazy)
+        self.assertNotIn("batch.checked.clear", selection)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)
