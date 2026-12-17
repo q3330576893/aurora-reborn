@@ -1922,8 +1922,17 @@ private fun CheckRow(path: String, subtitle: String, checked: Boolean,
         subtitle = subtitle,
         pathLink = {
             if (onBrowse != null) {
-                Text(displayCandidatePath(path), style = MochiTheme.textStyles.footnote.copy(textDecoration = TextDecoration.Underline),
-                    color = Cyan, modifier = Modifier.clickable(onClickLabel = "浏览所在目录", onClick = onBrowse))
+                Box(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button, onClickLabel = "浏览所在目录", onClick = onBrowse)
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(displayCandidatePath(path),
+                        style = MochiTheme.textStyles.footnote.copy(textDecoration = TextDecoration.Underline),
+                        color = Cyan)
+                }
             }
         },
         modifier = Modifier.toggleable(value = checked, role = Role.Checkbox,

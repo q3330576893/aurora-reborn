@@ -691,7 +691,7 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("interactionSource = source, indication = indication, onValueChange = onCheckedChange", check_row)
         self.assertIn("interactionSource = source,\n        highlighted = checked", check_row)
         self.assertEqual(check_row.count("Modifier.toggleable("), 1)
-        self.assertEqual(check_row.count("Modifier.clickable("), 1)  # only the nested browse link
+        self.assertEqual(check_row.count(".clickable("), 1)  # only the nested browse link
         self.assertIn('onClickLabel = "浏览所在目录", onClick = onBrowse', check_row)
         self.assertIn("role = Role.Checkbox", check_row)
         row = extract_fun_body(main, "StaticRow", marker="private fun ")
@@ -849,6 +849,30 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("Modifier.toggleable(value = checked, role = Role.Checkbox", row)
         self.assertNotIn("clearAndSetSemantics", row)
         self.assertIn('onClickLabel = "浏览所在目录"', row)
+
+    def test_round25_path_browse_reserves_a_separate_touch_target(self):
+        main = MAIN.read_text()
+        row = extract_fun_body(main, "CheckRow", marker="private fun ")
+        link = extract_kotlin_block(row, "if (onBrowse != null)")
+        self.assertIn("Modifier.fillMaxWidth().heightIn(min = 48.dp)", link)
+        self.assertIn(".clip(RoundedCornerShape(8.dp))", link)
+        self.assertIn('role = Role.Button, onClickLabel = "浏览所在目录", onClick = onBrowse', link)
+        self.assertIn("contentAlignment = Alignment.CenterStart", link)
+        self.assertIn(".padding(vertical = 8.dp)", link)
+        # Layout reserves the target rather than relying on overlapping touch expansion.
+        self.assertLess(link.index("heightIn("), link.index(".clickable("))
+        self.assertLess(link.index(".clickable("), link.index(".padding("))
+        self.assertIn("Text(displayCandidatePath(path)", link)
+        self.assertIn("TextDecoration.Underline", link)
+        for removed_behavior in ("onCheckedChange", "toggleable", "pointerInput", "maxLines", "ellipsis"):
+            self.assertNotIn(removed_behavior, link)
+        self.assertEqual(row.count(".clickable("), 1)
+        self.assertEqual(row.count(".toggleable("), 1)
+        self.assertIn("onValueChange = onCheckedChange", row)
+        self.assertIn("interactionSource = source", row)
+        static_row = extract_fun_body(main, "StaticRow", marker="private fun ")
+        self.assertLess(static_row.index("Text(title,"), static_row.index("pathLink?.invoke()"))
+        self.assertLess(static_row.index("pathLink?.invoke()"), static_row.index("trailing?.invoke()"))
 
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()

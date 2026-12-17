@@ -1207,3 +1207,25 @@
 ### 后续
 
 - 继续 UI 可操作性：候选路径浏览文本触摸区域偏小，需扩大触摸目标但不吞整行勾选；弹窗表单的键盘遮挡与输入空间还可检查。
+
+## 第 25 轮（2026-12-17）— 主题 D/H：候选路径的独立触摸目标
+
+### 调研
+
+- 在硬盘 Primer 副本扩展 Link / Button sparse checkout，未重新克隆。读取 Link.tsx:43-54（MIT，同第 19 轮 commit）：链接必须是原生 anchor/button，不能只有视觉样式；ButtonBase.module.css 的 min-height 保留内容撑高能力。
+- 读取 mochi-compose basic/MochiButton.kt 的 minHeight/defaultMinSize 用法（Apache-2.0）：真实布局保留最低操作区域而不是依赖溢出命中。继续对照 LeiBox selection-flower 的下划线正文、独立键盘目标，不引入第三方代码。
+
+### 改动
+
+- 将 CheckRow 的浏览路径从仅字形大小的 clickable Text 改成整列宽、至少 48dp 高的独立 Box；内容垂直居中，8dp 内边距，圆角裁切原生 ripple，长路径仍可自然换行。
+- 显式 Button 角色和“浏览所在目录”动作描述；不改变勾选框、行按压源、整行 toggleable 或路径转义。只有存在 onBrowse 才创建浏览动作；触摸区域处于真实布局中，不与勾号区重叠。
+- 新增 UI 契约锁定 modifier 顺序、48dp 真实布局、独立动作、路径不截断及勾选保留；同步第 18 轮的 clickable 链断言，不削弱数量检查。
+
+### 验证
+
+- 串行全部 12 个 tools/*.py rc=0；**107 项 unittest 通过**（UI 20），glass ALL PASS、installer --check 通过，图标硬盘隔离生成；git diff --check 通过。
+- 无 Android/Kotlin 构建与设备，触摸/键盘/大字体观感仍待设备验证；未改版本、不打包、不 push。
+
+### 后续
+
+- 继续表单在小屏/横屏/输入法显示时的空间分配，审查固定高度列表弹窗与 FormDialog，避免内容或保存动作被挤出可见区域。
