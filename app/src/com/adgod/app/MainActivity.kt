@@ -960,13 +960,15 @@ class AppState(private val activity: ComponentActivity) {
 
     fun resetConfig() {
         val display = configName ?: return
-        val name = RootEnv.fileNameOf(display)
-        if (RootEnv.reset(activity, name)) {
-            configText = RootEnv.read(activity, name)
-            parseConfig()
-            AdgodScheduler.rescheduleAll(activity)
-            toast("已恢复默认 $display")
-        } else toast("恢复失败，请重试")
+        val defaults = RootEnv.defaultForEdit(activity, RootEnv.fileNameOf(display))
+        if (defaults == null) {
+            toast("读取默认配置失败，草稿未更改")
+            return
+        }
+        configText = defaults
+        editLine = null
+        parseConfig()
+        toast("已载入默认 $display，保存后生效")
     }
 
     fun requestNotify() {
@@ -2573,7 +2575,7 @@ private fun Dialogs(state: AppState) {
             ) {
                 MochiButton(onClick = { state.resetConfig() },
                     style = MochiButtonStyle.Tonal,
-                    modifier = Modifier.weight(1f)) { Text("恢复默认") }
+                    modifier = Modifier.weight(1f)) { Text("载入默认") }
                 MochiButton(onClick = { state.editLine = null; state.configName = null },
                     style = MochiButtonStyle.Tonal,
                     modifier = Modifier.weight(1f)) { Text("取消") }

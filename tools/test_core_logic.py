@@ -212,6 +212,9 @@ public class LogicHarness {
       System.out.print(RootEnv.write(ctx(), args[1], unb64(args[2])));
     } else if ("envread".equals(mode)) {
       System.out.print(b64(RootEnv.read(ctx(), args[1])));
+    } else if ("envdefault".equals(mode)) {
+      String value = RootEnv.defaultForEdit(ctx(), args[1]);
+      System.out.print(value == null ? "ERR" : "OK:" + b64(value));
     } else if ("envreset".equals(mode)) {
       System.out.print(RootEnv.reset(ctx(), args[1]));
     } else if ("envensure".equals(mode)) {
@@ -615,6 +618,49 @@ class CoreLogicTest(unittest.TestCase):
             self.assertEqual(j("envensure", files_dir=keep_dir), "6")
             self.assertEqual((keep_admin / "config.md").read_text(encoding="utf-8"), "custom")
             self.assertEqual((keep_admin / "配置文件.md").read_text(encoding="utf-8"), "legacy")
+
+    def test_default_editor_draft_never_writes_saved_configuration(self):
+        with tempfile.TemporaryDirectory(prefix="adgod-default-draft-") as tmp:
+            base = Path(tmp)
+            files = base / "files"
+            expected = CONFIG_ASSET.read_text(encoding="utf-8")
+            self.assertEqual(self.java("envdefault", "配置文件.md", files_dir=files), "OK:" + b64(expected))
+            self.assertFalse(files.exists(), "Reading a draft must not create files/admin")
+            admin = files / "admin"
+            admin.mkdir(parents=True)
+            saved = admin / "config.md"
+            saved.write_bytes(b"custom-user-configuration")
+            before = saved.stat()
+            self.assertEqual(self.java("envdefault", "config", files_dir=files), "OK:" + b64(expected))
+            self.assertEqual(saved.read_bytes(), b"custom-user-configuration")
+            self.assertEqual(saved.stat().st_mtime_ns, before.st_mtime_ns)
+            self.assertEqual(sorted(p.name for p in admin.iterdir()), ["config.md"])
+
+            assets = base / "assets"
+            assets_admin = assets / "admin"
+            assets_admin.mkdir(parents=True)
+            for payload, expected_value in ((b"\xef\xbb\xbfdefault", "OK:" + b64("default")), (b"", "ERR")):
+                (assets_admin / "config.md").write_bytes(payload)
+                self.assertEqual(self.java("envdefault", "config.md", files_dir=files, assets_dir=assets), expected_value)
+            (assets_admin / "config.md").unlink()
+            self.assertEqual(self.java("envdefault", "config.md", files_dir=files, assets_dir=assets), "ERR")
+            (assets_admin / "unknown.md").write_bytes(b"not-an-editable-default")
+            self.assertEqual(self.java("envdefault", "unknown.md", files_dir=files, assets_dir=assets), "ERR")
+            self.assertEqual(saved.read_bytes(), b"custom-user-configuration")
+
+        main = MAIN.read_text()
+        reset = extract_fun_body(main, "resetConfig")
+        self.assertIn("RootEnv.defaultForEdit(activity, RootEnv.fileNameOf(display))", reset)
+        self.assertIn("configText = defaults", reset)
+        self.assertIn("editLine = null", reset)
+        self.assertIn("保存后生效", reset)
+        self.assertLess(reset.index("if (defaults == null)"), reset.index("configText = defaults"))
+        for forbidden in ("RootEnv.reset(", "RootEnv.write(", "rescheduleAll", "configName = null"):
+            self.assertNotIn(forbidden, reset)
+        save = extract_fun_body(main, "saveConfig")
+        self.assertIn("RootEnv.write(activity, name,", save)
+        self.assertIn("AdgodScheduler.rescheduleAll(activity)", save)
+        self.assertIn('Text("载入默认")', main)
 
     def test_rootshell_and_scheduler_helpers(self):
         expected_rootshell = "|".join([

@@ -239,6 +239,15 @@ public final class RootEnv {
         return decode(data);
     }
 
+    /** 仅载入编辑草稿，不创建私有目录、不覆盖已保存配置；读取失败返回 null。 */
+    static String defaultForEdit(Context c, String name) {
+        String internal = resolveName(name);
+        if (c == null || !isKnown(internal)) return null;
+        byte[] data = readAssetBytes(c, internal);
+        if (data == null || data.length == 0) return null;
+        return decode(data);
+    }
+
     /** 执行任务时不能用默认规则代替读取失败的用户配置，尤其是白名单和回收站。 */
     static String readForTask(Context c, String name) {
         String internal = resolveName(name);
