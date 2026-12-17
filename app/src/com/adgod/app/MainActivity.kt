@@ -57,6 +57,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -106,6 +107,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.LayoutDirection
@@ -1223,6 +1225,11 @@ private fun Modifier.pageScroll(bottomPad: Dp): Modifier =
     fillMaxSize().verticalScroll(rememberScrollState(), overscrollEffect = null)
         .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPad)
 
+private val LiteralInputOptions = KeyboardOptions(
+    capitalization = KeyboardCapitalization.None,
+    autoCorrectEnabled = false,
+)
+
 private fun Modifier.targetText(value: String): Modifier =
     clearAndSetSemantics { text = AnnotatedString(value) }
 
@@ -2031,6 +2038,7 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
         if (rows.isNotEmpty()) {
             DialogNote("筛选路径")
             MochiTextField(
+                keyboardOptions = LiteralInputOptions,
                 value = filter,
                 onValueChange = { changeFilter(it) },
                 placeholder = "按路径筛选",
@@ -2529,6 +2537,7 @@ private fun Dialogs(state: AppState) {
             }
             if (state.configRawMode) {
                 MochiTextField(
+                    keyboardOptions = LiteralInputOptions,
                     value = state.configText,
                     onValueChange = { state.configText = it },
                     singleLine = false,
@@ -2562,6 +2571,7 @@ private fun Dialogs(state: AppState) {
                                 subtitle = line.note,
                                 trailing = {
                                     MochiTextField(
+                                        keyboardOptions = LiteralInputOptions,
                                         value = line.value,
                                         onValueChange = { line.value = it },
                                         modifier = Modifier.fillMaxWidth(0.30f),
@@ -2632,6 +2642,7 @@ private fun Dialogs(state: AppState) {
                 DialogNote("有任务正在执行。草稿保留，任务结束后可执行。")
             }
             MochiTextField(
+                keyboardOptions = LiteralInputOptions,
                 value = state.cmdText,
                 onValueChange = { state.cmdText = it },
                 placeholder = "例如：df -h /data",
@@ -2677,6 +2688,7 @@ private fun ConfigRuleDialog(state: AppState, line: ConfigLine) {
             style = MochiTheme.textStyles.footnote,
             color = MochiTheme.colorScheme.onSurfaceVariant)
         MochiTextField(
+            keyboardOptions = LiteralInputOptions,
             value = draft,
             onValueChange = { draft = it.replace("\r", "").replace("\n", "") },
             error = ruleError,

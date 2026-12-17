@@ -1057,6 +1057,32 @@ class UiDetailsTest(unittest.TestCase):
         for forbidden in ("File(directory, displayCandidatePath", "File(displayCandidatePath", "entry.copy("):
             self.assertNotIn(forbidden, folder)
 
+    def test_round35_literal_fields_disable_automatic_text_mutation(self):
+        main = MAIN.read_text()
+        self.assertIn("import androidx.compose.foundation.text.KeyboardOptions", main)
+        self.assertIn("import androidx.compose.ui.text.input.KeyboardCapitalization", main)
+        options = main.split("private val LiteralInputOptions = KeyboardOptions(", 1)[1].split("\n)", 1)[0]
+        self.assertIn("capitalization = KeyboardCapitalization.None", options)
+        self.assertIn("autoCorrectEnabled = false", options)
+        self.assertNotIn("KeyboardType.Ascii", options)
+        self.assertNotIn("KeyboardType.Number", options)
+        self.assertNotIn("imeAction", options)
+        fields = main.split("MochiTextField(")[1:]
+        self.assertEqual(len(fields), 5)
+        for field in fields:
+            arguments_before_value = field.split("value =", 1)[0]
+            self.assertIn("keyboardOptions = LiteralInputOptions", arguments_before_value)
+        self.assertEqual(main.count("keyboardOptions = LiteralInputOptions"), 5)
+        dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
+        command = extract_kotlin_block(dialogs, "if (state.showCmd)")
+        self.assertIn("singleLine = false", command)
+        self.assertIn("maxLines = 4", command)
+        self.assertNotIn("keyboardActions", command)
+        self.assertNotIn("ImeAction.Go", command)
+        self.assertIn("onClick = { state.runCmd() }", command)
+        self.assertIn("onValueChange = { state.configText = it }", dialogs)
+        self.assertIn("onValueChange = { line.value = it }", dialogs)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)

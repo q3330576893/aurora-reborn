@@ -1431,3 +1431,25 @@
 ### 后续
 
 - 规则/路径/命令是字面量输入，不应由软键盘自动纠错或自动大写；检查 KeyboardOptions，保留 Unicode 路径与多行命令，不把回车绑定到自动执行。
+
+## 第 35 轮（2026-12-17）— 主题 D/H：字面量输入不自动纠错或大写
+
+### 调研
+
+- 核对 mochi-compose MochiTextField.kt:125 和 picker/MochiColorPicker.kt 的 autoCorrectEnabled=false：组件透传标准 KeyboardOptions，字面量值可独立关闭自动纠错；保留标准文本键盘而非强迫 ASCII/数字键盘（Apache-2.0）。
+- 搜索 Primer TextInput 未发现自动纠错专项实现，不伪造参考；继续遵循其 FormControl 数据与显示语义分离。仅采用已核对的 Compose 参数，不引入依赖。
+
+### 改动
+
+- 增加共享不可变 LiteralInputOptions，显式 None capitalization、autoCorrectEnabled=false，五处 MochiTextField（路径筛选、配置原文、参数、ROOT 命令、规则草稿）统一接入。
+- 不更改 Unicode 输入、回车、多行配置/命令、CR/LF 规则清洗或执行按钮；不绑定 IME Go/Done 到 root 执行，不把字段伪装成密码。
+- 新增 UI 契约核对五处完整接线、参数复用、无 ASCII/数字限制、命令保持多行且只由显式按钮执行。
+
+### 验证
+
+- 串行全部 12 个 tools/*.py rc=0；**117 项 unittest 通过**（UI 28），glass ALL PASS、installer --check 通过，图标隔离；git diff --check 通过。
+- 无 Android/Kotlin 构建/输入法实测，KeyboardOptions 为输入法请求而非保证所有第三方键盘都遵守；未改版本、不发包、不 push。
+
+### 后续
+
+- 浏览目录的文件名/选择提示转义已覆盖；继续无障碍标题、ROOT 顶栏与正文排版，检查字号放大时是否出现不可读的固定字体或动作挤压。
