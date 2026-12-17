@@ -1160,6 +1160,31 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn(".pressRebound(pill, depth = 0.04f)", pill)
         self.assertIn("interactionSource = pill", pill)
 
+    def test_round40_stats_reflow_uses_available_width_and_system_font_scale(self):
+        main = MAIN.read_text()
+        stats = extract_fun_body(main, "StatsRow", marker="private fun ")
+        self.assertIn("val fontScale = LocalDensity.current.fontScale", stats)
+        self.assertIn("BoxWithConstraints(Modifier.fillMaxWidth().enterRise(1, intro))", stats)
+        self.assertIn("maxWidth >= 110.dp * fontScale * 3 + 20.dp", stats)
+        self.assertIn("3 else 1", stats)
+        self.assertIn("FlowRow(", stats)
+        self.assertIn("maxItemsInEachRow = columns", stats)
+        self.assertIn("verticalArrangement = Arrangement.spacedBy(10.dp)", stats)
+        self.assertEqual(stats.count("Modifier.weight(1f)"), 3)
+        self.assertIn("semanticValue = AppState.human(state.totalBytes)", stats)
+        self.assertNotIn("screenWidthDp", stats)
+        cell = extract_fun_body(main, "StatCell", marker="private fun ")
+        for block in (stats, cell):
+            self.assertNotIn("maxLines = 1", block)
+            self.assertNotIn("TextOverflow.Ellipsis", block)
+            self.assertNotIn("fontSize =", block)
+            self.assertNotIn(".height(", block)
+        # Layout policy arithmetic only; this is not Compose measurement execution.
+        for width, scale, columns in ((288, 1, 1), (350, 1, 3), (349, 1, 1),
+                                      (400, 1.5, 1), (515, 1.5, 3), (700, 2, 3)):
+            with self.subTest(width=width, scale=scale):
+                self.assertEqual(3 if width >= 110 * scale * 3 + 20 else 1, columns)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)
