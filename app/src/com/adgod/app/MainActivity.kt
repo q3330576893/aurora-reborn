@@ -848,6 +848,7 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     fun runCmd() {
+        if (!guardIdle()) return
         val cmd = cmdText.trim()
         if (cmd.isEmpty()) { toast("命令内容为空"); return }
         if (!requireRoot()) return
@@ -2606,11 +2607,15 @@ private fun Dialogs(state: AppState) {
                 style = MochiButtonStyle.Tonal,
                 modifier = Modifier.weight(1f)) { Text("取消") }
             MochiButton(onClick = { state.runCmd() },
+                enabled = !state.running && state.cmdText.isNotBlank(),
                 modifier = Modifier.weight(1f)) { Text("执行") }
         }) {
             Text("ROOT 命令",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
+            if (state.running) {
+                DialogNote("有任务正在执行。草稿保留，任务结束后可执行。")
+            }
             MochiTextField(
                 value = state.cmdText,
                 onValueChange = { state.cmdText = it },

@@ -990,6 +990,28 @@ class UiDetailsTest(unittest.TestCase):
         require = extract_fun_body(main, "requireRoot")
         self.assertIn("checkRoot()", require)
 
+    def test_round31_busy_commands_preserve_dialog_and_draft(self):
+        main = MAIN.read_text()
+        run = extract_fun_body(main, "runCmd")
+        close = run.index("showCmd = false")
+        for guard in ("if (!guardIdle()) return", 'if (cmd.isEmpty())', "if (!requireRoot()) return"):
+            self.assertLess(run.index(guard), close)
+        self.assertLess(close, run.index('runAsync("自定义命令"'))
+        self.assertIn("countStats = false", run)
+        self.assertIn("RootShell.run(cmd, 120000L)", run)
+        self.assertNotIn("cmdText =", run)
+        dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
+        command = extract_kotlin_block(dialogs, "if (state.showCmd)")
+        actions = extract_kotlin_block(command, "actions =")
+        self.assertIn("enabled = !state.running && state.cmdText.isNotBlank()", actions)
+        self.assertIn("onClick = { state.runCmd() }", actions)
+        self.assertIn('onClick = { state.showCmd = false }', actions)
+        self.assertIn('Text("取消")', actions)
+        self.assertIn("if (state.running)", command)
+        self.assertIn("草稿保留，任务结束后可执行", command)
+        self.assertIn("onValueChange = { state.cmdText = it }", command)
+        self.assertNotIn("LaunchedEffect", command)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)
