@@ -2541,29 +2541,7 @@ private fun Dialogs(state: AppState) {
     }
 
     // 规则/路径单行编辑
-    if (state.editLine != null) {
-        val line = state.editLine!!
-        FormDialog("编辑规则", onDismissRequest = { state.editLine = null }) {
-            Text("格式：源路径|目标路径；名单类填写单个路径",
-                style = MochiTheme.textStyles.footnote,
-                color = MochiTheme.colorScheme.onSurfaceVariant)
-            MochiTextField(
-                value = line.value,
-                onValueChange = { line.value = it.replace("\r", "").replace("\n", "") },
-                singleLine = true,
-                maxLines = 1,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            MochiButton(onClick = {
-                val trimmed = line.value.trim()
-                if (trimmed.isEmpty()) state.toast("规则不能为空")
-                else {
-                    line.value = trimmed
-                    state.editLine = null
-                }
-            }, modifier = Modifier.fillMaxWidth()) { Text("完成") }
-        }
-    }
+    state.editLine?.let { line -> ConfigRuleDialog(state, line) }
 
     // 自定义命令
     if (state.showCmd) {
@@ -2591,6 +2569,35 @@ private fun Dialogs(state: AppState) {
 
     state.browseTarget?.let { target ->
         FolderDialog(target) { state.browseTarget = null }
+    }
+}
+
+@Composable
+private fun ConfigRuleDialog(state: AppState, line: ConfigLine) {
+    var draft by remember(line) { mutableStateOf(line.value) }
+    FormDialog("编辑规则", onDismissRequest = { state.editLine = null }) {
+        Text("格式：源路径|目标路径；名单类填写单个路径",
+            style = MochiTheme.textStyles.footnote,
+            color = MochiTheme.colorScheme.onSurfaceVariant)
+        MochiTextField(
+            value = draft,
+            onValueChange = { draft = it.replace("\r", "").replace("\n", "") },
+            singleLine = true,
+            maxLines = 1,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MochiButton(onClick = { state.editLine = null },
+                style = MochiButtonStyle.Tonal, modifier = Modifier.weight(1f)) { Text("取消") }
+            MochiButton(onClick = {
+                val trimmed = draft.trim()
+                if (trimmed.isEmpty()) state.toast("规则不能为空")
+                else if (state.editLine === line && line in state.configLines) {
+                    line.value = trimmed
+                    state.editLine = null
+                }
+            }, modifier = Modifier.weight(1f)) { Text("完成") }
+        }
     }
 }
 

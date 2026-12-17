@@ -1114,3 +1114,26 @@
 ### 后续轮次
 
 - 继续局部 UI 交互审查：路径点击的触摸目标、候选列表的筛选滚动恢复、弹窗输入法遮挡与配置编辑取消语义。
+
+## 第 21 轮（2026-12-18）— 主题 D/C：规则编辑取消不再隐式提交
+
+### 调研
+
+- 扩展硬盘 Primer sparse checkout 的 Dialog / ConfirmationDialog（同一 MIT commit）。读取 ConfirmationDialog 测试中 onClose 与确认后 setText 分离的示例（52-65 行），以及 Dialog 对 dialog/alertdialog 与 footer 的测试；借鉴取消不执行确认副作用的边界。
+- 读取 LeiBox elastic-panel-resize 的 `release(cancel)`（115-125 行）和 Escape/pointercancel（150-158 行）：取消恢复交互前状态。只借鉴交互契约，不复制 JS。
+
+### 改动
+
+- 原“编辑规则”输入框每次输入直接修改 ConfigLine.value，返回/点外侧也会将半成品留在父编辑器，之后保存可误带入未确认改动。
+- 提取 ConfigRuleDialog，使用按 line 身份键控的本地 draft；取消/返回/外侧关闭仅关闭子弹窗，原规则保持不动；明确显示“取消/完成”双操作。
+- 仅完成且非空时回写，保留 CR/LF 清洗；提交前检查编辑行仍属于当前编辑会话和 configLines，旧回调不能更新已删除/替换的行。
+- 去掉 state.editLine!!；增加 UI 源码契约，确认回写只有一处且不在输入/取消路径。
+
+### 验证
+
+- 串行 12 个 tools/*.py 全部 rc=0；**103 项 unittest 通过**（UI 17），glass ALL PASS、installer --check 通过，图标隔离生成；git diff --check 通过。
+- 无 Android 编译/设备验证条件，未宣称已验证键盘或实际触摸行为；未改版本、不发包、不 push。
+
+### 后续
+
+- 继续配置编辑的可用性：新增规则目前直接插入默认根路径，需改为用户确认完成后才加入，取消不产生无意条目；保留尾部注释位置与现有序列化语义。

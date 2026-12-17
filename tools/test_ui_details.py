@@ -759,6 +759,24 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("TextAlign.Center", empty)
         self.assertIn("GoldIcon(icon)", empty)
 
+    def test_round21_rule_editor_keeps_draft_until_explicit_completion(self):
+        main = MAIN.read_text()
+        editor = extract_fun_body(main, "ConfigRuleDialog", marker="private fun ")
+        self.assertIn("var draft by remember(line) { mutableStateOf(line.value) }", editor)
+        self.assertIn("value = draft", editor)
+        self.assertIn('onValueChange = { draft = it.replace("\\r", "").replace("\\n", "") }', editor)
+        self.assertIn('onDismissRequest = { state.editLine = null }', editor)
+        self.assertIn('Text("取消")', editor)
+        self.assertIn("val trimmed = draft.trim()", editor)
+        self.assertIn("state.editLine === line && line in state.configLines", editor)
+        self.assertEqual(editor.count("line.value ="), 1)
+        self.assertNotIn("line.value =", editor.split("val trimmed = draft.trim()")[0])
+        self.assertIn("line.value = trimmed", editor)
+        self.assertIn('if (trimmed.isEmpty()) state.toast("规则不能为空")', editor)
+        dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
+        self.assertIn("state.editLine?.let { line -> ConfigRuleDialog(state, line) }", dialogs)
+        self.assertNotIn("state.editLine!!", dialogs)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)
