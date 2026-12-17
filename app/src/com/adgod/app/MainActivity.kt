@@ -2499,12 +2499,12 @@ private fun Dialogs(state: AppState) {
     val confirmRevision = state.confirmRevision
     if (state.confirmTitle != null && state.confirmItems.isNotEmpty()) {
         StaticListDialog(state.confirmTitle.orEmpty(), onDismissRequest = { state.dismissConfirm(confirmRevision) }) {
-            DialogNote(state.confirmMsg)
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 overscrollEffect = null,
             ) {
+                item(key = "warning", contentType = "warning") { DialogNote(state.confirmMsg) }
                 items(state.confirmItems, key = { it.rowId }, contentType = { "confirmation" }) { item ->
                     StaticRow(
                         title = displayCandidatePath(item.path),
@@ -2512,9 +2512,17 @@ private fun Dialogs(state: AppState) {
                     )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FlatButton("返回检查", Modifier.weight(1f)) { state.dismissConfirm(confirmRevision) }
-                FlatButton(state.confirmLabel, Modifier.weight(1f)) { state.acceptConfirm(confirmRevision) }
+            val confirmFontScale = LocalDensity.current.fontScale
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    maxItemsInEachRow = if (maxWidth >= 260.dp * confirmFontScale) 2 else 1,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FlatButton("返回检查", Modifier.weight(1f)) { state.dismissConfirm(confirmRevision) }
+                    FlatButton(state.confirmLabel, Modifier.weight(1f)) { state.acceptConfirm(confirmRevision) }
+                }
             }
         }
     }

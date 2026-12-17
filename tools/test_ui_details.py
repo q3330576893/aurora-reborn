@@ -1382,6 +1382,27 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn('items(visibleRows, key = { it.rowId }, contentType = { "scan" })', lazy)
         self.assertNotIn("batch.checked.clear", selection)
 
+    def test_round49_confirmation_warning_scrolls_and_actions_reflow_outside_body(self):
+        dialogs = extract_fun_body(MAIN.read_text(), "Dialogs", marker="private fun ")
+        confirm = extract_kotlin_block(dialogs, "if (state.confirmTitle != null && state.confirmItems.isNotEmpty())")
+        lazy = extract_kotlin_block(confirm, "LazyColumn(")
+        self.assertIn('item(key = "warning", contentType = "warning") { DialogNote(state.confirmMsg) }', lazy)
+        self.assertLess(lazy.index("DialogNote(state.confirmMsg)"), lazy.index("items(state.confirmItems"))
+        self.assertIn('subtitle = "${AppState.human(item.bytes)} · ${item.bytes} 字节"', lazy)
+        self.assertIn("title = displayCandidatePath(item.path)", lazy)
+        self.assertNotIn("FlatButton", lazy)
+        footer = extract_kotlin_block(confirm, "BoxWithConstraints(")
+        self.assertIn("maxItemsInEachRow = if (maxWidth >= 260.dp * confirmFontScale) 2 else 1", footer)
+        self.assertIn("val confirmFontScale = LocalDensity.current.fontScale", confirm)
+        self.assertEqual(footer.count("Modifier.weight(1f)"), 2)
+        self.assertIn('FlatButton("返回检查"', footer)
+        self.assertIn("FlatButton(state.confirmLabel", footer)
+        self.assertIn("state.dismissConfirm(confirmRevision)", footer)
+        self.assertIn("state.acceptConfirm(confirmRevision)", footer)
+        self.assertNotIn("verticalScroll", footer)
+        self.assertGreater(confirm.index(footer), confirm.index(lazy) + len(lazy))
+        self.assertEqual(confirm.count("DialogNote(state.confirmMsg)"), 1)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)
