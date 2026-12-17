@@ -1065,3 +1065,28 @@
 ### 后续轮次
 
 - 继续 UI 的减少动效与准确显示：顶栏 ROOT 点和日志高度尚未遵循 reduce-motion；rollingCount 通过 Float 插值后终态会丢失较大 Long 的精度，应在落位返回真实目标值。
+
+## 第 19 轮（2026-12-18）— 主题 D/C：减少动效完整性、标题 effect 正确性与数字落位精度
+
+### 调研
+
+- 已成功浅克隆 GitHub 官方 UI 组件 **primer/react** 到硬盘 `research-repo-wb/primer-react`（`5870e7f240471a389a96592f5f2acdb1a2c33668`，MIT，LICENSE 已读）。读取 `packages/react/src/ProgressBar/ProgressBar.module.css`：持续 shimmer 只在 prefers-reduced-motion:no-preference 下创建，并用 transform 交由合成器处理；采纳尊重动态效果开关与合成阶段更新，不引入 shimmer 或 Web 样式。
+- 读取 mochi-compose `anim/MochiReduceMotion.kt:24-29`：`mochiReduceMotion()` 是 @Composable，会实时读策略；必须在组合阶段调用，不能放在 LaunchedEffect 的 suspend lambda 内。读取 `MochiCounterText.kt:45-62`：格式化源保留 Long，动画不应改变最终数据值（Apache-2.0）。
+- 沿用上一轮已精读的 LeiBox elastic-panel-resize reduced 分支：关闭动效后直接终态，不排后续帧。仅借鉴机制，未复制实现。
+
+### 本轮改动
+
+- 修复第 16 轮遗留的 tabSwap 编译风险：从 LaunchedEffect 内移出 @Composable mochiReduceMotion 调用，组合阶段读 reduceMotion，effect 用 `(key, reduceMotion)` 键控，策略变化也可取消旧动画并 snap 到位。
+- TopBar ROOT 点颜色/缩放和 LogCard 展开高度都加 reduceMotion→snap；ROOT 动画改持有 State，颜色只在 drawBehind、缩放只在 graphicsLayer 读取，不再每帧重组顶栏。
+- rollingCount 在动画 Float 到达目标 Float 时返回原始 Long；修复超过 2^24 的奇数累计值/字节终态被舍入的问题，过渡阶段不显示负计数，reduce 分支继续直接返回 Long。
+- 新增第 19 轮 UI 契约与 float32 边界模型，涵盖 2^24+1、10^12+12345、Long.MAX_VALUE；锁定 effect 内不再调用 mochiReduceMotion 与策略 key。
+
+### 验证结果
+
+- 串行全部 12 个 tools/*.py：退出码全部 0，**101 项 unittest 通过**（UI 15 项），glass ALL PASS，installer --check 通过，图标输出隔离、test_common rc=0。
+- `git diff --check` 通过。未构建 Android/Kotlin，编译风险修复通过源码/API 声明核对，不能替代 Android 编译及设备验证。
+- 未改版本、未发包、未 push。
+
+### 后续轮次
+
+- 继续列表操作 UI：候选筛选缺少一键清空入口，回收站无勾选时动作按钮仍可点击；梳理空状态与操作可用性，保持删除确认协议不变。

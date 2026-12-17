@@ -1145,6 +1145,7 @@ private fun BackdropArt() {
 
 @Composable
 private fun TopBar(state: AppState) {
+    val reduceMotion = mochiReduceMotion()
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1161,15 +1162,15 @@ private fun TopBar(state: AppState) {
             false -> Color(0xFFFF5A52) to "未授权"
             null -> Color(0xFFA8B0C0) to "检测中"
         }
-        // 状态点：颜色 240ms 郑和过渡（tween），检测完成时用欠阻尼弹簧弹出到 1。
-        val dot by animateColorAsState(
+        // 状态点只在绘制/图层读动画；减少动效时颜色与缩放直接落位。
+        val dot = animateColorAsState(
             targetValue = targetDot,
-            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+            animationSpec = if (reduceMotion) snap() else tween(durationMillis = 240, easing = FastOutSlowInEasing),
             label = "rootDot",
         )
-        val dotScale by animateFloatAsState(
+        val dotScale = animateFloatAsState(
             targetValue = if (state.rootOk == null) 0.7f else 1f,
-            animationSpec = spring(dampingRatio = 0.5f, stiffness = 520f),
+            animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.5f, stiffness = 520f),
             label = "rootDotScale",
         )
         val pill = remember { MutableInteractionSource() }
@@ -1191,9 +1192,9 @@ private fun TopBar(state: AppState) {
         ) {
             Box(
                 Modifier.size(8.dp).clip(CircleShape).graphicsLayer {
-                    scaleX = dotScale
-                    scaleY = dotScale
-                }.background(dot),
+                    scaleX = dotScale.value
+                    scaleY = dotScale.value
+                }.drawBehind { drawCircle(dot.value) },
             )
             Text(label, style = MochiTheme.textStyles.footnote)
         }
@@ -1458,17 +1459,20 @@ private fun rollingCount(target: Long): Long {
         animationSpec = RollSpring,
         label = "rollingCount",
     )
-    return animated.value.toLong()
+    val value = animated.value
+    // Float 只能精确表示 2^24 以内的整数，落位必须恢复真实 Long。
+    return if (value == target.toFloat()) target else value.toLong().coerceAtLeast(0L)
 }
 
 // 顶栏标题换页：key 变化时从 0.25 透明度 + 6dp 下方位移淡入，只写图层，不参与测量。
 // 首次组合保持稳定，避免首帧闪烁；系统减少动效时直接落在终态。
 @Composable
 private fun Modifier.tabSwap(key: Any): Modifier {
+    val reduceMotion = mochiReduceMotion()
     val progress = remember { Animatable(1f) }
     val first = remember { booleanArrayOf(true) }
-    LaunchedEffect(key) {
-        if (mochiReduceMotion()) {
+    LaunchedEffect(key, reduceMotion) {
+        if (reduceMotion) {
             progress.snapTo(1f)
             first[0] = false
             return@LaunchedEffect
@@ -1644,6 +1648,7 @@ private fun TaskPage(state: AppState, title: String, group: String,
 
 @Composable
 private fun LogCard(state: AppState, header: String = "执行日志") {
+    val reduceMotion = mochiReduceMotion()
     val lines = state.logLines
     val text = remember(lines) {
         state.logAnnotationCache.annotate(if (lines.isEmpty()) listOf("暂无日志") else lines)
@@ -1662,7 +1667,7 @@ private fun LogCard(state: AppState, header: String = "执行日志") {
             // 展开/收起用轻微过冲的高度弹簧，取代原来的 110↔340dp 硬跳。
             val logHeight by animateDpAsState(
                 targetValue = if (state.logExpanded) 340.dp else 110.dp,
-                animationSpec = spring(dampingRatio = 0.9f, stiffness = 320f),
+                animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.9f, stiffness = 320f),
                 label = "logHeight",
             )
             LogText(state, text, Modifier.height(logHeight), fromEnd = true)

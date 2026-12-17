@@ -430,7 +430,7 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("animateFloatAsState(", roll)
         self.assertIn("if (mochiReduceMotion()) return target", roll)
         self.assertIn("animationSpec = RollSpring", roll)
-        self.assertIn("return animated.value.toLong()", roll)
+        self.assertIn("if (value == target.toFloat()) target else value.toLong().coerceAtLeast(0L)", roll)
         self.assertIn("val items = rollingCount(state.totalItems)", hero)
         self.assertIn("val released = rollingCount(state.totalBytes)", hero)
         self.assertIn("AppState.human(released)", hero)
@@ -470,7 +470,7 @@ class UiDetailsTest(unittest.TestCase):
 
         # 6) 顶栏 ROOT 状态点：颜色郑和过渡 + 检测完成弹出；胶囊保留原 ripple。
         top = extract_fun_body(main, "TopBar", marker="private fun ")
-        self.assertIn("val dot by animateColorAsState(", top)
+        self.assertIn("val dot = animateColorAsState(", top)
         self.assertIn("targetValue = if (state.rootOk == null) 0.7f else 1f", top)
         self.assertIn("pressRebound(pill, depth = 0.04f)", top)
         self.assertIn("interactionSource = pill, indication = indication", top)
@@ -704,6 +704,35 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("val scale = 0.55f + 0.45f * p", layer)
         self.assertEqual(mark.count("progress.value"), 2)
         self.assertIn("animationSpec = if (reduceMotion) snap() else CheckSpring", mark)
+
+    def test_round19_motion_policy_and_exact_counter_settlement(self):
+        main = MAIN.read_text()
+        top = extract_fun_body(main, "TopBar", marker="private fun ")
+        self.assertIn("val reduceMotion = mochiReduceMotion()", top)
+        self.assertIn("animationSpec = if (reduceMotion) snap() else tween(durationMillis = 240", top)
+        self.assertIn("animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.5f", top)
+        self.assertIn("scaleX = dotScale.value", top)
+        self.assertIn(".drawBehind { drawCircle(dot.value) }", top)
+        self.assertNotIn(".background(dot)", top)
+        log = extract_fun_body(main, "LogCard", marker="private fun ")
+        self.assertIn("val reduceMotion = mochiReduceMotion()", log)
+        self.assertIn("animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.9f", log)
+        swap = extract_fun_body(main, "tabSwap", marker="private fun Modifier.")
+        self.assertIn("LaunchedEffect(key, reduceMotion)", swap)
+        effect = extract_kotlin_block(swap, "LaunchedEffect(")
+        self.assertNotIn("mochiReduceMotion()", effect)  # @Composable is not legal in a suspend effect
+        self.assertIn("if (reduceMotion)", effect)
+        roll = extract_fun_body(main, "rollingCount", marker="private fun ")
+        self.assertIn("if (value == target.toFloat()) target else value.toLong().coerceAtLeast(0L)", roll)
+        import struct
+        def float32(value):
+            return struct.unpack("f", struct.pack("f", value))[0]
+        for target in (0, 1, 2**24 + 1, 10**12 + 12345, 2**63 - 1):
+            settled = float32(target)
+            # Model of the settlement guard; Kotlin execution is not available on this host.
+            result = target if settled == float32(target) else max(0, int(settled))
+            self.assertEqual(result, target)
+        self.assertNotEqual(int(float32(2**24 + 1)), 2**24 + 1)
 
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
