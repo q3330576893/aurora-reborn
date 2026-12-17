@@ -1275,3 +1275,25 @@
 ### 后续
 
 - 继续输入语义：当前筛选/规则/命令字段的 placeholder 不能充当永久标签，需核对 mochi 支持的 label API，保留用户输入与原生文本编辑语义。
+
+## 第 28 轮（2026-12-17）— 主题 D/H：持久可见字段标签与就地规则错误
+
+### 调研
+
+- 阅读 GitHub Primer FormControl.tsx（MIT，同第 19 轮硬盘 commit）：强制独立 Label，caption 与 validation 分开，placeholder 不代替标签；核对 mochi-compose MochiTextField.kt:112-136 的 API，无 label 参数但有 supportingText/error，错误优先于说明展示。
+- 仅借鉴标签与错误分层原则，保留原生编辑语义，不用第 24 轮的 clearAndSetSemantics 覆盖输入框。LeiBox selection-flower 保留正文说明、不以装饰代替提示的机制沿用，无额外动画。
+
+### 改动
+
+- 扫描筛选增加始终可见“筛选路径”；规则/命令表单分别显示“规则 / 路径”“ROOT 命令”，格式和权限说明迁入 supportingText。输入后字段用途仍可见，原 placeholder 保留作为示例。
+- 规则编辑按 line 身份记录 attempted，只在尝试完成且草稿仍空白时向 MochiTextField 传 ruleError；错误显示在字段下方，纠正后自动恢复格式说明。保留原 toast 提示、非空守卫、草稿与取消语义，不因错误关闭或提交。
+- 增加 UI 契约覆盖可见标签位置、error/supportingText、首次打开不报错、提交不清草稿、原生编辑语义不被替换。标签为独立可见文本，未声称已实现平台级 labelledBy 关联。
+
+### 验证
+
+- 串行全部 12 个 tools/*.py rc=0；**110 项 unittest 通过**（UI 23），glass ALL PASS，installer --check 通过，图标隔离；git diff --check 通过。
+- 没有 Android/Kotlin 编译与读屏设备，错误过渡、键盘和字体放大仍需设备验证；不改版本、不打包、不 push。
+
+### 后续
+
+- 审查表单取消后父配置的保存与重置流程、读取失败与运行中行为；继续优先修复能影响真实操作的 UI 问题，而不是新增装饰动效。

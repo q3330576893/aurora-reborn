@@ -2015,6 +2015,7 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
         }
         SelectionSummary(batch, rows)
         if (rows.isNotEmpty()) {
+            DialogNote("筛选路径")
             MochiTextField(
                 value = filter,
                 onValueChange = { changeFilter(it) },
@@ -2594,13 +2595,14 @@ private fun Dialogs(state: AppState) {
             MochiButton(onClick = { state.runCmd() },
                 modifier = Modifier.weight(1f)) { Text("执行") }
         }) {
-            Text("以 ROOT 权限直接执行，输出写入执行日志。",
+            Text("ROOT 命令",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
             MochiTextField(
                 value = state.cmdText,
                 onValueChange = { state.cmdText = it },
                 placeholder = "例如：df -h /data",
+                supportingText = "以 ROOT 权限直接执行，输出写入执行日志。",
                 singleLine = false,
                 maxLines = 4,
                 modifier = Modifier.fillMaxWidth(),
@@ -2617,10 +2619,13 @@ private fun Dialogs(state: AppState) {
 private fun ConfigRuleDialog(state: AppState, line: ConfigLine) {
     val adding = remember(line) { line !in state.configLines }
     var draft by remember(line) { mutableStateOf(line.value) }
+    var attempted by remember(line) { mutableStateOf(false) }
+    val ruleError = if (attempted && draft.isBlank()) "规则不能为空" else null
     FormDialog(if (adding) "添加规则 / 路径" else "编辑规则", onDismissRequest = { state.editLine = null }, actions = {
         MochiButton(onClick = { state.editLine = null },
             style = MochiButtonStyle.Tonal, modifier = Modifier.weight(1f)) { Text("取消") }
         MochiButton(onClick = {
+            attempted = true
             val trimmed = draft.trim()
             if (trimmed.isEmpty()) state.toast("规则不能为空")
             else if (state.editLine === line && state.configName != null) {
@@ -2635,12 +2640,14 @@ private fun ConfigRuleDialog(state: AppState, line: ConfigLine) {
             }
         }, modifier = Modifier.weight(1f)) { Text("完成") }
     }) {
-        Text("格式：源路径|目标路径；名单类填写单个路径",
+        Text("规则 / 路径",
             style = MochiTheme.textStyles.footnote,
             color = MochiTheme.colorScheme.onSurfaceVariant)
         MochiTextField(
             value = draft,
             onValueChange = { draft = it.replace("\r", "").replace("\n", "") },
+            error = ruleError,
+            supportingText = "格式：源路径|目标路径；名单类填写单个路径",
             singleLine = true,
             maxLines = 1,
             modifier = Modifier.fillMaxWidth(),

@@ -936,6 +936,34 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("if (value) batch.checked[item.rowId] = item", items)
         self.assertIn("state.browse(item.path)", items)
 
+    def test_round28_fields_keep_visible_labels_and_rule_errors_preserve_draft(self):
+        main = MAIN.read_text()
+        selection = extract_fun_body(main, "SelectionDialog", marker="private fun ")
+        self.assertIn('DialogNote("筛选路径")', selection)
+        self.assertLess(selection.index('DialogNote("筛选路径")'), selection.index('value = filter'))
+        self.assertIn('placeholder = "按路径筛选"', selection)
+        dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
+        command = extract_kotlin_block(dialogs, "if (state.showCmd)")
+        self.assertIn('Text("ROOT 命令"', command)
+        self.assertIn('supportingText = "以 ROOT 权限直接执行，输出写入执行日志。"', command)
+        self.assertLess(command.index('Text("ROOT 命令"'), command.index('value = state.cmdText'))
+        editor = extract_fun_body(main, "ConfigRuleDialog", marker="private fun ")
+        self.assertIn('Text("规则 / 路径"', editor)
+        self.assertIn('supportingText = "格式：源路径|目标路径；名单类填写单个路径"', editor)
+        self.assertIn("var attempted by remember(line) { mutableStateOf(false) }", editor)
+        self.assertIn('val ruleError = if (attempted && draft.isBlank()) "规则不能为空" else null', editor)
+        self.assertIn("error = ruleError", editor)
+        actions = extract_kotlin_block(editor, "actions =")
+        self.assertLess(actions.index("attempted = true"), actions.index("val trimmed = draft.trim()"))
+        self.assertIn('if (trimmed.isEmpty()) state.toast("规则不能为空")', actions)
+        self.assertIn("else if (state.editLine === line && state.configName != null)", actions)
+        self.assertNotIn("draft =", actions)
+        self.assertNotIn('state.editLine = null', actions.split("attempted = true", 1)[1].split("else if", 1)[0])
+        # Never replace native text editing semantics with the animated-text helper.
+        for body in (selection, command, editor):
+            self.assertNotIn("clearAndSetSemantics", body)
+            self.assertNotIn(".targetText(", body)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)
