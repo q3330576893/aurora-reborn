@@ -2309,6 +2309,19 @@ private fun FolderDialog(target: File, close: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().weight(1f), state = listState,
                 verticalArrangement = Arrangement.spacedBy(8.dp), overscrollEffect = null,
             ) {
+                if (page == null) {
+                    item(key = "loading", contentType = "pending") {
+                        Column(Modifier.fillMaxWidth().padding(top = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.size(12.dp).semantics {
+                                contentDescription = "目录读取进度"
+                                progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+                            }.statusPulse().clip(CircleShape).background(Cyan))
+                            ListEmptyState("folder-open", "正在读取目录",
+                                "仅浏览文件与大小，不修改文件。可以返回或关闭窗口。")
+                        }
+                    }
+                }
                 if (page != null && page.entries.isEmpty()) {
                     item(key = "empty", contentType = "empty") {
                         ListEmptyState(

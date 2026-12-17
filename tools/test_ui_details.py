@@ -1238,6 +1238,28 @@ class UiDetailsTest(unittest.TestCase):
         self.assertEqual(toggle_visible({1, 99}, [2, 1]), {1, 2, 99})
         self.assertEqual(toggle_visible({1, 99}, [2]), {1, 2, 99})  # duplicate paths keep distinct row ids
 
+    def test_round43_directory_loading_is_readonly_indeterminate_and_not_a_row_offset(self):
+        main = MAIN.read_text()
+        folder = extract_fun_body(main, "FolderDialog", marker="private fun ")
+        pending_branch = extract_kotlin_block(folder, "if (page == null) {")
+        pending = extract_kotlin_block(pending_branch, 'item(key = "loading", contentType = "pending")')
+        self.assertIn('contentDescription = "目录读取进度"', pending)
+        self.assertIn("progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate", pending)
+        self.assertIn(".statusPulse().clip(CircleShape).background(Cyan)", pending)
+        self.assertIn('ListEmptyState("folder-open", "正在读取目录"', pending)
+        self.assertIn("仅浏览文件与大小，不修改文件", pending)
+        self.assertIn("可以返回或关闭窗口", pending)
+        self.assertNotIn("GlassProgressBar", pending)
+        self.assertNotIn("RootDirectory", pending)
+        self.assertIn("if (page != null) items(page.entries", folder)
+        self.assertIn("page.entries.getOrNull(item.index)", folder)
+        # The placeholder exists only before page publication, so size lookup remains zero-based.
+        self.assertNotIn("item.index -", folder)
+        self.assertIn('FlatButton("关闭", Modifier.weight(1f), onClick = close)', folder)
+        self.assertIn('FlatButton("刷新", Modifier.weight(1f), enabled = page != null)', folder)
+        pulse = extract_fun_body(main, "statusPulse", marker="private fun Modifier.")
+        self.assertLess(pulse.index("if (mochiReduceMotion()) return this"), pulse.index("rememberInfiniteTransition"))
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)
