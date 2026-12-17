@@ -259,6 +259,10 @@ class AppState(private val activity: ComponentActivity) {
     var performanceRecordingEnabled by mutableStateOf(false)
         private set
     private val frameMetricsRecorder = FrameMetricsRecorder(activity)
+    var exportInProgress by mutableStateOf(false)
+        private set
+    var exportStatus by mutableStateOf<String?>(null)
+        private set
     private val exportBusy = AtomicBoolean(false)
     private val rootCheckBusy = AtomicBoolean(false)
     // 入场动效每个页面只播一次：切回已看过的 Tab 不重放，避免每次切换都重启弹簧。
@@ -484,39 +488,58 @@ class AppState(private val activity: ComponentActivity) {
             toast("正在导出，请稍候")
             return
         }
+        exportInProgress = true
+        exportStatus = null
         val includePerformance = performanceRecordingEnabled
-        Thread {
-            var exportFile: File? = null
-            try {
-                val dst = "/storage/emulated/0/Download/adgod.log"
-                val logSnapshot = synchronized(this) {
-                    try { if (logFile.exists()) logFile.readText() else "" }
-                    catch (t: Throwable) { "日志读取失败：${t.message}\n" }
+        try {
+            Thread({
+                var exportFile: File? = null
+                try {
+                    val dst = "/storage/emulated/0/Download/adgod.log"
+                    val logSnapshot = synchronized(this) {
+                        try { if (logFile.exists()) logFile.readText() else "" }
+                        catch (t: Throwable) { "日志读取失败：${t.message}\n" }
+                    }
+                    val performanceSnapshot = if (includePerformance) {
+                        "\n\n" + frameMetricsRecorder.formatForExport()
+                    } else ""
+                    val source = File.createTempFile("adgod-export-", ".log", activity.cacheDir).also {
+                        exportFile = it
+                        it.writeText(logSnapshot + performanceSnapshot)
+                    }
+                    val r = RootShell.run(
+                        "mkdir -p /storage/emulated/0/Download && cp " +
+                            RootShell.quote(source.absolutePath) + " " + RootShell.quote(dst) +
+                            " && chmod 644 " + RootShell.quote(dst), 30000L)
+                    activity.runOnUiThread {
+                        if (r.ok()) {
+                            exportStatus = "已导出到 Download/adgod.log"
+                            toast("已导出到 Download/adgod.log")
+                            log("日志已导出到 Download/adgod.log")
+                        } else {
+                            exportStatus = "导出失败，请检查 ROOT 权限后重试"
+                            toast("导出失败（需要 ROOT 权限）")
+                        }
+                    }
+                } catch (t: Throwable) {
+                    activity.runOnUiThread {
+                        exportStatus = "导出失败，请重试"
+                        toast("导出失败：${t.message ?: "未知错误"}")
+                    }
+                } finally {
+                    try { exportFile?.delete() } catch (_: Throwable) {}
+                    activity.runOnUiThread {
+                        exportInProgress = false
+                        exportBusy.set(false)
+                    }
                 }
-                val performanceSnapshot = if (includePerformance) {
-                    "\n\n" + frameMetricsRecorder.formatForExport()
-                } else ""
-                val source = File.createTempFile("adgod-export-", ".log", activity.cacheDir).also {
-                    exportFile = it
-                    it.writeText(logSnapshot + performanceSnapshot)
-                }
-                val r = RootShell.run(
-                    "mkdir -p /storage/emulated/0/Download && cp " +
-                        RootShell.quote(source.absolutePath) + " " + RootShell.quote(dst) +
-                        " && chmod 644 " + RootShell.quote(dst), 30000L)
-                activity.runOnUiThread {
-                    if (r.ok()) {
-                        toast("已导出到 Download/adgod.log")
-                        log("📄 日志已导出到 Download/adgod.log")
-                    } else toast("导出失败（需要 ROOT 权限）")
-                }
-            } catch (t: Throwable) {
-                activity.runOnUiThread { toast("导出失败：${t.message ?: "未知错误"}") }
-            } finally {
-                try { exportFile?.delete() } catch (_: Throwable) {}
-                exportBusy.set(false)
-            }
-        }.start()
+            }, "adgod-export-log").start()
+        } catch (_: RuntimeException) {
+            exportInProgress = false
+            exportBusy.set(false)
+            exportStatus = "无法启动导出，请重试"
+            toast("无法启动导出，请重试")
+        }
     }
 
     private fun now(): String =
@@ -1958,8 +1981,14 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
                 MochiListRow(title = "查看完整日志", subtitle = "本地日志全部记录，含每次删除明细",
                     leading = { GoldIcon("file-text") }, chevron = true,
                     onClick = { state.openFullLog() })
-                MochiListRow(title = "导出日志到 Download", subtitle = "导出为 Download/adgod.log",
+                MochiListRow(title = "导出日志到 Download",
+                    subtitle = if (state.exportInProgress) "正在导出，请稍候…"
+                        else state.exportStatus ?: "导出为 Download/adgod.log",
                     leading = { GoldIcon("download") }, chevron = true,
+                    enabled = !state.exportInProgress,
+                    modifier = Modifier.semantics {
+                        if (state.exportInProgress) progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+                    },
                     onClick = { state.exportLog() })
                 MochiListRow(title = "清空执行日志", subtitle = "删除全部记录（含本地日志文件）",
                     leading = { GoldIcon("trash") }, chevron = true,
