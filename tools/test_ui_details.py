@@ -480,7 +480,7 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("targetValue = if (state.rootOk == null) 0.7f else 1f", top)
         self.assertIn("pressRebound(pill, depth = 0.04f)", top)
         self.assertIn("interactionSource = pill, indication = indication", top)
-        self.assertIn("contentDescription = \"ROOT 状态：$label，点击重新检测\"", top)
+        self.assertIn('else "ROOT 状态：$label，点击重新检测"', top)
 
     def test_round16_reduce_motion_check_mark_tab_swap_and_summary_roll(self):
         """Round 16 (themes D/B): reduce-motion gate on every animation, spring check mark,
@@ -963,6 +963,32 @@ class UiDetailsTest(unittest.TestCase):
         for body in (selection, command, editor):
             self.assertNotIn("clearAndSetSemantics", body)
             self.assertNotIn(".targetText(", body)
+
+    def test_round30_root_detection_is_single_flight_and_recovers(self):
+        main = MAIN.read_text()
+        self.assertIn("private val rootCheckBusy = AtomicBoolean(false)", main)
+        check = extract_fun_body(main, "checkRoot")
+        self.assertIn("if (!rootCheckBusy.compareAndSet(false, true)) return", check)
+        self.assertLess(check.index("compareAndSet(false, true)"), check.index("rootOk = null"))
+        self.assertLess(check.index("compareAndSet(false, true)"), check.index("Thread({"))
+        self.assertIn("val ok = try { RootShell.hasRoot() } catch (_: Exception) { false }", check)
+        self.assertIn('}, "adgod-root-check").start()', check)
+        callback = extract_kotlin_block(check, "activity.runOnUiThread")
+        self.assertLess(callback.index("rootOk = ok"), callback.index("rootCheckBusy.set(false)"))
+        self.assertLess(callback.index("rootCheckBusy.set(false)"), callback.index("log("))
+        failure = check.split("catch (_: RuntimeException)", 1)[1]
+        self.assertIn("rootOk = false", failure)
+        self.assertIn("rootCheckBusy.set(false)", failure)
+        self.assertIn('toast("无法启动 ROOT 检测，请重试")', failure)
+        self.assertEqual(check.count("RootShell.hasRoot()"), 1)
+        self.assertEqual(check.count("rootCheckBusy.set(false)"), 2)
+        top = extract_fun_body(main, "TopBar", marker="private fun ")
+        self.assertIn("enabled = state.rootOk != null", top)
+        self.assertIn('if (state.rootOk == null) "ROOT 状态：$label，请稍候"', top)
+        self.assertIn('else "ROOT 状态：$label，点击重新检测"', top)
+        self.assertIn("state.checkRoot()", top)
+        require = extract_fun_body(main, "requireRoot")
+        self.assertIn("checkRoot()", require)
 
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()

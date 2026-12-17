@@ -253,6 +253,7 @@ class AppState(private val activity: ComponentActivity) {
         private set
     private val frameMetricsRecorder = FrameMetricsRecorder(activity)
     private val exportBusy = AtomicBoolean(false)
+    private val rootCheckBusy = AtomicBoolean(false)
     // 入场动效每个页面只播一次：切回已看过的 Tab 不重放，避免每次切换都重启弹簧。
     private val introSeen = HashSet<String>()
 
@@ -513,14 +514,22 @@ class AppState(private val activity: ComponentActivity) {
         SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
 
     fun checkRoot() {
+        if (!rootCheckBusy.compareAndSet(false, true)) return
         rootOk = null
-        Thread {
-            val ok = RootShell.hasRoot()
-            activity.runOnUiThread {
-                rootOk = ok
-                log(if (ok) "✔ ROOT 已授权" else "✘ 未检测到 ROOT，请在 root 管理器中授权 adgod")
-            }
-        }.start()
+        try {
+            Thread({
+                val ok = try { RootShell.hasRoot() } catch (_: Exception) { false }
+                activity.runOnUiThread {
+                    rootOk = ok
+                    rootCheckBusy.set(false)
+                    log(if (ok) "✔ ROOT 已授权" else "✘ 未检测到 ROOT，请在 root 管理器中授权 adgod")
+                }
+            }, "adgod-root-check").start()
+        } catch (_: RuntimeException) {
+            rootOk = false
+            rootCheckBusy.set(false)
+            toast("无法启动 ROOT 检测，请重试")
+        }
     }
 
     private fun requireRoot(): Boolean {
@@ -1185,11 +1194,13 @@ private fun TopBar(state: AppState) {
                 .pressRebound(pill, depth = 0.04f)
                 .background(Color.White.copy(alpha = 0.10f))
                 .semantics {
-                    contentDescription = "ROOT 状态：$label，点击重新检测"
+                    contentDescription = if (state.rootOk == null) "ROOT 状态：$label，请稍候"
+                        else "ROOT 状态：$label，点击重新检测"
                     role = Role.Button
                 }
                 .clickable(
                     interactionSource = pill, indication = indication, role = Role.Button,
+                    enabled = state.rootOk != null,
                 ) { state.checkRoot() }
                 .padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,

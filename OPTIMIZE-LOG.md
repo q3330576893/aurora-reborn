@@ -1319,3 +1319,25 @@
 ### 后续
 
 - 继续 ROOT 状态 UI：手动重新检测可连续启动多个 su 检查线程，旧结果可能覆盖新请求；应去重在途检查，失败恢复状态，避免重复弹授权并补回归。
+
+## 第 30 轮（2026-12-17）— 主题 D/G/H：ROOT 检测在途去重与可恢复状态
+
+### 调研
+
+- 精读 Primer Button/ButtonBase.tsx 的 loading 分支（MIT，同第 19 轮硬盘 commit）：保持同一控件节点避免焦点丢失，loading 时移除回调/上报 aria-disabled，保留文案。采纳在途禁用而不是替换节点或增加自定义手势。
+- 对照既有 exportBusy 原子去重与 mochi 按压交互源，保留原顶栏 graphicsLayer/draw 动效。LeiBox reduced-motion 与稳定后停帧规则不变，不新增循环动画。
+
+### 改动
+
+- checkRoot 使用独立 AtomicBoolean CAS 去重，只有获得在途槽才置检测中和创建 su 检查线程；持有槽直到 UI 结果落地，避免旧回调覆盖下一轮结果。正常失败/异常返回 false，线程启动 RuntimeException 时恢复失败状态并提示重试。
+- 顶栏检测中 clickable.enabled=false，描述改为“请稍候”，结束后恢复“点击重新检测”；仍保留同一 Row/source/颜色与回弹动画。设置页/requireRoot 共享同一状态入口，重复操作不排队创建线程。
+- 新增源码契约锁定 CAS 先于线程/状态修改、UI 落地后释放、异常恢复、唯一 hasRoot 以及禁用与文案，未用 Python 模型冒充线程行为测试。
+
+### 验证
+
+- 串行全部 12 个 tools/*.py rc=0；**112 项 unittest 通过**（UI 24），glass ALL PASS，installer --check 通过，图标隔离；git diff --check 通过。
+- 未构建 Android/Kotlin，真实 su 授权弹窗、线程时序与生命周期仍待设备验证；不改版本、不发包、不 push。
+
+### 后续
+
+- 自定义命令 runCmd 在任务繁忙时先关闭弹窗，再被 runAsync 拒绝，用户草稿虽保留但操作上下文丢失；应在关闭前检查繁忙，并让按钮明确表达可用性。
