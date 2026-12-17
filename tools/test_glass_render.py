@@ -32,6 +32,9 @@ MAIN = ROOT / "app/src/com/adgod/app/MainActivity.kt"
 FRAME_RECORDER = ROOT / "app/src/com/adgod/app/FrameMetricsRecorder.kt"
 APP_REPLAY = ROOT / "app/src/com/adgod/app/BackdropReplay.kt"
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_common import extract_kotlin_block  # noqa: E402
+
 
 def clamp(x: float, lo: float, hi: float) -> float:
     return lo if x < lo else hi if x > hi else x
@@ -519,35 +522,7 @@ def test_record_once_wiring():
 
 
 def extract_fun_body(source: str, name: str) -> str:
-    start = source.find(f"private fun {name}(")
-    assert start != -1, f"function {name} not found"
-    brace = source.find("{", start)
-    depth = 0
-    for index in range(brace, len(source)):
-        ch = source[index]
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start : index + 1]
-    raise AssertionError(f"unbalanced braces in {name}")
-
-
-def extract_kotlin_fun(source: str, signature_prefix: str) -> str:
-    start = source.find(signature_prefix)
-    assert start != -1, f"signature not found: {signature_prefix}"
-    brace = source.find("{", start)
-    depth = 0
-    for index in range(brace, len(source)):
-        ch = source[index]
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start : index + 1]
-    raise AssertionError(f"unbalanced braces after {signature_prefix}")
+    return extract_kotlin_block(source, f"private fun {name}(")
 
 
 def test_shadow_blur_quantization():
@@ -557,7 +532,7 @@ def test_shadow_blur_quantization():
     quantum = float(match.group(1))
     assert 0.25 <= quantum <= 1.0, f"unexpected blur quantum: {quantum}"
 
-    prepare = extract_kotlin_fun(tabs, "fun prepare(")
+    prepare = extract_kotlin_block(tabs, "fun prepare(")
     assert "(targetBlurPx / ShadowBlurQuantumPx)" in prepare
     assert "BlurMaskFilter(quantizedBlurPx, BlurMaskFilter.Blur.NORMAL)" in prepare
     assert "BlurMaskFilter(targetBlurPx" not in prepare
@@ -612,7 +587,7 @@ def test_dominant_stage_allocation_free():
     recorder = FRAME_RECORDER.read_text()
     assert "maxByOrNull" not in recorder
     assert "arrayOf(" not in recorder
-    body = extract_kotlin_fun(recorder, "fun dominantStage(")
+    body = extract_kotlin_block(recorder, "fun dominantStage(")
     assert 'var best = "unknown"' in body
     assert "var bestNanos = 0L" in body
     chain = re.findall(

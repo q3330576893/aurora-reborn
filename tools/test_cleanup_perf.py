@@ -7,174 +7,15 @@ tree, syntax-check with `sh -n`, and run it with instrumented host tools.
 """
 import base64
 import os
+import sys
 from pathlib import Path
-import re
-import shlex
-import shutil
-import subprocess
-import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_common import CleanerSandboxTest  # noqa: E402
 
-REPO = Path(__file__).resolve().parents[1]
-SHELL = shlex.split(os.environ.get("ADGOD_TEST_SHELL", "/bin/sh"))
 
-
-class CleanupPerfTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.compiled = tempfile.TemporaryDirectory(prefix="adgod-cleaner-java-")
-        root = Path(cls.compiled.name)
-        files = {
-            "android/content/Context.java": (
-                "package android.content;\npublic class Context {}\n"
-            ),
-            "android/util/Base64.java": (
-                "package android.util;\npublic class Base64 {\n"
-                "  public static final int NO_WRAP = 2;\n"
-                "  public static String encodeToString(byte[] input, int flags) {\n"
-                "    return java.util.Base64.getEncoder().encodeToString(input);\n"
-                "  }\n}\n"
-            ),
-            "com/adgod/app/RootEnv.java": (
-                "package com.adgod.app;\n"
-                "public final class RootEnv {\n"
-                "  public static String read(android.content.Context c, String name) {\n"
-                "    String dir = System.getProperty(\"adgod.cfg.dir\");\n"
-                "    if (dir == null || name == null) return \"\";\n"
-                "    java.io.File f = new java.io.File(dir, name);\n"
-                "    if (!f.isFile()) return \"\";\n"
-                "    try { return new String(java.nio.file.Files.readAllBytes(f.toPath()),"
-                " java.nio.charset.StandardCharsets.UTF_8); } catch (Exception e) { return \"\"; }\n"
-                "  }\n}\n"
-            ),
-            "com/adgod/app/RootShell.java": (
-                "package com.adgod.app;\n"
-                "public final class RootShell {\n"
-                "  public static final class Result {\n"
-                "    public Result(int exit, String out, String err) {}\n"
-                "  }\n"
-                "  public static Result run(String script, long timeoutMs) {\n"
-                "    return new Result(0, \"\", \"\");\n"
-                "  }\n"
-                "  public static String quote(String s) {\n"
-                "    if (s == null) return \"''\";\n"
-                "    return \"'\" + s.replace(\"'\", \"'\\\\''\") + \"'\";\n"
-                "  }\n}\n"
-            ),
-            "com/adgod/app/Export.java": (
-                "package com.adgod.app;\n"
-                "import java.util.ArrayList;\nimport java.util.List;\n"
-                "public class Export {\n"
-                "  public static void main(String[] args) {\n"
-                "    String mode = args[0];\n"
-                "    android.content.Context ctx = new android.content.Context();\n"
-                "    if (\"script\".equals(mode)) {\n"
-                "      System.out.print(Cleaner.scriptFor(ctx, args[1]));\n"
-                "    } else if (\"estimate\".equals(mode)) {\n"
-                "      System.out.print(Cleaner.estimateScript(ctx, new String[]{args[1]}));\n"
-                "    } else if (\"scanlist\".equals(mode)) {\n"
-                "      System.out.print(Cleaner.scanListScript(ctx, args[1]));\n"
-                "    } else if (\"delete\".equals(mode)) {\n"
-                "      List<String> paths = new ArrayList<String>();\n"
-                "      for (int i = 2; i < args.length; i++) paths.add(args[i]);\n"
-                "      System.out.print(Cleaner.deleteSelectedScript(ctx, args[1], paths));\n"
-                "    }\n"
-                "  }\n}\n"
-            ),
-        }
-        for rel, content in files.items():
-            p = root / rel
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(content)
-        shutil.copy(REPO / "app/src/com/adgod/app/Cleaner.java", root / "com/adgod/app/Cleaner.java")
-        cls.classes = root / "classes"
-        cls.classes.mkdir()
-        sources = [str(root / rel) for rel in files] + [str(root / "com/adgod/app/Cleaner.java")]
-        subprocess.run(
-            ["javac", "--release", "17", "-d", str(cls.classes)] + sources,
-            check=True, capture_output=True, text=True,
-        )
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.compiled.cleanup()
-
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="adgod-cleaner-run-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        self.sd = self.root / "sd"
-        self.restricted = self.root / "restricted"
-        self.index_dir = self.root / "private" / "recycle"
-        self.cache = self.root / "cache"
-        self.data = self.root / "data"
-        self.user0 = self.data / "user" / "0"
-        self.user_de = self.data / "user_de" / "0"
-        self.cfg_dir = self.root / "cfg"
-        for d in (self.sd, self.restricted, self.cache, self.data, self.user0,
-                  self.user_de, self.cfg_dir):
-            d.mkdir(parents=True, exist_ok=True)
-        self.write_cfg("config.md", "回收站=0\n")
-        self.write_cfg("scan.md",
-                       "重复最小MB=1\n大文件阈值MB=50\n旧文件天数=90\n截图天数=180\n")
-        self.write_cfg("whitelist.md", "")
-        self.write_cfg("blacklist.md", "")
-
-    def write_cfg(self, name, text):
-        (self.cfg_dir / name).write_text(text)
-
-    def export(self, *args):
-        r = subprocess.run(
-            ["java", "-Dadgod.cfg.dir=" + str(self.cfg_dir),
-             "-cp", str(self.classes), "com.adgod.app.Export"] + list(args),
-            check=True, capture_output=True, text=True,
-        )
-        return r.stdout
-
-    def sandbox(self, script):
-        mapping = {
-            "/storage/emulated/0": str(self.sd),
-            "/data/data/com.adgod.app/files/.adgod-recycle": str(self.index_dir),
-            "/data/local/tmp": str(self.restricted),
-            "/data/user_de/0": str(self.user_de),
-            "/data/user/0": str(self.user0),
-            "/data/system/dropbox": str(self.data / "system" / "dropbox"),
-            "/data/tombstones": str(self.data / "tombstones"),
-            "/data/anr": str(self.data / "anr"),
-            "/data/cache": str(self.data / "cache"),
-            "/data/log": str(self.data / "log"),
-            "/data/data": str(self.data / "data"),
-        }
-        keys = sorted(mapping, key=len, reverse=True)
-        pattern = re.compile("|".join(re.escape(k) for k in keys))
-        return pattern.sub(lambda m: mapping[m.group(0)], script)
-
-    def wrappers(self, *names):
-        bindir = self.root / "bin"
-        bindir.mkdir(exist_ok=True)
-        log = self.root / "calls.log"
-        for name in names:
-            real = shutil.which(name)
-            self.assertIsNotNone(real, name)
-            p = bindir / name
-            p.write_text(
-                "#!/bin/sh\n"
-                f"printf '%s\\n' \"{name} $*\" >> '{log}'\n"
-                f"exec '{real}' \"$@\"\n"
-            )
-            p.chmod(0o755)
-        return bindir, log
-
-    def run_script(self, script, bindir=None):
-        script = self.sandbox(script)
-        syntax = subprocess.run(SHELL + ["-n"], input=script, text=True, capture_output=True)
-        self.assertEqual(syntax.returncode, 0, syntax.stderr)
-        env = os.environ.copy()
-        if bindir is not None:
-            env["PATH"] = str(bindir) + ":" + env.get("PATH", "")
-        return subprocess.run(SHELL, input=script, text=True, capture_output=True, env=env)
-
+class CleanupPerfTest(CleanerSandboxTest):
     def make_duplicate_tree(self, include_newline=False):
         base = self.sd
         groups = [
@@ -202,17 +43,6 @@ class CleanupPerfTest(unittest.TestCase):
             p2.write_bytes(content)
             expected.update({str(p1), str(p2)})
         return expected
-
-    def parse_scan_items(self, text):
-        items = set()
-        for line in text.splitlines():
-            if not line.startswith("ADGOD_ITEM_B64\t"):
-                continue
-            parts = line.split("\t", 2)
-            if len(parts) != 3:
-                continue
-            items.add(base64.b64decode(parts[2]).decode("utf-8"))
-        return items
 
     def test_dupscan_selection_single_awk_pass_and_special_names(self):
         expected = self.make_duplicate_tree(include_newline=True)

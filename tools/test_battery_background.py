@@ -15,13 +15,15 @@ Static checks cover manifest actions, Doze wording, and off-main-thread notify.
 from __future__ import annotations
 
 import subprocess
+import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
-APP_SRC = REPO / "app/src/com/adgod/app"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_common import APP_SRC, REPO, extract_fun_body  # noqa: E402
+
 SCHEDULER = APP_SRC / "AdgodScheduler.java"
 SCHEDULE_RECEIVER = APP_SRC / "ScheduleReceiver.java"
 BOOT_RECEIVER = APP_SRC / "BootReceiver.java"
@@ -460,22 +462,6 @@ public class BatteryHarness {
 }
 """,
 }
-
-
-def extract_fun_body(source: str, name: str, marker: str = "fun ") -> str:
-    start = source.find(f"{marker}{name}(")
-    assert start != -1, f"function {name} not found"
-    brace = source.find("{", start)
-    depth = 0
-    for index in range(brace, len(source)):
-        ch = source[index]
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start : index + 1]
-    raise AssertionError(f"unbalanced braces in {name}")
 
 
 class BatteryBackgroundTest(unittest.TestCase):

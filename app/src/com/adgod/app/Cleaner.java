@@ -759,13 +759,12 @@ public final class Cleaner {
 
     // ------------------------------------------------------------- 8/9) wx / qq
 
-    private static String imScript(String label, String[] pkgs, boolean wxSpecial) {
-        StringBuilder sb = new StringBuilder();
-        sb.append(head(label + "缓存清理")).append(tmpInit());
-        sb.append(APP_DATA_BASES);
-        // 全部候选路径累积为一次 find 的多个参数（SD Maid SystemCrawler：共享区域只走一遍）。
-        // 外部路径为生成期常量、内部路径只拼接常量包名与 $bases，均不含 IFS 字符，
-        // 无引号展开按词切分安全；缺失路径只报 stderr 并继续其余路径。
+    /**
+     * 包缓存候选目录累积：全部候选路径累积为一次 find 的多个参数（SD Maid SystemCrawler：共享区域只走一遍）。
+     * 外部路径为生成期常量、内部路径只拼接常量包名与 $bases，均不含 IFS 字符，
+     * 无引号展开按词切分安全；缺失路径只报 stderr 并继续其余路径。
+     */
+    private static void appendPackageCacheDirs(StringBuilder sb, String[] pkgs, boolean codeCache) {
         StringBuilder dirs = new StringBuilder();
         for (String pkg : pkgs) {
             dirs.append(SD + "/Android/data/" + pkg + "/cache").append(" ")
@@ -774,9 +773,18 @@ public final class Cleaner {
         sb.append("adgod_dirs=").append(q(dirs.toString().trim())).append("; ");
         sb.append("for base in $bases; do ");
         for (String pkg : pkgs) {
-            sb.append("adgod_dirs=\"$adgod_dirs $base/").append(pkg).append("/cache $base/").append(pkg).append("/code_cache\"; ");
+            sb.append("adgod_dirs=\"$adgod_dirs $base/").append(pkg).append("/cache");
+            if (codeCache) sb.append(" $base/").append(pkg).append("/code_cache");
+            sb.append("\"; ");
         }
         sb.append("done; ");
+    }
+
+    private static String imScript(String label, String[] pkgs, boolean wxSpecial) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(head(label + "缓存清理")).append(tmpInit());
+        sb.append(APP_DATA_BASES);
+        appendPackageCacheDirs(sb, pkgs, true);
         sb.append("find $adgod_dirs -mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
         if (wxSpecial) {
             sb.append("[ -d ").append(q(SD + "/tencent/MicroMsg")).append(" ] && find ")
@@ -803,17 +811,7 @@ public final class Cleaner {
         sb.append(head("短视频缓存清理")).append(tmpInit());
         sb.append(APP_DATA_BASES);
         // 同 imScript：全部候选路径累积为一次 find（外部路径常量 + $bases 运行期拼接）。
-        StringBuilder dirs = new StringBuilder();
-        for (String pkg : pkgs) {
-            dirs.append(SD + "/Android/data/" + pkg + "/cache").append(" ")
-                .append(SD + "/Android/data/" + pkg + "/files/cache").append(" ");
-        }
-        sb.append("adgod_dirs=").append(q(dirs.toString().trim())).append("; ");
-        sb.append("for base in $bases; do ");
-        for (String pkg : pkgs) {
-            sb.append("adgod_dirs=\"$adgod_dirs $base/").append(pkg).append("/cache\"; ");
-        }
-        sb.append("done; ");
+        appendPackageCacheDirs(sb, pkgs, false);
         sb.append("find $adgod_dirs -mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
         sb.append("adgod_rm_list \"$L\" \"$R\"; ").append(tailFiles());
         return sb.toString();
@@ -844,17 +842,15 @@ public final class Cleaner {
         boolean accel = "1".equals(val(cfg, "加速编译"));
         String force = "0".equals(val(cfg, "强制重新编译")) ? "" : " -f";
         String patternCase = pattern == null ? "" : "case \"$p\" in " + pattern + ") ;; *) continue;; esac; ";
+        String pmListLoop = "for p in $(pm list packages -3 2>/dev/null | sed 's/^package://' | tr -d '\\r'); do ";
+        String selfSkip = "case \"$p\" in com.adgod.app) continue;; esac; ";
         StringBuilder sb = new StringBuilder();
         sb.append(head("Dex2oat 编译 (" + mode + ")"));
         sb.append("if ! command -v cmd >/dev/null 2>&1; then echo 'cmd 不存在，跳过'; echo 'STAT=0|0'; ");
         sb.append("elif [ \"$ADGOD_EST\" = 1 ]; then c=0; ");
-        sb.append("for p in $(pm list packages -3 2>/dev/null | sed 's/^package://' | tr -d '\\r'); do ");
-        sb.append("case \"$p\" in com.adgod.app) continue;; esac; ");
-        sb.append(patternCase);
+        sb.append(pmListLoop).append(selfSkip).append(patternCase);
         sb.append("c=$((c+1)); done; echo \"预估可编译应用 $c 个\"; echo \"STAT=$c|0\"; else n=0; ");
-        sb.append("for p in $(pm list packages -3 2>/dev/null | sed 's/^package://' | tr -d '\\r'); do ");
-        sb.append("case \"$p\" in com.adgod.app) continue;; esac; ");
-        sb.append(patternCase);
+        sb.append(pmListLoop).append(selfSkip).append(patternCase);
         sb.append("ok=0; ");
         if (accel) {
             sb.append("cmd package compile -m ").append(mode).append(force).append(" -j 4 \"$p\" >/dev/null 2>&1 && ok=1; ");

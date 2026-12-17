@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import os
+import sys
 from pathlib import Path
 import re
 import shlex
@@ -25,72 +26,20 @@ import subprocess
 import tempfile
 import unittest
 
-REPO = Path(__file__).resolve().parents[1]
-APP_SRC = REPO / "app/src/com/adgod/app"
-CLEANER = APP_SRC / "Cleaner.java"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_common import (  # noqa: E402
+    APP_SRC, CLEANER, MAIN, REPO, SHELL,
+    b64, esc, extract_fun_body, kotlin_string_literal_to_python, record, unb64,
+)
+
 ROOT_ENV = APP_SRC / "RootEnv.java"
 ROOT_SHELL = APP_SRC / "RootShell.java"
 SCHEDULER = APP_SRC / "AdgodScheduler.java"
 ROOT_DIRECTORY = APP_SRC / "RootDirectory.kt"
 SCAN_MODELS = APP_SRC / "ScanModels.kt"
 FRAME_METRICS = APP_SRC / "FrameMetricsRecorder.kt"
-MAIN = APP_SRC / "MainActivity.kt"
 ASSETS = REPO / "app/assets"
 CONFIG_ASSET = ASSETS / "admin/config.md"
-SHELL = shlex.split(os.environ.get("ADGOD_TEST_SHELL", "/bin/sh"))
-
-
-def b64(text: str) -> str:
-    return base64.b64encode(text.encode("utf-8")).decode("ascii")
-
-
-def unb64(text: str) -> str:
-    return base64.b64decode(text.encode("ascii")).decode("utf-8")
-
-
-def esc(text: str | None) -> str:
-    if text is None:
-        return "<null>"
-    return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
-
-
-def extract_fun_body(source: str, name: str, marker: str = "fun ") -> str:
-    start = source.find(f"{marker}{name}(")
-    assert start != -1, f"function {name} not found"
-    brace = source.find("{", start)
-    depth = 0
-    for index in range(brace, len(source)):
-        ch = source[index]
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start : index + 1]
-    raise AssertionError(f"unbalanced braces in {name}")
-
-
-def kotlin_string_literal_to_python(literal: str) -> str:
-    out = []
-    i = 0
-    while i < len(literal):
-        ch = literal[i]
-        if ch == "\\" and i + 1 < len(literal):
-            nxt = literal[i + 1]
-            mapping = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", '"': '"'}
-            if nxt in mapping:
-                out.append(mapping[nxt])
-                i += 2
-                continue
-        out.append(ch)
-        i += 1
-    return "".join(out)
-
-
-def record(dest: Path | str, orig: Path | str) -> str:
-    def encoded(path: Path | str) -> str:
-        return base64.b64encode(str(path).encode("utf-8")).decode("ascii")
-    return f"ADGOD_TRASH_V2\t{encoded(dest)}\t{encoded(orig)}\n"
 
 
 STUBS = {

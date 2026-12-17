@@ -1,55 +1,20 @@
 #!/usr/bin/env python3
 """Run the actual Cleaner trash shell helper in an isolated temporary filesystem."""
-import base64
-import os
+import sys
 from pathlib import Path
-import re
 import shlex
 import subprocess
 import tempfile
 import unittest
 
-
-REPO = Path(__file__).resolve().parents[1]
-SHELL = shlex.split(os.environ.get("ADGOD_TEST_SHELL", "/bin/sh"))
-
-
-def record(dest, orig):
-    def encoded(path):
-        return base64.b64encode(str(path).encode()).decode()
-    return f"ADGOD_TRASH_V2\t{encoded(dest)}\t{encoded(orig)}\n"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_common import SHELL, record, trash_shell_helper  # noqa: E402
 
 
 class LegacyWarningTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Compile the production method, rather than maintain a copy of its shell.
-        source = (REPO / "app/src/com/adgod/app/Cleaner.java").read_text()
-        method = re.search(
-            r"    private static String trashShellFunctions\(\) \{\n.*?^    \}",
-            source, re.M | re.S,
-        ).group()
-        # trashShellFunctions() 复用 displayShFunction()（显示路径清洗），提取时一并编译。
-        display = re.search(
-            r"    private static String displayShFunction\(\) \{\n.*?^    \}",
-            source, re.M | re.S,
-        ).group()
-        cls.compiled = tempfile.TemporaryDirectory(prefix="adgod-trash-java-")
-        java = Path(cls.compiled.name) / "TrashShell.java"
-        java.write_text(
-            "public class TrashShell {\n" + display + "\n" + method
-            + "\npublic static void main(String[] args) {"
-            + "System.out.print(trashShellFunctions());}\n}\n"
-        )
-        subprocess.run(["javac", "--release", "17", str(java)], check=True)
-        cls.helper = subprocess.run(
-            ["java", "-cp", cls.compiled.name, "TrashShell"],
-            check=True, capture_output=True, text=True,
-        ).stdout
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.compiled.cleanup()
+        cls.helper = trash_shell_helper()
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="adgod-trash-")

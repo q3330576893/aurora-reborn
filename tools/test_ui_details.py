@@ -12,56 +12,24 @@ from __future__ import annotations
 
 import math
 import re
-import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
-MAIN = REPO / "app/src/com/adgod/app/MainActivity.kt"
-CLEANER = REPO / "app/src/com/adgod/app/Cleaner.java"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_common import (  # noqa: E402
+    CLEANER, MAIN, REPO, extract_fun_body, kotlin_string_literal_to_python,
+)
+
 RULEDOC = REPO / "app/src/com/adgod/app/RuleDoc.java"
 NOTIFIER = REPO / "app/src/com/adgod/app/Notifier.java"
 MANIFEST = REPO / "app/AndroidManifest.xml"
 LIQUID_DOCK = REPO / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/LiquidDock.kt"
 LIQUID_BUTTON = REPO / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/LiquidButton.kt"
 FRAME_METRICS = REPO / "app/src/com/adgod/app/FrameMetricsRecorder.kt"
-
-
-def extract_fun_body(source: str, name: str, marker: str = "fun ") -> str:
-    start = source.find(f"{marker}{name}(")
-    assert start != -1, f"function {name} not found"
-    brace = source.find("{", start)
-    depth = 0
-    for index in range(brace, len(source)):
-        ch = source[index]
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start : index + 1]
-    raise AssertionError(f"unbalanced braces in {name}")
-
-
-def kotlin_string_literal_to_python(literal: str) -> str:
-    """Decode the simple Kotlin string escapes used in the stats-reset regex."""
-    out = []
-    i = 0
-    while i < len(literal):
-        ch = literal[i]
-        if ch == "\\" and i + 1 < len(literal):
-            nxt = literal[i + 1]
-            mapping = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", '"': '"'}
-            if nxt in mapping:
-                out.append(mapping[nxt])
-                i += 2
-                continue
-        out.append(ch)
-        i += 1
-    return "".join(out)
 
 
 class UiDetailsTest(unittest.TestCase):

@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime
 import os
 from pathlib import Path
+import sys
 import re
 import shlex
 import subprocess
@@ -34,6 +35,9 @@ ASSETS = REPO / "app/assets/admin"
 DOCK_DIR = REPO / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock"
 DOCK_INTERNAL = DOCK_DIR / "internal"
 SHELL = shlex.split(os.environ.get("ADGOD_TEST_SHELL", "/bin/sh"))
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_common  # noqa: E402
 
 
 STUBS = {
@@ -270,6 +274,21 @@ class CodeQualityTest(unittest.TestCase):
         self.assertGreaterEqual(source.count("COMMON_SCAN_DIRS"), 4)
         self.assertGreaterEqual(source.count("LOG_FIND"), 3)
         self.assertGreaterEqual(source.count("TMP_LOG_FIND"), 3)
+        # Round 14: shared package-dir accumulation and dex2 loop constants.
+        self.assertEqual(source.count("StringBuilder dirs = new StringBuilder();"), 1)
+        self.assertIn(
+            "private static void appendPackageCacheDirs(StringBuilder sb, String[] pkgs, boolean codeCache)",
+            source,
+        )
+        self.assertIn("appendPackageCacheDirs(sb, pkgs, true)", source)
+        self.assertIn("appendPackageCacheDirs(sb, pkgs, false)", source)
+        self.assertEqual(source.count("appendPackageCacheDirs"), 3)
+        self.assertEqual(
+            source.count('String pmListLoop = "for p in $(pm list packages -3'), 1)
+        self.assertEqual(source.count("sb.append(pmListLoop)"), 2)
+        self.assertEqual(
+            source.count('String selfSkip = "case \\"$p\\" in com.adgod.app) continue;; esac; "'), 1)
+        self.assertEqual(source.count("append(selfSkip)"), 2)
 
         dump = self.java("dump")
         markers = list(re.finditer(r"<<<(SCRIPT|SCANLIST|ESTIMATE):([^>]+)>>>\n", dump))
@@ -344,7 +363,22 @@ class CodeQualityTest(unittest.TestCase):
         self.assertNotIn("作为白名单祖先", black_doc)
         scan_doc = self.java("ruledoc", "扫描规则.md")
         self.assertIn("分析八项", scan_doc)
-        self.assertNotIn("templateFor", RULE_DOC.read_text())
+        rule_doc_src = RULE_DOC.read_text()
+        self.assertNotIn("templateFor", rule_doc_src)
+
+        # RuleDoc stays Android-free (standalone javac), so its name table is a
+        # deliberate copy; lock it to RootEnv.CONF so the two cannot drift.
+        internal = re.findall(
+            r'"([a-z0-9_]+\.md)"',
+            re.search(r"String\[\] INTERNAL = \{(.*?)\};", rule_doc_src, re.S).group(1),
+        )
+        display = re.findall(
+            r'"([^"]+)"',
+            re.search(r"String\[\] DISPLAY = \{(.*?)\};", rule_doc_src, re.S).group(1),
+        )
+        conf = re.findall(r'\{"([a-z0-9_]+\.md)",\s*"([^"]+)"\}', ROOT_ENV.read_text())
+        self.assertEqual(len(conf), 7)
+        self.assertEqual(list(zip(internal, display)), conf)
 
         scan_asset = (ASSETS / "scan.md").read_text()
         self.assertIn("分析八项", scan_asset)
@@ -525,6 +559,78 @@ class CodeQualityTest(unittest.TestCase):
         self.assertIn("drawDockFallbackSurface(surfaceColor)", button)
         self.assertNotIn("drawRect(surfaceColor)", button)
         self.assertIn("if (surfaceColor.isSpecified) drawDockFallbackSurface(surfaceColor)", button)
+
+    # ------------------------------------------------------ shared test fixtures
+
+    def test_shared_test_fixtures_single_source_of_truth(self):
+        tools_dir = Path(__file__).resolve().parent
+        common = (tools_dir / "test_common.py").read_text()
+        for token in (
+            "class CleanerSandboxTest(unittest.TestCase)",
+            "def compile_cleaner(workdir: Path) -> Path",
+            "def trash_shell_helper() -> str",
+            "def extract_kotlin_block(source: str, signature_prefix: str) -> str",
+            'def extract_fun_body(source: str, name: str, marker: str = "fun ") -> str',
+            "def kotlin_string_literal_to_python(literal: str) -> str",
+            "def record(dest: Path | str, orig: Path | str) -> str",
+            "def b64(text: str) -> str",
+            "CLEANER_STUBS = {",
+        ):
+            self.assertIn(token, common)
+        self.assertEqual(common.count("depth = 0"), 1)
+
+        dependents = [
+            "test_battery_background.py", "test_cleanup_perf.py", "test_core_logic.py",
+            "test_glass_render.py", "test_security_safety.py", "test_size_startup.py",
+            "test_trash_legacy_warnings.py", "test_ui_details.py",
+        ]
+        for name in dependents:
+            src = (tools_dir / name).read_text()
+            self.assertIn("from test_common import", src, name)
+            for dup in (
+                "def kotlin_string_literal_to_python(", "def record(",
+                "def b64(", "def unb64(", "def esc(", "class CleanerSandboxTest",
+                "def compile_cleaner(", "def trash_shell_helper(",
+                "private class Export", "public class Export",
+            ):
+                self.assertNotIn(dup, src, f"{name} duplicates {dup}")
+        stub_owners = [
+            p.name for p in tools_dir.glob("test_*.py")
+            if p.name != "test_code_quality.py"
+            and "com/adgod/app/Export.java" in p.read_text()
+        ]
+        self.assertEqual(stub_owners, ["test_common.py"])
+
+        self.assertEqual(
+            test_common.extract_fun_body("fun a() {\n  if (x) {\n  }\n}", "a"),
+            "fun a() {\n  if (x) {\n  }\n}",
+        )
+        self.assertEqual(
+            test_common.kotlin_string_literal_to_python(r'a\tb\\c\"d'),
+            'a\tb\\c"d',
+        )
+        rec = test_common.record("/dest 目录", "/orig")
+        self.assertTrue(rec.startswith("ADGOD_TRASH_V2\t"))
+        fields = rec.rstrip("\n").split("\t")
+        self.assertEqual(test_common.unb64(fields[1]), "/dest 目录")
+        self.assertEqual(len(test_common.unb64(fields[2])), len("/orig"))
+        self.assertEqual(test_common.esc(None), "<null>")
+        self.assertEqual(test_common.esc("a\nb\tc"), "a\\nb\\tc")
+
+        with tempfile.TemporaryDirectory(prefix="adgod-common-check-") as tmp:
+            classes = test_common.compile_cleaner(Path(tmp))
+            cfg = Path(tmp) / "cfg"
+            cfg.mkdir()
+            (cfg / "config.md").write_text("回收站=0\n")
+            r = subprocess.run(
+                ["java", "-Dadgod.cfg.dir=" + str(cfg), "-cp", str(classes),
+                 "com.adgod.app.Export", "script", "trash1"],
+                check=True, capture_output=True, text=True,
+            )
+            self.assertIn("adgod_disp()", r.stdout)
+        helper = test_common.trash_shell_helper()
+        self.assertIn("adgod_lock_index()", helper)
+        self.assertIn("adgod_disp()", helper)
 
 
 if __name__ == "__main__":

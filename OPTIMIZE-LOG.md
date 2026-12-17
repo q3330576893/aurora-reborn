@@ -796,3 +796,66 @@
   - `test_ui_details.py` 刚新增静态 token 后，主题 E 重构 Kotlin 时需同步这些 token。
 - 主题 D 后续候选：`LogText` 点击命中只检查 `caret`/`caret-1` 两个偏移（窄字符/折行边界行为可再验证）；配置编辑/规则说明书展开状态在进程重建后未跨 Bundle 恢复；`ruleDocOpen` 关闭后不清空（重开保留上次展开项，确认是否有意）。
 - 并行子代理路由需等 provider 余额/额度恢复；恢复后可按 `~/workspace/adgod-codex-loop/subagents/2026-12-17-round13-dispatch.txt` 记录的有效 rota 重派未跑切片（D 审查、E 预备、A 预备）。
+
+## 第 14 轮（2026-12-17）— 主题 E：代码质量（测试夹具单一来源 + 生成 shell 去重）
+
+### 调研（~/workspace/adgod-codex-loop/research-repo-wb，硬盘保持，未进仓库）
+
+- **pytest**（`pytest-dev/pytest`，`40d0459c6248051c3a76e9e9760b88bf466caf1e`，MIT）：
+  - 读 `testing/conftest.py:1-80,94-251`：autouse fixture 与共享 fixture 集中在 conftest，测试模块只消费不重复声明；读 `testing/test_collection.py:1-23` 等：各测试模块从共享 helper 模块（`_pytest.*`、conftest）导入，避免每个文件复制同一夹具逻辑。
+  - 采纳：把 6 个套件里逐字重复的 Android/RootEnv stub、`javac` 编译、垃圾桶 shell 提取、Kotlin 源码提取与设备路径沙盒集中到 `tools/test_common.py`（对应 conftest+共享 helper 的单一来源思路），断言与测试语义不变。
+  - 不采纳：pytest 的 `pytester`/插件式夹具注入（本仓库是纯 `unittest` + `python3 tools/test_x.py` 直跑，无 pytest 依赖）。
+- **SD Maid SE**（`d4rken-org/sdmaid-se`，`48f4871556f426bf804e201e5931c1e16fe9ec6f`，GPL-3.0）：
+  - 读 `app-common-test/build.gradle.kts` 与 `app-common-test/src/main/java/testhelpers/`（`BaseTest.kt`、`TestDispatcherProvider.kt`、`saf/SafTestHarness.kt` 等）：专门的测试夹具模块，各工具模块共享同一套测试 harness，不各自维护 stub。
+  - 采纳：共享夹具模块的边界划分（Cleaner 编译夹具/垃圾桶 shell 夹具/纯辅助函数三层）；只借鉴组织方式，未复制任何 GPL 源码。
+- 许可证核对：pytest 为 MIT、sdmaid-se 为 GPL-3.0；本轮只借鉴结构思路，所有 Python 代码为本仓库自写。
+
+### 本轮改动
+
+改动文件：
+- `tools/test_common.py`（新增）
+- `tools/test_cleanup_perf.py`、`tools/test_security_safety.py`、`tools/test_trash_legacy_warnings.py`
+- `tools/test_core_logic.py`、`tools/test_ui_details.py`、`tools/test_battery_background.py`、`tools/test_size_startup.py`、`tools/test_glass_render.py`
+- `tools/test_code_quality.py`
+- `app/src/com/adgod/app/Cleaner.java`
+
+1. **新增 `tools/test_common.py`（共享夹具单一来源）**
+   - 常量与纯辅助：`REPO`/`APP_SRC`/`CLEANER`/`MAIN`/`SHELL`、`b64`/`unb64`/`esc`/`record`、`extract_kotlin_block`/`extract_fun_body`/`kotlin_string_literal_to_python`。
+   - `CLEANER_STUBS` + `compile_cleaner(workdir)`：合并 `test_cleanup_perf` 与 `test_security_safety` 两份逐字相同的 Android/RootEnv/RootShell stub 与 `Export` harness（取两者并集，`script/estimate/scanlist/delete` 四模式）。
+   - `trash_shell_helper()`：合并 `test_security_safety` 与 `test_trash_legacy_warnings` 两份相同的 `trashShellFunctions`+`displayShFunction` 提取+javac+运行代码，临时目录自清理。
+   - `CleanerSandboxTest(unittest.TestCase)` 基类：`setUpClass` 编译、`setUp` 建立设备路径镜像与默认配置、`write_cfg`/`export`/`sandbox`/`wrappers`/`run_script`/`age_file`/`parse_scan_items`；子类用 `MAP_ROOT_CACHE`（根 `/cache` 映射）与 `DATE_VALUE`（受控日期戳）、`RUN_TMP_PREFIX` 保留原差异：`CleanupPerfTest` 全部默认（不映射 `/cache`、date 透传），`SecuritySafetyTest` 开启 `/cache` 映射与固定日期 `20260102030405`。
+2. **测试套件改为消费共享夹具**
+   - `test_cleanup_perf.py`：删除本地 stub/编译/`setUp`/`write_cfg`/`export`/`sandbox`/`wrappers`/`run_script`/`parse_scan_items`（约 190 行），继承 `CleanerSandboxTest`；清理未用 import。
+   - `test_security_safety.py`：删除本地 stub/编译/沙盒/`age_file` 与内联垃圾桶编译，继承基类并复用 `trash_shell_helper()`；测试内嵌套 `record()` 改为共享 `record`；清理未用 import。
+   - `test_trash_legacy_warnings.py`：删除本地 `record` 与内联垃圾桶编译，改用共享实现。
+   - `test_core_logic.py`、`test_ui_details.py`、`test_battery_background.py`、`test_size_startup.py`、`test_glass_render.py`：删除各自重复的 `extract_fun_body`/`kotlin_string_literal_to_python`（4 份）与 `b64/unb64/esc/record`，统一从 `test_common` 导入；`test_glass_render` 的 `extract_fun_body` 改为调用共享 `extract_kotlin_block` 的 1 行包装（保留 `private fun` 语义）。
+3. **Cleaner.java：包缓存目录累积与 dex2 循环片段去重（生成脚本逐字节不变）**
+   - 提取 `appendPackageCacheDirs(StringBuilder sb, String[] pkgs, boolean codeCache)`：`imScript`（微信/QQ/TIM，含 `code_cache`）与 `videoScript`（短视频，不含）共用外部 SD 与 `$bases` 运行期拼接逻辑；删除两处重复循环。
+   - `dex2Script` 提取 `pmListLoop`（`pm list packages -3` 循环头）与 `selfSkip`（跳过 `com.adgod.app`）两个局部常量，替换 EST/实际两段重复拼接。
+4. **回归锁定（tools/test_code_quality.py，6 → 7 项）**
+   - 新增 `test_shared_test_fixtures_single_source_of_truth`：锁定 `test_common.py` 共享 API、8 个依赖套件均 `from test_common import` 且不再重复定义共享 helper/`Export` stub（`Export.java` 仅 test_common 持有）、花括号块提取与 Kotlin 转义/`record`/`esc` 行为、用共享 stub 真实编译并导出 `trash1` 脚本、共享垃圾桶 helper 含 `adgod_lock_index()`/`adgod_disp()`。
+   - `test_cleaner_dead_code_removed_and_dedup_contract` 增加本轮去重断言：`StringBuilder dirs` 仅 1 处、`appendPackageCacheDirs` 定义+2 调用、`pmListLoop`/`selfSkip` 各定义 1 次且各被 `append` 2 次。
+   - `test_rule_doc_and_assets_are_consistent` 增加 RuleDoc `INTERNAL`/`DISPLAY` 与 `RootEnv.CONF` 7 对映射一致性断言（RuleDoc 为保持 Android-free 单文件可编译有意保留副本，现锁定不可漂移）。
+
+### 验证结果
+
+- 生成脚本逐字节对比：修改前后用 `QualityHarness dump` 导出 28 项任务脚本 + 7 项勾选脚本 + estimate（387172 字节），`cmp` 完全一致（`logs/round14-scripts-before.txt` / `round14-scripts-after.txt`，工作区日志未进仓库）。
+- 串行执行全部 `tools/test_*.py`（`PYTHONDONTWRITEBYTECODE=1`，逐个 `timeout 1200`；本机 PATH 无 `javac`，使用工作区内便携 Temurin JDK 17 `~/workspace/adgod-codex-loop/jdk/jdk-17.0.21.1+2`，未进仓库）：
+  - `test_battery_background.py` 9 项 OK
+  - `test_cleanup_perf.py` 15 项 OK
+  - `test_code_quality.py` 7 项 OK（新增 1 项）
+  - `test_core_logic.py` 24 项 OK
+  - `test_glass_render.py` ALL PASS
+  - `test_module_installer.py` 7 项 OK（--check 全过）
+  - `test_security_safety.py` 9 项 OK
+  - `test_size_startup.py` 3 项 OK
+  - `test_trash_legacy_warnings.py` 12 项 OK
+  - `test_ui_details.py` 10 项 OK
+  - 合计 96 项 unittest + glass 脚本全部退出码 0。
+- `git diff --check` 通过；未 push、未改版本号、未构建 APK。
+- 子代理派发：本轮再次并行探测 openminds / jarvisai / jarvisai2 / keyruo / xingchi / omniai 与 claude 网关，全部 403/429/503 不可用，记录在 `~/workspace/adgod-codex-loop/subagents/2026-12-17-round14-dispatch.txt`；本轮调研/审查/测试设计由主代理完成。
+
+### 下一轮建议
+
+- 老大新指令（2026-12-17）：无限循环优化，UI（液态玻璃质感、动效、细节）占比加重；每轮先调研（含 https://leibox.pantoria.cn/ 动效收藏站与 GitHub UI 仓库浅克隆精读），串行回归全过才 commit。
+- 第 15 轮起以 **主题 B/D（液态玻璃 + UI 动效细节）** 为主，按需穿插 A/C/E/G/H：优先把 leibox 的胶囊滑动、弹性入场、共享元素展开、磁吸/数字滚动、按压回弹、光晕边框等手法映射成 Compose 等价实现（不硬抄 Web 代码），并继续在每轮开始重试子代理 rota。
