@@ -1280,6 +1280,38 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("role = Role.Button, onClick = onClick", flat)
         self.assertIn("enabled = enabled", flat)
 
+    def test_round45_trash_restore_and_delete_preview_exact_items_and_reject_stale_choices(self):
+        main = MAIN.read_text()
+        action = extract_fun_body(main, "trashSelected")
+        self.assertIn("if (!guardIdle() || !showTrash) return", action)
+        self.assertIn('confirm(if (restore) "确认恢复勾选" else "确认永久删除"', action)
+        self.assertIn("chosen.fold(BigInteger.ZERO)", action)
+        self.assertIn("BigInteger.valueOf(item.first)", action)
+        self.assertIn("永久删除不可恢复", action)
+        self.assertIn("同名冲突或恢复失败的条目会保留", action)
+        self.assertIn("confirmItems = chosen.map { ScanItem(it.first, it.third) }", action)
+        callback = action.split("是否继续？\") {", 1)[1]
+        self.assertIn("val current = trashItems.filterIndexed", callback)
+        self.assertIn("if (!showTrash || current != chosen)", callback)
+        self.assertIn("else if (requireRoot())", callback)
+        self.assertIn("startTrashSelected(pairs, restore = restore, count = chosen.size)", callback)
+        self.assertEqual(action.count("startTrashSelected("), 1)
+        self.assertNotIn("showTrash = false", action[:action.index("confirm(")])
+        accept = extract_fun_body(main, "acceptConfirm")
+        self.assertLess(accept.index("dismissConfirm(revision)"), accept.index("action?.invoke()"))
+        dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
+        self.assertIn('FlatButton("返回检查"', dialogs)
+        self.assertIn("state.dismissConfirm(confirmRevision)", dialogs)
+        # Independent authorization-snapshot model; production Kotlin is not executed here.
+        original = [(1, "private-a", "path"), (2, "private-b", "path")]
+        def accepts(opened, current):
+            return opened and current == original
+        self.assertTrue(accepts(True, original.copy()))
+        self.assertFalse(accepts(False, original))
+        self.assertFalse(accepts(True, original[:1]))
+        self.assertFalse(accepts(True, list(reversed(original))))
+        self.assertFalse(accepts(True, [(1, "private-c", "path"), original[1]]))
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)

@@ -824,21 +824,26 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     fun trashSelected(restore: Boolean) {
-        if (!guardIdle()) return
+        if (!guardIdle() || !showTrash) return
         val chosen = trashItems.filterIndexed { i, _ -> trashChecked.getOrElse(i) { false } }
         if (chosen.isEmpty()) { toast("未勾选任何项目"); return }
         val pairs = chosen.map { arrayOf(it.second, it.third) }
-        if (restore) {
-            startTrashSelected(pairs, restore = true, count = chosen.size)
-        } else {
-            val total = chosen.fold(BigInteger.ZERO) { sum, item ->
-                sum.add(BigInteger.valueOf(item.first))
-            }
-            confirm("确认永久删除", "将永久删除 ${chosen.size} 项，共 $total 字节。\n" +
-                "永久删除不可恢复；失败项会保留在回收站索引中。是否继续？") {
-                startTrashSelected(pairs, restore = false, count = chosen.size)
+        val total = chosen.fold(BigInteger.ZERO) { sum, item ->
+            sum.add(BigInteger.valueOf(item.first))
+        }
+        confirm(if (restore) "确认恢复勾选" else "确认永久删除",
+            if (restore) "将恢复 ${chosen.size} 项，共 $total 字节。\n" +
+                "下方列出原路径。同名冲突或恢复失败的条目会保留，可之后重试。是否继续？"
+            else "将永久删除 ${chosen.size} 项，共 $total 字节。\n" +
+                "下方列出原路径。永久删除不可恢复；失败项会保留在回收站索引中。是否继续？") {
+            val current = trashItems.filterIndexed { i, _ -> trashChecked.getOrElse(i) { false } }
+            if (!showTrash || current != chosen) {
+                toast("回收站勾选已变化，请重新确认")
+            } else if (requireRoot()) {
+                startTrashSelected(pairs, restore = restore, count = chosen.size)
             }
         }
+        confirmItems = chosen.map { ScanItem(it.first, it.third) }
     }
 
     private fun startTrashSelected(pairs: List<Array<String>>, restore: Boolean, count: Int) {
