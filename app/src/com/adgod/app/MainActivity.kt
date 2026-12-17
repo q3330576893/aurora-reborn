@@ -91,6 +91,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -102,6 +104,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1621,13 +1624,14 @@ private fun TaskRow(
 private fun TaskPage(state: AppState, title: String, group: String,
                      tip: String, bottomPad: Dp) {
     // 任务数固定，滚动时保留任务行、说明和日志，避免离屏预取和复用。
+    val tipIntro = remember { state.claimIntro("tasks.$group.tip") }
     Column(
         Modifier.pageScroll(bottomPad),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (group == "analysis") LogCard(state, "分析结果与执行日志")
         TaskSection(state, title, group)
-        StaticCard(rim = true) {
+        StaticCard(modifier = Modifier.enterRise(0, tipIntro), rim = true) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("说明", style = MochiTheme.textStyles.titleMedium, color = GoldLight)
                 Text(tip, style = MochiTheme.textStyles.body,
@@ -1757,8 +1761,9 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPad),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        item {
-            MochiListSection(header = "规则与配置") {
+        item(key = "rules") {
+            val intro = remember { state.claimIntro("settings.rules") }
+            MochiListSection(modifier = Modifier.enterRise(0, intro), header = "规则与配置") {
                 MochiListRow(title = "规则说明与模板", subtitle = "7 份配置文件的填写说明",
                     leading = { GoldIcon("book-open") }, chevron = true,
                     onClick = { state.textDialogTitle = RULE_DOC_TITLE })
@@ -1773,8 +1778,9 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
                     onClick = { state.checkRoot() })
             }
         }
-        item {
-            MochiListSection(header = "定时与通知") {
+        item(key = "schedule") {
+            val intro = remember { state.claimIntro("settings.schedule") }
+            MochiListSection(modifier = Modifier.enterRise(1, intro), header = "定时与通知") {
                 MochiListRow(title = "重新排程定时任务",
                     subtitle = "按配置文件设定时间重新排程，保存配置时自动更新",
                     leading = { GoldIcon("clock") }, chevron = true,
@@ -1792,8 +1798,9 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
                     onClick = { state.requestNotify() })
             }
         }
-        item {
-            MochiListSection(header = "性能记录") {
+        item(key = "performance") {
+            val intro = remember { state.claimIntro("settings.performance") }
+            MochiListSection(modifier = Modifier.enterRise(2, intro), header = "性能记录") {
                 MochiListRow(
                     title = "帧时间记录与导出",
                     subtitle = if (state.performanceRecordingEnabled) {
@@ -1811,8 +1818,9 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
                 )
             }
         }
-        item {
-            MochiListSection(header = "回收站") {
+        item(key = "trash") {
+            val intro = remember { state.claimIntro("settings.trash") }
+            MochiListSection(modifier = Modifier.enterRise(3, intro), header = "回收站") {
                 MochiListRow(title = "查看回收站内容", subtitle = "查看文件清单，勾选恢复或永久删除",
                     leading = { GoldIcon("archive") }, chevron = true,
                     onClick = { state.openTrash() })
@@ -1834,8 +1842,9 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
                     })
             }
         }
-        item {
-            MochiListSection(header = "危险操作") {
+        item(key = "danger") {
+            val intro = remember { state.claimIntro("settings.danger") }
+            MochiListSection(modifier = Modifier.enterRise(4, intro), header = "危险操作") {
                 MochiListRow(title = "恢复全部默认", subtitle = "覆盖 7 份配置文件的全部修改",
                     leading = { GoldIcon("rotate-ccw") }, chevron = true,
                     destructive = true,
@@ -1859,8 +1868,9 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
                     onClick = { state.confirmClearLog() })
             }
         }
-        item {
-            StaticCard(rim = true) {
+        item(key = "about") {
+            val intro = remember { state.claimIntro("settings.about") }
+            StaticCard(modifier = Modifier.enterRise(5, intro), rim = true) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("adgod 3.4.9", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
@@ -1888,6 +1898,7 @@ private fun CheckRow(path: String, subtitle: String, checked: Boolean,
             }
         },
         modifier = Modifier.toggleable(value = checked, role = Role.Checkbox, onValueChange = onCheckedChange),
+        highlighted = checked,
         trailing = { CheckMark(checked) },
     )
 }
@@ -1987,16 +1998,67 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
     }
 }
 
+// 液态玻璃进度条：金→青横向渐变填充，进度用 RollSpring 从旧值滚到新值；
+// track/fill brush 按尺寸缓存，只在 draw 阶段读进度；reduce motion 直接 snap。
+@Composable
+private fun GlassProgressBar(fraction: Float, modifier: Modifier = Modifier) {
+    val reduceMotion = mochiReduceMotion()
+    val target = if (fraction.isFinite()) fraction.coerceIn(0f, 1f) else 0f
+    val progress = animateFloatAsState(
+        targetValue = target,
+        animationSpec = if (reduceMotion) snap() else RollSpring,
+        label = "glassProgress",
+    )
+    Box(
+        modifier.fillMaxWidth().height(4.dp).semantics {
+            contentDescription = "已勾选占比"
+            progressBarRangeInfo = ProgressBarRangeInfo(target, 0f..1f)
+        }.drawWithCache {
+            val trackRadius = CornerRadius(size.height / 2f, size.height / 2f)
+            val fillBrush = Brush.horizontalGradient(
+                colors = listOf(Gold, Cyan),
+                startX = 0f,
+                endX = size.width.coerceAtLeast(1f),
+            )
+            onDrawBehind {
+                drawRoundRect(color = Color.White.copy(alpha = 0.08f), cornerRadius = trackRadius)
+                val p = progress.value.coerceIn(0f, 1f)
+                if (p > 0.001f) {
+                    val fillWidth = size.width * p
+                    val fillRadius = CornerRadius(
+                        minOf(size.height / 2f, fillWidth / 2f),
+                        minOf(size.height / 2f, fillWidth / 2f),
+                    )
+                    drawRoundRect(
+                        brush = fillBrush,
+                        topLeft = Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - fillWidth else 0f, 0f),
+                        size = Size(fillWidth, size.height),
+                        cornerRadius = fillRadius,
+                    )
+                }
+            }
+        },
+    )
+}
+
 @Composable
 private fun SelectionSummary(batch: ScanSelection, rows: List<ScanItem>) {
     val checked = batch.checked
     val total = checked.values.sumOf { it.bytes }
     val count = rollingCount(checked.size.toLong())
     val rolledTotal = rollingCount(total)
-    DialogNote(
-        if (rows.isEmpty()) "正在扫描…"
-        else "共 ${rows.size} 项 · 已勾选 $count 项 · ${AppState.human(rolledTotal)}",
-    )
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        DialogNote(
+            if (rows.isEmpty()) "正在扫描…"
+            else "共 ${rows.size} 项 · 已勾选 $count 项 · ${AppState.human(rolledTotal)}",
+        )
+        if (rows.isNotEmpty()) {
+            val allBytes = remember(rows) { rows.sumOf { it.bytes.toDouble() } }
+            val fraction = if (allBytes > 0.0) (checked.values.sumOf { it.bytes.toDouble() } / allBytes).toFloat()
+                else checked.size.toFloat() / rows.size
+            GlassProgressBar(fraction, Modifier.padding(horizontal = 8.dp))
+        }
+    }
 }
 
 @Composable
@@ -2144,6 +2206,42 @@ private fun StaticListDialog(
     }
 }
 
+// 行底板：普通行走静态 drawBehind（无动画状态）；勾选行用 CheckSpring 在金边/金底间过渡，
+// 只重绘不重组、不改尺寸。highlighted=null 时不创建 animateFloatAsState。
+@Composable
+private fun Modifier.rowSurface(highlighted: Boolean?): Modifier {
+    if (highlighted == null) {
+        return drawBehind {
+            val radius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
+            drawRoundRect(color = Color.White.copy(alpha = 0.07f), cornerRadius = radius)
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.13f),
+                cornerRadius = radius,
+                style = Stroke(width = 1.dp.toPx()),
+            )
+        }
+    }
+    val reduceMotion = mochiReduceMotion()
+    val progress = animateFloatAsState(
+        targetValue = if (highlighted) 1f else 0f,
+        animationSpec = if (reduceMotion) snap() else CheckSpring,
+        label = "rowSurface",
+    )
+    return drawBehind {
+        val radius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
+        val p = progress.value.coerceIn(0f, 1f)
+        drawRoundRect(color = Color.White.copy(alpha = 0.07f), cornerRadius = radius)
+        if (p > 0.001f) {
+            drawRoundRect(color = Gold.copy(alpha = 0.11f * p), cornerRadius = radius)
+        }
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.13f + 0.09f * p),
+            cornerRadius = radius,
+            style = Stroke(width = 1.dp.toPx()),
+        )
+    }
+}
+
 @Composable
 private fun StaticRow(
     title: String,
@@ -2152,17 +2250,16 @@ private fun StaticRow(
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     pathLink: (@Composable () -> Unit)? = null,
+    highlighted: Boolean? = null,
     onClick: (() -> Unit)? = null,
 ) {
-    val shape = RoundedCornerShape(14.dp)
     val source = remember { MutableInteractionSource() }
     val indication = LocalIndication.current
     Row(
         modifier.fillMaxWidth().heightIn(min = 56.dp)
             // 按下只缩 1.5%，保留行内文字清晰度，不回弹到相邻行。
             .pressRebound(source, depth = 0.015f)
-            .background(Color.White.copy(alpha = 0.07f), shape)
-            .border(1.dp, Color.White.copy(alpha = 0.13f), shape)
+            .rowSurface(highlighted)
             .then(if (onClick == null) Modifier else Modifier.clickable(
                 interactionSource = source, indication = indication,
                 role = Role.Button, onClick = onClick))
@@ -2498,9 +2595,20 @@ private fun TrashSummary(state: AppState) {
     val checkedCount = items.indices.count { state.trashChecked.getOrElse(it) { false } }
     val count = rollingCount(checkedCount.toLong())
     val rolledTotal = rollingCount(total)
-    DialogNote(
-        if (items.isEmpty())
-            "回收站为空。提示：回收站默认关闭，删除将直接执行；可在配置文件中开启「回收站」，开启后删除文件先移入此处。"
-        else "共 ${items.size} 项 · 已勾选 $count 项 · ${AppState.human(rolledTotal)}",
-    )
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        DialogNote(
+            if (items.isEmpty())
+                "回收站为空。提示：回收站默认关闭，删除将直接执行；可在配置文件中开启「回收站」，开启后删除文件先移入此处。"
+            else "共 ${items.size} 项 · 已勾选 $count 项 · ${AppState.human(rolledTotal)}",
+        )
+        if (items.isNotEmpty()) {
+            val allBytes by remember(state) { derivedStateOf { state.trashItems.sumOf { it.first.toDouble() } } }
+            val selectedBytes = items.indices.sumOf { i ->
+                if (state.trashChecked.getOrElse(i) { false }) items[i].first.toDouble() else 0.0
+            }
+            val fraction = if (allBytes > 0.0) (selectedBytes / allBytes).toFloat()
+                else checkedCount.toFloat() / items.size
+            GlassProgressBar(fraction, Modifier.padding(horizontal = 8.dp))
+        }
+    }
 }

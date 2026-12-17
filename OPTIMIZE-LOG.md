@@ -1010,3 +1010,32 @@
 
 - 继续 **主题 B/D**：核对 `backdropRecordOnce` 录制层在本轮 `CheckMark/statusPulse/tabSwap` 下是否产生额外重放；可选 UI 候选：底栏胶囊换页时标签淡入淡出错峰（LiquidBottomTabs 内，需保持显式 API 与既有 Dock 测试）、设置页 LazyColumn 首项轻量入场、扫描选择按钮在勾选数量变化时的标签/图标状态过渡。
 - 清理引擎候选（A）：工作区外部 `patches/round16-wip-sharded-dupscan.patch` 存有中断的 `dupScan` 4 分片 SHA256 草案，下一轮主题 A 可精修 awk 重定向歧义、保留失败协议与完整回归后纳入。
+
+## 第 17 轮（2026-12-18）— 主题 D：补完勾选行高光、玻璃占比条与设置页入场
+
+### 调研与审查
+
+- 接续并逐段审查工作区遗留的 `MainActivity.kt` / `test_ui_details.py` 半成品，先跑 UI 基线：13 项通过，但源码审查发现零字节全选进度、无障碍/RTL、懒列表重新入场等测试盲区。
+- 硬盘调研副本：`~/workspace/adgod-codex-loop/research-repo-wb`。读取 LeiBox `motion/elastic-panel-resize.html` 的边界 clamp、reduced-motion 与 `aria-valuenow` 处理；只借鉴手法，不引入 Web 代码或素材，其条目许可不统一。
+- 读取 mochi-compose `MochiWavyProgress.kt`：定进度数值清洗、真实目标值上报 `ProgressBarRangeInfo`、绘制层读取进度与 RTL 方向；核对 `MochiListSection` 支持 modifier。读取 compose-samples `Jetcaster/tv/.../Loading.kt`：自绘进度仍需进度语义；两项目均 Apache-2.0（源码头标识），未复制实现。
+- 现有副本无 Git 元数据，不伪造本轮 commit hash。GitHub CLI 无登录、WebSearch 无认证，在线扩展调研未成功，使用本地源码证据完成本轮。
+- 子代理工具不能设置 reasoning=max，本轮不启动不满足约束的子代理，全部编码、审查、测试由总代理完成。
+
+### 本轮改动
+
+- 保留并补完半成品：CheckRow 勾选行底色/边线弹簧过渡，普通行静态绘制；扫描/回收站摘要金青渐变占比条，按尺寸缓存 brush、仅绘制阶段读取动画，减少动效走 snap；任务说明卡与设置分区错峰入场。
+- 占比条新增真实目标值无障碍语义，拒绝非有限输入，RTL 从右侧填充；绘制裁剪 0..1，极窄填充圆角不超半宽。
+- 总字节为零时改按勾选数量计算占比，零字节条目全选也能达到 100%；占比分子/分母使用 Double 汇总，避免 Long 求和溢出。扫描总量按 rows 缓存，回收站总量用 derivedStateOf 隔离勾选变化。
+- 设置分区使用稳定 item key，并逐分区 claimIntro：LazyColumn 回收重建后不会因页面级 intro=true 再播一次。
+- 补强 `test_round17_row_highlight_glass_progress_and_staggered_settings`，覆盖无字节/超大字节/RTL 几何、语义、缓存和逐 item 入场契约。几何模型与源码契约不冒充 Kotlin 运行测试。
+
+### 验证结果
+
+- 串行执行全部 12 个 `tools/*.py`：全部退出码 0。`make_icon.py` 在硬盘临时目录生成五档图标，避免覆盖仓库资源；`test_common.py` rc=0。
+- unittest：battery 9、cleanup 15、quality 7、core 24、installer 7、security 9、startup 3、legacy 12、UI 13，共 **99 项通过**；glass 数值/接线测试 ALL PASS，installer --check 通过。
+- 使用工作区便携 Temurin JDK 17，`PYTHONDONTWRITEBYTECODE=1`、TMPDIR 指向硬盘；`git diff --check` 通过。
+- 无 Android SDK / Kotlin 编译链，未构建 APK、未做截图/真机帧时间验证；UI 渲染和观感仍需设备验收。不改版本、不发包、不 push。
+
+### 后续轮次
+
+- 继续 UI 动效成本与真实交互：CheckMark 在 composition 读取动画 alpha 导致逐帧重组；CheckRow toggleable 与 StaticRow 按压动画未共用 interactionSource，勾选行回弹没有实际按压信号。下一轮修复并补回归。

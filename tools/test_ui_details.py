@@ -572,9 +572,9 @@ class UiDetailsTest(unittest.TestCase):
         log_card = extract_fun_body(main, "LogCard", marker="private fun ")
         self.assertIn("StaticCard(rim = true)", log_card)
         task_page = extract_fun_body(main, "TaskPage", marker="private fun ")
-        self.assertIn("StaticCard(rim = true)", task_page)
+        self.assertIn("StaticCard(modifier = Modifier.enterRise(0, tipIntro), rim = true)", task_page)
         settings = extract_fun_body(main, "SettingsPage", marker="private fun ")
-        self.assertIn("StaticCard(rim = true)", settings)
+        self.assertIn("StaticCard(modifier = Modifier.enterRise(5, intro), rim = true)", settings)
 
         # 8) 数值模型：勾选弹簧过冲峰值在 1 附近（约 1.095），透明度/绘制端始终裁剪。
         self.assertIn("progress.coerceIn(0f, 1f)", mark)
@@ -601,6 +601,83 @@ class UiDetailsTest(unittest.TestCase):
             for banned in ("animateContentSize", "animateDpAsState", "AnimatedContent",
                            "AnimatedVisibility", "animateBounds"):
                 self.assertNotIn(banned, body, f"{name} uses {banned}")
+
+    def test_round17_row_highlight_glass_progress_and_staggered_settings(self):
+        """Round 17 (theme D): animated checked-row surface, glass progress bars in
+        selection/trash summaries, and staggered entry for settings/task cards.
+        """
+        main = MAIN.read_text()
+
+        # 1) 勾选行底板：CheckRow 传 highlighted=checked；普通行不创建动画状态。
+        check_row = extract_fun_body(main, "CheckRow", marker="private fun ")
+        self.assertIn("highlighted = checked", check_row)
+        row = extract_fun_body(main, "StaticRow", marker="private fun ")
+        self.assertIn(".rowSurface(highlighted)", row)
+        self.assertNotIn(".background(Color.White.copy(alpha = 0.07f)", row)
+        surface = extract_fun_body(main, "rowSurface", marker="private fun Modifier.")
+        self.assertIn("if (highlighted == null)", surface)
+        self.assertIn("return drawBehind {", surface)
+        self.assertIn("animationSpec = if (reduceMotion) snap() else CheckSpring", surface)
+        self.assertIn("val progress = animateFloatAsState(", surface)
+        self.assertIn("val p = progress.value.coerceIn(0f, 1f)", surface)
+        self.assertIn("drawRoundRect(color = Gold.copy(alpha = 0.11f * p), cornerRadius = radius)", surface)
+        self.assertIn("color = Color.White.copy(alpha = 0.13f + 0.09f * p)", surface)
+        self.assertIn("style = Stroke(width = 1.dp.toPx())", surface)
+        self.assertIn("mochiReduceMotion()", surface)
+
+        # 2) 玻璃进度条：drawWithCache 缓存 track/fill brush，进度只写 draw 阶段。
+        bar = extract_fun_body(main, "GlassProgressBar", marker="private fun ")
+        self.assertIn("modifier.fillMaxWidth().height(4.dp).semantics {", bar)
+        self.assertIn("progressBarRangeInfo = ProgressBarRangeInfo(target, 0f..1f)", bar)
+        self.assertIn('contentDescription = "已勾选占比"', bar)
+        self.assertIn("if (fraction.isFinite()) fraction.coerceIn(0f, 1f) else 0f", bar)
+        self.assertIn("layoutDirection == LayoutDirection.Rtl", bar)
+        self.assertIn("size.width - fillWidth else 0f", bar)
+        self.assertIn("Brush.horizontalGradient(", bar)
+        self.assertIn("listOf(Gold, Cyan)", bar)
+        self.assertIn("animationSpec = if (reduceMotion) snap() else RollSpring", bar)
+        self.assertIn("val p = progress.value.coerceIn(0f, 1f)", bar)
+        self.assertIn("val fillWidth = size.width * p", bar)
+        self.assertIn("minOf(size.height / 2f, fillWidth / 2f)", bar)
+        self.assertIn("mochiReduceMotion()", bar)
+        selection = extract_fun_body(main, "SelectionSummary", marker="private fun ")
+        self.assertIn("GlassProgressBar(fraction, Modifier.padding(horizontal = 8.dp))", selection)
+        self.assertIn("remember(rows) { rows.sumOf { it.bytes.toDouble() } }", selection)
+        self.assertIn("checked.values.sumOf { it.bytes.toDouble() } / allBytes", selection)
+        self.assertIn("else checked.size.toFloat() / rows.size", selection)
+        trash = extract_fun_body(main, "TrashSummary", marker="private fun ")
+        self.assertIn("GlassProgressBar(fraction, Modifier.padding(horizontal = 8.dp))", trash)
+        self.assertIn("derivedStateOf { state.trashItems.sumOf { it.first.toDouble() } }", trash)
+        self.assertIn("(selectedBytes / allBytes).toFloat()", trash)
+        self.assertIn("else checkedCount.toFloat() / items.size", trash)
+        # 仅为几何/公式模型；实际 Kotlin UI 接线由以上源码契约锁定。
+        def frac(selected, all_b, checked=0, count=1):
+            return min(1.0, max(0.0, selected / all_b if all_b > 0 else checked / count))
+        self.assertEqual(frac(0, 0), 0.0)
+        self.assertEqual(frac(0, 0, 3, 3), 1.0)
+        self.assertEqual(frac(0, 0, 1, 4), 0.25)
+        self.assertEqual(frac(1024, 3072), 1 / 3)
+        self.assertEqual(frac(4096, 3072), 1.0)
+        self.assertEqual(frac(float(2**63 - 1), 2 * float(2**63 - 1)), 0.5)
+        for width in (0, 1, 100, 1920):
+            for p in (0, 0.001, 0.5, 1):
+                fill_width = width * p
+                rtl_left = width - fill_width
+                self.assertGreaterEqual(rtl_left, 0)
+                self.assertLessEqual(rtl_left + fill_width, width)
+        self.assertEqual(min(2.0, min(2.0, 1.0 / 2)), 0.5)
+
+        # 3) 设置页与任务说明卡错峰入场，首屏后不重播。
+        settings = extract_fun_body(main, "SettingsPage", marker="private fun ")
+        self.assertNotIn('state.claimIntro("settings")', settings)
+        for order, section in enumerate(("rules", "schedule", "performance", "trash", "danger", "about")):
+            self.assertIn(f'item(key = "{section}") {{\n            val intro = remember {{ state.claimIntro("settings.{section}") }}', settings)
+            self.assertIn(f"Modifier.enterRise({order}, intro)", settings)
+        task_page = extract_fun_body(main, "TaskPage", marker="private fun ")
+        self.assertIn('val tipIntro = remember { state.claimIntro("tasks.$group.tip") }', task_page)
+        self.assertIn("Modifier.enterRise(0, tipIntro)", task_page)
+        rise = extract_fun_body(main, "enterRise", marker="private fun Modifier.")
+        self.assertIn("if (!animate || mochiReduceMotion()) return this", rise)
 
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
