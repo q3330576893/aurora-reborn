@@ -94,6 +94,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
@@ -1206,13 +1208,16 @@ private fun Modifier.pageScroll(bottomPad: Dp): Modifier =
     fillMaxSize().verticalScroll(rememberScrollState(), overscrollEffect = null)
         .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPad)
 
+private fun Modifier.targetText(value: String): Modifier =
+    clearAndSetSemantics { text = AnnotatedString(value) }
+
 @Composable
-private fun DialogNote(text: String, modifier: Modifier = Modifier) {
+private fun DialogNote(text: String, modifier: Modifier = Modifier, semanticText: String = text) {
     Text(
         text,
         style = MochiTheme.textStyles.footnote,
         color = MochiTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+        modifier = modifier.padding(horizontal = 8.dp, vertical = 6.dp).targetText(semanticText),
     )
 }
 
@@ -1295,12 +1300,13 @@ private fun Hero(state: AppState) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("累计处理", style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
-            Row(verticalAlignment = Alignment.Bottom) {
+            Row(modifier = Modifier.targetText("${state.totalItems} 项"), verticalAlignment = Alignment.Bottom) {
                 Text(items.toString(), style = MochiTheme.textStyles.displayMedium)
                 Text(" 项", style = MochiTheme.textStyles.body,
                     color = MochiTheme.colorScheme.onSurfaceVariant)
             }
             Text("释放 ${AppState.human(released)}",
+                modifier = Modifier.targetText("释放 ${AppState.human(state.totalBytes)}"),
                 style = MochiTheme.textStyles.body, color = Cyan)
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1339,7 +1345,8 @@ private fun StatsRow(state: AppState) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         StatCell("清理任务", "$cleanCount 项", Modifier.weight(1f))
-        StatCell("已释放", AppState.human(released), Modifier.weight(1f))
+        StatCell("已释放", AppState.human(released), Modifier.weight(1f),
+            semanticValue = AppState.human(state.totalBytes))
         StatCell("上次耗时",
             if (state.lastMs < 0) "—" else AppState.formatDuration(state.lastMs),
             Modifier.weight(1f))
@@ -1347,8 +1354,8 @@ private fun StatsRow(state: AppState) {
 }
 
 @Composable
-private fun StatCell(label: String, value: String, modifier: Modifier) {
-    Box(modifier) {
+private fun StatCell(label: String, value: String, modifier: Modifier, semanticValue: String = value) {
+    Box(modifier.targetText("$label $semanticValue")) {
         StaticCard {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
                 Text(value, style = MochiTheme.textStyles.titleMedium, color = GoldLight)
@@ -1938,7 +1945,7 @@ private fun CheckMark(checked: Boolean, modifier: Modifier = Modifier) {
         label = "checkMark",
     )
     Box(
-        modifier.size(24.dp).drawBehind {
+        modifier.size(24.dp).clearAndSetSemantics { }.drawBehind {
             val p = progress.value.coerceIn(0f, 1f)
             val radius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
             drawRoundRect(color = Gold.copy(alpha = 0.08f + 0.18f * p), cornerRadius = radius)
@@ -2079,6 +2086,8 @@ private fun SelectionSummary(batch: ScanSelection, rows: List<ScanItem>) {
         DialogNote(
             if (rows.isEmpty()) "正在扫描…"
             else "共 ${rows.size} 项 · 已勾选 $count 项 · ${AppState.human(rolledTotal)}",
+            semanticText = if (rows.isEmpty()) "正在扫描…"
+                else "共 ${rows.size} 项 · 已勾选 ${checked.size} 项 · ${AppState.human(total)}",
         )
         if (rows.isNotEmpty()) {
             val allBytes = remember(rows) { rows.sumOf { it.bytes.toDouble() } }
@@ -2656,11 +2665,13 @@ private fun TrashSummary(state: AppState) {
     val checkedCount = items.indices.count { state.trashChecked.getOrElse(it) { false } }
     val count = rollingCount(checkedCount.toLong())
     val rolledTotal = rollingCount(total)
+    val emptyNote = "回收站为空。提示：回收站默认关闭，删除将直接执行；可在配置文件中开启「回收站」，开启后删除文件先移入此处。"
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         DialogNote(
-            if (items.isEmpty())
-                "回收站为空。提示：回收站默认关闭，删除将直接执行；可在配置文件中开启「回收站」，开启后删除文件先移入此处。"
+            if (items.isEmpty()) emptyNote
             else "共 ${items.size} 项 · 已勾选 $count 项 · ${AppState.human(rolledTotal)}",
+            semanticText = if (items.isEmpty()) emptyNote
+                else "共 ${items.size} 项 · 已勾选 $checkedCount 项 · ${AppState.human(total)}",
         )
         if (items.isNotEmpty()) {
             val allBytes by remember(state) { derivedStateOf { state.trashItems.sumOf { it.first.toDouble() } } }

@@ -1183,3 +1183,27 @@
 ### 后续
 
 - 回到 UI 动效可读性：无障碍树可能逐帧朗读计数中间值，需将目标值语义和动画视觉值分开；装饰勾号应避免重复朗读复选框状态。
+
+## 第 24 轮（2026-12-17）— 主题 D/H：补完遗留语义改动，动画数值与读屏目标分离
+
+### 调研与审查
+
+- 实际 HEAD 为第 23 轮，工作区只遗留 MainActivity 的 targetText / DialogNote 参数草案；第 17 轮已完成，不重复落地。旧轮日志日期照留，本轮日期按当前会话环境记载。
+- 精读硬盘 GitHub Primer Checkbox.tsx:87-125（MIT，副本 commit 同第 19 轮）：checkbox.checked 驱动 aria-checked，装饰不承载另一套状态。读取 mochi-compose MochiCounterText.kt:118（Apache-2.0）：外层 clearAndSetSemantics 上报目标文本，隐藏逐字动画内部语义。
+- 阅读 LeiBox selection-flower.html:10-12：装饰 canvas aria-hidden，正文与键盘帮助独立保留。只借鉴表现与语义分离，不复制源码/素材。调研均使用仓库外硬盘副本，不使用 /tmp 克隆。
+- 子代理接口无 reasoning=max 参数，未启动子代理；总代理独立编码、审查与测试。UI 基线 18 项通过。
+
+### 改动
+
+- 补完 targetText 草案：首页累计项数、释放空间、统计卡、扫描摘要和回收站摘要均上报真实目标值，视觉仍保留 rollingCount 弹簧。摘要空态保留原说明，静态 DialogNote 默认语义与文本一致。
+- CheckMark 外层清空装饰语义，避免隐藏/动画中的勾号进入读屏文本；CheckRow 仍使用唯一 toggleable + Checkbox 角色，路径浏览链接不被整体清空。
+- 新增 UI 契约覆盖全部动画计数接线、空态、目标数值、原生选择状态与独立浏览动作。旧断言限定到可见 Text，避免将 targetText 中的目标值误判为取消动效。
+
+### 验证
+
+- 串行全部 12 个 tools/*.py rc=0；**106 项 unittest 通过**（UI 19），glass ALL PASS，installer --check 通过，test_common rc=0。图标生成在硬盘隔离目录，未覆盖资源。
+- git diff --check 通过。仍无 Android/Kotlin 构建链，语义行为为源码接线契约，未冒充 TalkBack/截图/帧率实测。未改版本、不打包、不 push。
+
+### 后续
+
+- 继续 UI 可操作性：候选路径浏览文本触摸区域偏小，需扩大触摸目标但不吞整行勾选；弹窗表单的键盘遮挡与输入空间还可检查。

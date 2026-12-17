@@ -440,7 +440,8 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("val released = rollingCount(state.totalBytes)", stats)
         self.assertIn('StatCell("已释放", AppState.human(released)', stats)
         self.assertNotIn("state.totalItems.toString()", main)
-        self.assertNotIn("AppState.human(state.totalBytes)", main)
+        self.assertNotRegex(hero, r'\bText\("释放 \$\{AppState\.human\(state\.totalBytes\)\}"')
+        self.assertNotIn('StatCell("已释放", AppState.human(state.totalBytes)', stats)
 
         # 4) 液态玻璃沿边高光：brush 按尺寸缓存、无模糊滤镜、只有运行中才呼吸。
         rim = extract_fun_body(main, "glassRim", marker="private fun Modifier.")
@@ -533,7 +534,7 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("style = Stroke(width = 1.dp.toPx())", mark)
         self.assertIn("val scale = 0.55f + 0.45f * p", mark)
         self.assertIn('"✓"', mark)
-        self.assertIn("modifier.size(24.dp).drawBehind", mark)
+        self.assertIn("modifier.size(24.dp).clearAndSetSemantics { }.drawBehind", mark)
 
         # 4) 顶栏标题换页：key 变化时只写图层；首次组合不闪；减少动效直接终态。
         top = extract_fun_body(main, "TopBar", marker="private fun ")
@@ -804,6 +805,50 @@ class UiDetailsTest(unittest.TestCase):
             self.assertEqual(insert_at, expected)
             updated = kinds[:insert_at] + ["new"] + kinds[insert_at:]
             self.assertEqual([kind for kind in updated if kind != "new"], kinds)
+
+    def test_round24_animated_text_reports_targets_and_checkmark_is_decorative(self):
+        # Source contracts only: actual TalkBack traversal still needs an Android device.
+        main = MAIN.read_text()
+        target = extract_fun_body(main, "targetText", marker="private fun Modifier.")
+        self.assertIn("clearAndSetSemantics { text = AnnotatedString(value) }", target)
+        self.assertIn("clearAndSetSemantics", main.split("private fun Modifier.targetText", 1)[1].split("@Composable", 1)[0])
+        self.assertIn("import androidx.compose.ui.semantics.text", main)
+        note = extract_fun_body(main, "DialogNote", marker="private fun ")
+        self.assertIn(".targetText(semanticText)", note)
+        self.assertIn("semanticText: String = text", main)
+
+        hero = extract_fun_body(main, "Hero", marker="private fun ")
+        self.assertIn('Modifier.targetText("${state.totalItems} 项")', hero)
+        self.assertIn('Modifier.targetText("释放 ${AppState.human(state.totalBytes)}")', hero)
+        self.assertIn("Text(items.toString()", hero)
+        self.assertIn('Text("释放 ${AppState.human(released)}"', hero)
+        stats = extract_fun_body(main, "StatsRow", marker="private fun ")
+        self.assertIn("semanticValue = AppState.human(state.totalBytes)", stats)
+        cell = extract_fun_body(main, "StatCell", marker="private fun ")
+        self.assertIn('Box(modifier.targetText("$label $semanticValue"))', cell)
+        self.assertIn("Text(value,", cell)
+
+        for name, empty_target, target_count in (
+            ("SelectionSummary", 'if (rows.isEmpty()) "正在扫描…"', "${checked.size}"),
+            ("TrashSummary", "if (items.isEmpty()) emptyNote", "$checkedCount"),
+        ):
+            body = extract_fun_body(main, name, marker="private fun ")
+            semantic = body.split("semanticText = ", 1)[1].split("\n        )", 1)[0]
+            self.assertIn(empty_target, semantic)
+            self.assertIn(f"已勾选 {target_count} 项", semantic)
+            self.assertIn("AppState.human(total)", semantic)
+            for intermediate in ("$count", "rolledTotal", "rollingCount("):
+                self.assertNotIn(intermediate, semantic)
+            self.assertIn("已勾选 $count 项", body)
+            self.assertIn("GlassProgressBar(fraction", body)
+
+        mark = extract_fun_body(main, "CheckMark", marker="private fun ")
+        self.assertIn(".clearAndSetSemantics { }.drawBehind", mark)
+        self.assertIn('"✓"', mark)
+        row = extract_fun_body(main, "CheckRow", marker="private fun ")
+        self.assertIn("Modifier.toggleable(value = checked, role = Role.Checkbox", row)
+        self.assertNotIn("clearAndSetSemantics", row)
+        self.assertIn('onClickLabel = "浏览所在目录"', row)
 
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
