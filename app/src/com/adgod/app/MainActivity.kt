@@ -2232,7 +2232,7 @@ private fun FolderDialog(target: File, close: () -> Unit) {
             val page = listing
             val directory = page?.directory ?: visit.target
             val parent = directory.parentFile
-            Text(directory.path, color = Cyan, style = MochiTheme.textStyles.footnote,
+            Text(displayCandidatePath(directory.path), color = Cyan, style = MochiTheme.textStyles.footnote,
                 modifier = Modifier.fillMaxWidth().heightIn(max = 72.dp)
                     .verticalScroll(rememberScrollState(), reverseScrolling = true, overscrollEffect = null)
                     .padding(horizontal = 8.dp))
@@ -2246,7 +2246,7 @@ private fun FolderDialog(target: File, close: () -> Unit) {
                         ListEmptyState("folder", "没有可显示的项目", page.notice ?: "此目录为空，可以返回上一级或刷新。")
                     }
                 }
-                if (page != null) items(page.entries) { entry ->
+                if (page != null) items(page.entries, key = { it.name }, contentType = { it.type }) { entry ->
                     val kind = when (entry.type) {
                         'd' -> "文件夹"
                         'l' -> "符号链接"
@@ -2260,7 +2260,7 @@ private fun FolderDialog(target: File, close: () -> Unit) {
                     }
                     val prefix = if (entry.name == page.focus) "所选路径 · " else ""
                     StaticRow(
-                        title = entry.name, subtitle = "$prefix$kind · $size",
+                        title = displayCandidatePath(entry.name), subtitle = "$prefix$kind · $size",
                         leading = { GoldIcon(if (entry.isDirectory) "folder" else "document") },
                         onClick = if (entry.isDirectory) ({ navigate(File(directory, entry.name)) }) else null,
                     )

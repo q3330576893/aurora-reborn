@@ -1387,3 +1387,25 @@
 ### 后续
 
 - 继续目录浏览的读取/大小计算状态：进度提示、错误刷新和返回锚点应区分，检查背景异常是否导致永久“正在读取”或错误被当空目录。
+
+## 第 33 轮（2026-12-17）— 主题 D/H：目录显示转义与稳定列表身份
+
+### 调研与发现
+
+- 读取 Primer SelectPanel/useSelectPanel.test.tsx:10-29（MIT，同第 19 轮硬盘 commit）：重建对象仍用稳定原始 id，而不是显示字符串；mochi CatalogSearch.kt:283 使用 route 作为列表 key（Apache-2.0）。只借鉴身份与表现分离。
+- 目录协议已经保留 TAB/换行文件名，但 FolderDialog 直接显示 directory.path/entry.name，与候选和回收站使用 displayCandidatePath 不一致，目录名可能撑出伪造的多行内容。LeiBox 装饰与真实正文分离原则沿用，不增加无关动效。
+
+### 改动
+
+- 目录路径栏和每条名称仅在显示时使用既有 displayCandidatePath，控制字符显示为可读转义，不改 RootDirectory 协议、原始文件名或 File 导航。
+- 目录条目按原始 name 设置稳定 key、type 作为 contentType，重新测量/目录大小回填不再仅依赖位置身份；不以转义后的字符串作为 key，避免不同原始文件名的视觉相似影响身份。
+- 新增 UI 契约覆盖显示转义、真实路径导航、大小缓存/focus 原始名称以及返回滚动锚点。既有 core 特殊文件名 shell 测试继续执行。
+
+### 验证
+
+- 串行全部 12 个 tools/*.py rc=0；**115 项 unittest 通过**（UI 27），glass ALL PASS，installer --check 通过，图标隔离；git diff --check 通过。
+- 无 Android/Kotlin 构建/设备，未声称已验证所有控制字符的字体表现或读屏。未改版本、不发包、不 push。
+
+### 后续
+
+- 目录大小从 KB 转字节目前直接 times(1024L)，超大/负数结果可能回绕成错误显示；应约束解析范围，保留“大小未知”的诚实回退并补边界回归。

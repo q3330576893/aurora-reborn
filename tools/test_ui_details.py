@@ -1036,6 +1036,27 @@ class UiDetailsTest(unittest.TestCase):
         pulse = extract_fun_body(main, "statusPulse", marker="private fun Modifier.")
         self.assertLess(pulse.index("if (mochiReduceMotion()) return this"), pulse.index("rememberInfiniteTransition"))
 
+    def test_round33_directory_display_escapes_controls_without_changing_identity(self):
+        main = MAIN.read_text()
+        folder = extract_fun_body(main, "FolderDialog", marker="private fun ")
+        self.assertIn("Text(displayCandidatePath(directory.path), color = Cyan", folder)
+        self.assertIn("title = displayCandidatePath(entry.name)", folder)
+        self.assertIn("items(page.entries, key = { it.name }, contentType = { it.type })", folder)
+        self.assertNotIn("Text(directory.path,", folder)
+        self.assertNotIn("title = entry.name,", folder)
+        self.assertNotIn("key = { displayCandidatePath", folder)
+        self.assertIn("navigate(File(directory, entry.name))", folder)
+        self.assertIn("entry.name !in sizes", folder)
+        self.assertIn("sizes[entry.name]", folder)
+        self.assertIn("entry.name == page.focus", folder)
+        self.assertIn("val listState = rememberLazyListState(visit.index, visit.offset)", folder)
+        self.assertIn("visit.index = listState.firstVisibleItemIndex", folder)
+        self.assertIn("visit.offset = listState.firstVisibleItemScrollOffset", folder)
+        self.assertIn("RootDirectory.read(visit.target)", folder)
+        self.assertIn("RootDirectory.sizes(page.directory, batch)", folder)
+        for forbidden in ("File(directory, displayCandidatePath", "File(displayCandidatePath", "entry.copy("):
+            self.assertNotIn(forbidden, folder)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)
