@@ -1888,6 +1888,8 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
 @Composable
 private fun CheckRow(path: String, subtitle: String, checked: Boolean,
                      onBrowse: (() -> Unit)? = null, onCheckedChange: (Boolean) -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val indication = LocalIndication.current
     StaticRow(
         title = displayCandidatePath(path.substringAfterLast('/').ifEmpty { path }),
         subtitle = subtitle,
@@ -1897,7 +1899,9 @@ private fun CheckRow(path: String, subtitle: String, checked: Boolean,
                     color = Cyan, modifier = Modifier.clickable(onClickLabel = "浏览所在目录", onClick = onBrowse))
             }
         },
-        modifier = Modifier.toggleable(value = checked, role = Role.Checkbox, onValueChange = onCheckedChange),
+        modifier = Modifier.toggleable(value = checked, role = Role.Checkbox,
+            interactionSource = source, indication = indication, onValueChange = onCheckedChange),
+        interactionSource = source,
         highlighted = checked,
         trailing = { CheckMark(checked) },
     )
@@ -1908,14 +1912,14 @@ private fun CheckRow(path: String, subtitle: String, checked: Boolean,
 @Composable
 private fun CheckMark(checked: Boolean, modifier: Modifier = Modifier) {
     val reduceMotion = mochiReduceMotion()
-    val progress by animateFloatAsState(
+    val progress = animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
         animationSpec = if (reduceMotion) snap() else CheckSpring,
         label = "checkMark",
     )
     Box(
         modifier.size(24.dp).drawBehind {
-            val p = progress.coerceIn(0f, 1f)
+            val p = progress.value.coerceIn(0f, 1f)
             val radius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
             drawRoundRect(color = Gold.copy(alpha = 0.08f + 0.18f * p), cornerRadius = radius)
             drawRoundRect(
@@ -1928,9 +1932,10 @@ private fun CheckMark(checked: Boolean, modifier: Modifier = Modifier) {
     ) {
         Text(
             "✓",
-            color = GoldLight.copy(alpha = progress.coerceIn(0f, 1f)),
+            color = GoldLight,
             modifier = Modifier.graphicsLayer {
-                val p = progress
+                val p = progress.value
+                alpha = p.coerceIn(0f, 1f)
                 val scale = 0.55f + 0.45f * p
                 scaleX = scale
                 scaleY = scale
@@ -2251,14 +2256,16 @@ private fun StaticRow(
     trailing: (@Composable () -> Unit)? = null,
     pathLink: (@Composable () -> Unit)? = null,
     highlighted: Boolean? = null,
+    interactionSource: MutableInteractionSource? = null,
     onClick: (() -> Unit)? = null,
 ) {
-    val source = remember { MutableInteractionSource() }
+    val source = interactionSource ?: remember { MutableInteractionSource() }
     val indication = LocalIndication.current
     Row(
         modifier.fillMaxWidth().heightIn(min = 56.dp)
             // 按下只缩 1.5%，保留行内文字清晰度，不回弹到相邻行。
-            .pressRebound(source, depth = 0.015f)
+            .then(if (onClick != null || interactionSource != null)
+                Modifier.pressRebound(source, depth = 0.015f) else Modifier)
             .rowSurface(highlighted)
             .then(if (onClick == null) Modifier else Modifier.clickable(
                 interactionSource = source, indication = indication,

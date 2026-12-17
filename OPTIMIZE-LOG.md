@@ -1039,3 +1039,29 @@
 ### 后续轮次
 
 - 继续 UI 动效成本与真实交互：CheckMark 在 composition 读取动画 alpha 导致逐帧重组；CheckRow toggleable 与 StaticRow 按压动画未共用 interactionSource，勾选行回弹没有实际按压信号。下一轮修复并补回归。
+
+## 第 18 轮（2026-12-18）— 主题 D/B：勾选行真实按压反馈与零逐帧文本重组
+
+### 调研
+
+- 读取硬盘 compose-samples `Jetchat/.../components/AnimatingFabContent.kt:93-118`（Apache-2.0）：明确用 lambda 推迟动画读，并在 graphicsLayer 内设 alpha，避免 composition 订阅动画；对照 `Conversation.kt` 的 graphicsLayer 缩放保持 LazyColumn 布局不动。
+- 对照 mochi-compose `MochiMorphBox.kt`（Apache-2.0）的外传 interactionSource 接入 clickable：行为层和视觉层必须共享交互信号。
+- 读取 LeiBox `elastic-panel-resize.html:59-103`：动效稳定后停止帧循环，减少动效时立即落位、不继续 requestAnimationFrame。采纳只在交互必要时建立动画分支，不引入其 JS 实现；逐条目许可不统一，仅借鉴手法。
+- 均使用仓库外现有硬盘源码副本，未引入依赖、素材或上游代码。
+
+### 本轮改动
+
+- CheckRow 显式创建一个 MutableInteractionSource，toggleable 与 StaticRow 的 pressRebound 共用，修复勾选行从未收到按压事件、1.5% 回弹名存实亡的问题。保留标准 Checkbox 角色、键盘/取消手势与独立的路径浏览链接，不增加第二套手势识别器。
+- StaticRow 增加可选 interactionSource；普通按钮行仍保留本地 source，纯展示行不再建立 pressRebound 的动画/缩放图层。
+- CheckMark 持有 State<Float>，只在 drawBehind / graphicsLayer 中读取 value；勾号颜色固定为 GoldLight，alpha 与弹簧缩放同在图层更新，去掉原 Text(color=...progress) 每帧触发 composition 的路径。绘制 alpha 裁剪，缩放保留既有 9.5% 弹簧过冲，reduce-motion 仍走 snap。
+- UI 回归 13→14 项：锁定两层同源、复选框角色/单一 toggleable、浏览链接保留、静态行快路径、动画值只读两次且都在绘制/图层块内；同步旧动效断言，未削弱数值/语义检查。
+
+### 验证结果
+
+- `git diff --check` 通过。串行全部 12 个 `tools/*.py` 退出码均为 0（图标生成仍隔离在硬盘临时目录）。
+- unittest：9+15+7+24+7+9+3+12+14 = **100 项通过**；glass ALL PASS，installer --check 通过，test_common rc=0。
+- Kotlin/Android UI 无本机编译或设备运行条件：交互与重组收益为源码机制修复，未宣称实测帧率收益。未改版本、未打包、未 push。
+
+### 后续轮次
+
+- 继续 UI 的减少动效与准确显示：顶栏 ROOT 点和日志高度尚未遵循 reduce-motion；rollingCount 通过 Float 插值后终态会丢失较大 Long 的精度，应在落位返回真实目标值。

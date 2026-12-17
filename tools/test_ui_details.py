@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_common import (  # noqa: E402
-    CLEANER, MAIN, REPO, extract_fun_body, kotlin_string_literal_to_python,
+    CLEANER, MAIN, REPO, extract_fun_body, extract_kotlin_block, kotlin_string_literal_to_python,
 )
 
 RULEDOC = REPO / "app/src/com/adgod/app/RuleDoc.java"
@@ -524,7 +524,7 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("Modifier.toggleable(value = checked, role = Role.Checkbox", check_row)
         mark = extract_fun_body(main, "CheckMark", marker="private fun ")
         self.assertIn("animationSpec = if (reduceMotion) snap() else CheckSpring", mark)
-        self.assertIn("val progress by animateFloatAsState(", mark)
+        self.assertIn("val progress = animateFloatAsState(", mark)
         self.assertIn(".drawBehind {", mark)
         self.assertIn("Gold.copy(alpha = 0.08f + 0.18f * p)", mark)
         self.assertIn("style = Stroke(width = 1.dp.toPx())", mark)
@@ -577,7 +577,7 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("StaticCard(modifier = Modifier.enterRise(5, intro), rim = true)", settings)
 
         # 8) 数值模型：勾选弹簧过冲峰值在 1 附近（约 1.095），透明度/绘制端始终裁剪。
-        self.assertIn("progress.coerceIn(0f, 1f)", mark)
+        self.assertIn("progress.value.coerceIn(0f, 1f)", mark)
         def spring_overshoot_peak(ratio: float) -> float:
             decay = math.exp(-math.pi * ratio / math.sqrt(1 - ratio * ratio))
             return 1.0 + decay
@@ -678,6 +678,32 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("Modifier.enterRise(0, tipIntro)", task_page)
         rise = extract_fun_body(main, "enterRise", marker="private fun Modifier.")
         self.assertIn("if (!animate || mochiReduceMotion()) return this", rise)
+
+    def test_round18_shared_checkbox_interactions_and_draw_only_alpha(self):
+        main = MAIN.read_text()
+        check_row = extract_fun_body(main, "CheckRow", marker="private fun ")
+        self.assertIn("val source = remember { MutableInteractionSource() }", check_row)
+        self.assertIn("val indication = LocalIndication.current", check_row)
+        self.assertIn("interactionSource = source, indication = indication, onValueChange = onCheckedChange", check_row)
+        self.assertIn("interactionSource = source,\n        highlighted = checked", check_row)
+        self.assertEqual(check_row.count("Modifier.toggleable("), 1)
+        self.assertEqual(check_row.count("Modifier.clickable("), 1)  # only the nested browse link
+        self.assertIn('onClickLabel = "浏览所在目录", onClick = onBrowse', check_row)
+        self.assertIn("role = Role.Checkbox", check_row)
+        row = extract_fun_body(main, "StaticRow", marker="private fun ")
+        self.assertIn("val source = interactionSource ?: remember { MutableInteractionSource() }", row)
+        self.assertIn("if (onClick != null || interactionSource != null)", row)
+        self.assertIn("Modifier.pressRebound(source, depth = 0.015f) else Modifier", row)
+        mark = extract_fun_body(main, "CheckMark", marker="private fun ")
+        self.assertNotIn("val progress by", mark)
+        self.assertIn('"✓",\n            color = GoldLight,', mark)
+        self.assertNotIn("GoldLight.copy(alpha = progress", mark)
+        layer = extract_kotlin_block(mark, "Modifier.graphicsLayer {")
+        self.assertIn("val p = progress.value", layer)
+        self.assertIn("alpha = p.coerceIn(0f, 1f)", layer)
+        self.assertIn("val scale = 0.55f + 0.45f * p", layer)
+        self.assertEqual(mark.count("progress.value"), 2)
+        self.assertIn("animationSpec = if (reduceMotion) snap() else CheckSpring", mark)
 
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
