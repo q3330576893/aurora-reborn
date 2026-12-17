@@ -1985,7 +1985,7 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
 }
 
 @Composable
-private fun CheckRow(path: String, subtitle: String, checked: Boolean,
+private fun CheckRow(path: String, subtitle: String, checked: Boolean, enabled: Boolean = true,
                      onBrowse: (() -> Unit)? = null, onCheckedChange: (Boolean) -> Unit) {
     val source = remember { MutableInteractionSource() }
     val indication = LocalIndication.current
@@ -2007,7 +2007,7 @@ private fun CheckRow(path: String, subtitle: String, checked: Boolean,
                 }
             }
         },
-        modifier = Modifier.toggleable(value = checked, role = Role.Checkbox,
+        modifier = Modifier.toggleable(value = checked, role = Role.Checkbox, enabled = enabled,
             interactionSource = source, indication = indication, onValueChange = onCheckedChange),
         interactionSource = source,
         highlighted = checked,
@@ -2116,8 +2116,9 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
                 val checked by remember(batch, item.rowId) {
                     derivedStateOf { item.rowId in batch.checked }
                 }
-                CheckRow(item.path, AppState.human(item.bytes), checked = checked,
+                CheckRow(item.path, AppState.human(item.bytes), checked = checked, enabled = !state.running,
                     onBrowse = { state.browse(item.path) }) { value ->
+                    if (state.selection !== batch || state.running) return@CheckRow
                     if (value) batch.checked[item.rowId] = item else batch.checked.remove(item.rowId)
                 }
             }
@@ -2273,7 +2274,7 @@ private fun SelectionDeleteButton(
     visibleRows: List<ScanItem>,
     modifier: Modifier = Modifier,
 ) {
-    FlatButton("删除勾选项", modifier, enabled = batch.checked.isNotEmpty()) {
+    FlatButton("删除勾选项", modifier, enabled = batch.checked.isNotEmpty() && !state.running) {
         state.deleteSelected(batch, visibleRows)
     }
 }
@@ -2861,7 +2862,10 @@ private fun TrashDialog(state: AppState) {
                 }
                 CheckRow(item.third,
                     "${AppState.human(item.first)} · 原路径 ${displayCandidatePath(item.third)}",
-                    checked = checked) { state.trashChecked[i] = it }
+                    checked = checked, enabled = !state.running) {
+                    if (!state.showTrash || state.running || state.trashItems.getOrNull(i) != item) return@CheckRow
+                    state.trashChecked[i] = it
+                }
             }
         }
         val trashFontScale = LocalDensity.current.fontScale

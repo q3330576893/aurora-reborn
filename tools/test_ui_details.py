@@ -1517,6 +1517,32 @@ class UiDetailsTest(unittest.TestCase):
                                        (320, 1.5, 1), (390, 1.5, 2), (520, 2, 2)):
             self.assertEqual(2 if width >= 260 * scale else 1, columns)
 
+    def test_round54_busy_checklists_disable_native_toggles_and_reject_stale_callbacks(self):
+        main = MAIN.read_text()
+        row = extract_fun_body(main, "CheckRow", marker="private fun ")
+        self.assertIn("enabled: Boolean = true", row)
+        self.assertIn("enabled = enabled", row)
+        self.assertIn("role = Role.Checkbox", row)
+        self.assertNotIn("clearAndSetSemantics", row)
+        selection = extract_fun_body(main, "SelectionDialog", marker="private fun ")
+        self.assertIn("checked = checked, enabled = !state.running", selection)
+        guard = "if (state.selection !== batch || state.running) return@CheckRow"
+        self.assertLess(selection.index(guard), selection.index("if (value) batch.checked"))
+        action = extract_fun_body(main, "SelectionDeleteButton", marker="private fun ")
+        self.assertIn("enabled = batch.checked.isNotEmpty() && !state.running", action)
+        self.assertIn("state.deleteSelected(batch, visibleRows)", action)
+        trash = extract_fun_body(main, "TrashDialog", marker="private fun ")
+        self.assertIn("checked = checked, enabled = !state.running", trash)
+        callback = trash[trash.index("return@CheckRow") - 180:trash.index("state.trashChecked[i] = it")]
+        self.assertIn("!state.showTrash || state.running", callback)
+        self.assertIn("state.trashItems.getOrNull(i) != item", callback)
+        self.assertIn('FlatButton("取消", Modifier.fillMaxWidth()) { state.showTrash = false }', trash)
+        self.assertIn("state.dismissSelection(batch)", selection)
+        # Disabled UI is not the authorization boundary; event-time guards remain.
+        delete = extract_fun_body(main, "deleteSelected", marker="internal fun ")
+        self.assertIn("if (selection !== batch || running) return", delete)
+        self.assertIn("current != chosen", delete)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)
