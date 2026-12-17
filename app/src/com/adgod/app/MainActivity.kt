@@ -462,8 +462,24 @@ class AppState(private val activity: ComponentActivity) {
     } catch (_: Throwable) { emptyList() }
 
     fun fullLogText(): String = try {
-        val logText = if (logFile.exists()) logFile.readText().takeLast(200000).ifBlank { "暂无日志" }
-        else "暂无日志"
+        val logText = synchronized(this) {
+            if (logFile.exists()) {
+                RandomAccessFile(logFile, "r").use { raf ->
+                    val maxBytes = 200000L * 4 + 4
+                    val length = raf.length()
+                    val offset = (length - maxBytes).coerceAtLeast(0L)
+                    val bytes = ByteArray((length - offset).toInt())
+                    raf.seek(offset)
+                    raf.readFully(bytes)
+                    var from = 0
+                    if (offset > 0L) {
+                        while (from < bytes.size && (bytes[from].toInt() and 0xC0) == 0x80) from++
+                    }
+                    val tail = String(bytes, from, bytes.size - from, Charsets.UTF_8).takeLast(200000).ifBlank { "暂无日志" }
+                    if (tail.firstOrNull()?.isLowSurrogate() == true) tail.drop(1) else tail
+                }
+            } else "暂无日志"
+        }
         val preview = "本窗口仅预览最近 20 万字符。全部本地记录请在设置中选择“导出日志到 Download”。\n\n" + logText
         if (performanceRecordingEnabled) preview + "\n\n" + frameMetricsRecorder.formatForExport()
         else preview
