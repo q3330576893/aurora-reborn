@@ -2483,6 +2483,7 @@ private fun StaticRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Dialogs(state: AppState) {
     state.selection?.let { batch -> SelectionDialog(state, batch) }
@@ -2703,18 +2704,25 @@ private fun Dialogs(state: AppState) {
                     }
                 }
             }
-            Row(
-                Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                MochiButton(onClick = { state.resetConfig() },
-                    style = MochiButtonStyle.Tonal,
-                    modifier = Modifier.weight(1f)) { Text("载入默认") }
-                MochiButton(onClick = { state.editLine = null; state.configName = null },
-                    style = MochiButtonStyle.Tonal,
-                    modifier = Modifier.weight(1f)) { Text("取消") }
-                MochiButton(onClick = { state.saveConfig() },
-                    modifier = Modifier.weight(1f)) { Text("保存") }
+            val actionFontScale = LocalDensity.current.fontScale
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        maxItemsInEachRow = if (maxWidth >= 240.dp * actionFontScale) 2 else 1,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MochiButton(onClick = { state.resetConfig() },
+                            style = MochiButtonStyle.Tonal,
+                            modifier = Modifier.weight(1f)) { Text("载入默认") }
+                        MochiButton(onClick = { state.editLine = null; state.configName = null },
+                            style = MochiButtonStyle.Tonal,
+                            modifier = Modifier.weight(1f)) { Text("取消") }
+                    }
+                    MochiButton(onClick = { state.saveConfig() },
+                        modifier = Modifier.fillMaxWidth()) { Text("保存") }
+                }
             }
         }
     }

@@ -1337,6 +1337,29 @@ class UiDetailsTest(unittest.TestCase):
         for label in ("恢复全部", "永久清空", "覆盖配置", "清空日志"):
             self.assertIn(f'actionLabel = "{label}"', main)
 
+    def test_round47_config_footer_reserves_a_full_width_save_action(self):
+        main = MAIN.read_text()
+        dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
+        footer_start = dialogs.index("val actionFontScale = LocalDensity.current.fontScale")
+        footer = extract_kotlin_block(dialogs[footer_start:], "BoxWithConstraints(")
+        self.assertIn("Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)", footer)
+        self.assertIn("maxItemsInEachRow = if (maxWidth >= 240.dp * actionFontScale) 2 else 1", footer)
+        self.assertIn('MochiButton(onClick = { state.saveConfig() },\n                        modifier = Modifier.fillMaxWidth()) { Text("保存") }', footer)
+        secondary = extract_kotlin_block(footer, "FlowRow(")
+        self.assertIn("state.resetConfig()", secondary)
+        self.assertIn("state.editLine = null; state.configName = null", secondary)
+        self.assertNotIn("state.saveConfig()", secondary)
+        self.assertEqual(secondary.count("Modifier.weight(1f)"), 2)
+        self.assertNotIn("verticalScroll", footer)
+        self.assertNotIn("LazyColumn", footer)
+        self.assertNotIn("MochiTextField", footer)
+        self.assertNotIn("fontSize =", footer)
+        self.assertLess(dialogs.index("if (state.configRawMode) {\n                MochiTextField"), footer_start)
+        # Independent content-width budget, not Compose or keyboard layout execution.
+        for width, scale, expected in ((200, 1, 1), (240, 1, 2), (300, 1.5, 1), (360, 1.5, 2)):
+            with self.subTest(width=width, scale=scale):
+                self.assertEqual(2 if width >= 240 * scale else 1, expected)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)
