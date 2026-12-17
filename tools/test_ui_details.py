@@ -1151,7 +1151,7 @@ class UiDetailsTest(unittest.TestCase):
         self.assertLess(pill.index("heightIn(min = 48.dp)"), pill.index(".clickable("))
         self.assertIn('contentDescription = if (state.rootOk == null) "ROOT 状态：$label，请稍候"', pill)
         self.assertIn('else "ROOT 状态：$label，点击重新检测"', pill)
-        self.assertIn('Text(label, style = MochiTheme.textStyles.footnote,\n                modifier = Modifier.clearAndSetSemantics { })', pill)
+        self.assertRegex(pill, r'Text\(label, style = MochiTheme\.textStyles\.footnote,\s+modifier = Modifier\.clearAndSetSemantics \{ \}\)')
         self.assertIn("enabled = state.rootOk != null", pill)
         self.assertIn("state.checkRoot()", pill)
         self.assertEqual(pill.count(".clickable("), 1)
@@ -1184,6 +1184,25 @@ class UiDetailsTest(unittest.TestCase):
                                       (400, 1.5, 1), (515, 1.5, 3), (700, 2, 3)):
             with self.subTest(width=width, scale=scale):
                 self.assertEqual(3 if width >= 110 * scale * 3 + 20 else 1, columns)
+
+    def test_round41_topbar_reflows_without_replacing_status_controls(self):
+        top = extract_fun_body(MAIN.read_text(), "TopBar", marker="private fun ")
+        self.assertIn("BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp))", top)
+        self.assertIn("val fontScale = LocalDensity.current.fontScale", top)
+        self.assertIn("maxItemsInEachRow = if (maxWidth >= 320.dp * fontScale) 2 else 1", top)
+        self.assertIn("verticalArrangement = Arrangement.spacedBy(8.dp)", top)
+        self.assertIn("Column(Modifier.weight(1f).align(Alignment.CenterVertically))", top)
+        self.assertEqual(top.count("val pill = remember"), 1)
+        self.assertEqual(top.count("state.checkRoot()"), 1)
+        self.assertEqual(top.count("label = \"rootDot\""), 1)
+        self.assertIn("if (reduceMotion) snap()", top)
+        for hidden in ("maxLines = 1", "fontSize =", "TextOverflow.Ellipsis", "screenWidthDp"):
+            self.assertNotIn(hidden, top)
+        # Independent width-budget model, not runtime layout or focus testing.
+        for width, scale, expected in ((280, 1, 1), (320, 1, 2), (319, 1, 1),
+                                       (400, 1.5, 1), (480, 1.5, 2), (640, 2, 2)):
+            with self.subTest(width=width, scale=scale):
+                self.assertEqual(2 if width >= 320 * scale else 1, expected)
 
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()

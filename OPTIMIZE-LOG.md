@@ -1563,3 +1563,25 @@
 ### 后续
 
 - 顶栏标题与 ROOT 状态、任务行 trailing 动作仍可能在大字体挤压正文；继续按局部宽度重排，保留控件身份与交互源，不通过缩字或隐藏动作规避。
+
+## 第 41 轮（2026-12-17）— 主题 D/H：大字体顶栏纵向重排
+
+### 调研
+
+- 精读 SD Maid SE DashboardHeroCard.kt 的两处 FlowRow：正文、操作与信息 chip 允许按约束换行（GPL-3.0，仅参考）。沿用 mochi ThemePalette.kt 的局部宽度/fontScale 预算，及 Primer ButtonBase 保持 loading 控件身份（Apache-2.0/MIT）。
+- 再读 LeiBox elastic-panel-resize.html:59-103：reduced 时直接终态，稳定后停帧。本轮不引入重排动画，也不复制上述项目实现。
+
+### 改动
+
+- 顶栏用 BoxWithConstraints + FlowRow，内容宽度不足 320dp×fontScale 时标题与 ROOT 胶囊分两行，宽窗口保留水平并排、居中对齐。48dp 胶囊触摸高度及完整正文保持，不靠缩字号或省略状态。
+- 同一组合位置仅一份标题/状态按钮，单一 pill 交互源、checkRoot 回调、状态点颜色/缩放动画与减少动效分支全部保留；没有横竖布局各复制一套按钮。
+- 新增接线契约和六组策略算术边界；第 39 轮标签断言改成忽略排版缩进的正则，没有移除语义要求。
+
+### 验证
+
+- 串行全部 12 个 tools/*.py rc=0：123 项 unittest（UI 34），glass ALL PASS、installer --check 通过，图标隔离；git diff --check 通过。
+- 无 Android/Kotlin 编译与大字截图/设备焦点验证，不把策略模型当实际测量。未改版本、不发包、不 push。
+
+### 后续
+
+- 改善目录/日志和勾选窗口的就地状态反馈，继续检查运行中动作可用性和路径浏览错误恢复。

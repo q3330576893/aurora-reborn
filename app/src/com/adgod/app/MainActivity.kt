@@ -1165,65 +1165,71 @@ private fun BackdropArt() {
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TopBar(state: AppState) {
     val reduceMotion = mochiReduceMotion()
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge,
-                modifier = Modifier.tabSwap(state.tab).semantics { heading() })
-            Text("adgod 3.4.9 · 全部本地执行",
-                style = MochiTheme.textStyles.footnote,
-                color = MochiTheme.colorScheme.onSurfaceVariant)
-        }
-        val (targetDot, label) = when (state.rootOk) {
-            true -> Color(0xFF34C759) to "ROOT 已授权"
-            false -> Color(0xFFFF5A52) to "未授权"
-            null -> Color(0xFFA8B0C0) to "检测中"
-        }
-        // 状态点只在绘制/图层读动画；减少动效时颜色与缩放直接落位。
-        val dot = animateColorAsState(
-            targetValue = targetDot,
-            animationSpec = if (reduceMotion) snap() else tween(durationMillis = 240, easing = FastOutSlowInEasing),
-            label = "rootDot",
-        )
-        val dotScale = animateFloatAsState(
-            targetValue = if (state.rootOk == null) 0.7f else 1f,
-            animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.5f, stiffness = 520f),
-            label = "rootDotScale",
-        )
-        val pill = remember { MutableInteractionSource() }
-        val indication = LocalIndication.current
-        Row(
-            Modifier.heightIn(min = 48.dp).clip(CircleShape)
-                .pressRebound(pill, depth = 0.04f)
-                .background(Color.White.copy(alpha = 0.10f))
-                .semantics {
-                    contentDescription = if (state.rootOk == null) "ROOT 状态：$label，请稍候"
-                        else "ROOT 状态：$label，点击重新检测"
-                    role = Role.Button
-                }
-                .clickable(
-                    interactionSource = pill, indication = indication, role = Role.Button,
-                    enabled = state.rootOk != null,
-                    onClickLabel = "重新检测 ROOT 权限",
-                ) { state.checkRoot() }
-                .padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            maxItemsInEachRow = if (maxWidth >= 320.dp * fontScale) 2 else 1,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
-                Modifier.size(8.dp).clip(CircleShape).graphicsLayer {
-                    scaleX = dotScale.value
-                    scaleY = dotScale.value
-                }.drawBehind { drawCircle(dot.value) },
+            Column(Modifier.weight(1f).align(Alignment.CenterVertically)) {
+                Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge,
+                    modifier = Modifier.tabSwap(state.tab).semantics { heading() })
+                Text("adgod 3.4.9 · 全部本地执行",
+                    style = MochiTheme.textStyles.footnote,
+                    color = MochiTheme.colorScheme.onSurfaceVariant)
+            }
+            val (targetDot, label) = when (state.rootOk) {
+                true -> Color(0xFF34C759) to "ROOT 已授权"
+                false -> Color(0xFFFF5A52) to "未授权"
+                null -> Color(0xFFA8B0C0) to "检测中"
+            }
+            // 状态点只在绘制/图层读动画；减少动效时颜色与缩放直接落位。
+            val dot = animateColorAsState(
+                targetValue = targetDot,
+                animationSpec = if (reduceMotion) snap() else tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                label = "rootDot",
             )
-            Text(label, style = MochiTheme.textStyles.footnote,
-                modifier = Modifier.clearAndSetSemantics { })
+            val dotScale = animateFloatAsState(
+                targetValue = if (state.rootOk == null) 0.7f else 1f,
+                animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.5f, stiffness = 520f),
+                label = "rootDotScale",
+            )
+            val pill = remember { MutableInteractionSource() }
+            val indication = LocalIndication.current
+            Row(
+                Modifier.heightIn(min = 48.dp).clip(CircleShape)
+                    .align(Alignment.CenterVertically)
+                    .pressRebound(pill, depth = 0.04f)
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .semantics {
+                        contentDescription = if (state.rootOk == null) "ROOT 状态：$label，请稍候"
+                            else "ROOT 状态：$label，点击重新检测"
+                        role = Role.Button
+                    }
+                    .clickable(
+                        interactionSource = pill, indication = indication, role = Role.Button,
+                        enabled = state.rootOk != null,
+                        onClickLabel = "重新检测 ROOT 权限",
+                    ) { state.checkRoot() }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    Modifier.size(8.dp).clip(CircleShape).graphicsLayer {
+                        scaleX = dotScale.value
+                        scaleY = dotScale.value
+                    }.drawBehind { drawCircle(dot.value) },
+                )
+                Text(label, style = MochiTheme.textStyles.footnote,
+                    modifier = Modifier.clearAndSetSemantics { })
+            }
         }
     }
 }
