@@ -1102,6 +1102,28 @@ class UiDetailsTest(unittest.TestCase):
         self.assertNotIn("enabled = !state.running", log)
         self.assertIn('FlatButton("复制"', log)
 
+    def test_round37_directory_failures_recover_without_swallowing_cancellation(self):
+        main = MAIN.read_text()
+        self.assertIn("import kotlinx.coroutines.CancellationException", main)
+        folder = extract_fun_body(main, "FolderDialog", marker="private fun ")
+        effect = extract_kotlin_block(folder, "LaunchedEffect(visit)")
+        self.assertEqual(effect.count("catch (cancel: CancellationException)"), 2)
+        self.assertEqual(effect.count("throw cancel"), 2)
+        self.assertEqual(effect.count("catch (_: Exception)"), 2)
+        self.assertNotIn("catch (_: Throwable)", effect)
+        self.assertNotIn("runCatching", effect)
+        self.assertIn('DirectoryListing(visit.target, notice = "目录读取失败，请检查 ROOT 授权后刷新。")', effect)
+        self.assertLess(effect.index("DirectoryListing(visit.target"), effect.index("listing = page"))
+        self.assertIn("batch.associateWith { null }", effect)
+        self.assertIn("sizes.putAll(measured)", effect)
+        self.assertLess(effect.index("batch.associateWith { null }"), effect.index("sizes.putAll(measured)"))
+        for part in effect.split("catch (cancel: CancellationException)")[1:]:
+            cancel_body = part.split("catch (_: Exception)", 1)[0]
+            self.assertIn("throw cancel", cancel_body)
+        self.assertIn('FlatButton("刷新", Modifier.weight(1f), enabled = page != null)', folder)
+        self.assertIn("visits[visits.lastIndex] = FolderVisit(visit.target)", folder)
+        self.assertIn('page.notice ?: "此目录为空，可以返回上一级或刷新。"', folder)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)

@@ -122,6 +122,7 @@ import io.github.allenyelgerhash.liquiddock.LiquidDock
 import io.github.allenyelgerhash.liquiddock.LiquidDockTab
 import io.github.allenyelgerhash.liquiddock.dockClear
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -2222,7 +2223,13 @@ private fun FolderDialog(target: File, close: () -> Unit) {
                 visits.add(FolderVisit(next))
             }
             LaunchedEffect(visit) {
-                val page = runInterruptible(Dispatchers.IO) { RootDirectory.read(visit.target) }
+                val page = try {
+                    runInterruptible(Dispatchers.IO) { RootDirectory.read(visit.target) }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    DirectoryListing(visit.target, notice = "目录读取失败，请检查 ROOT 授权后刷新。")
+                }
                 listing = page
                 snapshotFlow {
                     listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
@@ -2233,7 +2240,14 @@ private fun FolderDialog(target: File, close: () -> Unit) {
                     if (pending.isEmpty()) return@collectLatest
                     delay(250)
                     for (batch in pending.chunked(4)) {
-                        sizes.putAll(runInterruptible(Dispatchers.IO) { RootDirectory.sizes(page.directory, batch) })
+                        val measured = try {
+                            runInterruptible(Dispatchers.IO) { RootDirectory.sizes(page.directory, batch) }
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            batch.associateWith { null }
+                        }
+                        sizes.putAll(measured)
                     }
                 }
             }

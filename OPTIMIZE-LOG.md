@@ -1475,3 +1475,25 @@
 ### 后续
 
 - 目录读取 effect 的异常处理尚未覆盖：读目录异常应成为可刷新的错误页，尺寸查询异常应变为未知而不是终止所有可见目录的计算；必须保留 coroutine cancellation。
+
+## 第 37 轮（2026-12-17）— 主题 D/C/H：目录异常恢复且不吞协程取消
+
+### 调研
+
+- 精读 Magisk ui/component/Dialog.kt:612-620：后台读取先单独捕获 CancellationException 并重抛，再将普通异常转换为可见错误；仅参考模式，不复制实现。对照 Primer SelectPanelMessage 的 error/empty 独立文本测试（MIT）和既有目录 notice 合同。
+- 目录读取与尺寸查询都是外部进程/IO 边界；原 LaunchedEffect 没有异常边界，一次异常可让页面停留读取状态或终止后续可见目录大小查询。
+
+### 改动
+
+- 目录 read 普通异常映射为带原 target 与明确刷新提示的 DirectoryListing，发布到既有错误/空内容区域；刷新按钮因此可重试，不假装成功空目录。
+- 单批尺寸查询异常只将该批缓存为 null（大小未知），后续批次和可见项订阅继续；离开/返回或快速滚动产生的 CancellationException 明确重抛，不被错误回退吞掉。
+- 新增 UI 契约锁定两个取消分支、普通异常范围、发布顺序、未知大小缓存与刷新入口，不将源码测试冒充协程运行测试。
+
+### 验证
+
+- 串行全部 12 个 tools/*.py rc=0；**119 项 unittest 通过**（UI 30），glass ALL PASS、installer --check 通过，图标隔离；git diff --check 通过。
+- 无 Android/Kotlin 编译或协程设备故障注入；不改版本、不发包、不 push。
+
+### 后续
+
+- 空目录/错误页复用“没有可显示的项目”但错误语义仍可更清楚；结合 DirectoryListing.notice 区分正常空目录、失败和不完整结果，避免用户误读。
