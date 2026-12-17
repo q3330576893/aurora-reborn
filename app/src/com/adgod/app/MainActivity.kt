@@ -2195,7 +2195,9 @@ private fun GlassProgressBar(fraction: Float, modifier: Modifier = Modifier) {
 @Composable
 private fun SelectionSummary(batch: ScanSelection, rows: List<ScanItem>) {
     val checked = batch.checked
-    val total = checked.values.fold(0L) { sum, item -> Cleaner.saturatingAdd(sum, item.bytes) }
+    val total by remember(batch) {
+        derivedStateOf { checked.values.fold(0L) { sum, item -> Cleaner.saturatingAdd(sum, item.bytes) } }
+    }
     val count = rollingCount(checked.size.toLong())
     val rolledTotal = rollingCount(total)
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -2207,8 +2209,12 @@ private fun SelectionSummary(batch: ScanSelection, rows: List<ScanItem>) {
         )
         if (rows.isNotEmpty()) {
             val allBytes = remember(rows) { rows.sumOf { it.bytes.toDouble() } }
-            val fraction = if (allBytes > 0.0) (checked.values.sumOf { it.bytes.toDouble() } / allBytes).toFloat()
-                else checked.size.toFloat() / rows.size
+            val fraction by remember(batch, rows) {
+                derivedStateOf {
+                    if (allBytes > 0.0) (checked.values.sumOf { it.bytes.toDouble() } / allBytes).toFloat()
+                    else checked.size.toFloat() / rows.size
+                }
+            }
             GlassProgressBar(fraction, Modifier.padding(horizontal = 8.dp))
         }
     }
@@ -2895,10 +2901,16 @@ private fun TrashActionButton(state: AppState, restore: Boolean, modifier: Modif
 @Composable
 private fun TrashSummary(state: AppState) {
     val items = state.trashItems
-    val total = items.indices.fold(0L) { sum, i ->
-        if (state.trashChecked.getOrElse(i) { false }) Cleaner.saturatingAdd(sum, items[i].first) else sum
+    val total by remember(state) {
+        derivedStateOf {
+            items.indices.fold(0L) { sum, i ->
+                if (state.trashChecked.getOrElse(i) { false }) Cleaner.saturatingAdd(sum, items[i].first) else sum
+            }
+        }
     }
-    val checkedCount = items.indices.count { state.trashChecked.getOrElse(it) { false } }
+    val checkedCount by remember(state) {
+        derivedStateOf { items.indices.count { state.trashChecked.getOrElse(it) { false } } }
+    }
     val count = rollingCount(checkedCount.toLong())
     val rolledTotal = rollingCount(total)
     val emptyNote = "回收站为空。提示：回收站默认关闭，删除将直接执行；可在配置文件中开启「回收站」，开启后删除文件先移入此处。"
@@ -2911,8 +2923,12 @@ private fun TrashSummary(state: AppState) {
         )
         if (items.isNotEmpty()) {
             val allBytes by remember(state) { derivedStateOf { state.trashItems.sumOf { it.first.toDouble() } } }
-            val selectedBytes = items.indices.sumOf { i ->
-                if (state.trashChecked.getOrElse(i) { false }) items[i].first.toDouble() else 0.0
+            val selectedBytes by remember(state) {
+                derivedStateOf {
+                    items.indices.sumOf { i ->
+                        if (state.trashChecked.getOrElse(i) { false }) items[i].first.toDouble() else 0.0
+                    }
+                }
             }
             val fraction = if (allBytes > 0.0) (selectedBytes / allBytes).toFloat()
                 else checkedCount.toFloat() / items.size

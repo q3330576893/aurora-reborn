@@ -562,13 +562,13 @@ class UiDetailsTest(unittest.TestCase):
 
         # 6) 勾选摘要与回收站摘要：数量与字节都走 rollingCount。
         summary = extract_fun_body(main, "SelectionSummary", marker="private fun ")
-        self.assertIn("val total = checked.values.fold(0L) { sum, item -> Cleaner.saturatingAdd(sum, item.bytes) }", summary)
+        self.assertIn("derivedStateOf { checked.values.fold(0L) { sum, item -> Cleaner.saturatingAdd(sum, item.bytes) } }", summary)
         self.assertIn("val count = rollingCount(checked.size.toLong())", summary)
         self.assertIn("val rolledTotal = rollingCount(total)", summary)
         self.assertIn("已勾选 $count 项 · ${AppState.human(rolledTotal)}", summary)
         self.assertEqual(len(re.findall(r"\brollingCount\s*\(", summary)), 2)
         trash_summary = extract_fun_body(main, "TrashSummary", marker="private fun ")
-        self.assertIn("val checkedCount = items.indices.count", trash_summary)
+        self.assertIn("derivedStateOf { items.indices.count", trash_summary)
         self.assertIn("val count = rollingCount(checkedCount.toLong())", trash_summary)
         self.assertIn("val rolledTotal = rollingCount(total)", trash_summary)
         self.assertIn("已勾选 $count 项 · ${AppState.human(rolledTotal)}", trash_summary)
@@ -1454,6 +1454,45 @@ class UiDetailsTest(unittest.TestCase):
                                        (320, 1.5, 1), (390, 1.5, 2), (520, 2, 2)):
             with self.subTest(width=width, scale=scale):
                 self.assertEqual(2 if width >= 260 * scale else 1, expected)
+
+    def test_round52_summary_aggregates_are_snapshot_derived_not_animation_frame_work(self):
+        main = MAIN.read_text()
+        selection = extract_fun_body(main, "SelectionSummary", marker="private fun ")
+        total = extract_kotlin_block(selection, "val total by remember(batch)")
+        fraction = extract_kotlin_block(selection, "val fraction by remember(batch, rows)")
+        for block in (total, fraction):
+            self.assertIn("derivedStateOf", block)
+            self.assertIn("checked.values", block)
+        self.assertIn("Cleaner.saturatingAdd(sum, item.bytes)", total)
+        self.assertIn("checked.size.toFloat() / rows.size", fraction)
+        self.assertIn("remember(rows) { rows.sumOf { it.bytes.toDouble() } }", selection)
+        # Every selection-wide walk is cached; the rolling values only feed display text.
+        remaining = selection.replace(total, "").replace(fraction, "")
+        self.assertNotIn("checked.values", remaining)
+        self.assertIn("GlassProgressBar(fraction", remaining)
+        self.assertIn("AppState.human(total)", remaining)
+
+        trash = extract_fun_body(main, "TrashSummary", marker="private fun ")
+        for declaration, walk in (
+            ("total", "items.indices.fold(0L)"),
+            ("checkedCount", "items.indices.count"),
+            ("allBytes", "state.trashItems.sumOf"),
+            ("selectedBytes", "items.indices.sumOf"),
+        ):
+            block = extract_kotlin_block(trash, f"val {declaration} by remember(state)")
+            self.assertIn("derivedStateOf", block)
+            self.assertIn(walk, block)
+            trash = trash.replace(block, "")
+        self.assertNotRegex(trash, r"items\.indices\.(?:fold|count|sumOf)")
+        self.assertIn("selectedBytes / allBytes", trash)
+        self.assertIn("checkedCount.toFloat() / items.size", trash)
+        self.assertIn("AppState.human(total)", trash)
+        self.assertNotIn("batch.checked.clear", selection)
+        self.assertNotIn("state.trashChecked.clear", trash)
+        # Static cache/dependency contract only: this does not measure Compose recompositions.
+        state = main.split("class AppState", 1)[1]
+        self.assertIn("val trashItems = mutableStateListOf<Triple<Long, String, String>>()", state)
+        self.assertIn("val trashChecked = mutableStateListOf<Boolean>()", state)
 
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
