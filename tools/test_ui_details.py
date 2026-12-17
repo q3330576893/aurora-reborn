@@ -1743,6 +1743,25 @@ class UiDetailsTest(unittest.TestCase):
                                        (600, 1.5, 2), (500, 2, 1), (800, 2, 2)):
             self.assertEqual(2 if width >= 400 * scale else 1, columns)
 
+    def test_round62_config_mode_toolbar_reflows_without_saving_or_resetting_drafts(self):
+        dialogs = extract_fun_body(MAIN.read_text(), "Dialogs", marker="private fun ")
+        start = dialogs.index("val configFontScale = LocalDensity.current.fontScale")
+        toolbar = extract_kotlin_block(dialogs[start:], "BoxWithConstraints(")
+        flow = extract_kotlin_block(toolbar, "FlowRow(")
+        self.assertIn("maxItemsInEachRow = if (maxWidth >= 320.dp * configFontScale) 2 else 1", flow)
+        self.assertIn("state.parseConfig()", flow)
+        self.assertIn("state.configText = state.serializeConfig()", flow)
+        self.assertIn("state.configRawMode = !state.configRawMode", flow)
+        self.assertEqual(flow.count("MochiButton("), 1)
+        self.assertIn('Text(if (state.configRawMode) "切换到结构化" else "切换到原文")', flow)
+        self.assertIn("minHeight = 48.dp", flow)
+        self.assertEqual(flow.count("Modifier.weight(1f)"), 2)
+        for forbidden in ("state.saveConfig()", "state.resetConfig()", "configName = null", "maxLines =", "fontSize ="):
+            self.assertNotIn(forbidden, flow)
+        self.assertIn("if (state.configRawMode)", dialogs[dialogs.index(toolbar) + len(toolbar):])
+        for width, scale, expected in ((280, 1, 1), (320, 1, 2), (400, 1.5, 1), (480, 1.5, 2)):
+            self.assertEqual(2 if width >= 320 * scale else 1, expected)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)

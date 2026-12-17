@@ -2746,25 +2746,32 @@ private fun Dialogs(state: AppState) {
     // 配置编辑器：结构化 UI（开关/参数/规则列表），可切原文
     state.configName?.let { name ->
         StaticListDialog(name, onDismissRequest = { state.editLine = null; state.configName = null }) {
-            Row(
-                Modifier.padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(if (state.configRawMode) "原文模式" else "开关控制、参数设置、规则管理",
-                    style = MochiTheme.textStyles.footnote,
-                    color = MochiTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f))
-                MochiButton(
-                    onClick = {
-                        if (state.configRawMode) {
-                            state.parseConfig()
-                        } else {
-                            state.configText = state.serializeConfig()
-                        }
-                        state.configRawMode = !state.configRawMode
-                    },
-                    style = MochiButtonStyle.Text, minHeight = 36.dp,
-                ) { Text(if (state.configRawMode) "结构化" else "原文") }
+            val configFontScale = LocalDensity.current.fontScale
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    maxItemsInEachRow = if (maxWidth >= 320.dp * configFontScale) 2 else 1,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(if (state.configRawMode) "原文模式" else "开关控制、参数设置、规则管理",
+                        style = MochiTheme.textStyles.footnote,
+                        color = MochiTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f))
+                    MochiButton(
+                        onClick = {
+                            if (state.configRawMode) {
+                                state.parseConfig()
+                            } else {
+                                state.configText = state.serializeConfig()
+                            }
+                            state.configRawMode = !state.configRawMode
+                        },
+                        modifier = Modifier.weight(1f),
+                        style = MochiButtonStyle.Text, minHeight = 48.dp,
+                    ) { Text(if (state.configRawMode) "切换到结构化" else "切换到原文") }
+                }
             }
             if (state.configRawMode) {
                 MochiTextField(
