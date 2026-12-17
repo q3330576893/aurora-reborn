@@ -2038,6 +2038,7 @@ private fun CheckMark(checked: Boolean, modifier: Modifier = Modifier) {
 
 // 扫描和勾选共用一个弹窗，底下的任务页和滚动位置保持不变。
 // 勾选摘要/按钮/行各自订阅勾选状态，切换一项时不再重组整个弹窗。
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SelectionDialog(state: AppState, batch: ScanSelection) {
     StaticListDialog("${batch.label} · 勾选删除", onDismissRequest = { state.dismissSelection(batch) }) {
@@ -2068,8 +2069,13 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SelectionCountText(batch, visibleRows, rows.size, Modifier.weight(1f))
+            SelectionCountText(batch, visibleRows, rows.size, Modifier.padding(horizontal = 8.dp))
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                SelectionVisibleToggle(state, batch, visibleRows)
                 if (filter.isNotEmpty()) {
                     FlatButton("清除筛选") { changeFilter("") }
                 }
@@ -2078,6 +2084,7 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
                     listState.requestScrollToItem(0)
                 }
             }
+            DialogNote("全选/取消当前只更改当前筛选结果，隐藏勾选保留；删除前仍需确认。")
         }
         LazyColumn(
             state = listState,
@@ -2206,6 +2213,23 @@ private fun SelectionCountText(
         color = MochiTheme.colorScheme.onSurfaceVariant,
         modifier = modifier,
     )
+}
+
+@Composable
+private fun SelectionVisibleToggle(state: AppState, batch: ScanSelection, visibleRows: List<ScanItem>) {
+    val allSelected by remember(batch, visibleRows) {
+        derivedStateOf { visibleRows.isNotEmpty() && visibleRows.all { it.rowId in batch.checked } }
+    }
+    FlatButton(if (allSelected) "取消当前" else "全选当前",
+        enabled = visibleRows.isNotEmpty() && !state.running) {
+        if (state.selection !== batch || state.running || visibleRows.isEmpty()) return@FlatButton
+        Snapshot.withMutableSnapshot {
+            val select = !visibleRows.all { it.rowId in batch.checked }
+            for (item in visibleRows) {
+                if (select) batch.checked[item.rowId] = item else batch.checked.remove(item.rowId)
+            }
+        }
+    }
 }
 
 @Composable

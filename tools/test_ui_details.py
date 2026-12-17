@@ -1204,6 +1204,40 @@ class UiDetailsTest(unittest.TestCase):
             with self.subTest(width=width, scale=scale):
                 self.assertEqual(2 if width >= 320 * scale else 1, expected)
 
+    def test_round42_bulk_selection_only_changes_current_filter_results(self):
+        main = MAIN.read_text()
+        selection = extract_fun_body(main, "SelectionDialog", marker="private fun ")
+        self.assertIn("SelectionVisibleToggle(state, batch, visibleRows)", selection)
+        self.assertIn("FlowRow(", selection)
+        self.assertIn("隐藏勾选保留；删除前仍需确认", selection)
+        toggle = extract_fun_body(main, "SelectionVisibleToggle", marker="private fun ")
+        self.assertIn("remember(batch, visibleRows)", toggle)
+        self.assertIn("derivedStateOf { visibleRows.isNotEmpty() && visibleRows.all", toggle)
+        self.assertIn('FlatButton(if (allSelected) "取消当前" else "全选当前"', toggle)
+        self.assertIn("enabled = visibleRows.isNotEmpty() && !state.running", toggle)
+        self.assertIn("if (state.selection !== batch || state.running || visibleRows.isEmpty()) return@FlatButton", toggle)
+        self.assertIn("Snapshot.withMutableSnapshot", toggle)
+        self.assertIn("val select = !visibleRows.all { it.rowId in batch.checked }", toggle)
+        self.assertIn("for (item in visibleRows)", toggle)
+        self.assertIn("if (select) batch.checked[item.rowId] = item else batch.checked.remove(item.rowId)", toggle)
+        self.assertNotIn(".clear()", toggle)
+        self.assertNotIn("deleteSelected", toggle)
+        confirm = extract_fun_body(main, "deleteSelected", marker="internal fun ")
+        self.assertIn('confirm("二次确认处理勾选项"', confirm)
+        self.assertIn("hiddenCount", confirm)
+        # Independent identity/scope model; no claim of Kotlin execution.
+        def toggle_visible(checked, visible):
+            if not visible:
+                return checked.copy()
+            return checked - set(visible) if all(row in checked for row in visible) else checked | set(visible)
+        checked = {99}
+        self.assertEqual(toggle_visible(checked, [1, 2]), {1, 2, 99})
+        self.assertEqual(toggle_visible({1, 2, 99}, [1, 2]), {99})
+        self.assertEqual(toggle_visible({1, 99}, [1, 2]), {1, 2, 99})
+        self.assertEqual(toggle_visible(checked, []), checked)
+        self.assertEqual(toggle_visible({1, 99}, [2, 1]), {1, 2, 99})
+        self.assertEqual(toggle_visible({1, 99}, [2]), {1, 2, 99})  # duplicate paths keep distinct row ids
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)
