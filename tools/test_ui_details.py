@@ -1675,6 +1675,28 @@ class UiDetailsTest(unittest.TestCase):
                 self.assertLessEqual(len(actual.encode('utf-16-le')) // 2, 200000)
                 self.assertNotIn('\ufffd', actual)
 
+    def test_round59_clear_log_invalidates_preview_only_after_successful_disk_clear(self):
+        main = MAIN.read_text()
+        clear = extract_fun_body(main, "clearLog")
+        self.assertIn('logFile.writeText("")', clear)
+        failure = extract_kotlin_block(clear, "catch (_: Exception)")
+        self.assertIn('toast("清空日志失败，请重试")', failure)
+        self.assertIn("return", failure)
+        self.assertLess(clear.index('logFile.writeText("")'), clear.index("logGeneration++"))
+        self.assertLess(clear.index("catch (_: Exception)"), clear.index("fullLogSeq++"))
+        self.assertIn("fullLogLoading = false", clear)
+        preview = extract_kotlin_block(clear, "if (textDialogTitle == FULL_LOG_TITLE)")
+        self.assertIn("textDialogAnnotated = buildAnnotatedString", preview)
+        self.assertIn("日志已清空", preview)
+        self.assertNotRegex(preview, r"textDialogTitle\s*=(?!=)")
+        self.assertIn("frameMetricsRecorder.clear()", clear)
+        self.assertNotIn("exportBusy", clear)
+        self.assertNotIn("exportStatus", clear)
+        opened = extract_fun_body(main, "openFullLog")
+        self.assertIn("seq == fullLogSeq", opened)
+        # Clearing bumps the request generation even when the preview was closed.
+        self.assertLess(clear.index("fullLogSeq++"), clear.index("if (textDialogTitle"))
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)

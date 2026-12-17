@@ -934,9 +934,19 @@ class AppState(private val activity: ComponentActivity) {
 
     @Synchronized
     fun clearLog() {
+        try {
+            logFile.writeText("")
+        } catch (_: Exception) {
+            toast("清空日志失败，请重试")
+            return
+        }
         logGeneration++
+        fullLogSeq++
         logLines = emptyList()
-        try { logFile.writeText("") } catch (_: Throwable) {}
+        fullLogLoading = false
+        if (textDialogTitle == FULL_LOG_TITLE) {
+            textDialogAnnotated = buildAnnotatedString { append("日志已清空。点击刷新可查看之后新增的记录。") }
+        }
         frameMetricsRecorder.clear()
         toast("日志已清空（含本地日志文件）")
     }
