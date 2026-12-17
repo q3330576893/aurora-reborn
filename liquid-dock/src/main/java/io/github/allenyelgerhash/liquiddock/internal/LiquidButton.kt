@@ -77,6 +77,39 @@ private fun computeButtonTransform(
     return ButtonTransform(tx, ty, sx, sy)
 }
 
+/**
+ * Per-frame shared cache: the graphics layer block and the ground-shadow draw both run
+ * per frame while a press/drag animation is active, and the transform depends only on
+ * (size, pressProgress, offset). Compute once and share instead of twice per frame.
+ * [LiquidButton]'s `4.dp` maxDragScale is constant for the node lifetime, and a density
+ * change always arrives with a different pixel size, so it is safe to leave out of the guard.
+ */
+private class ButtonTransformCache {
+    private var hasValue = false
+    private var size: Size = Size.Unspecified
+    private var pressProgress: Float = 0f
+    private var offset: Offset = Offset.Zero
+    private var value = ButtonTransform(0f, 0f, 0f, 0f)
+
+    fun transformFor(
+        size: Size,
+        pressProgress: Float,
+        offset: Offset,
+        compute: () -> ButtonTransform,
+    ): ButtonTransform {
+        if (!hasValue || size != this.size || pressProgress != this.pressProgress ||
+            offset != this.offset
+        ) {
+            hasValue = true
+            this.size = size
+            this.pressProgress = pressProgress
+            this.offset = offset
+            value = compute()
+        }
+        return value
+    }
+}
+
 @Composable
 internal fun LiquidButton(
     onClick: () -> Unit,
@@ -94,15 +127,24 @@ internal fun LiquidButton(
             animationScope = animationScope
         )
     }
+    val transformCache = remember { ButtonTransformCache() }
+
+    fun buttonTransform(size: Size, maxDragScalePx: Float): ButtonTransform {
+        val press = interactiveHighlight.pressProgress
+        val offset = interactiveHighlight.offset
+        return transformCache.transformFor(size, press, offset) {
+            computeButtonTransform(
+                size = size,
+                maxDragScalePx = maxDragScalePx,
+                pressProgress = press,
+                offset = offset,
+            )
+        }
+    }
 
     val layerBlock: GraphicsLayerScope.() -> Unit = {
         if (size.width > 0f && size.height > 0f) {
-            val t = computeButtonTransform(
-                size = size,
-                maxDragScalePx = 4f.dp.toPx(),
-                pressProgress = interactiveHighlight.pressProgress,
-                offset = interactiveHighlight.offset,
-            )
+            val t = buttonTransform(size, 4f.dp.toPx())
             translationX = t.translationX
             translationY = t.translationY
             scaleX = t.scaleX
@@ -114,12 +156,7 @@ internal fun LiquidButton(
         modifier
             .drawBehind {
                 if (size.width <= 0f || size.height <= 0f) return@drawBehind
-                val t = computeButtonTransform(
-                    size = size,
-                    maxDragScalePx = 4f.dp.toPx(),
-                    pressProgress = interactiveHighlight.pressProgress,
-                    offset = interactiveHighlight.offset,
-                )
+                val t = buttonTransform(size, 4f.dp.toPx())
                 shadowCache.draw(
                     scope = this,
                     cx = size.width * 0.5f + t.translationX,
@@ -140,10 +177,7 @@ internal fun LiquidButton(
                     innerShadow = null,
                     layerBlock = layerBlock,
                     onDrawSurface = {
-                        if (surfaceColor.isSpecified && android.os.Build.VERSION.SDK_INT < 33) {
-                            drawRect(surfaceColor)
-                            if (android.os.Build.VERSION.SDK_INT >= 31) drawRect(Color.White.copy(alpha = 0.08f))
-                        }
+                        if (surfaceColor.isSpecified) drawDockFallbackSurface(surfaceColor)
                     }
                 )
             } else {

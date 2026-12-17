@@ -1,0 +1,1394 @@
+#!/usr/bin/env python3
+"""Round 8 (theme H) core-logic regression tests.
+
+The host has no Android SDK or Kotlin compiler, so this suite combines:
+- compiling the real Java sources (Cleaner/RootEnv/RootShell/AdgodScheduler) against
+  tiny Android stubs and executing them through a harness;
+- running the real generated shell scripts and embedded Kotlin shell templates in
+  isolated temporary filesystems with `sh -n` syntax checks;
+- source-contract assertions for Kotlin logic that cannot be executed here
+  (ScanModels/FrameMetricsRecorder/MainActivity parsing and UI state).
+
+Deliberately not covered here because they require a device/Android build:
+FrameMetricsRecorder callback threading, Compose recomposition, real root shell
+timing/Doze behavior, and APK startup metrics.
+"""
+
+from __future__ import annotations
+
+import base64
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import tempfile
+import unittest
+
+REPO = Path(__file__).resolve().parents[1]
+APP_SRC = REPO / "app/src/com/adgod/app"
+CLEANER = APP_SRC / "Cleaner.java"
+ROOT_ENV = APP_SRC / "RootEnv.java"
+ROOT_SHELL = APP_SRC / "RootShell.java"
+SCHEDULER = APP_SRC / "AdgodScheduler.java"
+ROOT_DIRECTORY = APP_SRC / "RootDirectory.kt"
+SCAN_MODELS = APP_SRC / "ScanModels.kt"
+FRAME_METRICS = APP_SRC / "FrameMetricsRecorder.kt"
+MAIN = APP_SRC / "MainActivity.kt"
+ASSETS = REPO / "app/assets"
+CONFIG_ASSET = ASSETS / "admin/config.md"
+SHELL = shlex.split(os.environ.get("ADGOD_TEST_SHELL", "/bin/sh"))
+
+
+def b64(text: str) -> str:
+    return base64.b64encode(text.encode("utf-8")).decode("ascii")
+
+
+def unb64(text: str) -> str:
+    return base64.b64decode(text.encode("ascii")).decode("utf-8")
+
+
+def esc(text: str | None) -> str:
+    if text is None:
+        return "<null>"
+    return text.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+
+
+def extract_fun_body(source: str, name: str, marker: str = "fun ") -> str:
+    start = source.find(f"{marker}{name}(")
+    assert start != -1, f"function {name} not found"
+    brace = source.find("{", start)
+    depth = 0
+    for index in range(brace, len(source)):
+        ch = source[index]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start : index + 1]
+    raise AssertionError(f"unbalanced braces in {name}")
+
+
+def kotlin_string_literal_to_python(literal: str) -> str:
+    out = []
+    i = 0
+    while i < len(literal):
+        ch = literal[i]
+        if ch == "\\" and i + 1 < len(literal):
+            nxt = literal[i + 1]
+            mapping = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", '"': '"'}
+            if nxt in mapping:
+                out.append(mapping[nxt])
+                i += 2
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def record(dest: Path | str, orig: Path | str) -> str:
+    def encoded(path: Path | str) -> str:
+        return base64.b64encode(str(path).encode("utf-8")).decode("ascii")
+    return f"ADGOD_TRASH_V2\t{encoded(dest)}\t{encoded(orig)}\n"
+
+
+STUBS = {
+    "android/content/Context.java": """package android.content;
+import android.content.res.AssetManager;
+public class Context {
+  public static final String ALARM_SERVICE = "alarm";
+  public static final String NOTIFICATION_SERVICE = "notification";
+  public java.io.File getFilesDir() {
+    return new java.io.File(System.getProperty("adgod.files.dir", "/tmp/adgod-files"));
+  }
+  public AssetManager getAssets() { return new AssetManager(); }
+  public Object getSystemService(String name) { return null; }
+  public int checkSelfPermission(String permission) { return 0; }
+}
+""",
+    "android/content/res/AssetManager.java": """package android.content.res;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+public class AssetManager {
+  public InputStream open(String name) throws IOException {
+    String dir = System.getProperty("adgod.assets.dir");
+    if (dir == null) throw new IOException("no assets dir");
+    File f = new File(dir, name);
+    if (!f.isFile()) throw new IOException("missing asset " + name);
+    return new FileInputStream(f);
+  }
+}
+""",
+    "android/content/Intent.java": """package android.content;
+public class Intent {
+  public Intent(Context context, Class<?> cls) {}
+  public Intent setAction(String action) { return this; }
+  public Intent putExtra(String key, String value) { return this; }
+  public Intent putExtra(String key, int value) { return this; }
+}
+""",
+    "android/app/AlarmManager.java": """package android.app;
+import android.content.Context;
+import android.content.Intent;
+public class AlarmManager {
+  public static final int RTC_WAKEUP = 1;
+  public void setAndAllowWhileIdle(int type, long at, PendingIntent pi) {}
+  public void cancel(PendingIntent pi) {}
+}
+""",
+    "android/app/PendingIntent.java": """package android.app;
+import android.content.Context;
+import android.content.Intent;
+public class PendingIntent {
+  public static final int FLAG_UPDATE_CURRENT = 1;
+  public static final int FLAG_IMMUTABLE = 2;
+  public static PendingIntent getBroadcast(Context c, int code, Intent i, int flags) {
+    return new PendingIntent();
+  }
+}
+""",
+    "android/util/Base64.java": """package android.util;
+public class Base64 {
+  public static final int NO_WRAP = 2;
+  public static String encodeToString(byte[] input, int flags) {
+    return java.util.Base64.getEncoder().encodeToString(input);
+  }
+}
+""",
+    "android/util/Log.java": """package android.util;
+public class Log {
+  public static int w(String tag, String msg) { return 0; }
+  public static int w(String tag, String msg, Throwable t) { return 0; }
+}
+""",
+    "com/adgod/app/ScheduleReceiver.java": """package com.adgod.app;
+public class ScheduleReceiver {}
+""",
+    "com/adgod/app/LogicHarness.java": r"""package com.adgod.app;
+
+import android.content.Context;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.List;
+
+public class LogicHarness {
+  private static Context ctx() { return new Context(); }
+  private static String b64(String s) {
+    return Base64.getEncoder().encodeToString(s.getBytes(StandardCharsets.UTF_8));
+  }
+  private static String unb64(String s) {
+    return new String(Base64.getDecoder().decode(s), StandardCharsets.UTF_8);
+  }
+  private static String esc(String s) {
+    if (s == null) return "<null>";
+    return s.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
+  }
+  private static Object call(String name, Class<?>[] types, Object... args) throws Exception {
+    Method m = Cleaner.class.getDeclaredMethod(name, types);
+    m.setAccessible(true);
+    return m.invoke(null, args);
+  }
+  public static void main(String[] args) throws Exception {
+    String mode = args[0];
+    if ("parsestats".equals(mode)) {
+      long[] r = Cleaner.parseStats(unb64(args[1]));
+      System.out.print(r[0] + "|" + r[1]);
+    } else if ("parsestatsnull".equals(mode)) {
+      long[] r = Cleaner.parseStats(null);
+      System.out.print(r[0] + "|" + r[1]);
+    } else if ("val".equals(mode)) {
+      System.out.print(esc((String) call("val", new Class<?>[]{String.class, String.class},
+          unb64(args[1]), unb64(args[2]))));
+    } else if ("valint".equals(mode)) {
+      System.out.print(call("valInt", new Class<?>[]{String.class, String.class, int.class},
+          unb64(args[1]), unb64(args[2]), Integer.parseInt(args[3])));
+    } else if ("readlist".equals(mode)) {
+      @SuppressWarnings("unchecked")
+      List<String> l = (List<String>) call("readList", new Class<?>[]{String.class}, unb64(args[1]));
+      StringBuilder sb = new StringBuilder();
+      for (int i = 0; i < l.size(); i++) {
+        if (i > 0) sb.append("\u001f");
+        sb.append(l.get(i));
+      }
+      System.out.print(sb);
+    } else if ("normalizewhite".equals(mode)) {
+      Object v = call("normalizeWhitePath", new Class<?>[]{String.class}, unb64(args[1]));
+      System.out.print(esc((String) v));
+    } else if ("iswhite".equals(mode)) {
+      @SuppressWarnings("unchecked")
+      List<String> l = (List<String>) call("readList", new Class<?>[]{String.class}, unb64(args[1]));
+      System.out.print(call("isWhite", new Class<?>[]{List.class, String.class}, l, unb64(args[2])));
+    } else if ("safepath".equals(mode)) {
+      String method = "junk".equals(args[1]) ? "safeJunkPath" : "safeRulePath";
+      System.out.print(call(method, new Class<?>[]{String.class}, unb64(args[2])));
+    } else if ("selectionroot".equals(mode)) {
+      Object v = call("selectionRoot", new Class<?>[]{String.class, String.class},
+          args[1], unb64(args[2]));
+      System.out.print(v == null ? "<null>" : esc((String) v));
+    } else if ("selectionallowed".equals(mode)) {
+      System.out.print(Cleaner.isSelectionPathAllowed(args[1], unb64(args[2])));
+    } else if ("norm".equals(mode)) {
+      System.out.print(esc((String) call("norm", new Class<?>[]{String.class}, unb64(args[1]))));
+    } else if ("classify".equals(mode)) {
+      System.out.print(Cleaner.isAnalysisTask(args[1]) + "|" + Cleaner.isSelectable(args[1]));
+    } else if ("tasks".equals(mode)) {
+      for (String[] t : Cleaner.TASKS) System.out.println(t[0] + "|" + t[1] + "|" + t[2]);
+    } else if ("configvalue".equals(mode)) {
+      System.out.print(esc(AdgodScheduler.configValue(unb64(args[1]), unb64(args[2]))));
+    } else if ("schedule".equals(mode)) {
+      for (String[] s : AdgodScheduler.SCHEDULE) System.out.println(s[0] + "|" + s[1] + "|" + s[2]);
+    } else if ("rootshell".equals(mode)) {
+      RootShell.Result ok = new RootShell.Result(0, "out", "err");
+      RootShell.Result onlyErr = new RootShell.Result(0, "", "err");
+      RootShell.Result onlyOut = new RootShell.Result(0, "out", "");
+      RootShell.Result timeout = new RootShell.Result(RootShell.Result.TIMEOUT, "", "");
+      RootShell.Result spawn = new RootShell.Result(RootShell.Result.SPAWN_FAILED, null, null);
+      RootShell.Result interrupted = new RootShell.Result(RootShell.Result.INTERRUPTED, "x", "y");
+      System.out.print(RootShell.quote(null) + "|" + RootShell.quote("") + "|"
+          + RootShell.quote("a'b") + "|" + ok.ok() + "|" + timeout.timeout + "|"
+          + spawn.timeout + "|" + interrupted.timeout + "|" + esc(ok.combined()) + "|"
+          + esc(onlyErr.combined()) + "|" + esc(onlyOut.combined()) + "|"
+          + spawn.out.length() + "|" + spawn.err.length());
+    } else if ("envnames".equals(mode)) {
+      String n = args.length > 1 ? unb64(args[1]) : null;
+      System.out.print(esc(RootEnv.fileNameOf(n)) + "|" + esc(RootEnv.displayNameOf(n))
+          + "|" + RootEnv.isKnown(n) + "|" + RootEnv.displayNames().size());
+    } else if ("envwrite".equals(mode)) {
+      System.out.print(RootEnv.write(ctx(), args[1], unb64(args[2])));
+    } else if ("envread".equals(mode)) {
+      System.out.print(b64(RootEnv.read(ctx(), args[1])));
+    } else if ("envreset".equals(mode)) {
+      System.out.print(RootEnv.reset(ctx(), args[1]));
+    } else if ("envensure".equals(mode)) {
+      System.out.print(RootEnv.ensureAll(ctx()));
+    } else if ("envreadtask".equals(mode)) {
+      try {
+        String v = RootEnv.readForTask(ctx(), args[1]);
+        System.out.print("OK:" + b64(v));
+      } catch (Throwable t) {
+        System.out.print("ERR:" + t.getClass().getSimpleName() + ":" + esc(t.getMessage()));
+      }
+    } else if ("envoversize".equals(mode)) {
+      char[] big = new char[8 * 1024 * 1024 + 1];
+      java.util.Arrays.fill(big, 'x');
+      System.out.print(RootEnv.write(ctx(), "config.md", new String(big)));
+    } else if ("script".equals(mode)) {
+      System.out.print(Cleaner.scriptFor(ctx(), args[1]));
+    } else if ("estimate".equals(mode)) {
+      String[] ids = new String[args.length - 1];
+      System.arraycopy(args, 1, ids, 0, ids.length);
+      System.out.print(Cleaner.estimateScript(ctx(), ids));
+    } else if ("scanlist".equals(mode)) {
+      System.out.print(Cleaner.scanListScript(ctx(), args[1]));
+    } else if ("delete".equals(mode)) {
+      java.util.List<String> paths = new java.util.ArrayList<>();
+      for (int i = 2; i < args.length; i++) paths.add(unb64(args[i]));
+      System.out.print(Cleaner.deleteSelectedScript(ctx(), args[1], paths));
+    } else if ("trashlist".equals(mode)) {
+      System.out.print(Cleaner.trashListScript());
+    } else if ("trashrestore".equals(mode)) {
+      System.out.print(Cleaner.trashRestoreScript());
+    } else if ("trashempty".equals(mode)) {
+      System.out.print(Cleaner.trashEmptyScript());
+    } else if ("trashselected".equals(mode)) {
+      boolean restore = Boolean.parseBoolean(args[1]);
+      java.util.List<String[]> items = new java.util.ArrayList<>();
+      for (int i = 2; i < args.length; i++) {
+        if ("<null>".equals(args[i])) { items.add(null); continue; }
+        String[] p = unb64(args[i]).split("\u001f", -1);
+        if (p.length == 2) items.add(p); else items.add(new String[]{p[0]});
+      }
+      System.out.print(Cleaner.trashSelectedScript(items, restore));
+    } else if ("protocol".equals(mode)) {
+      Method m = Cleaner.class.getDeclaredMethod("selectionProtocolFunctions");
+      m.setAccessible(true);
+      System.out.print((String) m.invoke(null));
+    } else if ("trashfuncs".equals(mode)) {
+      Method m = Cleaner.class.getDeclaredMethod("trashShellFunctions");
+      m.setAccessible(true);
+      System.out.print((String) m.invoke(null));
+    } else {
+      throw new IllegalArgumentException("unknown mode " + mode);
+    }
+  }
+}
+""",
+}
+
+
+class CoreLogicTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.compiled = tempfile.TemporaryDirectory(prefix="adgod-core-java-")
+        root = Path(cls.compiled.name)
+        stub_paths = []
+        for rel, content in STUBS.items():
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(content)
+            stub_paths.append(str(p))
+        real_java = [str(CLEANER), str(ROOT_ENV), str(ROOT_SHELL), str(SCHEDULER)]
+        cls.classes = root / "classes"
+        cls.classes.mkdir()
+        result = subprocess.run(
+            ["javac", "--release", "17", "-d", str(cls.classes)] + stub_paths + real_java,
+            capture_output=True, text=True,
+        )
+        if result.returncode != 0:
+            raise AssertionError("javac failed:\n" + result.stderr)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.compiled.cleanup()
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="adgod-core-run-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.sd = self.root / "sd"
+        self.restricted = self.root / "restricted"
+        self.index_dir = self.root / "private" / "recycle"
+        self.cache = self.root / "cache"
+        self.data = self.root / "data"
+        self.user0 = self.data / "user" / "0"
+        self.user_de = self.data / "user_de" / "0"
+        self.files_dir = self.root / "files"
+        self.admin = self.files_dir / "admin"
+        for d in (
+            self.sd, self.restricted, self.cache, self.data, self.user0,
+            self.user_de, self.admin, self.data / "system" / "dropbox",
+            self.data / "tombstones", self.data / "anr", self.data / "cache",
+            self.data / "log", self.data / "data",
+        ):
+            d.mkdir(parents=True, exist_ok=True)
+        self.write_cfg("config.md", "回收站=0\nSQLite额外优化=0\n")
+        self.write_cfg("scan.md", "重复最小MB=1\n大文件阈值MB=50\n旧文件天数=90\n截图天数=180\n")
+        self.write_cfg("dex2oat.md",
+                       "编译模式=speed-profile\n编译应用=app\n强制重新编译=1\n加速编译=1\n")
+        for name in ("whitelist.md", "blacklist.md", "file_sort.md", "mounter_mover.md"):
+            self.write_cfg(name, "")
+
+    def write_cfg(self, name: str, text: str):
+        (self.admin / name).write_text(text, encoding="utf-8")
+
+    def java(self, *args: str, files_dir: Path | None = None, assets_dir: Path | None = None) -> str:
+        fd = files_dir if files_dir is not None else self.files_dir
+        ad = assets_dir if assets_dir is not None else ASSETS
+        result = subprocess.run(
+            ["java", "-Dadgod.files.dir=" + str(fd), "-Dadgod.assets.dir=" + str(ad),
+             "-cp", str(self.classes), "com.adgod.app.LogicHarness"] + list(args),
+            check=True, capture_output=True, text=True,
+        )
+        return result.stdout
+
+    def sandbox(self, script: str) -> str:
+        mapping = {
+            "/storage/emulated/0": str(self.sd),
+            "/data/data/com.adgod.app/files/.adgod-recycle": str(self.index_dir),
+            "/data/local/tmp": str(self.restricted),
+            "/data/user_de/0": str(self.user_de),
+            "/data/user/0": str(self.user0),
+            "/data/system/dropbox": str(self.data / "system" / "dropbox"),
+            "/data/tombstones": str(self.data / "tombstones"),
+            "/data/anr": str(self.data / "anr"),
+            "/data/cache": str(self.data / "cache"),
+            "/data/log": str(self.data / "log"),
+            "/data/data": str(self.data / "data"),
+        }
+        keys = sorted(mapping, key=len, reverse=True)
+        pattern = re.compile("|".join(re.escape(k) for k in keys))
+        script = pattern.sub(lambda m: mapping[m.group(0)], script)
+        # Map the root /cache path but leave find patterns such as '*/cache/*' intact.
+        return re.sub(r"(?<![A-Za-z0-9_.*])/cache(?![A-Za-z0-9_])", str(self.cache), script)
+
+    def run_script(self, script: str, bindir: Path | None = None):
+        syntax = subprocess.run(SHELL + ["-n"], input=script, text=True, capture_output=True)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+        env = os.environ.copy()
+        if bindir is not None:
+            env["PATH"] = str(bindir) + ":" + env.get("PATH", "")
+        return subprocess.run(SHELL, input=script, text=True, capture_output=True, env=env)
+
+    # ------------------------------------------------------------- Java core
+
+    def test_parse_stats_anchored_and_saturating(self):
+        cases = [
+            ("", "0|0"),
+            ("no stats here", "0|0"),
+            ("STAT=2|100\nEST=3|200\n", "5|300"),
+            ("  STAT=1|5\r\nSTAT=2|7\r\n", "3|12"),
+            ("STAT=abc|1\nSTAT=1|x\n", "0|0"),
+            ("/tmp/STAT=9|99\nXSTAT=1|2\nSTAT=1|2STAT=3|4\n", "0|0"),
+            ("STAT=9223372036854775807|9223372036854775807\nSTAT=1|1\n",
+             f"{2**63 - 1}|{2**63 - 1}"),
+            ("STAT=999999999999999999999999|0\n", "0|0"),
+        ]
+        self.assertEqual(self.java("parsestatsnull"), "0|0")
+        for text, expected in cases:
+            self.assertEqual(self.java("parsestats", b64(text)), expected, repr(text))
+
+    def test_cleaner_config_and_path_helpers(self):
+        j = self.java
+        self.assertEqual(j("val", b64("回收站＝1\n"), b64("回收站")), "1")
+        self.assertEqual(j("val", b64("回收站 = 1 \r\n"), b64("回收站")), "1")
+        self.assertEqual(j("val", b64("# 回收站=0\n回收站=1\n回收站=0\n"), b64("回收站")), "1")
+        self.assertEqual(j("val", b64("回收站=1\n"), b64("不存在")), "")
+
+        self.assertEqual(j("valint", b64("脏段完成阈值=42\n"), b64("脏段完成阈值"), "100"), "42")
+        for text in ("脏段完成阈值=0\n", "脏段完成阈值=-1\n", "脏段完成阈值=abc\n",
+                     "脏段完成阈值=999999999999\n"):
+            self.assertEqual(j("valint", b64(text), b64("脏段完成阈值"), "100"), "100", text)
+
+        listing = j("readlist", b64("# c\n\n/a\n-b\n开启=1\n/c\n开启=0\n/d\n"))
+        self.assertEqual(listing.split("\u001f"), ["/a", "b", "/c"])
+        self.assertEqual(j("readlist", b64("=x\n/a\n")).split("\u001f"), ["/a"])
+
+        self.assertEqual(j("normalizewhite", b64("/storage/emulated/0/a/./b/../c/")),
+                         "/storage/emulated/0/a/c")
+        self.assertEqual(j("normalizewhite", b64("relative/x")), "<null>")
+        self.assertEqual(j("normalizewhite", b64("/a/\n")), "<null>")
+        self.assertEqual(j("normalizewhite", b64("/a/\x00")), "<null>")
+
+        white = b64("/storage/emulated/0/Pictures\n")
+        self.assertEqual(j("iswhite", white, b64("/storage/emulated/0/Pictures/a")), "true")
+        self.assertEqual(j("iswhite", white, b64("/storage/emulated/0/PicturesBackup/a")), "false")
+        self.assertEqual(j("iswhite", white, b64("/storage/emulated/0/pictures/a")), "true")
+        self.assertEqual(j("iswhite", b64("/storage/emulated/0/Pictures/\n"),
+                           b64("/storage/emulated/0/Pictures/a")), "true")
+
+        sd = "/storage/emulated/0"
+        junk_cases = {
+            sd + "/foo": "true",
+            sd + "/foo/": "false",
+            "/data/local/tmp/foo": "true",
+            "/data/local/tmp/": "false",
+            sd: "false",
+            sd + "/": "false",
+            "/": "false",
+            "/system/foo": "false",
+            sd + "/DCIM/x": "false",
+            sd + "/Pictures/x": "false",
+            sd + "/Movies/x": "false",
+            sd + "/Music/x": "false",
+            sd + "/Download": "false",
+            sd + "/Download/.tmp": "true",
+            sd + "/Download/.tmp/x": "true",
+            sd + "/Download/x": "false",
+            sd + "/a//b": "false",
+            sd + "/a/../b": "false",
+            sd + "/a\nb": "false",
+        }
+        for path, expected in junk_cases.items():
+            self.assertEqual(j("safepath", "junk", b64(path)), expected, path)
+
+        rule_cases = {
+            sd + "/Download": "true",
+            sd + "/Download/": "false",
+            sd: "false",
+            sd + "/": "false",
+            "/sdcard": "false",
+            "/": "false",
+            "/data/x": "false",
+            sd + "/a/../b": "false",
+            sd + "/a//b": "false",
+            sd + "/a\nb": "false",
+        }
+        for path, expected in rule_cases.items():
+            self.assertEqual(j("safepath", "rule", b64(path)), expected, path)
+
+        root_cases = [
+            ("apkclean", sd + "/Download/a.apk", sd + "/Download"),
+            ("apkclean", sd + "/Download/sub/a.apk", sd + "/Download"),
+            ("apkclean", sd + "/Download/../x", "<null>"),
+            ("apkclean", sd + "/Download/.adgod-trash/x", "<null>"),
+            ("apkclean", sd + "/Download/x/", "<null>"),
+            ("apkclean", sd + "/DCIM/a.apk", "<null>"),
+            ("apkclean", "relative", "<null>"),
+            ("apkclean", sd + "/Download//a", "<null>"),
+            ("oldfile", sd + "/DCIM/Screenshots/a.png", sd + "/DCIM/Screenshots"),
+            ("logfiles", sd + "/Android/data/x/a.log", sd + "/Android/data"),
+            ("corpse", sd + "/Android/data/com.foo.bar", sd + "/Android/data"),
+            ("corpse", sd + "/Android/data/com.foo", sd + "/Android/data"),
+            ("corpse", sd + "/Android/data/comfoo", "<null>"),
+            ("corpse", sd + "/Android/data/com.foo.bar/sub", "<null>"),
+            ("cachetop", "/data/data/com.foo.bar/cache", "/data/data"),
+            ("cachetop", "/data/data/com.foo.bar/code_cache", "/data/data"),
+            ("cachetop", "/data/data/com.foo.bar/files", "<null>"),
+            ("brokenlink", sd + "/a/link", sd),
+            ("unknown", sd + "/a", "<null>"),
+            ("apkclean", "", "<null>"),
+        ]
+        for task_id, path, expected in root_cases:
+            self.assertEqual(j("selectionroot", task_id, b64(path)), expected, (task_id, path))
+            allowed = "true" if expected != "<null>" else "false"
+            self.assertEqual(j("selectionallowed", task_id, b64(path)), allowed, (task_id, path))
+
+        self.assertEqual(j("norm", b64(sd + "/a///")), sd + "/a")
+        self.assertEqual(j("classify", "dupscan"), "true|true")
+        self.assertEqual(j("classify", "apkclean"), "false|true")
+        self.assertEqual(j("classify", "trash1"), "false|false")
+        self.assertEqual(j("classify", "null"), "false|false")
+
+    def test_rootenv_names_io_and_error_boundaries(self):
+        j = self.java
+        self.assertEqual(j("envnames", b64("scan.md")), "scan.md|扫描规则.md|true|7")
+        self.assertEqual(j("envnames", b64("CONFIG.MD")), "config.md|CONFIG.MD|true|7")
+        self.assertEqual(j("envnames", b64("config")), "config.md|config|true|7")
+        self.assertEqual(j("envnames", b64("../config.md")),
+                         "config.md|配置文件.md|true|7")
+        self.assertEqual(j("envnames", b64("unknown")), "unknown|unknown|false|7")
+        self.assertEqual(j("envnames", b64("a..b")), "|a..b|false|7")
+        self.assertEqual(j("envnames"), "||false|7")
+
+        with tempfile.TemporaryDirectory(prefix="adgod-rootenv-") as tmp:
+            base = Path(tmp)
+            files = base / "files"
+            admin = files / "admin"
+            admin.mkdir(parents=True)
+
+            # BOM is stripped on write and tolerated on read.
+            self.assertEqual(j("envwrite", "config.md", b64("\ufeffhello"), files_dir=files), "true")
+            self.assertEqual((admin / "config.md").read_bytes(), b"hello")
+            self.assertEqual(unb64(j("envread", "config.md", files_dir=files)), "hello")
+            (admin / "scan.md").write_bytes(b"\xef\xbb\xbfabc")
+            self.assertEqual(unb64(j("envread", "scan.md", files_dir=files)), "abc")
+
+            # Missing/empty/oversized private files fall back to assets for read,
+            # while readForTask fails closed instead of returning defaults.
+            self.assertTrue(unb64(j("envread", "whitelist.md", files_dir=files)).startswith("#"))
+            self.assertEqual(j("envreadtask", "unknown", files_dir=files),
+                             "ERR:IllegalArgumentException:配置文件无效")
+            self.assertEqual(j("envreadtask", "config.md", files_dir=files),
+                             "OK:" + b64("hello"))
+            (admin / "config.md").write_bytes(b"")
+            self.assertEqual(j("envreadtask", "config.md", files_dir=files),
+                             "ERR:IllegalStateException:读取配置失败：配置文件.md")
+            (admin / "config.md").write_bytes(b"x" * (8 * 1024 * 1024 + 1))
+            self.assertIn("清理垃圾=1", unb64(j("envread", "config.md", files_dir=files)))
+            self.assertEqual(j("envreadtask", "config.md", files_dir=files),
+                             "ERR:IllegalStateException:读取配置失败：配置文件.md")
+            self.assertEqual(j("envoversize", files_dir=files), "false")
+
+            # reset restores asset defaults and rejects unknown names.
+            self.assertEqual(j("envreset", "config.md", files_dir=files), "true")
+            self.assertEqual(unb64(j("envread", "config.md", files_dir=files)),
+                             CONFIG_ASSET.read_text(encoding="utf-8"))
+            self.assertEqual(j("envreset", "unknown", files_dir=files), "false")
+
+            # ensureAll migrates legacy Chinese-named files without overwriting.
+            legacy_dir = base / "legacy-files"
+            legacy_admin = legacy_dir / "admin"
+            legacy_admin.mkdir(parents=True)
+            (legacy_admin / "配置文件.md").write_text("legacy-config", encoding="utf-8")
+            self.assertEqual(j("envensure", files_dir=legacy_dir), "6")
+            self.assertEqual((legacy_admin / "config.md").read_text(encoding="utf-8"),
+                             "legacy-config")
+            self.assertFalse((legacy_admin / "配置文件.md").exists())
+            for name in ("dex2oat.md", "file_sort.md", "mounter_mover.md",
+                         "whitelist.md", "blacklist.md", "scan.md"):
+                self.assertTrue((legacy_admin / name).is_file(), name)
+
+            keep_dir = base / "keep-files"
+            keep_admin = keep_dir / "admin"
+            keep_admin.mkdir(parents=True)
+            (keep_admin / "config.md").write_text("custom", encoding="utf-8")
+            (keep_admin / "配置文件.md").write_text("legacy", encoding="utf-8")
+            self.assertEqual(j("envensure", files_dir=keep_dir), "6")
+            self.assertEqual((keep_admin / "config.md").read_text(encoding="utf-8"), "custom")
+            self.assertEqual((keep_admin / "配置文件.md").read_text(encoding="utf-8"), "legacy")
+
+    def test_rootshell_and_scheduler_helpers(self):
+        expected_rootshell = "|".join([
+            "''", "''", "'a'\\''b'",
+            "true", "true", "false", "false",
+            esc("out\nerr"), esc("err"), esc("out"), "0", "0",
+        ])
+        self.assertEqual(self.java("rootshell"), expected_rootshell)
+
+        config_cases = [
+            ("定时任务=1\n", "定时任务", "1"),
+            ("定时任务=1\r\n", "定时任务", "1"),
+            ("定时任务＝1\n", "定时任务", "1"),
+            ("# 定时任务=0\n定时任务=1\n定时任务=0\n", "定时任务", "1"),
+            ("定时任务 = 1 \n", "定时任务", "1"),
+            ("扫描时间=02:30\n", "扫描时间", "02:30"),
+            ("扫描时间=02:30\n", "不存在", ""),
+        ]
+        for text, key, expected in config_cases:
+            self.assertEqual(self.java("configvalue", b64(text), b64(key)), esc(expected),
+                             (text, key))
+
+    def test_task_metadata_consistency(self):
+        tasks = []
+        for line in self.java("tasks").splitlines():
+            task_id, name, group = line.split("|")
+            tasks.append((task_id, name, group))
+        self.assertEqual(len(tasks), 28)
+        ids = [t[0] for t in tasks]
+        self.assertEqual(len(set(ids)), 28)
+        groups = {}
+        for _, _, group in tasks:
+            groups[group] = groups.get(group, 0) + 1
+        self.assertEqual(groups, {"basic": 5, "cache": 5, "opt": 10, "analysis": 8})
+
+        schedule = []
+        for line in self.java("schedule").splitlines():
+            schedule.append(line.split("|"))
+        self.assertEqual(len(schedule), 12)
+        for task_id, switch_key, time_key in schedule:
+            self.assertIn(task_id, ids)
+            self.assertTrue(switch_key)
+            self.assertTrue(time_key)
+
+        main = MAIN.read_text(encoding="utf-8")
+        block = re.search(r"OneClickTaskConfigKeys = listOf\((.*?)\n\)", main, re.S).group(1)
+        pairs = re.findall(r'"([a-z0-9]+)" to "([^"]+)"', block)
+        self.assertEqual(len(pairs), 20)
+        self.assertEqual(len({p[0] for p in pairs}), 20)
+        self.assertEqual(len({p[1] for p in pairs}), 20)
+        non_analysis = {t[0] for t in tasks if t[2] != "analysis"}
+        self.assertEqual({p[0] for p in pairs}, non_analysis)
+
+        config_keys = set(re.findall(
+            r"^([^#=\s][^=\n]*?)=", CONFIG_ASSET.read_text(encoding="utf-8"), re.M))
+        for _, key in pairs:
+            self.assertIn(key, config_keys, key)
+        for _, switch_key, time_key in schedule:
+            self.assertIn(switch_key, config_keys, switch_key)
+            self.assertIn(time_key, config_keys, time_key)
+
+    # ------------------------------------------------------- generated shell
+
+    def test_delete_selected_scope_dedupe_and_special_names(self):
+        download = self.sd / "Download"
+        download.mkdir(parents=True)
+        pkg = download / "pkg.apk"
+        pkg.write_bytes(b"12345")
+        special = download / "a'b\tc\n.apk"
+        special.write_bytes(b"abc")
+        wrong = download / "wrong.txt"
+        wrong.write_bytes(b"x")
+        link = download / "link.apk"
+        link.symlink_to(pkg)
+        dcim = self.sd / "DCIM"
+        dcim.mkdir(parents=True)
+        outside = dcim / "x.apk"
+        outside.write_bytes(b"y")
+
+        device = lambda p: "/storage/emulated/0/" + str(p.relative_to(self.sd))
+        device_paths = [
+            device(pkg), device(pkg), device(special), device(wrong), device(link),
+            device(outside), "/storage/emulated/0/Download/../DCIM/x.apk",
+        ]
+        script = self.java("delete", "apkclean", *[b64(p) for p in device_paths])
+        script = self.sandbox(script)
+        replacements = [
+            (device(pkg), pkg), (device(special), special), (device(wrong), wrong),
+            (device(link), link), (device(outside), outside),
+        ]
+        for dev, actual in replacements:
+            script = script.replace(b64(dev), b64(str(actual)))
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|8", result.stdout)
+        self.assertEqual(result.stdout.count("已删除 "), 2, result.stdout)
+        self.assertFalse(pkg.exists())
+        self.assertFalse(special.exists())
+        self.assertTrue(wrong.exists())
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(outside.exists())
+
+        empty_script = self.java("delete", "apkclean")
+        result = self.run_script(empty_script)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("没有已授权的勾选项目", result.stderr)
+
+    def test_trash_selected_generated_script_and_index_guards(self):
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+
+        def device(path: Path) -> str:
+            return "/storage/emulated/0/" + str(path.relative_to(self.sd))
+
+        def run_trash_selected(items, restore, records):
+            index.write_text("".join(records), encoding="utf-8")
+            args = ["trashselected", "true" if restore else "false"]
+            for item in items:
+                if item is None:
+                    args.append("<null>")
+                elif len(item) != 2:
+                    args.append(b64(item[0]))
+                else:
+                    args.append(b64(item[0] + "\u001f" + item[1]))
+            script = self.java(*args)
+            script = self.sandbox(script)
+            for dev, actual in replacements:
+                script = script.replace(b64(dev), b64(str(actual)))
+            return self.run_script(script)
+
+        # Restore one item.
+        dest = trash / "obj1"
+        dest.write_text("payload", encoding="utf-8")
+        orig = self.sd / "restored.txt"
+        replacements = [(device(dest), dest), (device(orig), orig)]
+        result = run_trash_selected([(device(dest), device(orig))], True,
+                                    [record(dest, orig)])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+        self.assertEqual(orig.read_text(encoding="utf-8"), "payload")
+        self.assertFalse(dest.exists())
+        self.assertEqual(index.read_text(encoding="utf-8"), "")
+
+        # Permanent delete one item, counting bytes.
+        dest2 = trash / "obj2"
+        dest2.write_bytes(b"1234567")
+        orig2 = self.sd / "orig2.txt"
+        replacements = [(device(dest2), dest2), (device(orig2), orig2)]
+        result = run_trash_selected([(device(dest2), device(orig2))], False,
+                                    [record(dest2, orig2)])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|7", result.stdout)
+        self.assertFalse(dest2.exists())
+        self.assertEqual(index.read_text(encoding="utf-8"), "")
+
+        # Invalid items are ignored without deleting anything or breaking the script.
+        dest3 = trash / "obj3"
+        dest3.write_text("x", encoding="utf-8")
+        orig3 = self.sd / "orig3.txt"
+        replacements = [(device(dest3), dest3), (device(orig3), orig3)]
+        valid_record = record(dest3, orig3)
+        result = run_trash_selected([None, ["only-one-field"]], False, [valid_record])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=0|0", result.stdout)
+        self.assertTrue(dest3.exists())
+        self.assertEqual(index.read_text(encoding="utf-8"), valid_record)
+
+        # Restore must reject original paths ending in '/' (would move into a directory).
+        dest4 = trash / "obj4"
+        dest4.write_text("payload", encoding="utf-8")
+        orig4 = self.sd / "dir"
+        bad_record = record(dest4, str(orig4) + "/")
+        index.write_text(bad_record, encoding="utf-8")
+        script = self.sandbox(self.java("trashrestore"))
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=0|0", result.stdout)
+        self.assertTrue(dest4.exists())
+        self.assertFalse(orig4.exists())
+        self.assertEqual(index.read_text(encoding="utf-8"), bad_record)
+
+        # trashListScript skips missing destinations and invalid records.
+        valid_dest = trash / "obj5"
+        valid_dest.write_bytes(b"12345")
+        valid_orig = self.sd / "orig5.txt"
+        missing_dest = trash / "missing"
+        index.write_text(
+            record(valid_dest, valid_orig)
+            + record(missing_dest, self.sd / "orig-missing")
+            + bad_record,
+            encoding="utf-8",
+        )
+        script = self.sandbox(self.java("trashlist"))
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = [line for line in result.stdout.splitlines()
+                 if line.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(lines), 1, result.stdout)
+        fields = lines[0].split("\t")
+        self.assertEqual(len(fields), 4, fields)
+        self.assertEqual(fields[1], "5")
+        self.assertEqual(base64.b64decode(fields[2]).decode("utf-8"), str(valid_dest))
+        self.assertEqual(base64.b64decode(fields[3]).decode("utf-8"), str(valid_orig))
+
+    def test_protocol_decode_item_and_trash_pair_guards(self):
+        protocol = self.java("protocol")
+        script = protocol + (
+            "\nadgod_decode_item ''; echo \"empty=$?\"\n"
+            "adgod_decode_item 'YQ=='; echo \"ok=$? decoded=$ADGOD_DECODED\"\n"
+            "adgod_decode_item 'YQ'; echo \"nopad=$?\"\n"
+            "adgod_decode_item '%%%'; echo \"bad=$?\"\n"
+            "adgod_decode_item 'YQ==='; echo \"pad=$?\"\n"
+            "adgod_emit_item 5 '/a b'; echo \"emit=$?\"\n"
+        )
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("empty=1", result.stdout)
+        self.assertIn("ok=0 decoded=a", result.stdout)
+        self.assertIn("nopad=1", result.stdout)
+        self.assertIn("bad=1", result.stdout)
+        self.assertIn("pad=1", result.stdout)
+        self.assertIn("emit=0", result.stdout)
+        self.assertIn("ADGOD_ITEM_B64\t5\t" + b64("/a b"), result.stdout)
+
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        funcs = self.java("trashfuncs")
+        overrides = (
+            f"\nADGOD_SD={shlex.quote(str(self.sd))}\n"
+            f"ADGOD_TRASH_DIR={shlex.quote(str(trash))}\n"
+            f"ADGOD_INDEX_DIR={shlex.quote(str(self.index_dir))}\n"
+        )
+        cmd = funcs + overrides + (
+            f"adgod_pair_safe {shlex.quote(str(trash / 'obj'))} "
+            f"{shlex.quote(str(self.sd / 'dir') + '/')}; echo trailing=$?\n"
+            f"adgod_pair_safe {shlex.quote(str(trash / 'obj'))} "
+            f"{shlex.quote(str(self.sd / 'file'))}; echo normal=$?\n"
+            f"adgod_pair_safe {shlex.quote(str(trash / 'obj'))} "
+            f"{shlex.quote(str(self.sd / '..' / 'x'))}; echo traversal=$?\n"
+            f"adgod_pair_safe {shlex.quote(str(trash / '.indexX'))} "
+            f"{shlex.quote(str(self.sd / 'file'))}; echo leaf=$?\n"
+        )
+        result = self.run_script(cmd)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("trailing=1", result.stdout)
+        self.assertIn("normal=0", result.stdout)
+        self.assertIn("traversal=1", result.stdout)
+        self.assertIn("leaf=1", result.stdout)
+
+    def test_trash1_rejects_trailing_slash_blacklist_roots(self):
+        self.write_cfg("blacklist.md", "/storage/emulated/0/\n/data/local/tmp/\n")
+        (self.sd / "Documents").mkdir(parents=True)
+        (self.sd / "Documents" / "keep.txt").write_text("keep", encoding="utf-8")
+        (self.restricted / "keep.txt").write_text("keep2", encoding="utf-8")
+        script = self.sandbox(self.java("script", "trash1"))
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=0|0", result.stdout)
+        self.assertTrue((self.sd / "Documents" / "keep.txt").exists())
+        self.assertTrue((self.restricted / "keep.txt").exists())
+
+    def test_dex2_actual_filter_and_self_exclusion(self):
+        bindir = self.root / "bin"
+        bindir.mkdir()
+        cmd_log = self.root / "cmd.log"
+        (bindir / "pm").write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = list ]; then\n"
+            "  printf 'package:com.example.a\\npackage:com.other.b\\npackage:com.adgod.app\\n'\n"
+            "  exit 0\n"
+            "fi\n"
+            "exit 1\n"
+        )
+        (bindir / "cmd").write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"$*\" >> {shlex.quote(str(cmd_log))}\n"
+            "exit 0\n"
+        )
+        for p in bindir.iterdir():
+            p.chmod(0o755)
+
+        self.write_cfg("dex2oat.md",
+                       "编译模式=speed-profile\n编译应用=com.example.*\n"
+                       "强制重新编译=0\n加速编译=0\n")
+        result = self.run_script(self.sandbox(self.java("script", "dex2")), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+        calls = cmd_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn("package compile -m speed-profile com.example.a", calls[0])
+        self.assertNotIn("-f", calls[0])
+        self.assertNotIn("com.other.b", calls[0])
+        self.assertNotIn("com.adgod.app", calls[0])
+
+        cmd_log.write_text("", encoding="utf-8")
+        self.write_cfg("dex2oat.md",
+                       "编译模式=speed\n编译应用=app\n强制重新编译=1\n加速编译=1\n")
+        result = self.run_script(self.sandbox(self.java("script", "dex2")), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|0", result.stdout)
+        calls = cmd_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(calls), 2, calls)
+        self.assertTrue(all("com.adgod.app" not in line for line in calls), calls)
+        self.assertTrue(any("com.example.a" in line for line in calls), calls)
+        self.assertTrue(any("com.other.b" in line for line in calls), calls)
+        self.assertTrue(all("-f -j 4" in line for line in calls), calls)
+
+    # ------------------------------------------------ round 9 empty/estimate safety
+
+    def tool_dir(self, tools: dict[str, str]) -> Path:
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        for name, body in tools.items():
+            p = bindir / name
+            p.write_text(body, encoding="utf-8")
+            p.chmod(0o755)
+        return bindir
+
+    def test_empty_preserves_nomedia_and_counts_estimate(self):
+        cache = self.sd / "Android" / "data" / "com.example.app" / "cache"
+        cache.mkdir(parents=True)
+        (cache / ".nomedia").write_bytes(b"")
+        (cache / "empty.tmp").write_bytes(b"")
+        (cache / "sub").mkdir()
+        common = self.sd / ".cache"
+        common.mkdir(parents=True)
+        (common / ".nomedia").write_bytes(b"")
+        (common / "empty.bin").write_bytes(b"")
+        (common / "empty_sub").mkdir()
+
+        estimate = self.run_script(self.sandbox(self.java("estimate", "empty")))
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=4|0", estimate.stdout)
+        self.assertTrue((cache / ".nomedia").exists())
+        self.assertTrue((cache / "empty.tmp").exists())
+
+        result = self.run_script(self.sandbox(self.java("script", "empty")))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=4|0", result.stdout)
+        self.assertTrue((cache / ".nomedia").exists(), "Android/data cache .nomedia was deleted")
+        self.assertTrue((common / ".nomedia").exists(), ".cache .nomedia was deleted")
+        self.assertFalse((cache / "empty.tmp").exists())
+        self.assertFalse((common / "empty.bin").exists())
+        self.assertFalse((cache / "sub").exists())
+        self.assertFalse((common / "empty_sub").exists())
+
+    def test_trash1_preserves_nomedia_markers(self):
+        thumb = self.sd / ".thumbnails"
+        thumb.mkdir(parents=True)
+        (thumb / ".nomedia").write_bytes(b"")
+        (thumb / "junk.tmp").write_bytes(b"abc")
+
+        estimate = self.run_script(self.sandbox(self.java("estimate", "trash1")))
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=1|3", estimate.stdout)
+
+        result = self.run_script(self.sandbox(self.java("script", "trash1")))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|3", result.stdout)
+        self.assertTrue((thumb / ".nomedia").exists(), ".nomedia marker was deleted")
+        self.assertFalse((thumb / "junk.tmp").exists())
+
+    def test_emptydir_protects_android_and_markers_and_estimates_once(self):
+        download = self.sd / "Download"
+        (download / "empty1" / "empty2").mkdir(parents=True)
+        (download / "keep.txt").write_text("keep", encoding="utf-8")
+        protected = [
+            self.sd / "Android" / "data" / "com.app" / "files",
+            self.sd / "Android" / "obb" / "com.game",
+            self.sd / "Android" / "media" / "com.media",
+            self.sd / "Android" / "data" / "empty_pkg",
+            self.sd / "Documents" / ".stfolder",
+            self.sd / ".trash-storage" / "DCIM",
+            self.sd / ".adgod-trash" / "old",
+            self.sd / "DCIM" / "Camera",
+        ]
+        for p in protected:
+            p.mkdir(parents=True, exist_ok=True)
+
+        estimate = self.run_script(self.sandbox(self.java("estimate", "emptydir")))
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        # Only Download/empty1/empty2 is an unprotected empty leaf; the old
+        # three-pass estimate triple-counted it and counted protected dirs.
+        self.assertIn("STAT=1|0", estimate.stdout)
+
+        result = self.run_script(self.sandbox(self.java("script", "emptydir")))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|0", result.stdout)
+        self.assertFalse((download / "empty1").exists())
+        self.assertTrue((download / "keep.txt").exists())
+        for p in protected:
+            self.assertTrue(p.exists(), f"protected directory removed: {p}")
+
+    def test_trash1_rmdir_estimate_respects_whitelist(self):
+        custom = self.sd / "custom"
+        (custom / "keepdir").mkdir(parents=True)
+        (custom / "other").mkdir(parents=True)
+        (custom / "file.txt").write_text("x", encoding="utf-8")
+        self.write_cfg("whitelist.md", "/storage/emulated/0/custom/keepdir\n")
+        self.write_cfg("blacklist.md", "/storage/emulated/0/custom\n")
+
+        estimate = self.run_script(self.sandbox(self.java("estimate", "trash1")))
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=2|1", estimate.stdout)
+
+        result = self.run_script(self.sandbox(self.java("script", "trash1")))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|1", result.stdout)
+        self.assertTrue((custom / "keepdir").exists(), "whitelisted empty dir was removed")
+        self.assertFalse((custom / "other").exists())
+        self.assertFalse((custom / "file.txt").exists())
+
+    def test_estimate_dex2_applies_pattern_and_self_exclusion(self):
+        bindir = self.tool_dir({
+            "pm": (
+                "#!/bin/sh\n"
+                "if [ \"$1\" = list ]; then\n"
+                "  printf 'package:com.example.a\\npackage:com.other.b\\npackage:com.adgod.app\\n'\n"
+                "  exit 0\n"
+                "fi\n"
+                "exit 1\n"
+            ),
+            "cmd": "#!/bin/sh\nexit 0\n",
+        })
+        self.write_cfg("dex2oat.md",
+                       "编译模式=speed-profile\n编译应用=com.example.*\n"
+                       "强制重新编译=0\n加速编译=0\n")
+        result = self.run_script(self.sandbox(self.java("estimate", "dex2")), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+
+        self.write_cfg("dex2oat.md",
+                       "编译模式=speed-profile\n编译应用=app\n"
+                       "强制重新编译=0\n加速编译=0\n")
+        result = self.run_script(self.sandbox(self.java("estimate", "dex2")), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|0", result.stdout)
+
+    def test_estimate_dbvacuum_scope_and_self_exclusion(self):
+        data_dir = self.data / "data"
+        (data_dir / "com.example.app" / "databases").mkdir(parents=True)
+        (data_dir / "com.example.app" / "databases" / "a.db").write_bytes(b"db")
+        nested = data_dir / "com.example.app" / "databases" / "nested"
+        nested.mkdir()
+        (nested / "b.db").write_bytes(b"db")
+        (data_dir / "com.adgod.app" / "databases").mkdir(parents=True)
+        (data_dir / "com.adgod.app" / "databases" / "self.db").write_bytes(b"db")
+        bindir = self.tool_dir({"sqlite3": "#!/bin/sh\nexit 0\n"})
+        result = self.run_script(self.sandbox(self.java("estimate", "dbvacuum")), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+
+    # ----------------------------------------------------- Kotlin shell/template
+
+    def test_rootdirectory_shell_templates(self):
+        source = ROOT_DIRECTORY.read_text(encoding="utf-8")
+        templates = re.findall(r'\$\$"""\n(.*?)\n\s*"""', source, re.S)
+        self.assertEqual(len(templates), 2, templates)
+        read_tpl, sizes_tpl = templates
+
+        entries_dir = self.root / "entries"
+        entries_dir.mkdir()
+        names = ["normal.txt", "space name.txt", "tab\tname.txt", "newline\nname.txt",
+                 "中文.txt", "-dash", "quote'name", "dir"]
+        (entries_dir / "normal.txt").write_bytes(b"abc")
+        (entries_dir / "space name.txt").write_bytes(b"12345")
+        (entries_dir / "tab\tname.txt").write_bytes(b"123")
+        (entries_dir / "newline\nname.txt").write_bytes(b"1")
+        (entries_dir / "中文.txt").write_bytes(b"12")
+        (entries_dir / "-dash").write_bytes(b"1")
+        (entries_dir / "quote'name").write_bytes(b"1")
+        (entries_dir / "dir").mkdir()
+        (entries_dir / "dir" / "sub.txt").write_text("x", encoding="utf-8")
+        (entries_dir / "link").symlink_to(entries_dir / "normal.txt")
+
+        def render_read(target: Path) -> str:
+            parent = target.parent if target.parent is not None else Path("/")
+            script = read_tpl.replace("$${RootShell.quote(target.path)}", shlex.quote(str(target)))
+            script = script.replace('$${RootShell.quote(target.parent ?: "/")}',
+                                    shlex.quote(str(parent)))
+            return script
+
+        result = self.run_script(render_read(entries_dir))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.startswith("D\n"))
+        body = result.stdout[2:]
+        self.assertTrue(body.endswith("//\n"), repr(body[-40:]))
+        records = body.split("//\n")[:-1]
+        self.assertEqual(len(records), len(names) + 1)  # + symlink
+        parsed = {}
+        for rec in records:
+            mode, size, raw_name = rec.split(" ", 2)
+            name = raw_name.removeprefix("./")
+            parsed[name] = (mode[0], int(size))
+        for name in names:
+            self.assertIn(name, parsed, parsed)
+        self.assertEqual(parsed["normal.txt"], ("-", 3))
+        self.assertEqual(parsed["space name.txt"], ("-", 5))
+        self.assertEqual(parsed["newline\nname.txt"], ("-", 1))
+        self.assertEqual(parsed["dir"][0], "d")
+        self.assertEqual(parsed["link"][0], "l")
+
+        file_target = entries_dir / "normal.txt"
+        result = self.run_script(render_read(file_target))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.startswith("F\n"))
+        self.assertIn("./normal.txt//", result.stdout)
+
+        missing_target = entries_dir / "gone.txt"
+        result = self.run_script(render_read(missing_target))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.startswith("F\n"))
+        self.assertNotIn("./gone.txt//", result.stdout)
+
+        missing_parent = self.root / "no-such-dir" / "target"
+        result = self.run_script(render_read(missing_parent))
+        self.assertEqual(result.returncode, 3, result.stderr)
+
+        sizes_dir = self.root / "sizes"
+        sizes_dir.mkdir()
+        for name, content in (("a", b"x" * 5000), ("space dir", b"y" * 6000),
+                              ("中文", b"z" * 7000), ("quote'name", b"q" * 8000)):
+            p = sizes_dir / name
+            p.mkdir()
+            (p / "f.bin").write_bytes(content)
+        names_for_sizes = ["a", "space dir", "missing", "中文", "quote'name"]
+        args = " ".join(shlex.quote("./" + n) for n in names_for_sizes)
+        script = sizes_tpl.replace("$${RootShell.quote(directory.path)}",
+                                   shlex.quote(str(sizes_dir))).replace("$$args", args)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.split("\n")
+        self.assertEqual(len(lines), len(names_for_sizes) + 1)
+        self.assertEqual(lines[-1], "")
+        for idx, name in enumerate(names_for_sizes):
+            if name == "missing":
+                self.assertEqual(lines[idx], "?")
+            else:
+                self.assertRegex(lines[idx], r"^[0-9]+$")
+                self.assertGreater(int(lines[idx]), 0)
+        empty_script = sizes_tpl.replace("$${RootShell.quote(directory.path)}",
+                                         shlex.quote(str(sizes_dir))).replace("$$args", "")
+        result = self.run_script(empty_script)
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+
+        parser = source
+        self.assertIn("val header = result.out.take(2)", parser)
+        self.assertLess(parser.index("result.timeout ->"), parser.index("result.exit == RootShell.Result.NO_SU"))
+        self.assertLess(parser.index("result.exit == RootShell.Result.NO_SU"), parser.index("result.exit == 3"))
+        self.assertIn('header != "D\\n" && header != "F\\n"', parser)
+        self.assertIn('result.out.indexOf("//\\n", start)', parser)
+        self.assertIn("start = end + 3", parser)
+        self.assertIn("split(' ', limit = 3)", parser)
+        self.assertIn('removePrefix("./")', parser)
+        for guard in ("name.isEmpty()", "'/' in name", 'name == "."', 'name == ".."',
+                      "'\\u0000' in name", "bytes == null", "fields[0].isEmpty()"):
+            self.assertIn(guard, parser)
+        self.assertIn("compareByDescending<DirectoryEntry> { it.name == focus }", parser)
+        self.assertIn("thenByDescending { it.isDirectory }", parser)
+        self.assertIn("thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }", parser)
+        self.assertIn('incomplete -> "目录读取不完整，部分项目可能未显示"', parser)
+        self.assertIn('focus != null && entries.firstOrNull()?.name != focus -> "原路径已不存在，已打开所在目录"', parser)
+        self.assertIn('entries.isEmpty() -> "空文件夹"', parser)
+        self.assertIn("result.ok() && !result.truncated && lines.size == names.size + 1", parser)
+        self.assertIn("kb?.times(1024L)", parser)
+
+    def test_scanmodels_protocol_and_display_contract(self):
+        source = SCAN_MODELS.read_text(encoding="utf-8")
+        body = extract_fun_body(source, "decodeProtocolPath")
+        regex_literal = re.search(r'Regex\("((?:[^"\\]|\\.)*)"\)', body).group(1)
+        pattern = re.compile(kotlin_string_literal_to_python(regex_literal))
+        for ok in (b64("/data/local/tmp/a"), b64("/a"), "YQ==", "YQ"):
+            self.assertIsNotNone(pattern.fullmatch(ok), ok)
+        for bad in ("", "YQ===", "Y Q==", "YQ--", "YQ\n", "a=b=", "YQ==\t"):
+            self.assertIsNone(pattern.fullmatch(bad), bad)
+
+        self.assertIn('if (encoded.isEmpty() || !encoded.matches(Regex(', body)
+        self.assertIn("Base64.decode(encoded, Base64.NO_WRAP)", body)
+        self.assertIn("catch (_: IllegalArgumentException)", body)
+        self.assertIn("Base64.encodeToString(bytes, Base64.NO_WRAP) != encoded", body)
+        self.assertIn("Charsets.UTF_8.newDecoder()", body)
+        self.assertIn(".onMalformedInput(CodingErrorAction.REPORT)", body)
+        self.assertIn(".onUnmappableCharacter(CodingErrorAction.REPORT)", body)
+        self.assertIn("catch (_: CharacterCodingException)", body)
+        self.assertIn("if (!path.startsWith('/') || '\\u0000' in path) return null", body)
+
+        display = extract_fun_body(source, "displayCandidatePath")
+        order = [
+            "ch == '\\n' -> append(\"\\\\n\")",
+            "ch == '\\r' -> append(\"\\\\r\")",
+            "ch == '\\t' -> append(\"\\\\t\")",
+            "Character.isISOControl(ch) -> append(\"\\\\u\").append(ch.code.toString(16).padStart(4, '0'))",
+            "else -> append(ch)",
+        ]
+        positions = [display.index(token) for token in order]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("nextRowId.incrementAndGet()", source)
+        self.assertIn("val nextRowId = AtomicLong()", source)
+        self.assertIn("mutableStateMapOf<Long, ScanItem>()", source)
+
+    def test_frame_metrics_contract(self):
+        source = FRAME_METRICS.read_text(encoding="utf-8")
+        header_block = re.search(
+            r'appendLine\(\n\s*("elapsed_ms.*?),\n\s*\)', source, re.S).group(1)
+        literals = re.findall(r'"((?:[^"\\]|\\.)*)"', header_block)
+        header = "".join(kotlin_string_literal_to_python(x) for x in literals)
+        columns = header.split("\t")
+        self.assertEqual(columns, [
+            "elapsed_ms", "intended_vsync_ns", "frame_ms", "deadline_ms",
+            "target_period_ms", "first_draw", "deadline_miss", "deadline_basis",
+            "estimated_missed_vsyncs", "largest_stage_hint", "collection_callback_drops",
+            "surface_type", "ui_location", "input_ms", "animation_ms", "layout_measure_ms",
+            "draw_ms", "sync_ms", "command_issue_ms", "swap_buffers_ms", "unknown_delay_ms",
+            "gpu_ms",
+        ])
+        row_block = source[source.index("for (sample in snapshot) {"):source.index("if (snapshot.isEmpty())")]
+        field_lines = re.findall(r"^\s*(?:append|appendLine)\(", row_block, re.M)
+        self.assertEqual(len(field_lines), 22)
+        self.assertEqual(row_block.count(".append('\\t')"), 21)
+        self.assertIn("appendLine(formatMillis(sample.gpuNanos))", row_block)
+        self.assertIn("append(tsv(sample.surfaceType)).append('\\t')", row_block)
+        self.assertIn("append(tsv(sample.uiLocation)).append('\\t')", row_block)
+        self.assertIn("append(sample.elapsedNanos / NANOS_PER_MILLI)", row_block)
+        for token in (
+            'appendLine("[帧时间记录]")',
+            'appendLine("started_at=" + startedAt)',
+            'appendLine("enabled=" + captured.enabled)',
+            'appendLine("retained=" + snapshot.size + "/" + capacity + "; total_samples=" + captured.totalSamples)',
+            'appendLine("ui_deadline_misses=" + captured.totalDeadlineMisses +',
+            'appendLine("collection_callback_drops=" + captured.totalListenerCallbackDrops)',
+            'if (snapshot.isEmpty()) appendLine("暂无帧采样")',
+        ):
+            self.assertIn(token, source)
+
+        for token in (
+            "private val capacity = maxSamples.coerceAtLeast(1)",
+            "val input = nonNegative(frame.getMetric(FrameMetrics.INPUT_HANDLING_DURATION))",
+            "if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {",
+            "nonNegative(frame.getMetric(FrameMetrics.GPU_DURATION))",
+            "nonNegative(frame.getMetric(FrameMetrics.DEADLINE))",
+            "val periodNanos = targetPeriodNanos.coerceAtLeast(1L)",
+            'val deadlineBasis = if (deadlineNanos > 0L) "frame_deadline" else "display_period_fallback"',
+            "val frameBudgetNanos = if (deadlineNanos > 0L) deadlineNanos else periodNanos",
+            "val deadlineMiss = !firstDraw && frameNanos > frameBudgetNanos",
+            "(ceil(frameNanos.toDouble() / periodNanos).toInt() - 1).coerceAtLeast(1)",
+            "if (samples.size == capacity) samples.removeFirst()",
+            "samples.addLast(sample)",
+            "totalSamples++",
+            "totalDeadlineMisses++",
+            "totalEstimatedMissedVsyncs += missedVsyncs",
+            "totalListenerCallbackDrops += callbackDrops",
+            "val frame = FrameMetrics(metrics)",
+            "catch (_: Throwable) {",
+            "samples.clear()",
+            "totalSamples = 0L",
+            "totalDeadlineMisses = 0L",
+            "totalEstimatedMissedVsyncs = 0L",
+            "totalListenerCallbackDrops = 0L",
+            "if (closed) return",
+            "callbackThread?.quitSafely()",
+            "processingThread?.quitSafely()",
+            'const val DEFAULT_MAX_SAMPLES = 1_200',
+            'const val NANOS_PER_MILLI = 1_000_000L',
+            'const val DEFAULT_FRAME_PERIOD_NANOS = 16_666_667L',
+            'String.format(Locale.US, "%.3f", nanos.toDouble() / NANOS_PER_MILLI)',
+            "value.filterNot { it.isISOControl() }.trim().take(96)",
+            "cleaned.ifEmpty { fallback }",
+            "value.replace('\\t', ' ').replace('\\r', ' ').replace('\\n', ' ')",
+            "val refreshRate = activity.window.decorView.display?.refreshRate",
+            "refreshRate != null && refreshRate.isFinite() && refreshRate > 0f",
+            "(1_000_000_000.0 / refreshRate.toDouble()).toLong().coerceAtLeast(1L)",
+        ):
+            self.assertIn(token, source, token)
+
+        self.assertNotIn("maxByOrNull", source)
+        self.assertNotIn("arrayOf(", source)
+        self.assertIn('var best = "unknown"', source)
+        self.assertIn("var bestNanos = 0L", source)
+        chain = re.findall(
+            r'if \((\w+) > bestNanos\) \{ bestNanos = \1; best = "([a-z_]+)" \}', source)
+        self.assertEqual([(var, stage) for var, stage in chain], [
+            ("unknownDelay", "unknown_delay"), ("input", "input"),
+            ("animation", "animation"), ("layoutMeasure", "layout_measure"),
+            ("draw", "draw"), ("sync", "sync"), ("commandIssue", "command_issue"),
+            ("swapBuffers", "swap_buffers"), ("gpu", "gpu"),
+        ])
+
+    def test_main_activity_regexes_and_contracts(self):
+        main = MAIN.read_text(encoding="utf-8")
+
+        def regex_literal(name: str) -> re.Pattern:
+            literal = re.search(
+                rf'private val {name} = Regex\("""(.*?)"""\)', main, re.S).group(1)
+            return re.compile(literal)
+
+        log_path = regex_literal("logPath")
+        df_paths = regex_literal("dfPaths")
+        duplicate_size = regex_literal("duplicateSize")
+
+        cases = [
+            ("/data/a", "/data/a"),
+            ("== /data/a TOP20 ==", "/data/a TOP20 =="),
+            ("重复: /p (12 字节)", "/p (12 字节)"),
+            ("path /a/b", "/a/b"),
+            ("a\t/path", "/path"),
+            ("a：/path", "/path"),
+            ("a\r\n/path", "/path"),
+            ("a /p1 /p2", "/p1 /p2"),
+        ]
+        for text, expected in cases:
+            match = log_path.search(text)
+            self.assertIsNotNone(match, text)
+            self.assertEqual(match.group(1), expected, text)
+        for text in ("http://x/y", "//foo", " / foo"):
+            self.assertIsNone(log_path.search(text), text)
+
+        df = df_paths.match("/dev/block/dm-1 100G 50G 50G 50% /data")
+        self.assertIsNotNone(df)
+        self.assertEqual((df.group(1), df.group(2)), ("/dev/block/dm-1", "/data"))
+        self.assertIsNone(df_paths.match("/dev/block/dm-1 100G 50G 50G 50%"))
+        self.assertIsNotNone(duplicate_size.search("x (12 字节)"))
+        self.assertIsNone(duplicate_size.search("x (12 字节) y"))
+        self.assertIsNone(duplicate_size.search("x (字节)"))
+
+        for token in (
+            "val ascii = line.indexOf('=')",
+            "val full = line.indexOf('＝')",
+            "else -> minOf(ascii, full)",
+            "if (idx <= 0) return null",
+            "val key = line.substring(0, idx).trim()",
+            "if (key.isEmpty()) return null",
+            "return key to line.substring(idx + 1).trim()",
+            'if (t.isEmpty() || t.startsWith("#")) continue',
+            "if (kv.first == key) return kv.second",
+            "if (v == \"0\" || v == \"1\") \"switch\" else \"param\"",
+            'note = pendingNote.ifEmpty { explainKey(k) }',
+            't.contains("|") -> {',
+            "configLines.add(ConfigLine(\"rule\", initialValue = t, note = pendingNote))",
+            "pendingNote = \"\"",
+            'configLines.add(ConfigLine("raw", raw = line))',
+            "fun addConfigRule()",
+            "val lastStructured = configLines.indexOfLast { it.kind != \"raw\" }",
+            "val insertAt = if (lastStructured >= 0) lastStructured + 1 else 0",
+            "configLines.add(insertAt, ConfigLine(\"rule\", initialValue = \"/storage/emulated/0/\"))",
+            '"switch", "param" -> "$key=$value"',
+            '"rule", "path" -> value.replace("\\r", "").replace("\\n", "").trim()',
+            "private const val STATE_TAB = \"ui_tab\"",
+            "private const val STATE_LOG_EXPANDED = \"ui_log_expanded\"",
+            "private const val STATE_LAST_MS = \"ui_last_ms\"",
+            "tab = state.getInt(STATE_TAB, 0).coerceIn(0, TabNames.lastIndex)",
+            "logExpanded = state.getBoolean(STATE_LOG_EXPANDED, false)",
+            "lastMs = state.getLong(STATE_LAST_MS, -1L)",
+            "state.putInt(STATE_TAB, tab.coerceIn(0, TabNames.lastIndex))",
+            "if (index !in TabNames.indices || tab == index) return",
+            "if (!path.startsWith('/') || '\\u0000' in path || browseTarget != null) return",
+            "val maxBytes = 64 * 1024",
+            "raf.seek(start)",
+            "raf.readFully(bytes)",
+            "if (start > 0L) text = text.substringAfter('\\n', \"\")",
+            "text.lineSequence().filter { it.isNotBlank() }.toList().takeLast(400)",
+            "val visible = lines.filter { it.isNotBlank() }",
+            "logLines = (logLines + visible).takeLast(400)",
+            "logFile.length() > 2_000_000L",
+            "logFile.readText().takeLast(1_000_000)",
+            ".takeLast(200000).ifBlank { \"暂无日志\" }",
+            "val complete = result.out.lineSequence().any { it == \"ADGOD_SCAN_DONE\" }",
+            "val fields = line.split('\\t', limit = 4)",
+            "if (fields.size != 3 || fields[0] != \"ADGOD_ITEM_B64\")",
+            "val size = fields[1].toLongOrNull()?.takeIf { it >= 0L }",
+            "val path = decodeProtocolPath(fields[2])",
+            "if (!Cleaner.isSelectionPathAllowed(batch.id, path))",
+            "if (invalidProtocol) emptyList() else parsed",
+            "val p = line.split('\\t', limit = 5)",
+            "if (p.size != 4 || p[0] != \"ADGOD_ITEM_B64\" || size == null || dest == null || orig == null)",
+            "if (!r.ok() || r.truncated || invalidProtocol)",
+            "b < 1024 -> \"$b B\"",
+            'b < 1024 * 1024 -> String.format(Locale.US, "%.1f KB", b / 1024.0)',
+            'b < 1024L * 1024 * 1024 -> String.format(Locale.US, "%.1f MB", b / 1048576.0)',
+            'else -> String.format(Locale.US, "%.2f GB", b / 1073741824.0)',
+            "val elapsed = ms.coerceAtLeast(0L)",
+            "val seconds = elapsed / 1000L",
+            'seconds < 60L -> String.format(Locale.US, "%.1f 秒", elapsed / 1000.0)',
+            'seconds < 3600L -> "${seconds / 60} 分 ${seconds % 60} 秒"',
+            'else -> "${seconds / 3600} 小时 ${seconds % 3600 / 60} 分"',
+        ):
+            self.assertIn(token, main, token)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

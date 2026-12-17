@@ -351,18 +351,22 @@ internal class FrameMetricsRecorder(
             swapBuffers: Long,
             gpu: Long,
         ): String {
-            val stages = arrayOf(
-                "unknown_delay" to unknownDelay,
-                "input" to input,
-                "animation" to animation,
-                "layout_measure" to layoutMeasure,
-                "draw" to draw,
-                "sync" to sync,
-                "command_issue" to commandIssue,
-                "swap_buffers" to swapBuffers,
-                "gpu" to gpu,
-            )
-            return stages.maxByOrNull { it.second }?.takeIf { it.second > 0L }?.first ?: "unknown"
+            // Allocation-free equivalent of the previous stage-array max scan, executed once
+            // per recorded frame. Strict > keeps the earlier stage on ties, preserving the
+            // previous iteration order (unknown_delay, input, animation, layout_measure,
+            // draw, sync, command_issue, swap_buffers, gpu); all-zero input yields "unknown".
+            var best = "unknown"
+            var bestNanos = 0L
+            if (unknownDelay > bestNanos) { bestNanos = unknownDelay; best = "unknown_delay" }
+            if (input > bestNanos) { bestNanos = input; best = "input" }
+            if (animation > bestNanos) { bestNanos = animation; best = "animation" }
+            if (layoutMeasure > bestNanos) { bestNanos = layoutMeasure; best = "layout_measure" }
+            if (draw > bestNanos) { bestNanos = draw; best = "draw" }
+            if (sync > bestNanos) { bestNanos = sync; best = "sync" }
+            if (commandIssue > bestNanos) { bestNanos = commandIssue; best = "command_issue" }
+            if (swapBuffers > bestNanos) { bestNanos = swapBuffers; best = "swap_buffers" }
+            if (gpu > bestNanos) { bestNanos = gpu; best = "gpu" }
+            return best
         }
     }
 }

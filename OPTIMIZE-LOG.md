@@ -616,3 +616,68 @@
   - `oldFile` 的 xargs 报告与 `apkClean` 已是单 `find`，无需再动；`memtrim`/`f2fs`/`dex2`/`dbvacuum` 非遍历型任务本轮未涉及。
   - 真机验证项：合并 `find` 在真机 toybox 上的错误抑制与多根行为、`cachetop` TOP30 输出、`app` 任务在大包量设备上的耗时对比（预期从数百次孵化降到 2-4 次）。
 - 其他轮次遗留：`MainActivity.loadRecentLogLines` 窗口起始边界修复（见第 9 轮建议）仍未处理，适合并入 D 或 E 轮；`FrameMetricsRecorder` 真机复测待 B 轮。
+
+## 第 11 轮（2026-12-17）— 主题 B：玻璃 GPU 渲染（更深标准：每帧分配与原生对象重建）
+
+### 调研（/tmp/research，未进仓库）
+
+- **kyant BackDrop 2.0.1**（本次新拉取；GitHub `git clone` 网络不可达，改用 `curl` 从 Maven Central 拉 `io.github.kyant0:backdrop:2.0.1` 的 sources jar 解压到 `/tmp/research/kyant-backdrop-src`，Apache-2.0）：
+  - 读 `commonMain/.../DrawBackdropModifier.kt:244-388`：`DrawBackdropNode` 是 `ObserverModifierNode`，`onObservedReadsChanged → invalidateDrawCache → observeReads { updateEffects() }`；`updateEffects()`（:362-368）重跑 effects lambda 后整体重建 `graphicsLayer.renderEffect`，`draw()`（:316-335）每次绘制都 `recordLayer`（尺寸 = `size + 2*padding`，:285-304）。因此 effects lambda 内读到的每个动画状态变化都会触发一次完整的 effects 重跑 + 源层重录 + 重绘。
+  - 读 `effects/Blur.kt:9-29`、`effects/RenderEffect.kt:19-34`、`BackdropEffectScope.kt:59-63`、`RuntimeShaderCache.kt:14-16`：`apply()` 先 `renderEffect = null` 再执行 effects，`blur()`/`runtimeShaderEffect()` 每次调用都新建 `BlurEffect`/`RuntimeShaderEffect` 包装（仅 `RuntimeShader` 实例按 key 缓存，uniform 通过缓存实例原地 set）。即底栏动画期间每帧 3 处（base/折射 lens/标签 lens）effects 链重建是库 API 设计使然，消费方无法复用链对象（uniform 生效只能靠重建链 + 重新赋值）。
+  - 结论：这是本轮最大的每帧成本项，但只能在 fork 库或上游改造（Haze ADR-0003 式 RenderEffect 融合/缓存）后消除，本轮不动，记录为后续候选。
+- **mochi-compose**（`018fe69`，Apache-2.0）：
+  - 读 `basic/ButtonCore.kt:364-365,406-415,513-517,607-647`：形变 scale/shift 为 `mutableFloatStateOf`，只在 layer/draw lambda 读取，静止时不挂硬件图层；`engine/GlassBody.kt:140-158,339-358`：全部逐帧参数为 `() -> Float` lambda 经 `rememberUpdatedState` 在节点 draw 内消费。
+  - 读 `engine/GlassFlex.kt:96-104`、`LiquidPress.kt:28-32`、`anim/MochiMotionTokens.kt:68-69`：弹簧参数（ω26/ζ0.5 等）与统一 `visibilityThreshold = 0.0005f` 提前停帧；`engine/LiquidNode.kt:609-616,703`、`GlassMotion.kt:107,148-162`：滚动/运动降质 BackScale 0.5/0.25、SettleMs=150。
+  - 采纳：对消费方做"动画值读取位置审计"（见改动 0）；不采纳运动降质参数（无真机帧数据支持，风险大于收益）。
+- **Haze**（`e580f84`，Apache-2.0）：
+  - 读 `HazeEffect.kt:124-132`、`HazeEffectNode.kt:252-254,1440-1473`：不可变 style 值经 `ModifierNodeElement.equals` 比较，参数变化只触发 invalidateDraw；自维护 `DirtyFields` 位集（`shouldAutoInvalidate = false`）按脏位重绘。
+  - 读 `haze-blur/.../BlurVisualEffect.kt:58-59`：`renderEffectCache = LruCache(50)`；ADR-0003（docs/adr/0003）：宽 blur 融合进单一 RenderEffect DAG，Pixel 6 剖析瓶颈是 "repeated layer traversal, flush layers, Vulkan finish frame"；`HazeInputSharing.kt:6-22`：一次录制多方消费；`GlassRuntimeShaderResources.kt:223-246`：动态 rim 滚动期直绘、settle 后录制复放。
+  - 采纳：作为库级"缓存/融合"对照设计写入本轮结论（消费方侧无可落地项）；未复制任何代码。
+- **LiquidDock 上游**（`90770d0`）：逐文件对比确认上游自 vendored 基线（同 commit）无 drift；sample 推荐 4 tab 校准、`DockBottomGap = 12dp`、blur `0.090*H`（本仓库已收紧为 0.085）。
+- **compose-samples**（`924e1b5`）：`JetLagged/app/.../JetLaggedDrawer.kt:136`（Animatable 值在 `graphicsLayer {}` 内读取）、`Jetchat/.../AnimatingFabContent.kt:93-116`（注释 "Deferring reads using lambdas instead of Floats here can improve performance, preventing recompositions"）：官方动画读取位置模式，用作审计对照。
+- 许可证核对：kyant BackDrop/mochi/Haze/LiquidDock/compose-samples 均 Apache-2.0；本轮只借鉴思路与参数，未复制上游代码。
+
+### 读取位置审计（本轮先于改动完成，含库源码证据）
+
+- 底栏动画值的读取位置：`LiquidBottomTabs.kt` 的 `sx()/sy()/panelX()/centerX()/lensWidthPx()/mix()` 等派生函数被 `graphicsLayer {}`（:411-415,:510-514）、`drawBehind`（:395-403,:478-480）、`drawWithContent`（:440-469,:492-501）与 effects lambda（:419-429,:534,:541-545）消费，均为 draw/layer 相（正确）；透镜子树 `lensFrameModifier()`（:343-350）在 layout 相读取动画值是透镜形变固有需要（尺寸/位移驱动布局），mochi 用 shader uniform 变尺寸的方案需整链重构，本轮不动。
+- `DampedDragAnimation.frame` 为单一 `mutableStateOf`（:344），读者已全部收敛到 draw/layer 相；`DockMotion.step` 每帧分配 `DockMotionFrame` + 若干 `SpringState`（:304），mochi 用零分配缓冲（`LiquidFrame` 原地 reset），可作为后续 A/B 深化候选（当前动画期才有分配，量小）。
+- effects 链每帧重建与源层每帧重录为 kyant API 固有（见调研），未改。
+
+### 本轮改动
+
+改动文件：
+- `liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/LiquidBottomTabs.kt`
+- `liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/LiquidButton.kt`
+- `app/src/com/adgod/app/FrameMetricsRecorder.kt`
+- `tools/test_glass_render.py`
+- `tools/test_core_logic.py`（FrameMetricsRecorder 契约断言同步为新实现；该文件第 8 轮创建后一直未入库，本轮首次提交，内容含第 8/9 轮回归与本轮断言同步）
+
+1. **阴影模糊核半径量化（LiquidBottomTabs.kt `BlurShadowLayer.prepare`）**
+   - 原逻辑 `abs(targetBlurPx - blurPx) > 0.05f`：动画期胶囊 h 每帧连续变化，3 个阴影层（ambient/mid/contact）几乎每帧各重建一个原生 `BlurMaskFilter`（JNI 分配 + native filter 对象）。
+   - 新增 `ShadowBlurQuantumPx = 0.5f`：先量化 `fastRoundToInt()` 再比较，量化值不变不重建；alpha 更新保持逐帧独立。核半径误差上界 0.25px，阴影软度对亚像素半径变化不敏感；静止时 h 恒定，量化值不变，行为不变（每层恰好一次构建）。
+2. **LiquidButton 变换共享（`ButtonTransformCache`）**
+   - `computeButtonTransform`（tanh/atan2/三角）原来被 `layerBlock` 与 `drawBehind` 每帧各调用一次；现经 `remember { ButtonTransformCache() }` 按 `(size, pressProgress, offset)` 守卫共享单次结果。`4.dp` 的 maxDragScale 在节点生命周期内恒定，密度变化必伴随像素尺寸变化，故不纳入守卫（注释已说明）。
+3. **FrameMetricsRecorder.dominantStage 无分配化**
+   - 原 9 项 `arrayOf("x" to v, ...)` + `maxByOrNull`：记录开启时后台线程每帧分配 9 个 `Pair`（含 Long 装箱）+ 数组。改为严格 `>` 的 if 链：先到者优先保持与 `maxByOrNull` 一致的平局语义，阶段顺序不变，全零输入仍返回 `"unknown"`。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_glass_render.py`：**6 项 ALL PASS，退出码 0**（新增 3 项）。
+  - 阴影量化数值模拟：release 轨迹（rest 186px→hold 233px，48 帧）重建 106→29（-73%）；抖动轨迹 66→45；静止轨迹 3→3（每层恰好一次）；量化误差上界 ≤0.25px；静态断言旧 `> 0.05f` 阈值与 `BlurMaskFilter(targetBlurPx` 已移除、alpha 更新逻辑保留。
+  - dominantStage：从源码解析 `if (\w+ > bestNanos)` 链并断言阶段顺序与参数顺序一致；3000 组随机 + 平局（相邻/不相邻/全等）+ 全零用例与独立的 maxByOrNull 语义参考模型完全一致；全文件无 `maxByOrNull`/`arrayOf(`。
+  - 按钮缓存：静态断言守卫覆盖三输入、`computeButtonTransform` 仅 1 处调用、两个消费点走共享入口；守卫行为模型验证同输入复用、任一输入变化重算。
+  - 既有 3 项（lens padding 数值模拟、RecordOnce 接线、勾选重组范围）不受影响。
+- 全部既有回归通过：`test_cleanup_perf` 5 项、`test_security_safety` 9 项、`test_trash_legacy_warnings` 12 项、`test_code_quality` 6 项（含全部 8 个 Java 源文件带 stub `javac --release 17` 编译；其中 LiquidButton 断言与新结构兼容）、`test_ui_details` 8 项、`test_size_startup` 3 项、`test_battery_background` 9 项、`test_core_logic` 20 项（FrameMetricsRecorder 契约断言同步为无分配链，阶段顺序与 tie-breaking 断言保留）。合计 72 项 unittest + glass 脚本全部通过。
+- `git diff --check`：通过。
+- Kotlin 改动逐行自查（无 kotlinc/Android SDK）：`Float.fastRoundToInt()→Int`、`Int * Float→Float`、`Size`/`Offset` 值类相等、尾随 lambda 匹配 `compute: () -> ButtonTransform`、`remember {}` 内类初始化、Long 比较与字符串字面量均核对；本轮无 Java 改动（FrameMetricsRecorder 为 Kotlin），无需 javac。
+- 未构建 APK、未在真机/模拟器运行：重建次数降低与语义保持为源码 + 数值模型证据，帧时间收益待真机复测（基线 avg 10.9ms / p95 21.2ms）。
+
+### 下一轮建议
+
+- 按轮换进入 **主题 D：UI 细节与动效（更深标准）**：优先处理两处遗留——`loadRecentLogLines` 窗口起始边界（`start > 0` 时 `substringAfter('\n', "")` 会丢第一条完整行，第 9/10 轮遗留）；`LogCard` 流式日志期间每条日志全量 `joinToString`（≤400 行）+ `annotatedLog` 正则扫描都在主线程 composition（本轮审查发现，可评估增量注解或移出主线程）。其余：弹窗关闭动画截断路径、图标/空状态、配置编辑状态恢复等。
+- 主题 B 后续深挖候选（留待再次轮到 B，最好先有真机帧数据）：
+  - kyant 库级每帧成本（effects 链重建 ×3/帧 + 源层重录，本轮已用库源码确认不可从消费方侧修复）：评估 fork `backdrop` 2.0.1 引入 Haze 式 RenderEffect 缓存/脏位集，或向上游提 issue；需 Android 构建环境。
+  - `LiquidDock.kt` 的 `BoxWithConstraints` 子组合（约束变化即 subcompose），可评估自定义 layout 替代（约束不变时零成本，当前低频，优先级低）。
+  - `LiquidBottomTabs.kt` semantics 配置块（:371-379）逐帧读取 `animation.frame`：两个审查代理对"语义配置是否逐帧重算"结论不一致（未确认），动它之前需 Compose 源码或真机确认。
+  - `DampedDragAnimation`/`DockMotion.step` 每帧 `DockMotionFrame` 分配可评估原地复用（mochi `LiquidFrame` 模式）；透镜目标层每帧 resize+重录为形变固有，如真机显示 GPU 仍是瓶颈再评估运动期尺寸量化实验。
+  - 真机复测基线 avg 10.9ms / p95 21.2ms，对比本轮三项改动（阴影核重建、按钮变换共享、dominantStage 分配）。

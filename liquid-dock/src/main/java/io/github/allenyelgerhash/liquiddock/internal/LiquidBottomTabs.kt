@@ -50,7 +50,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.addOutline
-import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -86,7 +85,6 @@ import kotlin.math.ceil
 import kotlin.math.min
 
 // Non-accessibility test probes; they expose the single animation, never store another copy.
-internal val DockSettledPage = SemanticsPropertyKey<Int>("DockSettledPage")
 internal val DockSelectedIndex = SemanticsPropertyKey<Int>("DockSelectedIndex")
 internal val DockLensPressProgress = SemanticsPropertyKey<Float>("DockLensPressProgress")
 internal val DockLensClarity = SemanticsPropertyKey<Float>("DockLensClarity")
@@ -94,6 +92,12 @@ internal val DockLensPosition = SemanticsPropertyKey<Float>("DockLensPosition")
 internal val DockDragVelocity = SemanticsPropertyKey<Float>("DockDragVelocity")
 internal val DockLensWidthScale = SemanticsPropertyKey<Float>("DockLensWidthScale")
 internal val DockLensHeightScale = SemanticsPropertyKey<Float>("DockLensHeightScale")
+
+// Native blur kernels are rebuilt only when the quantized radius changes. Animated capsule
+// sizes previously recreated a BlurMaskFilter on nearly every frame for each shadow layer;
+// half-pixel steps keep the kernel visually identical (shadow softness is insensitive to
+// sub-pixel radius changes) while cutting native filter allocations during motion.
+private const val ShadowBlurQuantumPx = 0.5f
 
 private class BlurShadowLayer(initialAlpha: Float) {
     var blurPx: Float = -1f
@@ -104,10 +108,12 @@ private class BlurShadowLayer(initialAlpha: Float) {
     }
 
     fun prepare(targetBlurPx: Float, targetAlpha: Float = currentAlpha) {
-        if (abs(targetBlurPx - blurPx) > 0.05f) {
-            blurPx = targetBlurPx
+        val quantizedBlurPx =
+            (targetBlurPx / ShadowBlurQuantumPx).fastRoundToInt() * ShadowBlurQuantumPx
+        if (abs(quantizedBlurPx - blurPx) > 1e-4f) {
+            blurPx = quantizedBlurPx
             paint.asFrameworkPaint().maskFilter =
-                BlurMaskFilter(targetBlurPx, BlurMaskFilter.Blur.NORMAL)
+                BlurMaskFilter(quantizedBlurPx, BlurMaskFilter.Blur.NORMAL)
         }
         if (abs(targetAlpha - currentAlpha) > 0.0005f) {
             currentAlpha = targetAlpha
@@ -117,9 +123,9 @@ private class BlurShadowLayer(initialAlpha: Float) {
 }
 
 /**
- * Shared 3-layer physical floating shadow cache for [LiquidBottomTabs] base capsule and [LiquidButton].
- * Replaces `BaseContactShadowCache` and `LiquidButton`'s single-layer `Shadow`, keeping all blurred draws
- * outside `recordedBase` and masked by `ClipOp.Difference` so 0% shadow darkness enters the glass interior.
+ * Shared 3-layer physical floating shadow cache for the dock base capsule and action button.
+ * Blurred draws stay outside the recorded glass layers and are masked by `ClipOp.Difference`
+ * so 0% shadow darkness enters the glass interior.
  */
 internal class DockFloatingShadowCache {
     private val ambientHalo = BlurShadowLayer(0.14f)
@@ -171,39 +177,20 @@ internal class DockFloatingShadowCache {
             val canvas = drawContext.canvas
             val left = cx - halfW
             val right = cx + halfW
-
-            val ambientCy = bodyCy + h * 0.075f
-            canvas.drawRoundRect(
-                left = left,
-                top = ambientCy - halfH,
-                right = right,
-                bottom = ambientCy + halfH,
-                radiusX = r,
-                radiusY = r,
-                paint = ambientHalo.paint,
-            )
-
-            val midCy = bodyCy + h * 0.026f
-            canvas.drawRoundRect(
-                left = left,
-                top = midCy - halfH,
-                right = right,
-                bottom = midCy + halfH,
-                radiusX = r,
-                radiusY = r,
-                paint = midCushion.paint,
-            )
-
-            val contactCy = bodyCy + h * 0.009f
-            canvas.drawRoundRect(
-                left = left,
-                top = contactCy - halfH,
-                right = right,
-                bottom = contactCy + halfH,
-                radiusX = r,
-                radiusY = r,
-                paint = contactOcclusion.paint,
-            )
+            fun drawLayer(cy: Float, paint: Paint) {
+                canvas.drawRoundRect(
+                    left = left,
+                    top = cy - halfH,
+                    right = right,
+                    bottom = cy + halfH,
+                    radiusX = r,
+                    radiusY = r,
+                    paint = paint,
+                )
+            }
+            drawLayer(bodyCy + h * 0.075f, ambientHalo.paint)
+            drawLayer(bodyCy + h * 0.026f, midCushion.paint)
+            drawLayer(bodyCy + h * 0.009f, contactOcclusion.paint)
         }
     }
 }
@@ -346,28 +333,8 @@ internal fun LiquidBottomTabs(
     val supportsLiveLens = backdrop != null && Build.VERSION.SDK_INT >= 33
     val baseReplay = remember { BackdropReplay() }
     val labelReplay = remember { BackdropReplay() }
-    val baseOnDraw: ContentDrawScope.() -> Unit = remember(baseReplay) {
-        val onDraw: ContentDrawScope.() -> Unit = {
-            baseReplay.replay = true
-            try {
-                drawContent()
-            } finally {
-                baseReplay.replay = false
-            }
-        }
-        onDraw
-    }
-    val labelOnDraw: ContentDrawScope.() -> Unit = remember(labelReplay) {
-        val onDraw: ContentDrawScope.() -> Unit = {
-            labelReplay.replay = true
-            try {
-                drawContent()
-            } finally {
-                labelReplay.replay = false
-            }
-        }
-        onDraw
-    }
+    val baseOnDraw = remember(baseReplay) { replayOnDraw(baseReplay) }
+    val labelOnDraw = remember(labelReplay) { replayOnDraw(labelReplay) }
     val recordedBase = if (supportsLiveLens) rememberLayerBackdrop(onDraw = baseOnDraw) else null
     val recordedLabels = if (supportsLiveLens) rememberLayerBackdrop(onDraw = labelOnDraw) else null
     val lensBackdrop = if (backdrop != null && recordedBase != null) {
@@ -403,8 +370,8 @@ internal fun LiquidBottomTabs(
         layout(bodyW, bodyH) { child.place(-padX, -padY) }
     }
 
-    // This envelope is also used for page avoidance and AnimatedVisibility's offscreen bounds.
-    // zIndex(1f) keeps the lifted Slot 3 foreground droplet above sibling FAB's ground shadow in LiquidDock Row.
+    // This envelope reserves optical overhang; zIndex(1f) keeps the lifted lens above the
+    // sibling action button's ground shadow in LiquidDock's Row.
     Box(modifier.zIndex(1f).height(geometry.layoutHeight), contentAlignment = Alignment.Center) {
         Box(
             Modifier.height(geometry.height).fillMaxWidth()
@@ -472,10 +439,7 @@ internal fun LiquidBottomTabs(
                                     shadow = null,
                                     innerShadow = null,
                                     onDrawSurface = {
-                                        if (android.os.Build.VERSION.SDK_INT < 33) {
-                                            drawRect(surfaceColor)
-                                            if (android.os.Build.VERSION.SDK_INT >= 31) drawRect(Color.White.copy(alpha = 0.08f))
-                                        }
+                                        drawDockFallbackSurface(surfaceColor)
                                     },
                                 )
                             } else {
@@ -483,7 +447,7 @@ internal fun LiquidBottomTabs(
                             })
                             .drawWithContent {
                                 // API 33+ renders the per-pixel luminance-adaptive resting dark capsule inside dockBaseGlass;
-                                // API 26-32 has no RuntimeShader foreground lens (dockLens early-returns), so keep the dark
+                                // below 33 or without a backdrop there is no runtime-shader foreground lens, so keep the dark
                                 // selection pill visible and highlighted throughout press & cross-tab drag instead of vanishing.
                                 if (Build.VERSION.SDK_INT < 33 || backdrop == null) {
                                     val press = animation.frame.base.position.coerceIn(0f, 1f)

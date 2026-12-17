@@ -7,11 +7,18 @@ Checks:
 2. Record-once backdrop replay is wired for the page source and for the dock's
    base/label source layers (halves content execution for the backdrop's second pass).
 3. Selection/trash checkbox state is scoped to small composables and derived states.
+4. Shadow blur kernel radii are quantized so animated capsule sizes stop rebuilding the
+   native BlurMaskFilter on nearly every frame (numeric simulation of rebuild counts).
+5. FrameMetricsRecorder.dominantStage is allocation-free and its comparison chain
+   preserves the previous maxByOrNull stage order and tie-breaking (fuzzed model check).
+6. LiquidButton shares one ButtonTransform per frame between the layer block and the
+   ground-shadow draw instead of computing tanh/atan2 twice.
 """
 
 from __future__ import annotations
 
 import math
+import random
 import re
 import sys
 from pathlib import Path
@@ -19,8 +26,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DOCK_LENS = ROOT / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/DockLens.kt"
 BOTTOM_TABS = ROOT / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/LiquidBottomTabs.kt"
+LIQUID_BUTTON = ROOT / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/LiquidButton.kt"
 DOCK_REPLAY = ROOT / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/BackdropReplay.kt"
 MAIN = ROOT / "app/src/com/adgod/app/MainActivity.kt"
+FRAME_RECORDER = ROOT / "app/src/com/adgod/app/FrameMetricsRecorder.kt"
 APP_REPLAY = ROOT / "app/src/com/adgod/app/BackdropReplay.kt"
 
 
@@ -489,10 +498,14 @@ def test_record_once_wiring():
     assert capture, "page capture modifier must record once between graphicsLayer/layerBackdrop"
 
     tabs = BOTTOM_TABS.read_text()
+    replay_helper = DOCK_REPLAY.read_text()
+    assert "internal fun replayOnDraw(replay: BackdropReplay): ContentDrawScope.() -> Unit" in replay_helper
+    assert "replay.replay = true" in replay_helper and "replay.replay = false" in replay_helper
     assert "rememberLayerBackdrop(onDraw = baseOnDraw)" in tabs
     assert "rememberLayerBackdrop(onDraw = labelOnDraw)" in tabs
-    assert "baseReplay.replay = true" in tabs and "baseReplay.replay = false" in tabs
-    assert "labelReplay.replay = true" in tabs and "labelReplay.replay = false" in tabs
+    assert "remember(baseReplay) { replayOnDraw(baseReplay) }" in tabs
+    assert "remember(labelReplay) { replayOnDraw(labelReplay) }" in tabs
+    assert "baseReplay.replay = true" not in tabs and "labelReplay.replay = true" not in tabs
     assert re.search(
         r"Modifier\.layerBackdrop\(recordedBase\) else Modifier\)\s*"
         r"\.then\(if \(lensMounted\) Modifier\.backdropReplay\(baseReplay\) else Modifier\)",
@@ -519,6 +532,170 @@ def extract_fun_body(source: str, name: str) -> str:
             if depth == 0:
                 return source[start : index + 1]
     raise AssertionError(f"unbalanced braces in {name}")
+
+
+def extract_kotlin_fun(source: str, signature_prefix: str) -> str:
+    start = source.find(signature_prefix)
+    assert start != -1, f"signature not found: {signature_prefix}"
+    brace = source.find("{", start)
+    depth = 0
+    for index in range(brace, len(source)):
+        ch = source[index]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start : index + 1]
+    raise AssertionError(f"unbalanced braces after {signature_prefix}")
+
+
+def test_shadow_blur_quantization():
+    tabs = BOTTOM_TABS.read_text()
+    match = re.search(r"private const val ShadowBlurQuantumPx = ([0-9.]+)f", tabs)
+    assert match, "ShadowBlurQuantumPx constant not found"
+    quantum = float(match.group(1))
+    assert 0.25 <= quantum <= 1.0, f"unexpected blur quantum: {quantum}"
+
+    prepare = extract_kotlin_fun(tabs, "fun prepare(")
+    assert "(targetBlurPx / ShadowBlurQuantumPx)" in prepare
+    assert "BlurMaskFilter(quantizedBlurPx, BlurMaskFilter.Blur.NORMAL)" in prepare
+    assert "BlurMaskFilter(targetBlurPx" not in prepare
+    assert "abs(targetBlurPx - blurPx) > 0.05f" not in prepare
+    # Alpha still updates per frame, independently of the kernel rebuild.
+    assert "abs(targetAlpha - currentAlpha) > 0.0005f" in prepare
+
+    def round_half_up(x: float) -> int:  # matches Kotlin fastRoundToInt for positive values
+        return math.floor(x + 0.5)
+
+    def run_trajectory(h_values):
+        old_stored = [-1.0, -1.0, -1.0]
+        new_stored = [-1.0, -1.0, -1.0]
+        old_builds = new_builds = 0
+        max_err = 0.0
+        for h in h_values:
+            targets = (max(0.195 * h, 1.0), max(0.062 * h, 1.0), max(0.020 * h, 0.8))
+            for i, target in enumerate(targets):
+                if abs(target - old_stored[i]) > 0.05:  # old raw-threshold logic
+                    old_stored[i] = target
+                    old_builds += 1
+                q = round_half_up(target / quantum) * quantum
+                max_err = max(max_err, abs(q - target))
+                if abs(q - new_stored[i]) > 1e-4:  # new quantized logic
+                    new_stored[i] = q
+                    new_builds += 1
+        return old_builds, new_builds, max_err
+
+    rest_h, hold_h = 186.0, 233.0
+    release = [rest_h + (hold_h - rest_h) * (1.0 - t / 48.0) ** 1.5 for t in range(48)]
+    jitter = [
+        rest_h + (0.4 if i % 3 == 0 else -0.3 if i % 3 == 1 else 0.0) for i in range(64)
+    ]
+    steady = [rest_h] * 64
+    old_a, new_a, err_a = run_trajectory(release)
+    old_b, new_b, err_b = run_trajectory(jitter)
+    old_c, new_c, err_c = run_trajectory(steady)
+    assert max(err_a, err_b, err_c) <= quantum / 2 + 1e-9, (err_a, err_b, err_c)
+    assert new_a < old_a, f"release trajectory kept rebuilding every frame: {old_a} -> {new_a}"
+    assert new_a <= 0.6 * old_a, f"release rebuild reduction too weak: {old_a} -> {new_a}"
+    assert new_b < old_b, f"jitter trajectory did not reduce rebuilds: {old_b} -> {new_b}"
+    assert (old_c, new_c) == (3, 3), f"steady size must keep exactly one kernel per layer: {old_c} vs {new_c}"
+    return {
+        "quantum": quantum,
+        "release": (old_a, new_a),
+        "jitter": (old_b, new_b),
+        "steady": (old_c, new_c),
+    }
+
+
+def test_dominant_stage_allocation_free():
+    recorder = FRAME_RECORDER.read_text()
+    assert "maxByOrNull" not in recorder
+    assert "arrayOf(" not in recorder
+    body = extract_kotlin_fun(recorder, "fun dominantStage(")
+    assert 'var best = "unknown"' in body
+    assert "var bestNanos = 0L" in body
+    chain = re.findall(
+        r'if \((\w+) > bestNanos\) \{ bestNanos = \1; best = "([a-z_]+)" \}', body
+    )
+    expected_order = [
+        ("unknownDelay", "unknown_delay"), ("input", "input"),
+        ("animation", "animation"), ("layoutMeasure", "layout_measure"),
+        ("draw", "draw"), ("sync", "sync"), ("commandIssue", "command_issue"),
+        ("swapBuffers", "swap_buffers"), ("gpu", "gpu"),
+    ]
+    assert chain == expected_order, chain
+
+    def model(values):
+        best, best_nanos = "unknown", 0
+        for var, name in expected_order:
+            if values[var] > best_nanos:
+                best_nanos, best = values[var], name
+        return best
+
+    def reference(values):
+        # Independent formulation of the previous maxByOrNull semantics: the first
+        # element with the maximum selector value wins; all-zero yields "unknown".
+        best_value, best_name = 0, None
+        for var, name in expected_order:
+            if best_name is None or values[var] > best_value:
+                best_value, best_name = values[var], name
+        return best_name if best_value > 0 else "unknown"
+
+    params = [var for var, _ in expected_order]
+    rng = random.Random(20261217)
+    cases = [{p: rng.randrange(0, 40) for p in params} for _ in range(3000)]
+    cases.append({p: 0 for p in params})
+    for tie_name in ("draw", "gpu", "input", "swap_buffers"):
+        case = {p: 5 for p in params}
+        for var, name in expected_order:
+            if name == tie_name:
+                case[var] = 17
+        cases.append(case)
+    adjacent_tie = {p: 3 for p in params}
+    adjacent_tie["animation"] = adjacent_tie["layout_measure"] = 9
+    cases.append(adjacent_tie)
+    cases.append({p: 7 for p in params})
+    for values in cases:
+        m, r = model(values), reference(values)
+        assert m == r, f"stage chain diverges from maxByOrNull semantics: {values} -> {m} vs {r}"
+    assert model({p: 0 for p in params}) == "unknown"
+    assert model({p: 7 for p in params}) == "unknown_delay"
+
+
+def test_button_transform_memo():
+    button = LIQUID_BUTTON.read_text()
+    assert "private class ButtonTransformCache" in button
+    assert "remember { ButtonTransformCache() }" in button
+    assert "transformCache.transformFor(size, press, offset)" in button
+    # One definition + one call inside the shared compute lambda.
+    assert button.count("computeButtonTransform(") == 2, button.count("computeButtonTransform(")
+    assert "size != this.size || pressProgress != this.pressProgress ||" in button
+    assert "offset != this.offset" in button
+    # Both per-frame consumers still go through the shared transform.
+    assert button.count("buttonTransform(size, 4f.dp.toPx())") == 2
+
+    # Guard contract: same (size, press, offset) reuses the value; any change recomputes.
+    calls = []
+
+    def make_cache():
+        state = {"has": False, "key": None, "value": None}
+
+        def transform_for(key, compute):
+            if not state["has"] or key != state["key"]:
+                state["has"] = True
+                state["key"] = key
+                state["value"] = compute()
+                calls.append(key)
+            return state["value"]
+
+        return transform_for
+
+    tf = make_cache()
+    assert tf((1.0, 2.0, 3.0), lambda: "A") == "A"
+    assert tf((1.0, 2.0, 3.0), lambda: "B") == "A" and len(calls) == 1
+    assert tf((1.0, 2.0, 4.0), lambda: "C") == "C" and len(calls) == 2
+    assert tf((2.0, 2.0, 4.0), lambda: "D") == "D" and len(calls) == 3
 
 
 def test_selection_recomposition_scoping():
@@ -561,6 +738,15 @@ def main():
     results.append("record-once wiring: ok")
     test_selection_recomposition_scoping()
     results.append("selection/trash recomposition scoping: ok")
+    quant = test_shadow_blur_quantization()
+    results.append(
+        "shadow blur quantization: quantum={quantum}px, rebuilds release {release[0]}->{release[1]}, "
+        "jitter {jitter[0]}->{jitter[1]}, steady {steady[0]}->{steady[1]}".format(**quant)
+    )
+    test_dominant_stage_allocation_free()
+    results.append("dominantStage allocation-free chain: ok")
+    test_button_transform_memo()
+    results.append("button transform memo: ok")
     for line in results:
         print(line)
     print("ALL PASS")
