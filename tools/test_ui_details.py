@@ -1799,6 +1799,22 @@ class UiDetailsTest(unittest.TestCase):
         for forbidden in ("state.saveConfig()", "RootShell", "RootEnv", "File(", "maxLines =", "TextOverflow", "Modifier.weight"):
             self.assertNotIn(forbidden, rule)
 
+    def test_round65_export_read_failures_are_not_reported_as_successful_files(self):
+        export = extract_fun_body(MAIN.read_text(), "exportLog")
+        snapshot = extract_kotlin_block(export, "val logSnapshot = synchronized(this)")
+        self.assertIn('if (logFile.exists()) logFile.readText() else ""', snapshot)
+        self.assertNotIn("catch", snapshot)
+        self.assertNotIn("日志读取失败", snapshot)
+        self.assertLess(export.index(snapshot), export.index("File.createTempFile"))
+        self.assertLess(export.index("it.writeText(logSnapshot + performanceSnapshot)"), export.index("RootShell.run("))
+        worker = extract_kotlin_block(export, "Thread({")
+        failure = extract_kotlin_block(worker, "catch (t: Throwable)")
+        self.assertIn('exportStatus = "导出失败，请重试"', failure)
+        self.assertNotIn("RootShell.run", failure)
+        self.assertNotIn("已导出到", failure)
+        self.assertIn("exportFile?.delete()", worker)
+        self.assertIn("exportBusy.set(false)", worker)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)

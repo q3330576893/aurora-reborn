@@ -527,8 +527,7 @@ class AppState(private val activity: ComponentActivity) {
                 try {
                     val dst = "/storage/emulated/0/Download/adgod.log"
                     val logSnapshot = synchronized(this) {
-                        try { if (logFile.exists()) logFile.readText() else "" }
-                        catch (t: Throwable) { "日志读取失败：${t.message}\n" }
+                        if (logFile.exists()) logFile.readText() else ""
                     }
                     val performanceSnapshot = if (includePerformance) {
                         "\n\n" + frameMetricsRecorder.formatForExport()
