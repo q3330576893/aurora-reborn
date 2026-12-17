@@ -103,6 +103,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
@@ -1217,6 +1218,21 @@ private fun DialogNote(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
+private fun ListEmptyState(icon: String, title: String, message: String) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        GoldIcon(icon)
+        Text(title, color = GoldLight, style = MochiTheme.textStyles.titleMedium,
+            textAlign = TextAlign.Center)
+        Text(message, color = MochiTheme.colorScheme.onSurfaceVariant,
+            style = MochiTheme.textStyles.footnote, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
 private fun FormDialog(
     title: String,
     onDismissRequest: () -> Unit,
@@ -1976,6 +1992,9 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SelectionCountText(batch, visibleRows, rows.size, Modifier.weight(1f))
+                if (filter.isNotEmpty()) {
+                    FlatButton("清除筛选") { filter = "" }
+                }
                 FlatButton(if (largestFirst) "恢复原序" else "按大小↓") {
                     largestFirst = !largestFirst
                 }
@@ -1997,7 +2016,7 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
             }
             if (rows.isNotEmpty() && visibleRows.isEmpty()) {
                 item(key = "no_matches", contentType = "empty") {
-                    Text("没有匹配的候选路径", color = MochiTheme.colorScheme.onSurfaceVariant)
+                    ListEmptyState("search", "没有匹配的候选路径", "试试更短的路径，或清除筛选。已勾选项目仍会保留。")
                 }
             }
         }
@@ -2156,6 +2175,11 @@ private fun FolderDialog(target: File, close: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().weight(1f), state = listState,
                 verticalArrangement = Arrangement.spacedBy(8.dp), overscrollEffect = null,
             ) {
+                if (page != null && page.entries.isEmpty()) {
+                    item(key = "empty", contentType = "empty") {
+                        ListEmptyState("folder", "没有可显示的项目", page.notice ?: "此目录为空，可以返回上一级或刷新。")
+                    }
+                }
                 if (page != null) items(page.entries) { entry ->
                     val kind = when (entry.type) {
                         'd' -> "文件夹"
@@ -2579,6 +2603,11 @@ private fun TrashDialog(state: AppState) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
             overscrollEffect = null,
         ) {
+            if (state.trashItems.isEmpty()) {
+                item(key = "empty", contentType = "empty") {
+                    ListEmptyState("archive", "回收站暂无文件", "开启回收站后，移入的文件会显示在这里。")
+                }
+            }
             // 打开期间清单顺序固定，按勾选数组的下标区分重复路径。
             items(state.trashItems.size) { i ->
                 val item = state.trashItems[i]
@@ -2592,10 +2621,17 @@ private fun TrashDialog(state: AppState) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FlatButton("取消", Modifier.weight(1f)) { state.showTrash = false }
-            FlatButton("恢复勾选", Modifier.weight(1f)) { state.trashSelected(true) }
-            FlatButton("永久删除", Modifier.weight(1f)) { state.trashSelected(false) }
+            TrashActionButton(state, restore = true, modifier = Modifier.weight(1f))
+            TrashActionButton(state, restore = false, modifier = Modifier.weight(1f))
         }
     }
+}
+
+@Composable
+private fun TrashActionButton(state: AppState, restore: Boolean, modifier: Modifier = Modifier) {
+    val hasSelection by remember(state) { derivedStateOf { state.trashChecked.any { it } } }
+    FlatButton(if (restore) "恢复勾选" else "永久删除", modifier,
+        enabled = hasSelection && !state.running) { state.trashSelected(restore) }
 }
 
 @Composable
