@@ -1290,7 +1290,7 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("永久删除不可恢复", action)
         self.assertIn("同名冲突或恢复失败的条目会保留", action)
         self.assertIn("confirmItems = chosen.map { ScanItem(it.first, it.third) }", action)
-        callback = action.split("是否继续？\") {", 1)[1]
+        callback = action[action.index("val current ="):action.index("confirmItems =")]
         self.assertIn("val current = trashItems.filterIndexed", callback)
         self.assertIn("if (!showTrash || current != chosen)", callback)
         self.assertIn("else if (requireRoot())", callback)
@@ -1311,6 +1311,31 @@ class UiDetailsTest(unittest.TestCase):
         self.assertFalse(accepts(True, original[:1]))
         self.assertFalse(accepts(True, list(reversed(original))))
         self.assertFalse(accepts(True, [(1, "private-c", "path"), original[1]]))
+
+    def test_round46_confirmation_labels_come_from_explicit_action_not_title_guessing(self):
+        main = MAIN.read_text()
+        state = main.split("class AppState", 1)[1]
+        self.assertIn('var confirmLabel by mutableStateOf("确认执行")\n        private set', state)
+        confirm = extract_fun_body(main, "confirm")
+        self.assertIn('actionLabel: String = "确认执行"', confirm)
+        self.assertIn("confirmLabel = actionLabel", confirm)
+        self.assertLess(confirm.index("confirmLabel = actionLabel"), confirm.index("confirmTitle = title"))
+        self.assertNotIn("title.contains", confirm)
+        self.assertNotIn("title.startsWith", confirm)
+        dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
+        self.assertIn("FlatButton(state.confirmLabel, Modifier.weight(1f))", dialogs)
+        self.assertIn("MochiDialogAction(state.confirmLabel, MochiDialogActionRole.Primary)", dialogs)
+        self.assertIn('FlatButton("返回检查"', dialogs)
+        self.assertIn('MochiDialogAction("取消", MochiDialogActionRole.Cancel)', dialogs)
+        trash = extract_fun_body(main, "trashSelected")
+        self.assertIn('actionLabel = if (restore) "恢复勾选项" else "永久删除"', trash)
+        all_tasks = extract_fun_body(main, "confirmAll")
+        self.assertIn('actionLabel = "继续检查"', all_tasks)
+        self.assertIn('actionLabel = "开始清理"', all_tasks)
+        delete = extract_fun_body(main, "deleteSelected", marker="internal fun ")
+        self.assertIn('actionLabel = "删除勾选项"', delete)
+        for label in ("恢复全部", "永久清空", "覆盖配置", "清空日志"):
+            self.assertIn(f'actionLabel = "{label}"', main)
 
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
