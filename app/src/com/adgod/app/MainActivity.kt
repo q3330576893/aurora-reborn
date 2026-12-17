@@ -2850,10 +2850,20 @@ private fun TrashDialog(state: AppState) {
                     checked = checked) { state.trashChecked[i] = it }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FlatButton("取消", Modifier.weight(1f)) { state.showTrash = false }
-            TrashActionButton(state, restore = true, modifier = Modifier.weight(1f))
-            TrashActionButton(state, restore = false, modifier = Modifier.weight(1f))
+        val trashFontScale = LocalDensity.current.fontScale
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    maxItemsInEachRow = if (maxWidth >= 260.dp * trashFontScale) 2 else 1,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TrashActionButton(state, restore = true, modifier = Modifier.weight(1f))
+                    TrashActionButton(state, restore = false, modifier = Modifier.weight(1f))
+                }
+                FlatButton("取消", Modifier.fillMaxWidth()) { state.showTrash = false }
+            }
         }
     }
 }

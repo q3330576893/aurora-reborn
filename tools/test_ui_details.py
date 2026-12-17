@@ -1429,6 +1429,32 @@ class UiDetailsTest(unittest.TestCase):
                               ([True, False, True], [True] * 3), ([True] * 3, [False] * 3)):
             self.assertEqual(toggle_all(before), after)
 
+    def test_round51_trash_footer_separates_cancel_and_reflows_final_actions(self):
+        main = MAIN.read_text()
+        trash = extract_fun_body(main, "TrashDialog", marker="private fun ")
+        lazy = extract_kotlin_block(trash, "LazyColumn(")
+        footer = extract_kotlin_block(trash, "BoxWithConstraints(")
+        actions = extract_kotlin_block(footer, "FlowRow(")
+        self.assertIn("val trashFontScale = LocalDensity.current.fontScale", trash)
+        self.assertIn("maxItemsInEachRow = if (maxWidth >= 260.dp * trashFontScale) 2 else 1", actions)
+        self.assertEqual(actions.count("TrashActionButton("), 2)
+        self.assertIn("restore = true, modifier = Modifier.weight(1f)", actions)
+        self.assertIn("restore = false, modifier = Modifier.weight(1f)", actions)
+        self.assertNotIn('FlatButton("取消"', actions)
+        self.assertIn('FlatButton("取消", Modifier.fillMaxWidth()) { state.showTrash = false }', footer)
+        self.assertGreater(trash.index(footer), trash.index(lazy) + len(lazy))
+        self.assertNotIn("TrashActionButton", lazy)
+        for forbidden in ("verticalScroll", "LazyColumn", "fontSize =", "RootShell", "startTrashSelected"):
+            self.assertNotIn(forbidden, footer)
+        action = extract_fun_body(main, "TrashActionButton", marker="private fun ")
+        self.assertIn("enabled = hasSelection && !state.running", action)
+        self.assertIn("state.trashSelected(restore)", action)
+        # Independent width budget, not an actual Compose measurement test.
+        for width, scale, expected in ((200, 1, 1), (259, 1, 1), (260, 1, 2),
+                                       (320, 1.5, 1), (390, 1.5, 2), (520, 2, 2)):
+            with self.subTest(width=width, scale=scale):
+                self.assertEqual(2 if width >= 260 * scale else 1, expected)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)
