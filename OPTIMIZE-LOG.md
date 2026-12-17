@@ -1253,3 +1253,25 @@
 ### 后续
 
 - 继续列表筛选交互：候选列表目前筛选/排序复用旧滚动锚点，用户可能停在结果中段；应在主动更改查询/排序时回到结果开头，勾选不触发滚动、关闭目录返回不清空筛选。
+
+## 第 27 轮（2026-12-17）— 主题 D/H：筛选与排序在下一次测量回到结果开头
+
+### 调研
+
+- 扩展硬盘 Primer SelectPanel sparse checkout，阅读 useSelectPanel.test.tsx 的 query/selection 独立与提交不清查询契约（MIT，同第 19 轮 commit）。不把列表定位绑定到选择变化。
+- 精读 mochi-compose example CatalogSearch.kt:223-241（Apache-2.0）：持有列表状态，主动 changeQuery 才回到第 0 项。读取 basic/MochiPullRefresh.kt 的 requestScrollToItem 用法；采用当前 Compose 支持的下一次测量定位，避免启动 suspend 协程或多余滚动动画。LeiBox 的稳定后不继续调帧机制保持不变，本轮不新增动效。
+
+### 改动
+
+- SelectionDialog 显式持有并传入 LazyListState；有效 trim 查询变化与排序切换调用 requestScrollToItem(0)，同次重测量覆盖 stable key 的旧锚点保留，避免新结果落在旧中段。
+- 输入与清空共用 changeFilter；仅空白变化不重置滚动。勾选、浏览弹窗返回、摘要动画与扫描数据变化均不触发滚动；查询和已勾选条目继续相互独立。
+- 新增源码契约验证两个唯一定位入口、列表 state 接线、无 effect/动画滚动、选择与浏览分支没有定位/清空查询副作用。
+
+### 验证
+
+- 串行全部 12 个 tools/*.py rc=0；**109 项 unittest 通过**（UI 22），glass ALL PASS、installer --check 通过，图标隔离；git diff --check 通过。
+- 未构建 Android/Kotlin 或运行设备；下一次测量定位与键盘行为需要设备复测。未改版本、不打包、不 push。
+
+### 后续
+
+- 继续输入语义：当前筛选/规则/命令字段的 placeholder 不能充当永久标签，需核对 mochi 支持的 label API，保留用户输入与原生文本编辑语义。

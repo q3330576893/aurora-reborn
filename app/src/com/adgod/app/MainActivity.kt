@@ -2000,6 +2000,11 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
         val rows = batch.items
         var filter by remember(batch) { mutableStateOf("") }
         var largestFirst by remember(batch) { mutableStateOf(false) }
+        val listState = rememberLazyListState()
+        fun changeFilter(value: String) {
+            if (value.trim() != filter.trim()) listState.requestScrollToItem(0)
+            filter = value
+        }
         val query = filter.trim()
         val visibleRows = remember(rows, query, largestFirst) {
             val matchingRows = if (query.isEmpty()) rows else
@@ -2012,7 +2017,7 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
         if (rows.isNotEmpty()) {
             MochiTextField(
                 value = filter,
-                onValueChange = { filter = it },
+                onValueChange = { changeFilter(it) },
                 placeholder = "按路径筛选",
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
@@ -2020,14 +2025,16 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SelectionCountText(batch, visibleRows, rows.size, Modifier.weight(1f))
                 if (filter.isNotEmpty()) {
-                    FlatButton("清除筛选") { filter = "" }
+                    FlatButton("清除筛选") { changeFilter("") }
                 }
                 FlatButton(if (largestFirst) "恢复原序" else "按大小↓") {
                     largestFirst = !largestFirst
+                    listState.requestScrollToItem(0)
                 }
             }
         }
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxWidth().weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             overscrollEffect = null,

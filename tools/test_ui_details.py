@@ -744,7 +744,7 @@ class UiDetailsTest(unittest.TestCase):
         main = MAIN.read_text()
         selection = extract_fun_body(main, "SelectionDialog", marker="private fun ")
         self.assertIn('if (filter.isNotEmpty())', selection)
-        self.assertIn('FlatButton("清除筛选") { filter = "" }', selection)
+        self.assertIn('FlatButton("清除筛选") { changeFilter("") }', selection)
         self.assertIn('ListEmptyState("search", "没有匹配的候选路径"', selection)
         self.assertNotIn("checked.clear()", selection)
         self.assertIn("已勾选项目仍会保留", selection)
@@ -912,6 +912,29 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn('items(names, key = { it }, contentType = { "config" })', config_menu)
         self.assertIn("state.openConfig(name)", config_menu)
         self.assertIn('FlatButton("取消"', config_menu)
+
+    def test_round27_filter_sort_reset_scroll_only_on_user_changes(self):
+        main = MAIN.read_text()
+        selection = extract_fun_body(main, "SelectionDialog", marker="private fun ")
+        self.assertIn("val listState = rememberLazyListState()", selection)
+        self.assertIn("state = listState", selection)
+        change = extract_kotlin_block(selection, "fun changeFilter(value: String)")
+        self.assertIn("if (value.trim() != filter.trim()) listState.requestScrollToItem(0)", change)
+        self.assertIn("filter = value", change)
+        self.assertIn("onValueChange = { changeFilter(it) }", selection)
+        self.assertIn('FlatButton("清除筛选") { changeFilter("") }', selection)
+        sort = extract_kotlin_block(selection, 'FlatButton(if (largestFirst) "恢复原序"')
+        self.assertIn("largestFirst = !largestFirst", sort)
+        self.assertIn("listState.requestScrollToItem(0)", sort)
+        self.assertEqual(selection.count("requestScrollToItem(0)"), 2)
+        self.assertNotIn("LaunchedEffect", selection)
+        self.assertNotIn("animateScrollToItem", selection)
+        # Selection/browse updates must not reset the anchor or clear the query.
+        items = selection.split('items(visibleRows, key = { it.rowId }', 1)[1].split('if (rows.isNotEmpty() && visibleRows.isEmpty())', 1)[0]
+        for forbidden in ("requestScrollToItem", "changeFilter", "filter =", "checked.clear()"):
+            self.assertNotIn(forbidden, items)
+        self.assertIn("if (value) batch.checked[item.rowId] = item", items)
+        self.assertIn("state.browse(item.path)", items)
 
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
