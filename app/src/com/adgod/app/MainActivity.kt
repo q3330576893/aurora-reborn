@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -1240,14 +1241,25 @@ private fun ListEmptyState(icon: String, title: String, message: String) {
 private fun FormDialog(
     title: String,
     onDismissRequest: () -> Unit,
+    actions: @Composable RowScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(onDismissRequest = onDismissRequest) {
-        MochiListSection(header = title) {
+        StaticCard(modifier = Modifier.padding(vertical = 12.dp).heightIn(max = 640.dp).popIn()) {
+            Text(title, style = MochiTheme.textStyles.titleMedium, color = GoldLight,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
+                    .semantics { heading() })
             Column(
-                Modifier.popIn().padding(18.dp),
+                Modifier.weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState(), overscrollEffect = null)
+                    .padding(horizontal = 18.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 content = content,
+            )
+            Row(
+                Modifier.fillMaxWidth().padding(18.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                content = actions,
             )
         }
     }
@@ -2439,13 +2451,19 @@ private fun Dialogs(state: AppState) {
 
     // 配置文件选择
     if (state.showConfigMenu) {
-        Dialog(onDismissRequest = { state.showConfigMenu = false }) {
-            MochiListSection(header = "编辑配置文件") {
-                RootEnv.displayNames().forEach { name ->
-                    MochiListRow(title = name, chevron = true,
+        StaticListDialog("编辑配置文件", onDismissRequest = { state.showConfigMenu = false }) {
+            val names = remember { RootEnv.displayNames().toList() }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                overscrollEffect = null,
+            ) {
+                items(names, key = { it }, contentType = { "config" }) { name ->
+                    StaticRow(title = name, subtitle = "点击编辑本地规则",
                         onClick = { state.openConfig(name) })
                 }
             }
+            FlatButton("取消", Modifier.fillMaxWidth()) { state.showConfigMenu = false }
         }
     }
 
@@ -2562,7 +2580,13 @@ private fun Dialogs(state: AppState) {
 
     // 自定义命令
     if (state.showCmd) {
-        FormDialog("自定义 ROOT 命令", onDismissRequest = { state.showCmd = false }) {
+        FormDialog("自定义 ROOT 命令", onDismissRequest = { state.showCmd = false }, actions = {
+            MochiButton(onClick = { state.showCmd = false },
+                style = MochiButtonStyle.Tonal,
+                modifier = Modifier.weight(1f)) { Text("取消") }
+            MochiButton(onClick = { state.runCmd() },
+                modifier = Modifier.weight(1f)) { Text("执行") }
+        }) {
             Text("以 ROOT 权限直接执行，输出写入执行日志。",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
@@ -2574,13 +2598,6 @@ private fun Dialogs(state: AppState) {
                 maxLines = 4,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MochiButton(onClick = { state.showCmd = false },
-                    style = MochiButtonStyle.Tonal,
-                    modifier = Modifier.weight(1f)) { Text("取消") }
-                MochiButton(onClick = { state.runCmd() },
-                    modifier = Modifier.weight(1f)) { Text("执行") }
-            }
         }
     }
 
@@ -2593,7 +2610,24 @@ private fun Dialogs(state: AppState) {
 private fun ConfigRuleDialog(state: AppState, line: ConfigLine) {
     val adding = remember(line) { line !in state.configLines }
     var draft by remember(line) { mutableStateOf(line.value) }
-    FormDialog(if (adding) "添加规则 / 路径" else "编辑规则", onDismissRequest = { state.editLine = null }) {
+    FormDialog(if (adding) "添加规则 / 路径" else "编辑规则", onDismissRequest = { state.editLine = null }, actions = {
+        MochiButton(onClick = { state.editLine = null },
+            style = MochiButtonStyle.Tonal, modifier = Modifier.weight(1f)) { Text("取消") }
+        MochiButton(onClick = {
+            val trimmed = draft.trim()
+            if (trimmed.isEmpty()) state.toast("规则不能为空")
+            else if (state.editLine === line && state.configName != null) {
+                if (!adding && line !in state.configLines) return@MochiButton
+                line.value = trimmed
+                if (adding) {
+                    val lastStructured = state.configLines.indexOfLast { it.kind != "raw" }
+                    val insertAt = if (lastStructured >= 0) lastStructured + 1 else 0
+                    state.configLines.add(insertAt, line)
+                }
+                state.editLine = null
+            }
+        }, modifier = Modifier.weight(1f)) { Text("完成") }
+    }) {
         Text("格式：源路径|目标路径；名单类填写单个路径",
             style = MochiTheme.textStyles.footnote,
             color = MochiTheme.colorScheme.onSurfaceVariant)
@@ -2604,24 +2638,6 @@ private fun ConfigRuleDialog(state: AppState, line: ConfigLine) {
             maxLines = 1,
             modifier = Modifier.fillMaxWidth(),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MochiButton(onClick = { state.editLine = null },
-                style = MochiButtonStyle.Tonal, modifier = Modifier.weight(1f)) { Text("取消") }
-            MochiButton(onClick = {
-                val trimmed = draft.trim()
-                if (trimmed.isEmpty()) state.toast("规则不能为空")
-                else if (state.editLine === line && state.configName != null) {
-                    if (!adding && line !in state.configLines) return@MochiButton
-                    line.value = trimmed
-                    if (adding) {
-                        val lastStructured = state.configLines.indexOfLast { it.kind != "raw" }
-                        val insertAt = if (lastStructured >= 0) lastStructured + 1 else 0
-                        state.configLines.add(insertAt, line)
-                    }
-                    state.editLine = null
-                }
-            }, modifier = Modifier.weight(1f)) { Text("完成") }
-        }
     }
 }
 

@@ -1229,3 +1229,27 @@
 ### 后续
 
 - 继续表单在小屏/横屏/输入法显示时的空间分配，审查固定高度列表弹窗与 FormDialog，避免内容或保存动作被挤出可见区域。
+
+## 第 26 轮（2026-12-17）— 主题 D/H：表单可滚动正文与固定操作栏
+
+### 调研与设计
+
+- 精读 GitHub Primer Dialog.module.css:132-140、323-372（MIT，硬盘副本同第 19 轮 commit）：视口限制整体高度，正文 overflow:auto，header/footer 不收缩。采纳空间分工，不复制 CSS 或引入 Web 实现。
+- 核对 mochi-compose MochiList.kt 的普通 Column 内容签名；SD Maid SE SdmAlertDialog.kt 将 confirmButton/dismissButton 与 text 分离（GPL-3.0，仅阅读）。LeiBox elastic-panel-resize 的 legal/clamp 继续作为布局约束对照，不增加尺寸动画。
+- 本轮合同：表单保持内容高度，超出可用空间才滚正文；取消/完成/执行始终在正文滚动之外；配置文件选择列表允许滚动；不手算 screenHeight/键盘高度，不改 Dialog 默认窗口策略。
+
+### 改动
+
+- FormDialog 改用既有 StaticCard，最大 640dp、外侧 12dp 留白，仍受 Dialog 实际父约束收缩；标题明确 heading，原 popIn/reduce-motion 动效保留。
+- 增加 RowScope actions 槽；正文 weight(fill=false) + verticalScroll，短表单不铺满屏，长表单可滚动，底部动作栏先获得正常测量空间。
+- 命令与规则编辑接入独立 actions，原确认守卫/草稿/取消/命令回调语义不变。配置文件菜单换成 StaticListDialog + 稳定 key 的 LazyColumn，增加明确取消入口，避免七项菜单在窄高窗口尾项不可达。
+- 新增 UI 契约验证正文/动作分离、两个表单迁移、菜单滚动与取消，保留第 21/22 轮取消不回写、新建先确认的全部检查。
+
+### 验证
+
+- 串行全部 12 个 tools/*.py rc=0；**108 项 unittest 通过**（UI 21），glass ALL PASS，installer --check 通过，图标隔离；git diff --check 通过。
+- 源码核对 RowScope/ColumnScope 接收者和标准 weight(fill=false)/verticalScroll API；没有 Android/Kotlin 编译与 IME/横屏实测，不能把父约束适配当作已验证所有键盘实现。未改版本、不打包、不 push。
+
+### 后续
+
+- 继续列表筛选交互：候选列表目前筛选/排序复用旧滚动锚点，用户可能停在结果中段；应在主动更改查询/排序时回到结果开头，勾选不触发滚动、关闭目录返回不清空筛选。
