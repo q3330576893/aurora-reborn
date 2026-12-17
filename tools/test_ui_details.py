@@ -1271,7 +1271,7 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("onCheckedChange = state::updatePerformanceRecordingEnabled", settings)
         dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
         self.assertIn("modifier = Modifier.semantics { contentDescription = line.key }", dialogs)
-        self.assertIn('contentDescription = "删除规则：${displayCandidatePath(line.value)}"', dialogs)
+        self.assertIn('contentDescription = "从草稿移除规则：${displayCandidatePath(line.value)}"', dialogs)
         self.assertIn("onClick = { state.configLines.remove(line) }", dialogs)
         self.assertIn('line.value = if (it) "1" else "0"', dialogs)
         for block in (task, settings, dialogs):
@@ -1779,6 +1779,25 @@ class UiDetailsTest(unittest.TestCase):
             self.assertNotIn(forbidden, param)
         self.assertNotIn("fillMaxWidth(0.30f)", dialogs)
         self.assertIn("items(visibleLines, key = { it.rowId }, contentType = { it.kind })", dialogs)
+
+    def test_round64_rule_cards_show_full_rules_and_separate_draft_actions(self):
+        dialogs = extract_fun_body(MAIN.read_text(), "Dialogs", marker="private fun ")
+        rule = extract_kotlin_block(dialogs, '"rule", "path" -> Column(')
+        self.assertIn("Modifier.fillMaxWidth().rowSurface(null).padding(12.dp)", rule)
+        self.assertIn("Text(displayCandidatePath(line.value)", rule)
+        self.assertIn("仅修改草稿，保存后生效；不会删除磁盘文件", rule)
+        actions = extract_kotlin_block(rule, "FlowRow(")
+        self.assertIn("state.editLine = line", actions)
+        self.assertIn("state.configLines.remove(line)", actions)
+        self.assertIn('Text("编辑规则")', actions)
+        self.assertIn('Text("移除规则")', actions)
+        self.assertIn('contentDescription = "编辑规则：${displayCandidatePath(line.value)}"', actions)
+        self.assertIn('contentDescription = "从草稿移除规则：${displayCandidatePath(line.value)}"', actions)
+        self.assertEqual(rule.count("state.editLine = line"), 1)
+        self.assertEqual(rule.count("state.configLines.remove(line)"), 1)
+        self.assertEqual(actions.count("minHeight = 48.dp"), 2)
+        for forbidden in ("state.saveConfig()", "RootShell", "RootEnv", "File(", "maxLines =", "TextOverflow", "Modifier.weight"):
+            self.assertNotIn(forbidden, rule)
 
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()

@@ -2822,24 +2822,40 @@ private fun Dialogs(state: AppState) {
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
-                            "rule", "path" -> StaticRow(
-                                onClick = { state.editLine = line },
-                                title = line.note.ifEmpty {
+                            "rule", "path" -> Column(
+                                Modifier.fillMaxWidth().rowSurface(null).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                val ruleTitle = line.note.ifEmpty {
                                     line.value.substringBefore("|")
                                         .substringAfterLast('/')
-                                        .ifEmpty { line.value } },
-                                subtitle = line.value,
-                                trailing = {
+                                        .ifEmpty { line.value }
+                                }
+                                Text(displayCandidatePath(ruleTitle), style = MochiTheme.textStyles.body,
+                                    color = MochiTheme.colorScheme.onSurface)
+                                Text(displayCandidatePath(line.value), style = MochiTheme.textStyles.footnote,
+                                    color = MochiTheme.colorScheme.onSurfaceVariant)
+                                Text("仅修改草稿，保存后生效；不会删除磁盘文件",
+                                    style = MochiTheme.textStyles.footnote,
+                                    color = MochiTheme.colorScheme.onSurfaceVariant)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    MochiButton(onClick = { state.editLine = line },
+                                        modifier = Modifier.semantics {
+                                            contentDescription = "编辑规则：${displayCandidatePath(line.value)}"
+                                        },
+                                        style = MochiButtonStyle.Text, minHeight = 48.dp,
+                                    ) { Text("编辑规则") }
                                     MochiButton(
                                         onClick = { state.configLines.remove(line) },
                                         modifier = Modifier.semantics {
-                                            contentDescription = "删除规则：${displayCandidatePath(line.value)}"
+                                            contentDescription = "从草稿移除规则：${displayCandidatePath(line.value)}"
                                         },
                                         style = MochiButtonStyle.Text,
-                                        minHeight = 36.dp,
-                                    ) { Text("删除") }
-                                },
-                            )
+                                        minHeight = 48.dp,
+                                    ) { Text("移除规则") }
+                                }
+                            }
                             else -> Unit
                         }
                     }
