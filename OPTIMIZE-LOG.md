@@ -1137,3 +1137,26 @@
 ### 后续
 
 - 继续配置编辑的可用性：新增规则目前直接插入默认根路径，需改为用户确认完成后才加入，取消不产生无意条目；保留尾部注释位置与现有序列化语义。
+
+## 第 22 轮（2026-12-18）— 主题 D/C：新增规则先编辑确认，再插入配置
+
+### 调研
+
+- 精读 Primer ConfirmationDialog.tsx（MIT，commit 同第 19 轮）的 onClose gesture 联合类型：confirm / cancel / escape / close-button 分离，危险操作默认取消焦点，借鉴“确认才生效”。LeiBox 的 release(cancel) 恢复起点继续作为取消契约对照，未复制实现。
+- 审查本项目 addConfigRule 与配置尾部注释保留测试：原点击即插入 `/storage/emulated/0/`，用户尚未填写也能被保存，不宜将具有真实范围语义的路径作为新规则默认值。
+
+### 改动
+
+- addConfigRule 只创建空白编辑会话，不触碰 configLines、不预填根路径；没有配置编辑器或已有子编辑会话时不重复创建。
+- ConfigRuleDialog 按 line 身份记住 adding 模式，新建显示“添加规则 / 路径”；取消/返回不产生新条目。
+- 完成非空输入且会话仍有效后才插入，位置仍为最后一条结构化配置之后、尾部注释之前；编辑已有规则依旧检查行是否已删除，不能复活旧行。
+- 同步 core/UI 旧契约并新增 4 组插入顺序模型，保留已有序列化/注释检查。
+
+### 验证
+
+- 串行全部 tools/*.py 12 个脚本 rc=0；**104 项 unittest 通过**（UI 18）、glass ALL PASS、installer --check 通过；git diff --check 通过，图标隔离。
+- 未做 Android 编译/设备交互验证；不改版本、不发包、不 push。
+
+### 后续
+
+- 继续统计显示正确性：虽然玻璃占比使用 Double 防溢出，摘要文字与历史累计仍采用 Long 直接求和，极大输入可能显示负数，需统一饱和加法并保留确认页 BigInteger 精确值。

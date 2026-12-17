@@ -236,8 +236,11 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("pendingNote = \"\"", parse.split("t.startsWith(\"#\")")[0])
         self.assertIn("parseKeyValue(t)", parse)
         add_rule = extract_fun_body(main, "addConfigRule")
-        self.assertIn("configLines.indexOfLast { it.kind != \"raw\" }", add_rule)
-        self.assertIn("configLines.add(insertAt, ConfigLine(\"rule\"", add_rule)
+        self.assertIn('editLine = ConfigLine("rule")', add_rule)
+        self.assertNotIn("configLines.add(", add_rule)
+        editor = extract_fun_body(main, "ConfigRuleDialog", marker="private fun ")
+        self.assertIn('state.configLines.indexOfLast { it.kind != "raw" }', editor)
+        self.assertIn("state.configLines.add(insertAt, line)", editor)
         self.assertIn("onClick = { state.addConfigRule() }", main)
         self.assertRegex(main, r"singleLine = true,\s+maxLines = 1,")
         self.assertIn("it.replace(\"\\r\", \"\").replace(\"\\n\", \"\")", main)
@@ -768,7 +771,8 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn('onDismissRequest = { state.editLine = null }', editor)
         self.assertIn('Text("取消")', editor)
         self.assertIn("val trimmed = draft.trim()", editor)
-        self.assertIn("state.editLine === line && line in state.configLines", editor)
+        self.assertIn("state.editLine === line && state.configName != null", editor)
+        self.assertIn("if (!adding && line !in state.configLines) return@MochiButton", editor)
         self.assertEqual(editor.count("line.value ="), 1)
         self.assertNotIn("line.value =", editor.split("val trimmed = draft.trim()")[0])
         self.assertIn("line.value = trimmed", editor)
@@ -776,6 +780,30 @@ class UiDetailsTest(unittest.TestCase):
         dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
         self.assertIn("state.editLine?.let { line -> ConfigRuleDialog(state, line) }", dialogs)
         self.assertNotIn("state.editLine!!", dialogs)
+
+    def test_round22_new_rules_require_completed_nonempty_draft(self):
+        main = MAIN.read_text()
+        add = extract_fun_body(main, "addConfigRule")
+        self.assertIn("if (configName == null || editLine != null) return", add)
+        self.assertIn('editLine = ConfigLine("rule")', add)
+        self.assertNotIn("configLines.add", add)
+        self.assertNotIn("/storage/emulated/0/", add)
+        editor = extract_fun_body(main, "ConfigRuleDialog", marker="private fun ")
+        self.assertIn("val adding = remember(line) { line !in state.configLines }", editor)
+        self.assertIn('FormDialog(if (adding) "添加规则 / 路径" else "编辑规则"', editor)
+        self.assertIn('if (trimmed.isEmpty()) state.toast("规则不能为空")', editor)
+        self.assertEqual(editor.count("state.configLines.add("), 1)
+        self.assertLess(editor.index("val trimmed = draft.trim()"), editor.index("state.configLines.add("))
+        self.assertIn('val lastStructured = state.configLines.indexOfLast { it.kind != "raw" }', editor)
+        self.assertIn("if (lastStructured >= 0) lastStructured + 1 else 0", editor)
+        # Ordered insertion model: preserve trailing comments and all pre-existing relative order.
+        for kinds, expected in (([], 0), (["raw"], 0), (["path", "raw", "raw"], 1),
+                                (["raw", "rule", "raw", "path", "raw"], 4)):
+            positions = [i for i, kind in enumerate(kinds) if kind != "raw"]
+            insert_at = positions[-1] + 1 if positions else 0
+            self.assertEqual(insert_at, expected)
+            updated = kinds[:insert_at] + ["new"] + kinds[insert_at:]
+            self.assertEqual([kind for kind in updated if kind != "new"], kinds)
 
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()

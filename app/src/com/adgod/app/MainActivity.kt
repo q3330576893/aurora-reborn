@@ -910,9 +910,8 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     fun addConfigRule() {
-        val lastStructured = configLines.indexOfLast { it.kind != "raw" }
-        val insertAt = if (lastStructured >= 0) lastStructured + 1 else 0
-        configLines.add(insertAt, ConfigLine("rule", initialValue = "/storage/emulated/0/"))
+        if (configName == null || editLine != null) return
+        editLine = ConfigLine("rule")
     }
 
     /** 每个参数的通俗解释，显示在参数名下面；用户只改值，不用懂规则原文。 */
@@ -2574,8 +2573,9 @@ private fun Dialogs(state: AppState) {
 
 @Composable
 private fun ConfigRuleDialog(state: AppState, line: ConfigLine) {
+    val adding = remember(line) { line !in state.configLines }
     var draft by remember(line) { mutableStateOf(line.value) }
-    FormDialog("编辑规则", onDismissRequest = { state.editLine = null }) {
+    FormDialog(if (adding) "添加规则 / 路径" else "编辑规则", onDismissRequest = { state.editLine = null }) {
         Text("格式：源路径|目标路径；名单类填写单个路径",
             style = MochiTheme.textStyles.footnote,
             color = MochiTheme.colorScheme.onSurfaceVariant)
@@ -2592,8 +2592,14 @@ private fun ConfigRuleDialog(state: AppState, line: ConfigLine) {
             MochiButton(onClick = {
                 val trimmed = draft.trim()
                 if (trimmed.isEmpty()) state.toast("规则不能为空")
-                else if (state.editLine === line && line in state.configLines) {
+                else if (state.editLine === line && state.configName != null) {
+                    if (!adding && line !in state.configLines) return@MochiButton
                     line.value = trimmed
+                    if (adding) {
+                        val lastStructured = state.configLines.indexOfLast { it.kind != "raw" }
+                        val insertAt = if (lastStructured >= 0) lastStructured + 1 else 0
+                        state.configLines.add(insertAt, line)
+                    }
                     state.editLine = null
                 }
             }, modifier = Modifier.weight(1f)) { Text("完成") }
