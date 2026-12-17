@@ -12,9 +12,22 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -45,6 +58,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -61,12 +75,16 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -116,6 +134,7 @@ import ui.feice.mochi.theme.MochiMaterialsScope
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.theme.ThemeController
 import ui.feice.mochi.theme.mochiGlassMaterials
+import ui.feice.mochi.anim.mochiReduceMotion
 import ui.feice.mochi.utils.mochiEnableEdgeToEdge
 import java.io.File
 import java.io.RandomAccessFile
@@ -226,6 +245,10 @@ class AppState(private val activity: ComponentActivity) {
         private set
     private val frameMetricsRecorder = FrameMetricsRecorder(activity)
     private val exportBusy = AtomicBoolean(false)
+    // 入场动效每个页面只播一次：切回已看过的 Tab 不重放，避免每次切换都重启弹簧。
+    private val introSeen = HashSet<String>()
+
+    internal fun claimIntro(key: String): Boolean = introSeen.add(key)
 
     var confirmTitle by mutableStateOf<String?>(null)
         private set
@@ -1128,24 +1151,45 @@ private fun TopBar(state: AppState) {
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
         }
-        val (dot, label) = when (state.rootOk) {
+        val (targetDot, label) = when (state.rootOk) {
             true -> Color(0xFF34C759) to "ROOT 已授权"
             false -> Color(0xFFFF5A52) to "未授权"
             null -> Color(0xFFA8B0C0) to "检测中"
         }
+        // 状态点：颜色 240ms 郑和过渡（tween），检测完成时用欠阻尼弹簧弹出到 1。
+        val dot by animateColorAsState(
+            targetValue = targetDot,
+            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+            label = "rootDot",
+        )
+        val dotScale by animateFloatAsState(
+            targetValue = if (state.rootOk == null) 0.7f else 1f,
+            animationSpec = spring(dampingRatio = 0.5f, stiffness = 520f),
+            label = "rootDotScale",
+        )
+        val pill = remember { MutableInteractionSource() }
+        val indication = LocalIndication.current
         Row(
             Modifier.clip(CircleShape)
+                .pressRebound(pill, depth = 0.04f)
                 .background(Color.White.copy(alpha = 0.10f))
                 .semantics {
                     contentDescription = "ROOT 状态：$label，点击重新检测"
                     role = Role.Button
                 }
-                .clickable { state.checkRoot() }
+                .clickable(
+                    interactionSource = pill, indication = indication, role = Role.Button,
+                ) { state.checkRoot() }
                 .padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
+            Box(
+                Modifier.size(8.dp).clip(CircleShape).graphicsLayer {
+                    scaleX = dotScale
+                    scaleY = dotScale
+                }.background(dot),
+            )
             Text(label, style = MochiTheme.textStyles.footnote)
         }
     }
@@ -1175,7 +1219,7 @@ private fun FormDialog(
     Dialog(onDismissRequest = onDismissRequest) {
         MochiListSection(header = title) {
             Column(
-                Modifier.padding(18.dp),
+                Modifier.popIn().padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 content = content,
             )
@@ -1199,29 +1243,43 @@ private fun HomePage(state: AppState, bottomPad: Dp) {
 
 // Mochi 0.3.0 的列表卡片在测量普通 Column 时会查询子树对齐线。
 // 报告、说明和统计只需背景，避免在父节点放置前触发子树布局。
+// rim=true 时叠加液态玻璃沿边高光（金→青→紫渐变 + 顶部高光），不额外增加布局层级。
 @Composable
-private fun StaticCard(content: @Composable ColumnScope.() -> Unit) {
+private fun StaticCard(
+    modifier: Modifier = Modifier,
+    rim: Boolean = false,
+    rimLive: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val shape = RoundedCornerShape(20.dp)
     Column(
-        Modifier.fillMaxWidth()
+        modifier.fillMaxWidth()
             .background(MochiTheme.colorScheme.surfaceContainer, shape)
-            .border(1.dp, Color.White.copy(alpha = 0.10f), shape),
+            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+            .then(if (rim) Modifier.glassRim(rimLive) else Modifier),
         content = content,
     )
 }
 
 @Composable
 private fun Hero(state: AppState) {
-    StaticCard {
+    val intro = remember { state.claimIntro("home.hero") }
+    val items = rollingCount(state.totalItems)
+    val released = rollingCount(state.totalBytes)
+    StaticCard(
+        modifier = Modifier.enterRise(0, intro),
+        rim = true,
+        rimLive = state.running,
+    ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("累计处理", style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(state.totalItems.toString(), style = MochiTheme.textStyles.displayMedium)
+                Text(items.toString(), style = MochiTheme.textStyles.displayMedium)
                 Text(" 项", style = MochiTheme.textStyles.body,
                     color = MochiTheme.colorScheme.onSurfaceVariant)
             }
-            Text("释放 ${AppState.human(state.totalBytes)}",
+            Text("释放 ${AppState.human(released)}",
                 style = MochiTheme.textStyles.body, color = Cyan)
             Text(if (state.running) "执行中…" else "就绪",
                 style = MochiTheme.textStyles.footnote,
@@ -1243,9 +1301,14 @@ private fun Hero(state: AppState) {
 @Composable
 private fun StatsRow(state: AppState) {
     val cleanCount = Cleaner.TASKS.count { it[2] != "analysis" }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    val intro = remember { state.claimIntro("home.stats") }
+    val released = rollingCount(state.totalBytes)
+    Row(
+        Modifier.fillMaxWidth().enterRise(1, intro),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         StatCell("清理任务", "$cleanCount 项", Modifier.weight(1f))
-        StatCell("已释放", AppState.human(state.totalBytes), Modifier.weight(1f))
+        StatCell("已释放", AppState.human(released), Modifier.weight(1f))
         StatCell("上次耗时",
             if (state.lastMs < 0) "—" else AppState.formatDuration(state.lastMs),
             Modifier.weight(1f))
@@ -1268,11 +1331,13 @@ private fun StatCell(label: String, value: String, modifier: Modifier) {
 @Composable
 private fun TaskSection(state: AppState, header: String, group: String) {
     val tasks = remember(group) { Cleaner.TASKS.filter { it[2] == group } }
+    val intro = remember { state.claimIntro("tasks.$group") }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(header, style = MochiTheme.textStyles.titleMedium, color = GoldLight,
             modifier = Modifier.semantics { heading() })
-        tasks.forEach { task ->
-            TaskRow(state, task[0], task[1], task[4])
+        tasks.forEachIndexed { index, task ->
+            // 任务行逐行 45ms 错峰上浮，最多 6 级；首屏后不再重放。
+            TaskRow(state, task[0], task[1], task[4], Modifier.enterRise(index + 1, intro))
         }
     }
 }
@@ -1296,17 +1361,155 @@ private fun GoldIcon(name: String) {
     MochiIonicon(name, tint = GoldLight, size = 22.dp)
 }
 
-// 按下只切换底色，不缩放或替换布局节点。
+// 动效参数取自 LeiBox 动效收藏的实测帧（弹簧 400/26 ≈ 阻尼比 0.65、胶囊滑动
+// cubic-bezier(.18,.95,.25,1.08) 过冲 8%）与 mochi-compose / Jetchat 的同类实现：
+// 按下 90ms 快速内缩、松手用欠阻尼弹簧弹回；入场统一 0.65/400。
+// 全部只改 graphicsLayer / draw 阶段，不参与测量，也不做实时模糊。
+private val PressIn: AnimationSpec<Float> = tween(durationMillis = 90, easing = FastOutSlowInEasing)
+private val PressOut: AnimationSpec<Float> = spring(dampingRatio = 0.55f, stiffness = 480f)
+private val EntrySpring: AnimationSpec<Float> = spring(dampingRatio = 0.65f, stiffness = 400f)
+private val RollSpring: AnimationSpec<Float> = spring(dampingRatio = 0.82f, stiffness = 240f)
+
+// 按压进度 0..1：收集按下状态，只驱动图层，不换布局节点。
+@Composable
+private fun pressProgress(source: MutableInteractionSource): State<Float> {
+    val pressed by source.collectIsPressedAsState()
+    return animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = if (pressed) PressIn else PressOut,
+        label = "pressProgress",
+    )
+}
+
+@Composable
+private fun Modifier.pressRebound(
+    source: MutableInteractionSource,
+    depth: Float,
+): Modifier {
+    val press = pressProgress(source)
+    return graphicsLayer {
+        val scale = 1f - depth * press.value
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+// 弹性入场：首屏卡片 14dp 上浮 + 0.98→1 缩放 + 渐显，最多 6 级、每级 45ms。
+// animate=false 时返回原 Modifier（切回看过的页面不重放）。
+@Composable
+private fun Modifier.enterRise(order: Int, animate: Boolean): Modifier {
+    if (!animate) return this
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(progress) {
+        delay((order.coerceIn(0, 6) * 45).toLong())
+        progress.animateTo(1f, EntrySpring)
+    }
+    return graphicsLayer {
+        val p = progress.value.coerceIn(0f, 1f)
+        alpha = p
+        translationY = (1f - p) * 14.dp.toPx()
+        val scale = 0.98f + 0.02f * p
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+// 弹窗弹入：0.94→1 缩放 + 渐显，方向与底栏胶囊一致（共享元素展开的轻量版）。
+@Composable
+private fun Modifier.popIn(): Modifier {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(progress) { progress.animateTo(1f, EntrySpring) }
+    return graphicsLayer {
+        val p = progress.value.coerceIn(0f, 1f)
+        alpha = p
+        val scale = 0.94f + 0.06f * p
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+// 数字滚动：只对数值本身做弹簧插值，再交给原格式化函数，不逐位排版（date-reel 的等价实现）。
+@Composable
+private fun rollingCount(target: Long): Long {
+    val animated = animateFloatAsState(
+        targetValue = target.toFloat(),
+        animationSpec = RollSpring,
+        label = "rollingCount",
+    )
+    return animated.value.toLong()
+}
+
+// 液态玻璃沿边高光：金→青→紫 1.2dp 渐变描边 + 顶部 0.42 高度白色高光。
+// brush 按尺寸缓存；运行中只让描边透明度在 0.35..0.9 呼吸，不做模糊/阴影重建。
+@Composable
+private fun Modifier.glassRim(live: Boolean): Modifier {
+    // 呼吸属于无期限动画：系统/应用关掉动态效果时直接停在静态高光。
+    val rimAlpha: State<Float> = if (live && !mochiReduceMotion()) {
+        val transition = rememberInfiniteTransition(label = "glassRim")
+        transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.9f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "glassRimAlpha",
+        )
+    } else {
+        remember { mutableStateOf(0.55f) }
+    }
+    return drawWithCache {
+        if (size.minDimension <= 0f) return@drawWithCache onDrawBehind { }
+        val rim = Brush.linearGradient(
+            colors = listOf(
+                Gold.copy(alpha = 0.75f),
+                Cyan.copy(alpha = 0.45f),
+                Color(0xFFA855F7).copy(alpha = 0.6f),
+            ),
+            start = Offset.Zero,
+            end = Offset(size.width, size.height),
+        )
+        val gloss = Brush.verticalGradient(
+            colors = listOf(Color.White.copy(alpha = 0.10f), Color.Transparent),
+            startY = 0f,
+            endY = size.height * 0.42f,
+        )
+        val stroke = Stroke(width = 1.2.dp.toPx())
+        val radius = CornerRadius(20.dp.toPx(), 20.dp.toPx())
+        onDrawBehind {
+            val alpha = rimAlpha.value.coerceIn(0f, 1f)
+            drawRoundRect(brush = rim, cornerRadius = radius, style = stroke, alpha = alpha)
+            drawRoundRect(
+                brush = gloss,
+                size = Size(size.width, size.height * 0.42f),
+                cornerRadius = radius,
+                alpha = alpha * 0.9f,
+            )
+        }
+    }
+}
+
+// 按下 90ms 回弹到 0.94（弹簧松手），底色插值只发生在绘制阶段，避免整页重组。
 @Composable
 private fun FlatButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
+    val press = pressProgress(source)
     Box(
         modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .graphicsLayer {
+                val scale = 1f - 0.06f * press.value
+                scaleX = scale
+                scaleY = scale
+            }
             .clickable(interactionSource = source, indication = null, enabled = enabled,
                 role = Role.Button, onClick = onClick)
             .padding(vertical = 5.dp)
-            .background(Gold.copy(alpha = if (pressed) 0.32f else 0.14f), CircleShape)
+            .drawBehind {
+                drawRoundRect(
+                    color = Gold.copy(alpha = 0.14f + 0.18f * press.value),
+                    cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
+                )
+            }
             .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1316,11 +1519,18 @@ private fun FlatButton(text: String, modifier: Modifier = Modifier, enabled: Boo
 }
 
 @Composable
-private fun TaskRow(state: AppState, id: String, title: String, desc: String) {
+private fun TaskRow(
+    state: AppState,
+    id: String,
+    title: String,
+    desc: String,
+    modifier: Modifier = Modifier,
+) {
     val analysis = Cleaner.isAnalysisTask(id)
     val selectable = Cleaner.isSelectable(id)
     StaticRow(
         title = title, subtitle = desc,
+        modifier = modifier,
         leading = { GoldIcon(taskIcon(id)) },
         trailing = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1375,7 +1585,13 @@ private fun LogCard(state: AppState, header: String = "执行日志") {
                     state.logExpanded = !state.logExpanded
                 }
             }
-            LogText(state, text, Modifier.height(if (state.logExpanded) 340.dp else 110.dp), fromEnd = true)
+            // 展开/收起用轻微过冲的高度弹簧，取代原来的 110↔340dp 硬跳。
+            val logHeight by animateDpAsState(
+                targetValue = if (state.logExpanded) 340.dp else 110.dp,
+                animationSpec = spring(dampingRatio = 0.9f, stiffness = 320f),
+                label = "logHeight",
+            )
+            LogText(state, text, Modifier.height(logHeight), fromEnd = true)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FlatButton("复制", Modifier.weight(1f)) { state.copyLog() }
                 FlatButton("清空", Modifier.weight(1f)) { state.confirmClearLog() }
@@ -1811,6 +2027,7 @@ private fun StaticListDialog(
             val shape = RoundedCornerShape(22.dp)
             Column(
                 Modifier.fillMaxWidth().height(640.dp)
+                    .popIn()
                     .background(MochiTheme.colorScheme.surfaceContainer, shape)
                     .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
                     .padding(12.dp),
@@ -1835,11 +2052,17 @@ private fun StaticRow(
     onClick: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(14.dp)
+    val source = remember { MutableInteractionSource() }
+    val indication = LocalIndication.current
     Row(
         modifier.fillMaxWidth().heightIn(min = 56.dp)
+            // 按下只缩 1.5%，保留行内文字清晰度，不回弹到相邻行。
+            .pressRebound(source, depth = 0.015f)
             .background(Color.White.copy(alpha = 0.07f), shape)
             .border(1.dp, Color.White.copy(alpha = 0.13f), shape)
-            .then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick))
+            .then(if (onClick == null) Modifier else Modifier.clickable(
+                interactionSource = source, indication = indication,
+                role = Role.Button, onClick = onClick))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,

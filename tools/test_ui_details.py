@@ -345,6 +345,134 @@ class UiDetailsTest(unittest.TestCase):
         new, _ = scale_terms(64.0, 64.0, 4.0, 1.0, 1.0, 0.0)
         self.assertAlmostEqual(new, old, places=4)
 
+    def test_motion_layer_press_roll_entry_and_glass_rim(self):
+        """Round 15 (theme D): press rebound, number roll, staggered entry, glass rim.
+
+        All four effects must stay on the draw/layer path: no relayout per frame, no
+        runtime blur, and one animation spec set shared by every call site.
+        """
+        main = MAIN.read_text()
+
+        # 1) 动效参数单一来源（LeiBox 实测帧换算的弹簧值）。
+        self.assertIn(
+            "private val PressIn: AnimationSpec<Float> = tween(durationMillis = 90, "
+            "easing = FastOutSlowInEasing)", main)
+        self.assertIn(
+            "private val PressOut: AnimationSpec<Float> = spring(dampingRatio = 0.55f, "
+            "stiffness = 480f)", main)
+        self.assertIn(
+            "private val EntrySpring: AnimationSpec<Float> = spring(dampingRatio = 0.65f, "
+            "stiffness = 400f)", main)
+        self.assertIn(
+            "private val RollSpring: AnimationSpec<Float> = spring(dampingRatio = 0.82f, "
+            "stiffness = 240f)", main)
+
+        press = extract_fun_body(main, "pressProgress", marker="private fun ")
+        self.assertIn("val pressed by source.collectIsPressedAsState()", press)
+        self.assertIn("targetValue = if (pressed) 1f else 0f", press)
+        self.assertIn("animationSpec = if (pressed) PressIn else PressOut", press)
+
+        # FlatButton：图层缩放 + 绘制阶段底色插值，不再在按下时重组或改尺寸。
+        button = extract_fun_body(main, "FlatButton", marker="private fun ")
+        layer = button.index(".graphicsLayer {")
+        clickable = button.index(".clickable(")
+        fill = button.index(".drawBehind {")
+        self.assertLess(layer, clickable)
+        self.assertLess(clickable, fill)
+        self.assertIn("val scale = 1f - 0.06f * press.value", button)
+        self.assertIn("Gold.copy(alpha = 0.14f + 0.18f * press.value)", button)
+        self.assertEqual(button.count("pressProgress(source)"), 1)
+        self.assertNotIn("background(", button)
+        self.assertNotIn("Modifier.size", button)
+
+        # StaticRow：点得下去的行只缩 1.5%，保留原 ripple indication。
+        row = extract_fun_body(main, "StaticRow", marker="private fun ")
+        self.assertIn("val indication = LocalIndication.current", row)
+        self.assertIn(".pressRebound(source, depth = 0.015f)", row)
+        self.assertIn("interactionSource = source, indication = indication", row)
+
+        rebound = extract_fun_body(main, "pressRebound", marker="private fun Modifier.")
+        self.assertIn("val scale = 1f - depth * press.value", rebound)
+        self.assertIn("scaleX = scale", rebound)
+        self.assertIn("scaleY = scale", rebound)
+
+        # 2) 弹性入场：0..6 级 45ms 错峰，只驱动图层；每页只播一次。
+        rise = extract_fun_body(main, "enterRise", marker="private fun Modifier.")
+        self.assertIn("if (!animate) return this", rise)
+        self.assertIn("delay((order.coerceIn(0, 6) * 45).toLong())", rise)
+        self.assertIn("progress.animateTo(1f, EntrySpring)", rise)
+        self.assertIn("translationY = (1f - p) * 14.dp.toPx()", rise)
+        self.assertIn("alpha = p", rise)
+        self.assertNotIn("Modifier.height", rise)
+
+        self.assertIn("private val introSeen = HashSet<String>()", main)
+        self.assertIn("internal fun claimIntro(key: String): Boolean = introSeen.add(key)", main)
+
+        hero = extract_fun_body(main, "Hero", marker="private fun ")
+        self.assertIn('remember { state.claimIntro("home.hero") }', hero)
+        self.assertIn("Modifier.enterRise(0, intro)", hero)
+        stats = extract_fun_body(main, "StatsRow", marker="private fun ")
+        self.assertIn('remember { state.claimIntro("home.stats") }', stats)
+        self.assertIn("Modifier.fillMaxWidth().enterRise(1, intro)", stats)
+        section = extract_fun_body(main, "TaskSection", marker="private fun ")
+        self.assertIn('state.claimIntro("tasks.$group")', section)
+        self.assertIn("forEachIndexed", section)
+        self.assertIn("Modifier.enterRise(index + 1, intro)", section)
+
+        delays = [min(order, 6) * 45 for order in range(12)]
+        self.assertEqual(delays[:7], [0, 45, 90, 135, 180, 225, 270])
+        self.assertEqual(delays, sorted(delays))
+        self.assertTrue(all(delay <= 270 for delay in delays))
+
+        # 3) 数字滚动：只插值数值本身，Hero 与 StatsRow 共用 rollingCount。
+        roll = extract_fun_body(main, "rollingCount", marker="private fun ")
+        self.assertIn("animateFloatAsState(", roll)
+        self.assertIn("animationSpec = RollSpring", roll)
+        self.assertIn("return animated.value.toLong()", roll)
+        self.assertIn("val items = rollingCount(state.totalItems)", hero)
+        self.assertIn("val released = rollingCount(state.totalBytes)", hero)
+        self.assertIn("AppState.human(released)", hero)
+        self.assertIn("val released = rollingCount(state.totalBytes)", stats)
+        self.assertIn('StatCell("已释放", AppState.human(released)', stats)
+        self.assertNotIn("state.totalItems.toString()", main)
+        self.assertNotIn("AppState.human(state.totalBytes)", main)
+
+        # 4) 液态玻璃沿边高光：brush 按尺寸缓存、无模糊滤镜、只有运行中才呼吸。
+        rim = extract_fun_body(main, "glassRim", marker="private fun Modifier.")
+        self.assertIn("drawWithCache {", rim)
+        self.assertIn("if (size.minDimension <= 0f) return@drawWithCache onDrawBehind { }", rim)
+        self.assertIn("Brush.linearGradient(", rim)
+        self.assertIn("Color(0xFFA855F7).copy(alpha = 0.6f)", rim)
+        self.assertIn("Stroke(width = 1.2.dp.toPx())", rim)
+        self.assertIn("if (live && !mochiReduceMotion()) {", rim)
+        self.assertIn('rememberInfiniteTransition(label = "glassRim")', rim)
+        self.assertIn("remember { mutableStateOf(0.55f) }", rim)
+        self.assertIn("import ui.feice.mochi.anim.mochiReduceMotion", main)
+        self.assertIn("rimLive = state.running", hero)
+        self.assertNotIn("BlurMaskFilter", main)
+        self.assertNotIn("Modifier.blur", main)
+
+        # 5) 弹窗弹入与日志展开弹簧，取代硬跳。
+        pop = extract_fun_body(main, "popIn", marker="private fun Modifier.")
+        self.assertIn("progress.animateTo(1f, EntrySpring)", pop)
+        self.assertIn("val scale = 0.94f + 0.06f * p", pop)
+        form = extract_fun_body(main, "FormDialog", marker="private fun ")
+        self.assertIn("Modifier.popIn().padding(18.dp)", form)
+        list_dialog = extract_fun_body(main, "StaticListDialog", marker="private fun ")
+        self.assertIn(".popIn()", list_dialog)
+        log_card = extract_fun_body(main, "LogCard", marker="private fun ")
+        self.assertIn("val logHeight by animateDpAsState(", log_card)
+        self.assertIn("targetValue = if (state.logExpanded) 340.dp else 110.dp", log_card)
+        self.assertIn("LogText(state, text, Modifier.height(logHeight), fromEnd = true)", log_card)
+
+        # 6) 顶栏 ROOT 状态点：颜色郑和过渡 + 检测完成弹出；胶囊保留原 ripple。
+        top = extract_fun_body(main, "TopBar", marker="private fun ")
+        self.assertIn("val dot by animateColorAsState(", top)
+        self.assertIn("targetValue = if (state.rootOk == null) 0.7f else 1f", top)
+        self.assertIn("pressRebound(pill, depth = 0.04f)", top)
+        self.assertIn("interactionSource = pill, indication = indication", top)
+        self.assertIn("contentDescription = \"ROOT 状态：$label，点击重新检测\"", top)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)

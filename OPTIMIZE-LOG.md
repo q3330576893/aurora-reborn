@@ -859,3 +859,76 @@
 
 - 老大新指令（2026-12-17）：无限循环优化，UI（液态玻璃质感、动效、细节）占比加重；每轮先调研（含 https://leibox.pantoria.cn/ 动效收藏站与 GitHub UI 仓库浅克隆精读），串行回归全过才 commit。
 - 第 15 轮起以 **主题 B/D（液态玻璃 + UI 动效细节）** 为主，按需穿插 A/C/E/G/H：优先把 leibox 的胶囊滑动、弹性入场、共享元素展开、磁吸/数字滚动、按压回弹、光晕边框等手法映射成 Compose 等价实现（不硬抄 Web 代码），并继续在每轮开始重试子代理 rota。
+
+## 第 15 轮（2026-12-17）— 主题 D：UI 动效与液态玻璃细节
+
+### 调研（全部只读，克隆放硬盘 `~/workspace/adgod-codex-loop/research-repo-wb`，未进仓库）
+
+- **LeiBox 动效收藏**（https://leibox.pantoria.cn/，本地克隆 `leibox/`，站点自述"许可以每条目的来源与许可说明为准"，故只提取数值参数，Compose 代码全部自写）：
+  - `motion/elastic-panel-resize.html`（其脚本自带弹簧积分）：`velocity += ((target-position)*400 - velocity*26)*step` → 刚度 400 / 阻尼 26，阻尼比 ζ = 26 / (2·√400) = **0.65**；另用 `1-exp(-32*dt)` 的指数跟随（时间常数 ≈31ms）做揭示/粗细渐变；橡皮筋 `15*(1-exp(-excess/35))`。
+  - `motion/nav-bouncy-bar.html`：CSS 变量 `--out: cubic-bezier(.21,.83,.23,1)`、`--smooth: cubic-bezier(.72,0,.16,1)`、`--snap: cubic-bezier(.18,.95,.25,1.08)`（**过冲 8%**），指示条 `width .39s / height .38s`。二阶欠阻尼过冲公式 `e^{-πζ/√(1-ζ²)}`：8% 过冲对应 ζ≈0.62，与上面的 400/26 一致，故本仓库统一取 **0.65/400**。
+  - `motion/liquid-glass-tabs.html`、`liquid-glass-date-reel.html`、`liquid-glass-button.html`：`rise-in 1s`、`glass-in .38s cubic-bezier(.2,.8,.2,1)`、玻璃态切换 .16–.22s、按压 scale .18s；数字滚动是"每位一列遮罩位移"的 Web 手法。
+  - `motion/border-beam.html`：光晕为 12s hue-shift + spin 的持续动画（每帧重绘 + 滤镜）。结论：Compose 侧不做旋转光带与实时模糊，改为**静态渐变描边 + 图层透明度呼吸**。
+- **mochi-compose 0.3.0 源码**（Apache-2.0，`mochi-compose/`）：
+  - `basic/MochiIndicators.kt:56-62`：无期限动画先用 `mochiReduceMotion()` 判定，减少动效时根本不建 `rememberInfiniteTransition`；`basic/MochiMorphBox.kt:131-141`：`animateColorAsState(targetValue, animationSpec, label)` 的用法与命名。
+  - 采纳"无期限动画必须先过 `mochiReduceMotion()`"这条硬约束（否则系统关动效时无限动画会空转）。
+- **android/compose-samples**（Apache-2.0，浅克隆 `cs15/` 202MB）：
+  - `Jetchat/.../conversation/UserInput.kt:222-245`：先 `animateTo(1.03f, tween(120, FastOutSlowInEasing))` 快进，再 `spring(DampingRatioMediumBouncy, StiffnessMediumLow)` 回弹到 1 —— 双段式按压手感。
+  - `Jetsnack/.../ui/home/Home.kt:320`：`animateFloatAsState(if (selected) 1f else 0f, animSpec, label = ...)` 驱动底栏选中进度。
+  - 采纳"快进 + 弹簧回落"与"用 0..1 进度驱动单值而不是多套 if 分支"。
+- 许可证核对：compose-samples Apache-2.0、mochi-compose Apache-2.0、liquid-dock Apache-2.0；LeiBox 为动效收藏站（逐条目来源/许可不同）→ 仅借鉴参数与手法，未复制任何 Web 代码或大段上游代码。
+- 子代理：`jarvisai2 / gpt-6.1-sol`（reasoning max）本轮可用，第一次派发（LeiBox 参数精读）跑到 50k tokens 被 900s 外层超时打断，未产出报告；改派"只读 Compose API 审查"切片（写入 `subagents/round15/review-api.md`）。其余 provider（openminds gpt-6.3-astra 暂停、jarvisai Astra 额度用尽、keyruo/xingchi 403 客户端限制、omniai 503/超时）仍不可用，记录在 `subagents/2026-12-17-round15-dispatch.txt`。
+
+### 本轮改动
+
+改动文件：`app/src/com/adgod/app/MainActivity.kt`（+243/−20）、`tools/test_ui_details.py`（+128）
+
+1. **动效参数单一来源**
+   - 顶层 4 个 `AnimationSpec<Float>`：`PressIn`（tween 90ms FastOutSlowInEasing）、`PressOut`（spring 0.55/480）、`EntrySpring`（spring 0.65/400）、`RollSpring`（spring 0.82/240），注释写明来自 LeiBox 实测帧的换算。
+2. **按压回弹（press rebound）**
+   - `pressProgress(source)`：`collectIsPressedAsState` → 0..1 进度，按下走 90ms tween、松手走欠阻尼弹簧；`pressRebound(source, depth)` 只做 `graphicsLayer` 缩放。
+   - `FlatButton`：按下缩到 0.94（图层），底色由 `drawBehind` 读进度插值 `0.14→0.32`，**不再因为底色变化重组，也不改尺寸**；交互源只创建一次（`pressProgress(source)` 仅 1 次调用）。
+   - `StaticRow`：可点击行只缩 1.5%，改用显式 `interactionSource + LocalIndication.current`，保留原 ripple。
+   - `TopBar` ROOT 胶囊：按压缩 4%。
+3. **弹性入场（staggered entry）**
+   - `Modifier.enterRise(order, animate)`：14dp 上浮 + 0.98→1 缩放 + 渐显，`order.coerceIn(0,6)*45ms` 错峰（最多 270ms）；只写 `graphicsLayer`，不参与测量。
+   - `AppState.claimIntro(key)`（`HashSet`）保证**每个页面只播一次**，切回已看过的 Tab 不重放弹簧；Hero(0)/StatsRow(1)/任务行(index+1) 接入。
+4. **数字滚动（number roll）**
+   - `rollingCount(target)`：只对数值本身做 `animateFloatAsState(RollSpring)`，再交给原格式化函数，避免逐位排版；Hero「累计处理 / 释放」与 StatsRow「已释放」使用，删掉 `state.totalItems.toString()` / `AppState.human(state.totalBytes)` 直读。
+5. **液态玻璃沿边高光（glass rim）**
+   - `Modifier.glassRim(live)`：`drawWithCache` 按尺寸缓存两支 brush（金→青→紫 1.2dp 描边 + 顶部 42% 高度白色高光），`onDrawBehind` 里读 alpha，只重绘不重组；**只在 `state.running` 时**用 `rememberInfiniteTransition` 让透明度 0.35↔0.9 呼吸，且 `mochiReduceMotion()` 为真时直接停在静态 0.55；全文件无 `BlurMaskFilter` / `Modifier.blur`。
+   - `StaticCard(modifier, rim, rimLive, content)` 接受 modifier 与 rim 开关，Hero 卡片应用（`rim = true, rimLive = state.running`）。
+6. **弹窗与日志细节**
+   - `Modifier.popIn()`：弹窗内容 0.94→1 + 渐显，`FormDialog` / `StaticListDialog` 接入（共享元素展开的轻量等价）。
+   - `LogCard` 展开高度改 `animateDpAsState(spring 0.9/320)` 取代 110↔340dp 硬跳。
+7. **顶栏 ROOT 状态点**
+   - `animateColorAsState(tween 240)` 平滑换色，检测结束用 spring(0.5/520) 从 0.7 弹到 1。
+
+### 回归锁定（tools/test_ui_details.py，10 → 11 项）
+
+- 新增 `test_motion_layer_press_roll_entry_and_glass_rim`：锁定 4 个 spec 常量、按压进度双段 spec、FlatButton 的 `graphicsLayer→clickable→drawBehind` 顺序与"不得再出现 background(/Modifier.size"、StaticRow 的 1.5% 与显式 indication、enterRise 的 `coerceIn(0,6)*45` 与图层属性、`claimIntro` 去重、rollingCount 接线、glassRim 的 drawWithCache/无模糊/`mochiReduceMotion` 闸门、popIn、LogCard 动画高度、TopBar 状态点。
+- 用 Python 复算错峰延迟序列：`[0,45,90,135,180,225,270]`、单调不降、封顶 270ms。
+
+### 验证结果
+
+- 串行执行全部 `tools/*.py`（`PYTHONDONTWRITEBYTECODE=1`，逐个 `timeout 1200`，PATH 前置工作区便携 Temurin JDK 17 `~/workspace/adgod-codex-loop/jdk/jdk-17.0.21.1+2`）：
+  - `test_battery_background.py` 9 项 OK
+  - `test_cleanup_perf.py` 15 项 OK
+  - `test_code_quality.py` 7 项 OK
+  - `test_core_logic.py` 24 项 OK
+  - `test_glass_render.py` ALL PASS
+  - `test_module_installer.py` 7 项 OK（--check 通过）
+  - `test_security_safety.py` 9 项 OK
+  - `test_size_startup.py` 3 项 OK
+  - `test_trash_legacy_warnings.py` 12 项 OK
+  - `test_ui_details.py` 11 项 OK（新增 1 项）
+  - 合计 97 项 unittest + glass 脚本全部退出码 0。
+- 首次整轮跑 `test_battery_background.py` 时出现 1 failure + 5 error（`java ... BatteryHarness` 30s 超时、`done=false`）：当时机器 load average ≈ 108（同机另一路 codex 循环并行跑），`javac/java` 夹具被拖超时；负载回落到 ≈9 后单独重跑 **9 项全 OK，14.7s**，与本轮 Kotlin 改动无关（本轮未改 ScheduleReceiver/Notifier/AdgodScheduler）。
+- 本机无 Android SDK / Gradle 缓存，Kotlin 未编译：API 用法逐条对照 mochi-compose 0.3.0 源码（`LocalIndication`、`animateColorAsState`、`rememberInfiniteTransition` + `animateFloat`、`animateFloatAsState` 命名参数）核对；`graphicsLayer` 内 `Dp.toPx()`、`drawWithCache/onDrawBehind` 返回类型、`LocalIndication.current` 为已知标准用法。未在真机/模拟器运行，动效观感与帧时间收益待真机确认。
+- `git diff --check` 通过；未 push、未改版本号、未构建 APK。
+
+### 下一轮建议
+
+- 下一轮 **主题 B（玻璃 GPU 渲染）** 接着做动效的成本侧：用 `FrameMetricsRecorder` 已有的 stage/掉帧探针，核对本轮 4 类动效在录制层（`backdropRecordOnce`）下是否会额外重放；重点看 `graphicsLayer` alpha 的 Hero 卡片与 LiquidDock 透镜采样是否产生 2× 录制。
+- UI 候选（继续按 LeiBox 映射）：底栏胶囊换页的 label 淡入淡出错峰、扫描选择弹窗行勾选时的数字滚动（已勾选合计）、任务行执行中状态点的光晕呼吸（复用 `glassRim` 的 reduce-motion 闸门）。
+- 清理引擎候选（A）：`dupScan` 选择流程串行 `sha256sum` 的受限并发评估（保序 + 错误传播）；`emptyDirScript` 每轮最多 3 次全存储 `find` 的合并。
