@@ -1361,6 +1361,7 @@ private fun Hero(state: AppState) {
                     else state.confirmAll()
                 },
                 style = MochiButtonStyle.ProminentGlass,
+                enabled = !state.running,
                 modifier = Modifier.fillMaxWidth(),
                 minHeight = 54.dp,
             ) { Text(if (state.running) "执行中…" else "开始一键清理") }
@@ -1667,12 +1668,12 @@ private fun TaskRow(
         trailing = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (selectable) {
-                    FlatButton(if (analysis) "处理" else "选择") {
+                    FlatButton(if (analysis) "处理" else "选择", enabled = !state.running) {
                         state.runTask(id, title, select = true)
                     }
                 }
                 if (analysis || !selectable) {
-                    FlatButton(if (analysis) "分析" else "清理") { state.runTask(id, title) }
+                    FlatButton(if (analysis) "分析" else "清理", enabled = !state.running) { state.runTask(id, title) }
                 }
             }
         },

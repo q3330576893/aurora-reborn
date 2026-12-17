@@ -1453,3 +1453,25 @@
 ### 后续
 
 - 浏览目录的文件名/选择提示转义已覆盖；继续无障碍标题、ROOT 顶栏与正文排版，检查字号放大时是否出现不可读的固定字体或动作挤压。
+
+## 第 36 轮（2026-12-17）— 主题 D/H：运行时禁用重复清理动作
+
+### 调研
+
+- 阅读 SD Maid SE SqueezerSetupScreen.kt:475-489（GPL-3.0，仅参考）：同一按钮 enabled=!isLoadingExample，加载文案/指示与原动作分层；对照 Primer loading 时去除 onClick 与不替换节点的策略（MIT，同第 19 轮硬盘 commit）。
+- 原按钮全部视觉可点击，点击才被 guardIdle 拒绝；任务长耗时期间容易反复点击、只收到 toast。用现有 enabled 支持改善，不新增动效或忙碌队列。
+
+### 改动
+
+- 主页一键清理与任务页选择/处理/分析/清理按钮统一依 state.running 禁用，保留原有动态“执行中”文案、原按钮节点和视觉风格。
+- confirmAll/runTask/runAsync 的 guardIdle 全部保留，UI 禁用不代替业务授权；日志查看/复制和选择窗口关闭等非重复执行操作不受影响。
+- 增加 UI 契约锁定全部任务动作、原回调和业务守卫，确保没有顺带禁用日志操作。
+
+### 验证
+
+- 串行全部 12 个 tools/*.py rc=0；**118 项 unittest 通过**（UI 29），glass ALL PASS、installer --check 通过，图标隔离；git diff --check 通过。
+- 无 Android/Kotlin 构建与触摸/读屏设备验证；未改版本、不发包、不 push。
+
+### 后续
+
+- 目录读取 effect 的异常处理尚未覆盖：读目录异常应成为可刷新的错误页，尺寸查询异常应变为未知而不是终止所有可见目录的计算；必须保留 coroutine cancellation。

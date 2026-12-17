@@ -1083,6 +1083,25 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("onValueChange = { state.configText = it }", dialogs)
         self.assertIn("onValueChange = { line.value = it }", dialogs)
 
+    def test_round36_busy_task_actions_are_disabled_without_losing_guards(self):
+        main = MAIN.read_text()
+        hero = extract_fun_body(main, "Hero", marker="private fun ")
+        self.assertIn("enabled = !state.running", hero)
+        self.assertIn('Text(if (state.running) "执行中…" else "开始一键清理")', hero)
+        self.assertIn("state.confirmAll()", hero)
+        task = extract_fun_body(main, "TaskRow", marker="private fun ")
+        self.assertEqual(task.count("enabled = !state.running"), 2)
+        self.assertIn('FlatButton(if (analysis) "处理" else "选择", enabled = !state.running)', task)
+        self.assertIn('FlatButton(if (analysis) "分析" else "清理", enabled = !state.running)', task)
+        self.assertIn("state.runTask(id, title, select = true)", task)
+        self.assertIn("state.runTask(id, title)", task)
+        for name in ("confirmAll", "runTask", "runAsync"):
+            body = extract_fun_body(main, name)
+            self.assertIn("if (!guardIdle()) return", body)
+        log = extract_fun_body(main, "LogCard", marker="private fun ")
+        self.assertNotIn("enabled = !state.running", log)
+        self.assertIn('FlatButton("复制"', log)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)
