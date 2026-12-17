@@ -1142,6 +1142,24 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("if (page != null && page.entries.isEmpty())", folder)
         self.assertIn("if (page != null) items(page.entries", folder)
 
+    def test_round39_topbar_has_reserved_touch_height_and_single_status_label(self):
+        top = extract_fun_body(MAIN.read_text(), "TopBar", marker="private fun ")
+        self.assertIn("Modifier.tabSwap(state.tab).semantics { heading() }", top)
+        self.assertIn("horizontalArrangement = Arrangement.spacedBy(12.dp)", top)
+        pill = top[top.index("val pill = remember"):]
+        self.assertIn("Modifier.heightIn(min = 48.dp).clip(CircleShape)", pill)
+        self.assertLess(pill.index("heightIn(min = 48.dp)"), pill.index(".clickable("))
+        self.assertIn('contentDescription = if (state.rootOk == null) "ROOT 状态：$label，请稍候"', pill)
+        self.assertIn('else "ROOT 状态：$label，点击重新检测"', pill)
+        self.assertIn('Text(label, style = MochiTheme.textStyles.footnote,\n                modifier = Modifier.clearAndSetSemantics { })', pill)
+        self.assertIn("enabled = state.rootOk != null", pill)
+        self.assertIn("state.checkRoot()", pill)
+        self.assertEqual(pill.count(".clickable("), 1)
+        self.assertIn('onClickLabel = "重新检测 ROOT 权限"', pill)
+        self.assertNotIn("requiredHeight", pill)
+        self.assertIn(".pressRebound(pill, depth = 0.04f)", pill)
+        self.assertIn("interactionSource = pill", pill)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)

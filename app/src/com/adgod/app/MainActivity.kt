@@ -1167,10 +1167,11 @@ private fun TopBar(state: AppState) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f)) {
             Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge,
-                modifier = Modifier.tabSwap(state.tab))
+                modifier = Modifier.tabSwap(state.tab).semantics { heading() })
             Text("adgod 3.4.9 · 全部本地执行",
                 style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
@@ -1194,7 +1195,7 @@ private fun TopBar(state: AppState) {
         val pill = remember { MutableInteractionSource() }
         val indication = LocalIndication.current
         Row(
-            Modifier.clip(CircleShape)
+            Modifier.heightIn(min = 48.dp).clip(CircleShape)
                 .pressRebound(pill, depth = 0.04f)
                 .background(Color.White.copy(alpha = 0.10f))
                 .semantics {
@@ -1205,6 +1206,7 @@ private fun TopBar(state: AppState) {
                 .clickable(
                     interactionSource = pill, indication = indication, role = Role.Button,
                     enabled = state.rootOk != null,
+                    onClickLabel = "重新检测 ROOT 权限",
                 ) { state.checkRoot() }
                 .padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1216,7 +1218,8 @@ private fun TopBar(state: AppState) {
                     scaleY = dotScale.value
                 }.drawBehind { drawCircle(dot.value) },
             )
-            Text(label, style = MochiTheme.textStyles.footnote)
+            Text(label, style = MochiTheme.textStyles.footnote,
+                modifier = Modifier.clearAndSetSemantics { })
         }
     }
 }
