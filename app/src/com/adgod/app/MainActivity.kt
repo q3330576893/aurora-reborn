@@ -1755,12 +1755,28 @@ private fun TaskRow(
 ) {
     val analysis = Cleaner.isAnalysisTask(id)
     val selectable = Cleaner.isSelectable(id)
-    StaticRow(
-        title = title, subtitle = desc,
-        modifier = modifier,
-        leading = { GoldIcon(taskIcon(id)) },
-        trailing = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val taskFontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier.fillMaxWidth().rowSurface(null).padding(horizontal = 12.dp, vertical = 10.dp)) {
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            maxItemsInEachRow = if (maxWidth >= 400.dp * taskFontScale) 2 else 1,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                GoldIcon(taskIcon(id))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(title, style = MochiTheme.textStyles.body, color = MochiTheme.colorScheme.onSurface)
+                    if (desc.isNotEmpty()) {
+                        Text(desc, style = MochiTheme.textStyles.footnote,
+                            color = MochiTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (selectable) {
                     FlatButton(if (analysis) "处理" else "选择",
                         modifier = Modifier.semantics { contentDescription = "$title：选择候选项目" },
@@ -1776,8 +1792,8 @@ private fun TaskRow(
                         enabled = !state.running) { state.runTask(id, title) }
                 }
             }
-        },
-    )
+        }
+    }
 }
 
 @Composable

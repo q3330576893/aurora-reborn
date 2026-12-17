@@ -1719,6 +1719,30 @@ class UiDetailsTest(unittest.TestCase):
         self.assertNotIn("fullLogText()", copy)
         self.assertIn("if (reduceMotion) snap()", card)
 
+    def test_round61_task_rows_reserve_text_width_and_keep_one_set_of_actions(self):
+        main = MAIN.read_text()
+        task = extract_fun_body(main, "TaskRow", marker="private fun ")
+        self.assertIn("val taskFontScale = LocalDensity.current.fontScale", task)
+        surface = extract_kotlin_block(task, "BoxWithConstraints(")
+        self.assertIn(".rowSurface(null)", surface)
+        layout = extract_kotlin_block(surface, "FlowRow(")
+        self.assertIn("maxItemsInEachRow = if (maxWidth >= 400.dp * taskFontScale) 2 else 1", layout)
+        self.assertIn("GoldIcon(taskIcon(id))", layout)
+        self.assertIn("Text(title,", layout)
+        self.assertIn("Text(desc,", layout)
+        self.assertIn("Column(Modifier.weight(1f)", layout)
+        self.assertEqual(task.count("state.runTask(id, title, select = true)"), 1)
+        self.assertEqual(task.count("state.runTask(id, title)"), 1)
+        self.assertEqual(task.count("enabled = !state.running"), 2)
+        for forbidden in ("TextOverflow.Ellipsis", "maxLines =", "fontSize =", "animateContentSize", "StaticRow("):
+            self.assertNotIn(forbidden, task)
+        self.assertIn("if (selectable)", task)
+        self.assertIn("if (analysis || !selectable)", task)
+        self.assertIn("$title：只分析不删除", task)
+        for width, scale, columns in ((280, 1, 1), (399, 1, 1), (400, 1, 2),
+                                       (600, 1.5, 2), (500, 2, 1), (800, 2, 2)):
+            self.assertEqual(2 if width >= 400 * scale else 1, columns)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)
