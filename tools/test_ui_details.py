@@ -213,7 +213,7 @@ class UiDetailsTest(unittest.TestCase):
 
         # 完整日志：后台读文件与注解，序号 + 弹窗标题双守卫防过期回写。
         self.assertNotIn("textDialogBody", main)
-        self.assertIn('private const val FULL_LOG_TITLE = "完整日志（本地保存）"', main)
+        self.assertIn('private const val FULL_LOG_TITLE = "日志预览（本地保存）"', main)
         self.assertIn("onClick = { state.openFullLog() }", main)
         self.assertIn("LogText(state, state.textDialogAnnotated", main)
         open_full = extract_fun_body(main, "openFullLog")
@@ -1608,6 +1608,26 @@ class UiDetailsTest(unittest.TestCase):
         self.assertFalse(accepts(4, 5, "full"))
         self.assertFalse(accepts(4, 4, None))
         self.assertFalse(accepts(4, 4, "rules"))
+
+    def test_round57_log_preview_declares_its_limit_without_limiting_export(self):
+        main = MAIN.read_text()
+        preview = extract_fun_body(main, "fullLogText")
+        self.assertIn("takeLast(200000)", preview)
+        self.assertIn("本窗口仅预览最近 20 万字符", preview)
+        self.assertIn("导出日志到 Download", preview)
+        self.assertIn("全部本地记录", preview)
+        self.assertIn("logText", preview)
+        self.assertIn("frameMetricsRecorder.formatForExport()", preview)
+        self.assertIn('private const val FULL_LOG_TITLE = "日志预览（本地保存）"', main)
+        settings = extract_fun_body(main, "SettingsPage", marker="private fun ")
+        self.assertIn('title = "查看日志预览"', settings)
+        self.assertIn('subtitle = "最近 20 万字符；全部本地记录可导出"', settings)
+        self.assertNotIn('subtitle = "本地日志全部记录，含每次删除明细"', settings)
+        export = extract_fun_body(main, "exportLog")
+        self.assertIn("logFile.readText()", export)
+        self.assertNotIn("takeLast", export)
+        self.assertNotIn("fullLogText()", export)
+        self.assertIn("RootShell.quote(source.absolutePath)", export)
 
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()

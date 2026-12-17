@@ -166,7 +166,7 @@ private val Cyan = Color(0xFF7EE8D8)
 private val BgTop = Color(0xFF0A0C16)
 private val BgBottom = Color(0xFF05060B)
 private const val RULE_DOC_TITLE = "规则说明与模板"
-private const val FULL_LOG_TITLE = "完整日志（本地保存）"
+private const val FULL_LOG_TITLE = "日志预览（本地保存）"
 private val TabNames = listOf("清理", "优化", "分析", "设置")
 
 // 第二项是 config.md 的键名（与界面显示名不同）。
@@ -464,11 +464,12 @@ class AppState(private val activity: ComponentActivity) {
     fun fullLogText(): String = try {
         val logText = if (logFile.exists()) logFile.readText().takeLast(200000).ifBlank { "暂无日志" }
         else "暂无日志"
-        if (performanceRecordingEnabled) logText + "\n\n" + frameMetricsRecorder.formatForExport()
-        else logText
+        val preview = "本窗口仅预览最近 20 万字符。全部本地记录请在设置中选择“导出日志到 Download”。\n\n" + logText
+        if (performanceRecordingEnabled) preview + "\n\n" + frameMetricsRecorder.formatForExport()
+        else preview
     } catch (t: Throwable) { "读取日志失败：${t.message}" }
 
-    /** 完整日志对话框：读文件与路径注解都放在后台线程，请求序号防止过期回写。 */
+    /** 日志预览对话框：读文件与路径注解都放在后台线程，请求序号防止过期回写。 */
     fun openFullLog() {
         if (fullLogLoading && textDialogTitle == FULL_LOG_TITLE) return
         val seq = ++fullLogSeq
@@ -1991,7 +1992,7 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
                             state.log("↺ 已恢复全部默认配置（$n 个）")
                         }
                     })
-                MochiListRow(title = "查看完整日志", subtitle = "本地日志全部记录，含每次删除明细",
+                MochiListRow(title = "查看日志预览", subtitle = "最近 20 万字符；全部本地记录可导出",
                     leading = { GoldIcon("file-text") }, chevron = true,
                     onClick = { state.openFullLog() })
                 MochiListRow(title = "导出日志到 Download",
@@ -2649,7 +2650,7 @@ private fun Dialogs(state: AppState) {
         }
     }
 
-    // 纯文本对话框（完整日志）
+    // 纯文本对话框（有限日志预览）
     state.textDialogTitle?.takeUnless { it == RULE_DOC_TITLE }?.let { title ->
         StaticListDialog(title, onDismissRequest = { state.textDialogTitle = null }) {
             if (state.fullLogLoading) {
