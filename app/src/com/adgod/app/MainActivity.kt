@@ -284,6 +284,8 @@ class AppState(private val activity: ComponentActivity) {
 
     var textDialogTitle by mutableStateOf<String?>(null)
     var textDialogAnnotated by mutableStateOf(buildAnnotatedString { })
+    var fullLogLoading by mutableStateOf(false)
+        private set
     internal val logAnnotationCache = LogAnnotationCache()
     var ruleDocOpen by mutableStateOf<String?>(null)
     var showTrash by mutableStateOf(false)
@@ -468,18 +470,29 @@ class AppState(private val activity: ComponentActivity) {
 
     /** 完整日志对话框：读文件与路径注解都放在后台线程，请求序号防止过期回写。 */
     fun openFullLog() {
+        if (fullLogLoading && textDialogTitle == FULL_LOG_TITLE) return
         val seq = ++fullLogSeq
         textDialogTitle = FULL_LOG_TITLE
         textDialogAnnotated = buildAnnotatedString { append("正在读取日志…") }
-        Thread({
-            try {
-                val annotated = annotatedLog(fullLogText())
-                activity.runOnUiThread {
-                    if (seq == fullLogSeq && textDialogTitle == FULL_LOG_TITLE)
-                        textDialogAnnotated = annotated
+        fullLogLoading = true
+        try {
+            Thread({
+                val annotated = try {
+                    annotatedLog(fullLogText())
+                } catch (_: Exception) {
+                    buildAnnotatedString { append("读取日志失败，请点刷新重试。") }
                 }
-            } catch (_: Throwable) {}
-        }, "adgod-full-log").apply { isDaemon = true }.start()
+                activity.runOnUiThread {
+                    if (seq == fullLogSeq && textDialogTitle == FULL_LOG_TITLE) {
+                        textDialogAnnotated = annotated
+                        fullLogLoading = false
+                    }
+                }
+            }, "adgod-full-log").apply { isDaemon = true }.start()
+        } catch (_: RuntimeException) {
+            fullLogLoading = false
+            textDialogAnnotated = buildAnnotatedString { append("无法启动日志读取，请点刷新重试。") }
+        }
     }
 
     /** 用 root 把完整日志导出到 Download/adgod.log，文件管理器可直接打开。 */
@@ -2639,8 +2652,24 @@ private fun Dialogs(state: AppState) {
     // 纯文本对话框（完整日志）
     state.textDialogTitle?.takeUnless { it == RULE_DOC_TITLE }?.let { title ->
         StaticListDialog(title, onDismissRequest = { state.textDialogTitle = null }) {
-            LogText(state, state.textDialogAnnotated, Modifier.weight(1f).padding(horizontal = 8.dp))
-            FlatButton("关闭", Modifier.fillMaxWidth()) { state.textDialogTitle = null }
+            if (state.fullLogLoading) {
+                Column(Modifier.fillMaxWidth().weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center) {
+                    Box(Modifier.size(12.dp).semantics {
+                        contentDescription = "日志读取进度"
+                        progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+                    }.statusPulse().clip(CircleShape).background(Cyan))
+                    ListEmptyState("file-text", "正在读取本地日志",
+                        "只读取日志与帧时间记录，不会修改或清空日志。")
+                }
+            } else {
+                LogText(state, state.textDialogAnnotated, Modifier.weight(1f).padding(horizontal = 8.dp))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlatButton("刷新", Modifier.weight(1f), enabled = !state.fullLogLoading) { state.openFullLog() }
+                FlatButton("关闭", Modifier.weight(1f)) { state.textDialogTitle = null }
+            }
         }
     }
 

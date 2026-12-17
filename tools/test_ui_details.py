@@ -222,7 +222,7 @@ class UiDetailsTest(unittest.TestCase):
             "textDialogTitle = FULL_LOG_TITLE",
             'textDialogAnnotated = buildAnnotatedString { append("正在读取日志…") }',
             "Thread({",
-            "val annotated = annotatedLog(fullLogText())",
+            "annotatedLog(fullLogText())",
             "if (seq == fullLogSeq && textDialogTitle == FULL_LOG_TITLE)",
             "textDialogAnnotated = annotated",
             '"adgod-full-log"',
@@ -1575,6 +1575,39 @@ class UiDetailsTest(unittest.TestCase):
         self.assertNotIn("state.running", row)
         self.assertNotIn("requestFocus", row)
         # Wiring/lifecycle contract; no Android thread scheduling or root IO runs in this test.
+
+    def test_round56_full_log_load_settles_errors_and_offers_an_idle_only_refresh(self):
+        main = MAIN.read_text()
+        self.assertIn("var fullLogLoading by mutableStateOf(false)\n        private set", main)
+        opened = extract_fun_body(main, "openFullLog")
+        self.assertIn("if (fullLogLoading && textDialogTitle == FULL_LOG_TITLE) return", opened)
+        self.assertLess(opened.index("fullLogLoading = true"), opened.index("Thread({"))
+        self.assertIn('append("读取日志失败，请点刷新重试。")', opened)
+        self.assertNotIn("catch (_: Throwable) {}", opened)
+        publish = extract_kotlin_block(opened, "activity.runOnUiThread")
+        self.assertIn("if (seq == fullLogSeq && textDialogTitle == FULL_LOG_TITLE)", publish)
+        self.assertIn("textDialogAnnotated = annotated", publish)
+        self.assertIn("fullLogLoading = false", publish)
+        start_failure = extract_kotlin_block(opened, "catch (_: RuntimeException)")
+        self.assertIn("fullLogLoading = false", start_failure)
+        self.assertIn("textDialogAnnotated = buildAnnotatedString", start_failure)
+        dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
+        start = dialogs.index("state.textDialogTitle?.takeUnless")
+        dialog = extract_kotlin_block(dialogs[start:], "?.let { title ->")
+        loading = extract_kotlin_block(dialog, "if (state.fullLogLoading)")
+        self.assertIn("ProgressBarRangeInfo.Indeterminate", loading)
+        self.assertIn(".statusPulse()", loading)
+        self.assertIn("不会修改或清空日志", loading)
+        self.assertIn("LogText(state, state.textDialogAnnotated", dialog)
+        self.assertIn('FlatButton("刷新", Modifier.weight(1f), enabled = !state.fullLogLoading)', dialog)
+        self.assertIn("state.openFullLog()", dialog)
+        self.assertIn('FlatButton("关闭", Modifier.weight(1f)) { state.textDialogTitle = null }', dialog)
+        # Request-sequence acceptance examples, not Android scheduling execution.
+        accepts = lambda request, current, title: request == current and title == "full"
+        self.assertTrue(accepts(4, 4, "full"))
+        self.assertFalse(accepts(4, 5, "full"))
+        self.assertFalse(accepts(4, 4, None))
+        self.assertFalse(accepts(4, 4, "rules"))
 
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
