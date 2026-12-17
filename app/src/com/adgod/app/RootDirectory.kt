@@ -55,7 +55,7 @@ internal object RootDirectory {
             val name = fields.getOrNull(2)?.removePrefix("./").orEmpty()
             val bytes = fields.getOrNull(1)?.toLongOrNull()
             if (name.isEmpty() || '/' in name || name == "." || name == ".." || '\u0000' in name ||
-                bytes == null || fields[0].isEmpty()) {
+                bytes == null || bytes < 0L || fields[0].isEmpty()) {
                 incomplete = true
                 continue
             }
@@ -89,7 +89,7 @@ internal object RootDirectory {
         val lines = result.out.lines()
         return names.mapIndexed { index, name ->
             val kb = if (result.ok() && !result.truncated && lines.size == names.size + 1)
-                lines[index].toLongOrNull() else null
+                lines[index].toLongOrNull()?.takeIf { it >= 0L && it <= Long.MAX_VALUE / 1024L } else null
             name to kb?.times(1024L)
         }.toMap()
     }

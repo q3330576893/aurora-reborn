@@ -1310,6 +1310,27 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn("result.ok() && !result.truncated && lines.size == names.size + 1", parser)
         self.assertIn("kb?.times(1024L)", parser)
 
+    def test_directory_size_range_contract_prevents_negative_or_wrapped_display(self):
+        # Kotlin source contract plus arithmetic model, not host execution of Kotlin.
+        source = ROOT_DIRECTORY.read_text(encoding="utf-8")
+        read = extract_fun_body(source, "read")
+        self.assertIn("bytes == null || bytes < 0L || fields[0].isEmpty()", read)
+        sizes = extract_fun_body(source, "sizes")
+        guard = "lines[index].toLongOrNull()?.takeIf { it >= 0L && it <= Long.MAX_VALUE / 1024L }"
+        self.assertIn(guard, sizes)
+        self.assertLess(sizes.index(guard), sizes.index("name to kb?.times(1024L)"))
+        self.assertIn("result.ok() && !result.truncated && lines.size == names.size + 1", sizes)
+        maximum = 2**63 - 1
+        largest_kb = maximum // 1024
+        for kb, expected in ((-1, None), (0, 0), (1, 1024),
+                             (largest_kb, maximum - 1023), (largest_kb + 1, None), (maximum, None)):
+            converted = kb * 1024 if 0 <= kb <= largest_kb else None
+            self.assertEqual(converted, expected)
+            if converted is not None:
+                self.assertLessEqual(converted, maximum)
+        folder = extract_fun_body(MAIN.read_text(), "FolderDialog", marker="private fun ")
+        self.assertIn('sizes[entry.name]?.let { AppState.human(it) } ?: "大小未知"', folder)
+
     def test_scanmodels_protocol_and_display_contract(self):
         source = SCAN_MODELS.read_text(encoding="utf-8")
         body = extract_fun_body(source, "decodeProtocolPath")

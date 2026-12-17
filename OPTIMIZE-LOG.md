@@ -1409,3 +1409,25 @@
 ### 后续
 
 - 目录大小从 KB 转字节目前直接 times(1024L)，超大/负数结果可能回绕成错误显示；应约束解析范围，保留“大小未知”的诚实回退并补边界回归。
+
+## 第 34 轮（2026-12-17）— 主题 C/D/H：目录大小拒绝负数与乘法溢出
+
+### 调研
+
+- 阅读 SD Maid SE SizeInputDialog.kt:50-79（GPL-3.0，仅阅读）：单位转换前明确最小/最大范围、无效值独立错误，不让数值回绕后参与显示。对照本项目 Cleaner.saturatingAdd 的边界与 Primer FormControl 无效输入不当作有效数据的原则。
+- 目录扫描是外部 root 进程协议边界，虽然正常磁盘不会达到 Long 极限，负数/损坏输出不应被转换成看似正常的空间数字；本轮不将模型计算宣称为 Kotlin 生产执行。
+
+### 改动
+
+- RootDirectory.read 拒绝负 bytes，沿用“不完整”提示和继续读取其他合法项目。
+- sizes 只接受 0..Long.MAX_VALUE/1024 的 KB，校验发生在乘 1024 前；超范围或负数保持 null，由既有 UI 显示“大小未知”，不虚构封顶数值。
+- 新增 Kotlin 源码边界契约与独立算术模型（负/零/1KB/最大安全/首个溢出/Long 上界），保留真实 shell 模板执行与大小未知接线检查。
+
+### 验证
+
+- 串行全部 12 个 tools/*.py rc=0；**116 项 unittest 通过**（core 27、UI 27），glass ALL PASS、installer --check 通过；图标隔离，git diff --check 通过。
+- 未构建 Android/Kotlin，新增 Kotlin 条件是源码/模型覆盖而非生产代码运行测试；不改版本、不发包、不 push。
+
+### 后续
+
+- 规则/路径/命令是字面量输入，不应由软键盘自动纠错或自动大写；检查 KeyboardOptions，保留 Unicode 路径与多行命令，不把回车绑定到自动执行。
