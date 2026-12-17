@@ -1762,6 +1762,24 @@ class UiDetailsTest(unittest.TestCase):
         for width, scale, expected in ((280, 1, 1), (320, 1, 2), (400, 1.5, 1), (480, 1.5, 2)):
             self.assertEqual(2 if width >= 320 * scale else 1, expected)
 
+    def test_round63_config_parameters_use_full_width_without_mutating_literal_input(self):
+        dialogs = extract_fun_body(MAIN.read_text(), "Dialogs", marker="private fun ")
+        param = extract_kotlin_block(dialogs, '"param" -> Column(')
+        self.assertIn("Modifier.fillMaxWidth().rowSurface(null).padding(12.dp)", param)
+        self.assertIn("Text(line.key,", param)
+        self.assertIn("if (line.note.isNotEmpty())", param)
+        self.assertIn("Text(line.note,", param)
+        self.assertLess(param.index("Text(line.key,"), param.index("MochiTextField("))
+        self.assertIn("keyboardOptions = LiteralInputOptions", param)
+        self.assertIn("value = line.value", param)
+        self.assertIn("onValueChange = { line.value = it }", param)
+        self.assertIn("modifier = Modifier.fillMaxWidth()", param)
+        self.assertEqual(param.count("MochiTextField("), 1)
+        for forbidden in ("fillMaxWidth(0.30f)", "RootEnv", "saveConfig", "trim()", "toInt", "fontSize =", "maxLines ="):
+            self.assertNotIn(forbidden, param)
+        self.assertNotIn("fillMaxWidth(0.30f)", dialogs)
+        self.assertIn("items(visibleLines, key = { it.rowId }, contentType = { it.kind })", dialogs)
+
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()
         self.assertIn("一键清理任务开关缺行等于 1", doc)

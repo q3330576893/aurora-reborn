@@ -2805,18 +2805,23 @@ private fun Dialogs(state: AppState) {
                                     )
                                 },
                             )
-                            "param" -> StaticRow(
-                                title = line.key,
-                                subtitle = line.note,
-                                trailing = {
-                                    MochiTextField(
-                                        keyboardOptions = LiteralInputOptions,
-                                        value = line.value,
-                                        onValueChange = { line.value = it },
-                                        modifier = Modifier.fillMaxWidth(0.30f),
-                                    )
-                                },
-                            )
+                            "param" -> Column(
+                                Modifier.fillMaxWidth().rowSurface(null).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(line.key, style = MochiTheme.textStyles.body,
+                                    color = MochiTheme.colorScheme.onSurface)
+                                if (line.note.isNotEmpty()) {
+                                    Text(line.note, style = MochiTheme.textStyles.footnote,
+                                        color = MochiTheme.colorScheme.onSurfaceVariant)
+                                }
+                                MochiTextField(
+                                    keyboardOptions = LiteralInputOptions,
+                                    value = line.value,
+                                    onValueChange = { line.value = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                             "rule", "path" -> StaticRow(
                                 onClick = { state.editLine = line },
                                 title = line.note.ifEmpty {
