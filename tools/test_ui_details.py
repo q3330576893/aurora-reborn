@@ -1101,7 +1101,7 @@ class UiDetailsTest(unittest.TestCase):
             self.assertIn("if (!guardIdle()) return", body)
         log = extract_fun_body(main, "LogCard", marker="private fun ")
         self.assertNotIn("enabled = !state.running", log)
-        self.assertIn('FlatButton("复制"', log)
+        self.assertIn('FlatButton("复制最近"', log)
 
     def test_round37_directory_failures_recover_without_swallowing_cancellation(self):
         main = MAIN.read_text()
@@ -1696,6 +1696,28 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("seq == fullLogSeq", opened)
         # Clearing bumps the request generation even when the preview was closed.
         self.assertLess(clear.index("fullLogSeq++"), clear.index("if (textDialogTitle"))
+
+    def test_round60_recent_log_actions_describe_scope_and_keep_reading_available(self):
+        main = MAIN.read_text()
+        card = extract_fun_body(main, "LogCard", marker="private fun ")
+        self.assertIn("最近 ${lines.size} 行", card)
+        self.assertIn("仅显示与复制最近记录；清空会删除全部本地日志", card)
+        footer = extract_kotlin_block(card, "FlowRow(")
+        self.assertIn('FlatButton("复制最近"', footer)
+        self.assertIn("state.copyLog()", footer)
+        self.assertIn('FlatButton("日志预览"', footer)
+        self.assertIn("state.openFullLog()", footer)
+        self.assertIn('FlatButton("清空全部"', footer)
+        self.assertIn("state.confirmClearLog()", footer)
+        self.assertNotIn("state.clearLog()", footer)
+        self.assertNotIn("state.running", card)
+        self.assertIn("Arrangement.spacedBy(8.dp)", footer)
+        self.assertNotIn("Modifier.weight", footer)
+        copy = extract_fun_body(main, "copyLog")
+        self.assertIn('logLines.joinToString("\\n")', copy)
+        self.assertIn("已复制最近 ${logLines.size} 行", copy)
+        self.assertNotIn("fullLogText()", copy)
+        self.assertIn("if (reduceMotion) snap()", card)
 
     def test_rule_doc_and_notifier(self):
         doc = RULEDOC.read_text()

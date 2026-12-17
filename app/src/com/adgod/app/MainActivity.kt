@@ -929,7 +929,7 @@ class AppState(private val activity: ComponentActivity) {
         if (logLines.isEmpty()) { toast("暂无日志"); return }
         val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("adgod log", logLines.joinToString("\n")))
-        toast("日志已复制")
+        toast("已复制最近 ${logLines.size} 行")
     }
 
     @Synchronized
@@ -1814,7 +1814,7 @@ private fun LogCard(state: AppState, header: String = "执行日志") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(header, style = MochiTheme.textStyles.body, color = GoldLight,
                     modifier = Modifier.weight(1f).semantics { heading() })
-                Text("${lines.size} 行", style = MochiTheme.textStyles.footnote,
+                Text("最近 ${lines.size} 行", style = MochiTheme.textStyles.footnote,
                     color = MochiTheme.colorScheme.onSurfaceVariant)
                 FlatButton(if (state.logExpanded) "收起" else "展开") {
                     state.logExpanded = !state.logExpanded
@@ -1827,9 +1827,18 @@ private fun LogCard(state: AppState, header: String = "执行日志") {
                 label = "logHeight",
             )
             LogText(state, text, Modifier.height(logHeight), fromEnd = true)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FlatButton("复制", Modifier.weight(1f)) { state.copyLog() }
-                FlatButton("清空", Modifier.weight(1f)) { state.confirmClearLog() }
+            Text("仅显示与复制最近记录；清空会删除全部本地日志",
+                style = MochiTheme.textStyles.footnote,
+                color = MochiTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 8.dp))
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                FlatButton("复制最近") { state.copyLog() }
+                FlatButton("日志预览") { state.openFullLog() }
+                FlatButton("清空全部") { state.confirmClearLog() }
             }
         }
     }
