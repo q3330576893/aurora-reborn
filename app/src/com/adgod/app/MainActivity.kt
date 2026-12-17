@@ -328,8 +328,8 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     fun init() {
-        totalItems = prefs.getLong("total_items", 0)
-        totalBytes = prefs.getLong("total_bytes", 0)
+        totalItems = prefs.getLong("total_items", 0).coerceAtLeast(0L)
+        totalBytes = prefs.getLong("total_bytes", 0).coerceAtLeast(0L)
         performanceRecordingEnabled = prefs.getBoolean("performance_recording_enabled", false)
         frameMetricsRecorder.setEnabled(performanceRecordingEnabled)
         val cfg = RootEnv.read(activity, "config.md")
@@ -606,8 +606,8 @@ class AppState(private val activity: ComponentActivity) {
             activity.runOnUiThread {
                 Snapshot.withMutableSnapshot {
                     if (stats != null) {
-                        totalItems += stats[0]
-                        totalBytes += stats[1]
+                        totalItems = Cleaner.saturatingAdd(totalItems, stats[0])
+                        totalBytes = Cleaner.saturatingAdd(totalBytes, stats[1])
                     }
                     if (generation == logGeneration) appendLogLines(lines)
                     lastMs = elapsed
@@ -2072,7 +2072,7 @@ private fun GlassProgressBar(fraction: Float, modifier: Modifier = Modifier) {
 @Composable
 private fun SelectionSummary(batch: ScanSelection, rows: List<ScanItem>) {
     val checked = batch.checked
-    val total = checked.values.sumOf { it.bytes }
+    val total = checked.values.fold(0L) { sum, item -> Cleaner.saturatingAdd(sum, item.bytes) }
     val count = rollingCount(checked.size.toLong())
     val rolledTotal = rollingCount(total)
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -2650,9 +2650,9 @@ private fun TrashActionButton(state: AppState, restore: Boolean, modifier: Modif
 @Composable
 private fun TrashSummary(state: AppState) {
     val items = state.trashItems
-    val total = items.filterIndexed { i, _ ->
-        state.trashChecked.getOrElse(i) { false }
-    }.sumOf { it.first }
+    val total = items.indices.fold(0L) { sum, i ->
+        if (state.trashChecked.getOrElse(i) { false }) Cleaner.saturatingAdd(sum, items[i].first) else sum
+    }
     val checkedCount = items.indices.count { state.trashChecked.getOrElse(it) { false } }
     val count = rollingCount(checkedCount.toLong())
     val rolledTotal = rollingCount(total)

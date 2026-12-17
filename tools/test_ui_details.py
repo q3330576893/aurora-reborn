@@ -559,7 +559,7 @@ class UiDetailsTest(unittest.TestCase):
 
         # 6) 勾选摘要与回收站摘要：数量与字节都走 rollingCount。
         summary = extract_fun_body(main, "SelectionSummary", marker="private fun ")
-        self.assertIn("val total = checked.values.sumOf { it.bytes }", summary)
+        self.assertIn("val total = checked.values.fold(0L) { sum, item -> Cleaner.saturatingAdd(sum, item.bytes) }", summary)
         self.assertIn("val count = rollingCount(checked.size.toLong())", summary)
         self.assertIn("val rolledTotal = rollingCount(total)", summary)
         self.assertIn("已勾选 $count 项 · ${AppState.human(rolledTotal)}", summary)

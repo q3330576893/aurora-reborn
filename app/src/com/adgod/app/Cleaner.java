@@ -157,11 +157,16 @@ public final class Cleaner {
             try {
                 long dn = Long.parseLong(m.group(1));
                 long db = Long.parseLong(m.group(2));
-                n = n > Long.MAX_VALUE - dn ? Long.MAX_VALUE : n + dn;
-                b = b > Long.MAX_VALUE - db ? Long.MAX_VALUE : b + db;
+                n = saturatingAdd(n, dn);
+                b = saturatingAdd(b, db);
             } catch (Throwable ignored) {}
         }
         return new long[]{n, b};
+    }
+
+    // 统计计数与字节均为非负值；UI 累计与解析使用同一溢出边界。
+    static long saturatingAdd(long a, long b) {
+        return a > Long.MAX_VALUE - b ? Long.MAX_VALUE : a + b;
     }
 
     /** 生成单项脚本（供预览/调试；运行仍走 run/runAllOnce）。 */

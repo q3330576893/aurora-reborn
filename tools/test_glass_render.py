@@ -684,7 +684,7 @@ def test_selection_recomposition_scoping():
     assert "enabled = batch.checked.isNotEmpty()" not in selection
 
     summary = extract_fun_body(main, "SelectionSummary")
-    assert "checked.values.sumOf { it.bytes }" in summary
+    assert "checked.values.fold(0L) { sum, item -> Cleaner.saturatingAdd(sum, item.bytes) }" in summary
     assert "checked.size" in summary
     count = extract_fun_body(main, "SelectionCountText")
     assert "checked.keys.count { it !in visibleIds }" in count

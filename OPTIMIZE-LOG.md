@@ -1160,3 +1160,26 @@
 ### 后续
 
 - 继续统计显示正确性：虽然玻璃占比使用 Double 防溢出，摘要文字与历史累计仍采用 Long 直接求和，极大输入可能显示负数，需统一饱和加法并保留确认页 BigInteger 精确值。
+
+## 第 23 轮（2026-12-18）— 主题 C/D/H：统计摘要与历史累计不溢出
+
+### 调研
+
+- 阅读同类清理器 SD Maid SE `DashboardProgress.kt:113-151`（已有硬盘副本，GPL-3.0）：显示百分比区分 raw count 与动画 Float，明确讨论浮点舍入与 Long 上界；只借鉴显示层与精确数据分离、计算前确定上界的原则，不复制 GPL 源码。
+- 对照本项目 Cleaner.parseStats 已有饱和加法，以及第 19 轮参考的 mochi Long 数据/动画分离；LeiBox 的 clamp 机制继续用于显示边界，确认页保留精确数字，不让动效或显示范围改变操作对象。
+
+### 改动
+
+- 提取同包可用的 Cleaner.saturatingAdd，解析统计、主页历史累计、扫描勾选摘要和回收站勾选摘要共用一套非负 Long 上界处理；不会溢出为负数。Java 与 Kotlin 同包使用，不增加公开库 API。
+- 历史配置读取时将旧负累计夹到 0，阻止此前溢出值污染后续累计；回收站摘要用 fold 代替 filterIndexed 临时列表。
+- 占比仍用 Double 非饱和汇总，两个删除确认仍用 BigInteger 精确字节值，显示封顶不改变实际确认范围或删除逻辑。
+- 新增真实 javac/java harness 分支执行同一 saturatingAdd，9 组边界覆盖 0、精确 Long.MAX_VALUE、超过上界和两个最大值；锁定 UI 接线与 BigInteger 保留，同步 glass/UI 契约。
+
+### 验证
+
+- 串行全部 12 个 tools/*.py rc=0；**105 项 unittest 通过**（core 25、UI 18），glass ALL PASS，installer --check 通过，git diff --check 通过。
+- Java 统计代码已实际编译运行；Compose 接线仍未经过 Android 构建/真机验证。未改版本、不打包、不 push。
+
+### 后续
+
+- 回到 UI 动效可读性：无障碍树可能逐帧朗读计数中间值，需将目标值语义和动画视觉值分开；装饰勾号应避免重复朗读复选框状态。

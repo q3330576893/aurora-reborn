@@ -143,7 +143,9 @@ public class LogicHarness {
   }
   public static void main(String[] args) throws Exception {
     String mode = args[0];
-    if ("parsestats".equals(mode)) {
+    if ("saturatingadd".equals(mode)) {
+      System.out.print(Cleaner.saturatingAdd(Long.parseLong(args[1]), Long.parseLong(args[2])));
+    } else if ("parsestats".equals(mode)) {
       long[] r = Cleaner.parseStats(unb64(args[1]));
       System.out.print(r[0] + "|" + r[1]);
     } else if ("parsestatsnull".equals(mode)) {
@@ -383,6 +385,25 @@ class CoreLogicTest(unittest.TestCase):
         )
 
     # ------------------------------------------------------------- Java core
+
+    def test_saturating_add_shared_by_parser_summaries_and_history(self):
+        maximum = 2**63 - 1
+        for a, b in ((0, 0), (0, maximum), (maximum, 0), (1, 2),
+                     (maximum - 1, 1), (maximum - 1, 2), (maximum, maximum),
+                     (maximum // 2, maximum // 2), (maximum // 2 + 1, maximum // 2 + 1)):
+            with self.subTest(a=a, b=b):
+                self.assertEqual(int(self.java("saturatingadd", str(a), str(b))), min(maximum, a + b))
+        main = MAIN.read_text()
+        self.assertIn("totalItems = Cleaner.saturatingAdd(totalItems, stats[0])", main)
+        self.assertIn("totalBytes = Cleaner.saturatingAdd(totalBytes, stats[1])", main)
+        self.assertIn('prefs.getLong("total_items", 0).coerceAtLeast(0L)', main)
+        self.assertIn('prefs.getLong("total_bytes", 0).coerceAtLeast(0L)', main)
+        self.assertIn("Cleaner.saturatingAdd(sum, item.bytes)", main)
+        self.assertIn("Cleaner.saturatingAdd(sum, items[i].first)", main)
+        self.assertIn("chosenItems.fold(BigInteger.ZERO)", main)
+        self.assertIn("chosen.fold(BigInteger.ZERO)", main)
+        self.assertNotIn("totalItems += stats", main)
+        self.assertNotIn("totalBytes += stats", main)
 
     def test_parse_stats_anchored_and_saturating(self):
         cases = [
