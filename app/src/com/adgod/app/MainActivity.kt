@@ -77,6 +77,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
@@ -131,6 +132,7 @@ private val Cyan = Color(0xFF7EE8D8)
 private val BgTop = Color(0xFF0A0C16)
 private val BgBottom = Color(0xFF05060B)
 private const val RULE_DOC_TITLE = "规则说明与模板"
+private const val FULL_LOG_TITLE = "完整日志（本地保存）"
 private val TabNames = listOf("清理", "优化", "分析", "设置")
 
 // 第二项是 config.md 的键名（与界面显示名不同）。
@@ -236,7 +238,8 @@ class AppState(private val activity: ComponentActivity) {
     private var confirmAction: (() -> Unit)? = null
 
     var textDialogTitle by mutableStateOf<String?>(null)
-    var textDialogBody by mutableStateOf("")
+    var textDialogAnnotated by mutableStateOf(buildAnnotatedString { })
+    internal val logAnnotationCache = LogAnnotationCache()
     var ruleDocOpen by mutableStateOf<String?>(null)
     var showTrash by mutableStateOf(false)
     val trashItems = mutableStateListOf<Triple<Long, String, String>>()
@@ -359,6 +362,7 @@ class AppState(private val activity: ComponentActivity) {
 
     // 清空可发生在后台写入和主线程回调之间，已清空的预览不能重新显示。
     private var logGeneration = 0L
+    private var fullLogSeq = 0L
 
     @Synchronized
     private fun writeLogEntry(s: String, body: String = ""): Long {
@@ -390,14 +394,22 @@ class AppState(private val activity: ComponentActivity) {
     private fun loadRecentLogLines(): List<String> = try {
         if (!logFile.isFile || logFile.length() == 0L) emptyList() else {
             val maxBytes = 64 * 1024
-            val start = (logFile.length() - maxBytes).coerceAtLeast(0L)
-            val bytes = ByteArray((logFile.length() - start).toInt())
+            val length = logFile.length()
+            val start = (length - maxBytes).coerceAtLeast(0L)
+            // start > 0 时多读前一个字节：它若为 '\n'，窗口起点正是完整一行的行首。
+            val offset = if (start > 0L) start - 1L else 0L
+            val bytes = ByteArray((length - offset).toInt())
             RandomAccessFile(logFile, "r").use { raf ->
-                raf.seek(start)
+                raf.seek(offset)
                 raf.readFully(bytes)
             }
-            var text = String(bytes, Charsets.UTF_8)
-            if (start > 0L) text = text.substringAfter('\n', "")
+            var from = if (start > 0L) 1 else 0
+            if (start > 0L && bytes[0] != '\n'.code.toByte()) {
+                var i = from
+                while (i < bytes.size && bytes[i] != '\n'.code.toByte()) i++
+                from = if (i < bytes.size) i + 1 else bytes.size
+            }
+            val text = String(bytes, from, bytes.size - from, Charsets.UTF_8)
             text.lineSequence().filter { it.isNotBlank() }.toList().takeLast(400)
         }
     } catch (_: Throwable) { emptyList() }
@@ -408,6 +420,22 @@ class AppState(private val activity: ComponentActivity) {
         if (performanceRecordingEnabled) logText + "\n\n" + frameMetricsRecorder.formatForExport()
         else logText
     } catch (t: Throwable) { "读取日志失败：${t.message}" }
+
+    /** 完整日志对话框：读文件与路径注解都放在后台线程，请求序号防止过期回写。 */
+    fun openFullLog() {
+        val seq = ++fullLogSeq
+        textDialogTitle = FULL_LOG_TITLE
+        textDialogAnnotated = buildAnnotatedString { append("正在读取日志…") }
+        Thread({
+            try {
+                val annotated = annotatedLog(fullLogText())
+                activity.runOnUiThread {
+                    if (seq == fullLogSeq && textDialogTitle == FULL_LOG_TITLE)
+                        textDialogAnnotated = annotated
+                }
+            } catch (_: Throwable) {}
+        }, "adgod-full-log").apply { isDaemon = true }.start()
+    }
 
     /** 用 root 把完整日志导出到 Download/adgod.log，文件管理器可直接打开。 */
     fun exportLog() {
@@ -1333,8 +1361,8 @@ private fun TaskPage(state: AppState, title: String, group: String,
 @Composable
 private fun LogCard(state: AppState, header: String = "执行日志") {
     val lines = state.logLines
-    val body = remember(lines) {
-        if (lines.isEmpty()) "暂无日志" else lines.joinToString("\n")
+    val text = remember(lines) {
+        state.logAnnotationCache.annotate(if (lines.isEmpty()) listOf("暂无日志") else lines)
     }
     StaticCard {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -1347,7 +1375,7 @@ private fun LogCard(state: AppState, header: String = "执行日志") {
                     state.logExpanded = !state.logExpanded
                 }
             }
-            LogText(state, body, Modifier.height(if (state.logExpanded) 340.dp else 110.dp), fromEnd = true)
+            LogText(state, text, Modifier.height(if (state.logExpanded) 340.dp else 110.dp), fromEnd = true)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FlatButton("复制", Modifier.weight(1f)) { state.copyLog() }
                 FlatButton("清空", Modifier.weight(1f)) { state.confirmClearLog() }
@@ -1359,6 +1387,28 @@ private fun LogCard(state: AppState, header: String = "执行日志") {
 private val logPath = Regex("""(?m)(?:^|[ \t:：])(/(?!/|[ \t])[^\r\n]*)""")
 private val dfPaths = Regex("""^(/\S+)\s+\S+\s+\S+\s+\S+\s+\d+%\s+(/.*)$""")
 private val duplicateSize = Regex(""" \(\d+ 字节\)$""")
+
+// 按行缓存注解结果：日志追加时只对新增行跑正则，未变化行直接复用。
+internal class LogAnnotationCache(private val limit: Int = 1024) {
+    private val entries = LinkedHashMap<String, AnnotatedString>(128, 0.75f, true)
+
+    fun annotate(lines: List<String>): AnnotatedString = buildAnnotatedString {
+        for ((index, line) in lines.withIndex()) {
+            if (index > 0) append("\n")
+            val item = entries[line] ?: annotatedLog(line).also { fresh ->
+                entries[line] = fresh
+                if (entries.size > limit) {
+                    val eldest = entries.entries.iterator()
+                    if (eldest.hasNext()) {
+                        eldest.next()
+                        eldest.remove()
+                    }
+                }
+            }
+            append(item)
+        }
+    }
+}
 
 // Cleaner 的路径通常占到行尾。只剥离已知报告格式，文件名中的空格和括号原样保留。
 private fun annotatedLog(body: String) = buildAnnotatedString {
@@ -1389,8 +1439,7 @@ private fun annotatedLog(body: String) = buildAnnotatedString {
 
 // 保持滚动正文为单个布局节点，不为每条路径创建可点击子布局。点击按实际折行后的字形命中。
 @Composable
-private fun LogText(state: AppState, body: String, modifier: Modifier, fromEnd: Boolean = false) {
-    val text = remember(body) { annotatedLog(body) }
+private fun LogText(state: AppState, text: AnnotatedString, modifier: Modifier, fromEnd: Boolean = false) {
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
     BasicText(
         text = text,
@@ -1514,10 +1563,7 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
                     })
                 MochiListRow(title = "查看完整日志", subtitle = "本地日志全部记录，含每次删除明细",
                     leading = { GoldIcon("file-text") }, chevron = true,
-                    onClick = {
-                        state.textDialogTitle = "完整日志（本地保存）"
-                        state.textDialogBody = state.fullLogText()
-                    })
+                    onClick = { state.openFullLog() })
                 MochiListRow(title = "导出日志到 Download", subtitle = "导出为 Download/adgod.log",
                     leading = { GoldIcon("download") }, chevron = true,
                     onClick = { state.exportLog() })
@@ -1910,7 +1956,7 @@ private fun Dialogs(state: AppState) {
     // 纯文本对话框（完整日志）
     state.textDialogTitle?.takeUnless { it == RULE_DOC_TITLE }?.let { title ->
         StaticListDialog(title, onDismissRequest = { state.textDialogTitle = null }) {
-            LogText(state, state.textDialogBody, Modifier.weight(1f).padding(horizontal = 8.dp))
+            LogText(state, state.textDialogAnnotated, Modifier.weight(1f).padding(horizontal = 8.dp))
             FlatButton("关闭", Modifier.fillMaxWidth()) { state.textDialogTitle = null }
         }
     }

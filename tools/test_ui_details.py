@@ -100,7 +100,8 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("Thread({", main)
         self.assertIn("RandomAccessFile(logFile, \"r\")", main)
         self.assertIn("64 * 1024", main)
-        self.assertIn("text.substringAfter('\\n', \"\")", main)
+        self.assertIn("val offset = if (start > 0L) start - 1L else 0L", main)
+        self.assertNotIn("substringAfter('\\n', \"\")", main)
         self.assertIn("val visible = lines.filter { it.isNotBlank() }", main)
         self.assertIn("loadRecentLogLines", main)
         self.assertIn(".takeLast(200000).ifBlank { \"暂无日志\" }", main)
@@ -108,6 +109,158 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("exportBusy.compareAndSet(false, true)", main)
         self.assertIn("exportBusy.set(false)", main)
         self.assertIn("exportFile?.delete()", main)
+
+    def test_log_window_boundary_keeps_complete_first_line(self):
+        main = MAIN.read_text()
+        body = extract_fun_body(main, "loadRecentLogLines")
+        for token in (
+            "val maxBytes = 64 * 1024",
+            "val length = logFile.length()",
+            "val offset = if (start > 0L) start - 1L else 0L",
+            "val bytes = ByteArray((length - offset).toInt())",
+            "raf.seek(offset)",
+            "var from = if (start > 0L) 1 else 0",
+            "if (start > 0L && bytes[0] != '\\n'.code.toByte()) {",
+            "while (i < bytes.size && bytes[i] != '\\n'.code.toByte()) i++",
+            "from = if (i < bytes.size) i + 1 else bytes.size",
+            "val text = String(bytes, from, bytes.size - from, Charsets.UTF_8)",
+            "text.lineSequence().filter { it.isNotBlank() }.toList().takeLast(400)",
+        ):
+            self.assertIn(token, body, token)
+        self.assertNotIn("substringAfter", body)
+
+        max_bytes = 64 * 1024
+
+        def model(data: bytes):
+            length = len(data)
+            start = max(length - max_bytes, 0)
+            offset = start - 1 if start > 0 else 0
+            buf = data[offset:]
+            frm = 1 if start > 0 else 0
+            if start > 0 and buf[0] != 0x0A:
+                i = frm
+                while i < len(buf) and buf[i] != 0x0A:
+                    i += 1
+                frm = i + 1 if i < len(buf) else len(buf)
+            text = buf[frm:].decode("utf-8", errors="replace")
+            lines = re.split(r"\r\n|\n|\r", text)
+            return [line for line in lines if line.strip()][-400:]
+
+        # 小文件整体保留。
+        self.assertEqual(model(b"one\ntwo\nthree\n"), ["one", "two", "three"])
+        # 窗口起点落在行中：丢弃不完整的首行，保留后续完整行。
+        self.assertEqual(model(b"x" * 70000 + b"\ntail1.old\ntail2.old\n"), ["tail1.old", "tail2.old"])
+        # 窗口起点恰好是行首（前一字节为换行）：第一条完整行不能丢。
+        tail = b"keep1.old\n" + b"z" * (max_bytes - 10 - 1) + b"\n"
+        self.assertEqual(len(tail), max_bytes)
+        data = b"a" * 100 + b"\n" + tail
+        self.assertEqual(data[-max_bytes - 1:-max_bytes], b"\n")
+        self.assertEqual(model(data), ["keep1.old", "z" * (max_bytes - 10 - 1)])
+        # 行首起点且窗口内无换行：整窗是一条完整行。
+        single = b"z" * max_bytes
+        self.assertEqual(model(b"a" * 100 + b"\n" + single), ["z" * max_bytes])
+        # 行中起点且窗口内无换行：整窗都是不完整行，返回空。
+        self.assertEqual(model(b"q" * 70000), [])
+        # 恰好 64KB 与小于 64KB 都从 0 开始读。
+        self.assertEqual(model(b"z" * max_bytes), ["z" * max_bytes])
+        self.assertEqual(model(b"single"), ["single"])
+        self.assertEqual(model(b""), [])
+        # CRLF 行拆分与最后 400 行截断保持原行为。
+        self.assertEqual(model(b"a\r\nb\r\n"), ["a", "b"])
+        many = b"".join(f"line{i}\n".encode() for i in range(450))
+        self.assertEqual(model(many), [f"line{i}" for i in range(50, 450)])
+        # 边界落在多字节字符中时不得产生替换字符（被丢弃的半行不参与解码）。
+        cjk = ("中" * 30000).encode() + b"\n" + b"tail.old\n"
+        self.assertEqual(model(cjk), ["tail.old"])
+        self.assertNotIn("\ufffd", "".join(model(cjk)))
+
+    def test_annotated_log_per_line_equivalence_and_background_full_log(self):
+        main = MAIN.read_text()
+        log_path = re.compile(re.search(r'private val logPath = Regex\("""(.*?)"""\)', main, re.S).group(1))
+        df_paths = re.compile(re.search(r'private val dfPaths = Regex\("""(.*?)"""\)', main, re.S).group(1))
+        duplicate_size = re.compile(re.search(r'private val duplicateSize = Regex\("""(.*?)"""\)', main, re.S).group(1))
+
+        def whole_spans(body: str):
+            spans = []
+            for match in log_path.finditer(body):
+                start = match.start(1)
+                path = match.group(1)
+                df = df_paths.fullmatch(path)
+                if df:
+                    spans.append((start, df.group(1)))
+                    mount = df.group(2)
+                    spans.append((start + len(path) - len(mount), mount))
+                elif start >= 4 and body[start - 4:start] == "重复: ":
+                    spans.append((start, duplicate_size.sub("", path)))
+                elif path.endswith(" TOP20 ==") and body[body.rfind("\n", 0, start) + 1:].startswith("== "):
+                    spans.append((start, path[:-len(" TOP20 ==")]))
+                else:
+                    spans.append((start, path))
+            return spans
+
+        def per_line_spans(body: str):
+            spans = []
+            offset = 0
+            for line in body.split("\n"):
+                for start, item in whole_spans(line):
+                    spans.append((offset + start, item))
+                offset += len(line) + 1
+            return spans
+
+        samples = [
+            "已删除 /storage/emulated/0/Download/a.tmp",
+            "重复: /p (12 字节)",
+            "== /data/a TOP20 ==",
+            "/dev/block/dm-1 100G 50G 50G 50% /data",
+            "看到 http://x/y 和 a：/中文/路径",
+            "pre\r/path (12 字节)",
+            "",
+            "复制 /a/b /c/d",
+        ]
+        body = "\n".join(samples)
+        self.assertEqual(per_line_spans(body), whole_spans(body))
+        self.assertTrue(whole_spans(body))
+        self.assertEqual(whole_spans(""), [])
+
+        # 逐行缓存与拼接：未变化行复用，LRU 上限 1024。
+        for token in (
+            "internal class LogAnnotationCache(private val limit: Int = 1024)",
+            "private val entries = LinkedHashMap<String, AnnotatedString>(128, 0.75f, true)",
+            "if (index > 0) append(\"\\n\")",
+            "val item = entries[line] ?: annotatedLog(line).also { fresh ->",
+            "if (entries.size > limit) {",
+            "append(item)",
+            "import androidx.compose.ui.text.AnnotatedString",
+            "private fun LogText(state: AppState, text: AnnotatedString, modifier: Modifier, fromEnd: Boolean = false)",
+        ):
+            self.assertIn(token, main, token)
+        log_card = extract_fun_body(main, "LogCard")
+        self.assertIn("internal val logAnnotationCache = LogAnnotationCache()", main)
+        self.assertIn("state.logAnnotationCache.annotate(if (lines.isEmpty()) listOf(\"暂无日志\") else lines)", log_card)
+        self.assertIn("LogText(state, text,", log_card)
+        self.assertNotIn("annotatedLog(", log_card)
+        self.assertNotIn("joinToString", log_card)
+        log_text = extract_fun_body(main, "LogText")
+        self.assertNotIn("annotatedLog(body)", log_text)
+
+        # 完整日志：后台读文件与注解，序号 + 弹窗标题双守卫防过期回写。
+        self.assertNotIn("textDialogBody", main)
+        self.assertIn('private const val FULL_LOG_TITLE = "完整日志（本地保存）"', main)
+        self.assertIn("onClick = { state.openFullLog() }", main)
+        self.assertIn("LogText(state, state.textDialogAnnotated", main)
+        open_full = extract_fun_body(main, "openFullLog")
+        for token in (
+            "val seq = ++fullLogSeq",
+            "textDialogTitle = FULL_LOG_TITLE",
+            'textDialogAnnotated = buildAnnotatedString { append("正在读取日志…") }',
+            "Thread({",
+            "val annotated = annotatedLog(fullLogText())",
+            "if (seq == fullLogSeq && textDialogTitle == FULL_LOG_TITLE)",
+            "textDialogAnnotated = annotated",
+            '"adgod-full-log"',
+            "isDaemon = true",
+        ):
+            self.assertIn(token, open_full, token)
 
     def test_config_parse_blank_comments_fullwidth_and_rule_insert(self):
         main = MAIN.read_text()

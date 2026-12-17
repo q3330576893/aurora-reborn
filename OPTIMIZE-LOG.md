@@ -737,3 +737,62 @@
   - 评估 `LogCard` 流式日志期间主线程全量 `joinToString`（≤400 行）+ `annotatedLog` 正则扫描，改为增量注解或移出主线程；
   - 其余：弹窗关闭动画截断路径、图标/空状态、配置编辑状态恢复。
 - 主题 C 后续候选：`Cleaner` 各 `isSelectionPathAllowed`/`selectionRoot` 与 `deleteSelectedScript` 的路径校验边界补一轮系统化回归；Magisk/termux 风格的 stderr 错误前缀可用于 UI 错误聚合展示。
+
+## 第 13 轮（2026-12-17）— 主题 D：UI 细节与动效（日志窗口边界 / 增量注解 / 完整日志后台加载）
+
+### 调研（~/workspace/adgod-codex-loop/research-repo-wb，硬盘保持，未进仓库）
+
+- **coreutils**（`coreutils/coreutils`，`a817979`，GPL-3.0）：读 `src/tail.c:547-645` `file_lines()`——从文件尾读取时先把最后一个不完整行计入行数，倒扫换行找到边界后只输出 `nl+1` 之后的内容；读到 `start_pos` 时输出全部剩余，**不会无条件丢掉起点处的完整一行**。本轮窗口边界修复与之同原则（先判断起点前一字节是否为换行，行中起点才丢弃半行）。
+- **toybox**（`landley/toybox`，`887dc65`，0BSD）：读 `toys/posix/tail.c:80-130` `try_lseek()`——从尾部按块倒扫换行，命中边界后 `offset++; list->data += offset; list->len -= offset` 从换行后开始输出；块边界与行首边界分开处理。
+- **multiplatform-markdown-renderer**（`mikepenz/multiplatform-markdown-renderer`，`bfbd6f4`，Apache-2.0）：读 `multiplatform-markdown-renderer-code/.../MarkdownHighlightedCode.kt:143-161`——`produceState(initialValue = AnnotatedString(text = code), key1 = code)` + `launch(Dispatchers.Default)` + `awaitDispose { job.cancel() }`，先把纯文本立即显示、后台算好带样式的 `AnnotatedString` 再替换；采纳"先占位、后台注解、可取消/防过期回写"的思路（本仓库用 `Thread` + 请求序号 + 弹窗标题双守卫，与 AppState 现有后台线程风格一致）。
+- **mochi-compose**（`feice11/mochi-compose`，`018fe69`，Apache-2.0）：读示例 `CatalogGrid.kt:110/136`、`CatalogSearch.kt:227-231`、`DemoWidgets.kt:339`：以输入为 key 的 `remember(key)`/`derivedStateOf` 收敛重复计算；作为 LogCard `remember(lines)` 与 AppState 级缓存的模式对照。未复制代码。
+- **docs_lookup（androidx.compose.ui.text.AnnotatedString.Builder）**：确认 `append(text: AnnotatedString)` 会复制 spans/annotations 并按当前游标偏移；`append(text: CharSequence?)` 可追加 `"\n"`；用于逐行拼接缓存结果。
+- 本轮按新指令尝试并行派 `codex exec` 子代理（5 个只读切片：D 审查、D 调研、D 测试设计、E 预备、A 预备，均 `model_reasoning_effort=max`），但上游 provider 全部不可用（openminds 余额不足、gpt-6.3-astra 暂停、xingchi/keyruo 客户端限制 403、omniai 503、jarvisai Astra 当日额度用尽/余额不足；claude 网关同样失败，记录在 `~/workspace/adgod-codex-loop/subagents/2026-12-17-round13-dispatch.txt`）。本轮调研、审查与测试设计由主代理完成。
+
+### 本轮改动
+
+改动文件：
+- `app/src/com/adgod/app/MainActivity.kt`
+- `tools/test_core_logic.py`
+- `tools/test_ui_details.py`
+
+1. **`loadRecentLogLines` 64KB 窗口起始边界修复**
+   - 原实现 `if (start > 0L) text = text.substringAfter('\n', "")`：窗口起点恰为行首（`start-1` 是 `\n`）时会丢掉第一条完整行；窗口内无换行且起点为行首时 `missingDelimiterValue=""` 会把整条完整行也丢掉。
+   - 现改为：`start > 0` 时多读 `start-1` 一个字节（`offset = start - 1`），若该字节为 `\n` 则窗口起点就是行首，`from = 1` 全保留；否则从 `from = 1` 扫到首个 `\n` 并 `from = i + 1`，无换行则 `from = bytes.size`（整窗为不完整行，返回空）；只对保留下来的字节切片按 UTF-8 解码，落在被丢弃半行里的多字节截断不会产生替换字符。64KB 上限、`lineSequence` 去空行、`takeLast(400)` 保持不变。
+2. **LogCard 逐行注解缓存（`LogAnnotationCache`）**
+   - 原先每次 `logLines` 变化都在主线程重新 `joinToString("\n")` 并对整段 body 跑 `logPath` 正则 + 构建 `AnnotatedString`。
+   - 新增 `internal class LogAnnotationCache(limit = 1024)`：`LinkedHashMap<String, AnnotatedString>(128, 0.75f, true)` 访问序 LRU，按行缓存 `annotatedLog(line)`，拼接时 `append("\n")` + `append(item)`（保留每行 span/annotation 并自动偏移），超过上限淘汰最久未用条目；实例放在 `AppState.logAnnotationCache`，跨 Tab 切换保留缓存，追加日志时只对新增行跑正则。
+   - `LogText` 签名改为接收 `AnnotatedString`（不再在 composition 内调用 `annotatedLog`）；`LogCard` 以 `remember(lines)` 键控生成注解文本，`LogAnnotationCache` 为 `internal` 以满足 `internal val` 属性可见性。
+3. **完整日志对话框移出主线程**
+   - 原 `onClick` 在主线程执行 `fullLogText()`（读最多 2MB 文件）并在 composition 内对最多 200k 字符跑 `annotatedLog`。
+   - 新增 `FULL_LOG_TITLE` 常量与 `AppState.openFullLog()`：先设标题与"正在读取日志…"占位 `AnnotatedString`，后台线程 `adgod-full-log` 执行 `annotatedLog(fullLogText())`，回写前校验 `seq == fullLogSeq && textDialogTitle == FULL_LOG_TITLE`（请求序号 + 弹窗标题双守卫，关闭或重开时旧结果不覆盖）；`textDialogBody: String` 替换为 `textDialogAnnotated: AnnotatedString`，设置页入口改为 `state.openFullLog()`。
+4. **回归测试**
+   - `tools/test_ui_details.py` 新增 `test_log_window_boundary_keeps_complete_first_line`：静态锁定新窗口算法 token 且旧 `substringAfter` 已移除；Python 精确复刻算法验证 11 组用例（小文件、行中起点、行首起点保留首行、行首无换行窗口、行中无换行窗口、恰好 64KB、单行、空文件、CRLF、450 行截断、中文多字节边界不产生 `\ufffd`）。
+   - 新增 `test_annotated_log_per_line_equivalence_and_background_full_log`：从 MainActivity.kt 提取真实 `logPath`/`dfPaths`/`duplicateSize` 正则字面量，在 8 类代表日志行上比较"逐行注解拼接"与"整段 body 注解"的绝对偏移 span 完全一致；静态锁定 `LogAnnotationCache` LRU/拼接、`LogText` 新签名、`LogCard` 不再调用 `annotatedLog`/`joinToString`、完整日志后台线程/双守卫/占位与 `textDialogBody` 已移除。
+   - `tools/test_core_logic.py`：把 `test_main_activity_regexes_and_contracts` 中旧 `substringAfter`/`raf.seek(start)` 断言同步为新窗口算法 token。
+
+### 验证结果
+
+- 串行执行全部 `tools/*.py`（`PYTHONDONTWRITEBYTECODE=1`，逐个 `timeout 1200`）：
+  - `test_battery_background.py` 9 项 OK
+  - `test_cleanup_perf.py` 15 项 OK
+  - `test_code_quality.py` 6 项 OK（含 Java 带 stub 编译、脚本 `sh -n`）
+  - `test_core_logic.py` 24 项 OK
+  - `test_glass_render.py` ALL PASS
+  - `test_module_installer.py` 通过（--check 全过）
+  - `test_security_safety.py` 9 项 OK
+  - `test_size_startup.py` 3 项 OK
+  - `test_trash_legacy_warnings.py` 12 项 OK
+  - `test_ui_details.py` 10 项 OK（新增 2 项）
+  - 合计 88 项 unittest + glass 脚本全部退出码 0。
+- `git diff --check` 通过；未 push、未改版本号、未构建 APK。
+- Kotlin 无本机编译器，逐行自查：`AnnotatedString.Builder.append(AnnotatedString)` 经 docs_lookup 确认；`LinkedHashMap(128, 0.75f, true)` 的 Kotlin 三参构造、`MutableIterator.remove()`、`'\n'.code.toByte()`、`String(bytes, from, size, Charsets.UTF_8)`、`internal class` 被 `internal val` 引用、`Thread({}, name)` 与 `activity.runOnUiThread` 均按标准 Kotlin/JVM 用法核对；未在真机/模拟器运行，UI 行为收益待真机确认。
+
+### 下一轮建议
+
+- 按轮换进入 **主题 E：代码质量**（并行预备审查已完成思路梳理，见下）：
+  - `tools/*.py` 中 `java()`/`javac`/`sandbox()` 夹具在 test_core_logic、test_cleanup_perf、test_security_safety、test_trash_legacy_warnings 多处重复，可评估抽到 `tools/test_common.py`（不改断言语义）。
+  - `MainActivity.kt` 中 `fullLogText`/`exportLog` 日志读取与 `RootEnv`/`Cleaner` 长函数重复片段；审查长函数抽取时不改变 shell 输出。
+  - `test_ui_details.py` 刚新增静态 token 后，主题 E 重构 Kotlin 时需同步这些 token。
+- 主题 D 后续候选：`LogText` 点击命中只检查 `caret`/`caret-1` 两个偏移（窄字符/折行边界行为可再验证）；配置编辑/规则说明书展开状态在进程重建后未跨 Bundle 恢复；`ruleDocOpen` 关闭后不清空（重开保留上次展开项，确认是否有意）。
+- 并行子代理路由需等 provider 余额/额度恢复；恢复后可按 `~/workspace/adgod-codex-loop/subagents/2026-12-17-round13-dispatch.txt` 记录的有效 rota 重派未跑切片（D 审查、E 预备、A 预备）。
