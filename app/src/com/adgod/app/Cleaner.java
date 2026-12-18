@@ -1186,10 +1186,10 @@ public final class Cleaner {
             + "if grep -Fxq \"$pkg\" \"$T/installed\"; then matched=$((matched+1)); continue; fi; "
             + "case \"$pkg\" in android|com.android.*|com.google.android.*) system=$((system+1)); continue;; esac; "
             + "size_label='大小未知（不可读、命令失败或超时）'; "
-            + "if usage=$(timeout 10 du -sk \"$d\" 2>/dev/null); then kb=$(printf '%s\\n' \"$usage\" | awk 'NR==1 && NF>=2 && $1 ~ /^[0-9]+$/ {print $1}'); "
+            + "if usage=$(timeout 10 du -sk \"$d\" 2>/dev/null); then kb=${usage%%[!0-9]*}; "
             + "case \"$kb\" in ''|*[!0-9]*) ;; *) sz=$((kb*1024)); size_label=\"$sz 字节\"; b=$((b+sz));; esac; fi; "
             + "case \"$size_label\" in 大小未知*) unknown=$((unknown+1));; esac; n=$((n+1)); "
-            + "mt=$(stat -c %y \"$d\" 2>/dev/null | cut -d' ' -f1); "
+            + "mt=$(stat -c %y \"$d\" 2>/dev/null); mt=${mt%% *}; "
             + "printf '疑似残留 %s  %s  最后修改 %s  %s\\n  归属未确认；依据：该目录名未出现在 user 0 已安装包名列表。\\n' \"$pkg\" \"$size_label\" \"${mt:-未知}\" \"$d\"; "
             + "done; done; "
             + "printf '疑似残留 %s 处，已知体积 %s 字节；大小未知 %s 处；未完成范围 %s 处。\\n' \"$n\" \"$b\" \"$unknown\" \"$bases\"; "
@@ -1569,7 +1569,7 @@ public final class Cleaner {
                     + "case \"$pkg\" in *[!A-Za-z0-9_.]*|android|com.android.*|com.google.android.*) continue;; esac; "
                     + "printf '%s\\n' \"$pkg\" | LC_ALL=C grep -Eq '^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$' || continue; "
                     + "grep -Fxq \"$pkg\" \"$T/installed\" && continue; "
-                    + "sz=$(du -sk \"$f\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
+                    + "adgod_du=$(du -sk \"$f\" 2>/dev/null) || adgod_du=''; sz=${adgod_du%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
                     + item + "done; done; ";
         } else if ("dupscan".equals(id)) {
             int minMb = valInt(cfg(c, "scan.md"), "重复最小MB", 1);
@@ -1594,8 +1594,8 @@ public final class Cleaner {
         } else if ("cachetop".equals(id)) {
             body = "for base in /data/data '" + SD + "/Android/data'; do [ -d \"$base\" ] || continue; "
                     + "for f in \"$base\"/*/cache \"$base\"/*/code_cache; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "
-                    + "sz=$(du -sk \"$f\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) continue;; esac; "
-                    + "[ \"$sz\" -gt 1024 ] || continue; e=$(printf '%s' \"$f\" | base64 | tr -d '\\r\\n'); "
+                    + "adgod_du=$(du -sk \"$f\" 2>/dev/null) || adgod_du=''; sz=${adgod_du%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) continue;; esac; "
+                    + "[ \"$sz\" -gt 1024 ] || continue; e=$(adgod_b64 \"$f\") || exit 1; [ -n \"$e\" ] || exit 1; "
                     + "printf '%s\\t%s\\n' \"$((sz*1024))\" \"$e\"; done; done > \"$T/top\"; "
                     + "sort -rn \"$T/top\" | head -30 | awk -F'\\t' '{printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $1, $2}'; ";
         } else {
@@ -1632,7 +1632,7 @@ public final class Cleaner {
             sb.append(link ? "if [ -L \"$f\" ] && [ ! -e \"$f\" ]; then "
                     : dirs ? "if [ -d \"$f\" ] && [ ! -L \"$f\" ]; then "
                     : "if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then ");
-            sb.append(dirs ? "sz=$(du -sk \"$f\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
+            sb.append(dirs ? "adgod_du=$(du -sk \"$f\" 2>/dev/null) || adgod_du=''; sz=${adgod_du%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
                     : "sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
             if (trash) {
                 sb.append("i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; ");

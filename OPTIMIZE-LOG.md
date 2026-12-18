@@ -2718,3 +2718,26 @@
 
 - `trashListScript` 对每条记录做两次 `base64 -d`、一次重编码校验与一次 `du -sb`，可评估并行测量或批量校验。
 - `adgod_rmdir_list` / 空目录阶段仍是两次全量 find；`corpseScan` 的 `du -sk | cut` 仍可去 `cut`。
+
+## 第 90 轮（2026-12-18）— 主题 A：去除 dir/du 解析的 cut/awk 子进程，cachetop 复用 adgod_b64
+
+### 改动
+
+1. **`du` 输出改为 shell 参数展开解析**
+   - `corpseScan`：`du -sk | awk` 改为 `kb=${usage%%[!0-9]*}`（去掉每个残留目录一次 awk）；`stat -c %y | cut -d' ' -f1` 改为 `mt=${mt%% *}`（去掉每目录一次 cut）。
+   - 勾选 `corpse` 扫描、`cachetop` 扫描、`deleteSelectedScript` 的目录任务：`du -sk | cut -f1` 统一改为 `adgod_du=$(du -sk ...); sz=${adgod_du%%[!0-9]*}`，失败/非法值口径不变（按任务原有 0 或 continue 行为）。
+2. **`cachetop` 勾选扫描编码改用 `adgod_b64`**
+   - 原 `e=$(printf '%s' "$f" | base64 | tr -d '\r\n')` 每条路径两次 fork 且长路径换行依赖 tr；改用第 88 轮的 `adgod_b64`（`base64 -w 0` 能力探测，不支持时内部回退 tr），失败直接退出。
+3. **回归测试**
+   - 新增 2 项：`cachetop` 勾选扫描长目录大小正确且无 `cut`/`tr` 调用；`corpse` 报告（mock `pm`）大小与日期正确且无 `cut`/`awk` 调用。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**29 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 29、`test_ui_details` 76、`test_core_logic` 31、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 9、`test_code_quality` 7、`test_size_startup` 3，`test_glass_render` ALL PASS，`test_module_installer --check` 通过。
+- `git diff --check` 通过。未做真机 Android toybox `du` 输出格式与 `find -printf` 兼容性验证。
+
+### 后续
+
+- `trashListScript` 对每条记录仍做 4 次 base64（2 解码 + 2 重编码校验）和 1 次 `du -sb`，可评估批量/并行处理。
+- `appTopScan`/`cacheTopScan` 仍分别调用 `du` 两次（内部与外部数据），可评估合并进程或共享一次遍历。

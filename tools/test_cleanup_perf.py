@@ -319,6 +319,42 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(log.exists(), "logfiles inline sizes must not spawn stat")
         self.assertEqual(self.run_script("ADGOD_PF=0; " + script).stdout, res.stdout)
 
+    # ------------------------------------------------ round 90 du parsing without cut/awk
+
+    def test_cachetop_scanlist_no_cut_tr_and_du_parsed_in_shell(self):
+        cache = self.data / "data" / "com.foo.bar" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "big.bin").write_bytes(b"x" * 1_200_000)
+        bindir, log = self.wrappers("cut", "tr")
+        result = self.run_script(self.export("scanlist", "cachetop"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(cache)})
+        lines = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        import subprocess
+        expected_kb = int(subprocess.check_output(["du", "-sk", str(cache)]).split()[0])
+        self.assertEqual(int(lines[0].split("\t")[1]), expected_kb * 1024)
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse(any(l.startswith(("cut ", "tr ")) for l in calls), calls)
+
+    def test_corpse_report_du_and_date_parsed_in_shell(self):
+        leftover = self.data / "data" / "com.old.app"
+        leftover.mkdir(parents=True)
+        (leftover / "data.bin").write_bytes(b"o" * 4096)
+        bindir, log = self.wrappers("cut", "awk")
+        bindir.mkdir(exist_ok=True)
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\necho package:com.new.app\n")
+        pm.chmod(0o755)
+        result = self.run_script(self.export("script", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("com.old.app", result.stdout)
+        self.assertIn("STAT=1|", result.stdout)
+        self.assertNotIn("STAT=1|0", result.stdout)
+        self.assertNotIn("大小未知", result.stdout.split("com.old.app")[1].splitlines()[0])
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse(any(l.startswith(("cut ", "awk ")) for l in calls), calls)
+
     # ------------------------------------------------ round 88 base64 -w 0 and no cut
 
     def test_selection_long_path_uses_base64_w0_without_tr(self):
