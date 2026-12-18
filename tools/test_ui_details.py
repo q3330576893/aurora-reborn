@@ -1255,7 +1255,7 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("page.entries.getOrNull(item.index)", folder)
         # The placeholder exists only before page publication, so size lookup remains zero-based.
         self.assertNotIn("item.index -", folder)
-        self.assertIn('FlatButton("关闭", Modifier.weight(1f), onClick = close)', folder)
+        self.assertIn('FlatButton("关闭", Modifier.fillMaxWidth(), onClick = close)', folder)
         self.assertIn('FlatButton("刷新", Modifier.weight(1f), enabled = page != null)', folder)
         pulse = extract_fun_body(main, "statusPulse", marker="private fun Modifier.")
         self.assertLess(pulse.index("if (mochiReduceMotion()) return this"), pulse.index("rememberInfiniteTransition"))
@@ -1774,6 +1774,27 @@ class UiDetailsTest(unittest.TestCase):
         self.assertEqual(actions.count("minHeight = 48.dp"), 2)
         for forbidden in ("state.saveConfig()", "RootShell", "RootEnv", "File(", "maxLines =", "TextOverflow", "Modifier.weight"):
             self.assertNotIn(forbidden, rule)
+
+    def test_round70_directory_navigation_reflows_separately_from_close(self):
+        folder = extract_fun_body(MAIN.read_text(), "FolderDialog", marker="private fun ")
+        lazy = extract_kotlin_block(folder, "LazyColumn(")
+        footer = extract_kotlin_block(folder, "BoxWithConstraints(")
+        actions = extract_kotlin_block(footer, "FlowRow(")
+        self.assertIn("val folderFontScale = LocalDensity.current.fontScale", folder)
+        self.assertIn("maxItemsInEachRow = if (maxWidth >= 260.dp * folderFontScale) 2 else 1", actions)
+        self.assertIn('FlatButton("上一级", Modifier.weight(1f), enabled = parent != null)', actions)
+        self.assertIn('FlatButton("刷新", Modifier.weight(1f), enabled = page != null)', actions)
+        self.assertIn("if (visits.last() !== visit) return@FlatButton", actions)
+        self.assertIn("if (visits.last() === visit) visits[visits.lastIndex] = FolderVisit(visit.target)", actions)
+        self.assertIn("if (visits.size > 1) back()", actions)
+        self.assertNotIn('FlatButton("关闭"', actions)
+        self.assertIn('FlatButton("关闭", Modifier.fillMaxWidth(), onClick = close)', footer)
+        self.assertGreater(folder.index(footer), folder.index(lazy) + len(lazy))
+        self.assertEqual(footer.count("onClick = close"), 1)
+        self.assertNotIn("verticalScroll", footer)
+        self.assertNotIn("RootShell", footer)
+        self.assertNotIn("fontSize", footer)
+        self.assertIn("rememberLazyListState(visit.index, visit.offset)", folder)
 
     def test_round69_root_settings_waits_in_place_and_reports_actual_result(self):
         main = MAIN.read_text()

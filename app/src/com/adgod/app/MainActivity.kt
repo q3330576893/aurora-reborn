@@ -2498,15 +2498,25 @@ private fun FolderDialog(target: File, close: () -> Unit) {
                     )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FlatButton("上一级", Modifier.weight(1f), enabled = parent != null) {
-                    if (visits.last() !== visit) return@FlatButton
-                    if (visits.size > 1) back() else if (parent != null) visits[0] = FolderVisit(parent)
+            val folderFontScale = LocalDensity.current.fontScale
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        maxItemsInEachRow = if (maxWidth >= 260.dp * folderFontScale) 2 else 1,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FlatButton("上一级", Modifier.weight(1f), enabled = parent != null) {
+                            if (visits.last() !== visit) return@FlatButton
+                            if (visits.size > 1) back() else if (parent != null) visits[0] = FolderVisit(parent)
+                        }
+                        FlatButton("刷新", Modifier.weight(1f), enabled = page != null) {
+                            if (visits.last() === visit) visits[visits.lastIndex] = FolderVisit(visit.target)
+                        }
+                    }
+                    FlatButton("关闭", Modifier.fillMaxWidth(), onClick = close)
                 }
-                FlatButton("刷新", Modifier.weight(1f), enabled = page != null) {
-                    if (visits.last() === visit) visits[visits.lastIndex] = FolderVisit(visit.target)
-                }
-                FlatButton("关闭", Modifier.weight(1f), onClick = close)
             }
         }
     }
