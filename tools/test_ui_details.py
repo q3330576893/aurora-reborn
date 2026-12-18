@@ -1776,6 +1776,23 @@ class UiDetailsTest(unittest.TestCase):
         for forbidden in ("state.saveConfig()", "RootShell", "RootEnv", "File(", "maxLines =", "TextOverflow", "Modifier.weight"):
             self.assertNotIn(forbidden, rule)
 
+    def test_round79_readonly_rows_keep_context_and_native_click_action_labels(self):
+        main = MAIN.read_text()
+        row = extract_fun_body(main, "StaticRow", marker="private fun ")
+        self.assertIn("onClickLabel: String? = null", row)
+        self.assertIn("role = Role.Button, onClickLabel = onClickLabel, onClick = onClick", row)
+        self.assertNotIn("clearAndSetSemantics", row)
+        folder = extract_fun_body(main, "FolderDialog", marker="private fun ")
+        self.assertIn("val entryPath = File(directory, entry.name).path", folder)
+        self.assertIn('contentDescription = "${displayCandidatePath(entryPath)} · $kind · $size"', folder)
+        self.assertIn('onClickLabel = if (entry.isDirectory) "进入文件夹" else null', folder)
+        self.assertIn("onClick = if (entry.isDirectory) ({ navigate(File(directory, entry.name)) }) else null", folder)
+        self.assertIn("if (visits.last() !== visit) return", folder)
+        self.assertNotIn("clearAndSetSemantics", folder)
+        picker = extract_fun_body(main, "LogPathsDialog", marker="private fun ")
+        self.assertIn('onClickLabel = "只读浏览路径或所在目录"', picker)
+        self.assertIn("if (state.logBrowsePaths === paths) state.browse(path)", picker)
+
     def test_round78_trash_results_settle_busy_state_without_reopening_after_navigation(self):
         main = MAIN.read_text()
         opened = extract_fun_body(main, "openTrash")

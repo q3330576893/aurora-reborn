@@ -2577,9 +2577,14 @@ private fun FolderDialog(target: File, close: () -> Unit) {
                         else -> sizes[entry.name]?.let { AppState.human(it) } ?: "大小未知"
                     }
                     val prefix = if (entry.name == page.focus) "所选路径 · " else ""
+                    val entryPath = File(directory, entry.name).path
                     StaticRow(
                         title = displayCandidatePath(entry.name), subtitle = "$prefix$kind · $size",
+                        modifier = Modifier.semantics {
+                            contentDescription = "${displayCandidatePath(entryPath)} · $kind · $size"
+                        },
                         leading = { GoldIcon(if (entry.isDirectory) "folder" else "document") },
+                        onClickLabel = if (entry.isDirectory) "进入文件夹" else null,
                         onClick = if (entry.isDirectory) ({ navigate(File(directory, entry.name)) }) else null,
                     )
                 }
@@ -2680,6 +2685,7 @@ private fun StaticRow(
     pathLink: (@Composable () -> Unit)? = null,
     highlighted: Boolean? = null,
     interactionSource: MutableInteractionSource? = null,
+    onClickLabel: String? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val source = interactionSource ?: remember { MutableInteractionSource() }
@@ -2692,7 +2698,7 @@ private fun StaticRow(
             .rowSurface(highlighted)
             .then(if (onClick == null) Modifier else Modifier.clickable(
                 interactionSource = source, indication = indication,
-                role = Role.Button, onClick = onClick))
+                role = Role.Button, onClickLabel = onClickLabel, onClick = onClick))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -3109,7 +3115,8 @@ private fun LogPathsDialog(state: AppState, paths: List<String>) {
             }
             items(visiblePaths, key = { it }, contentType = { "log-path" }) { path ->
                 StaticRow(title = displayCandidatePath(path), subtitle = "只读浏览路径或所在目录",
-                    leading = { GoldIcon("folder-open") }, onClick = {
+                    leading = { GoldIcon("folder-open") },
+                    onClickLabel = "只读浏览路径或所在目录", onClick = {
                         if (state.logBrowsePaths === paths) state.browse(path)
                     })
             }
