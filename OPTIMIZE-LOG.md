@@ -3063,3 +3063,18 @@
 ### 后续
 
 - 可继续评估回收站批量并行（需先验证设备 mksh 下 flock FD 9 跨外部命令互斥语义）、逐条 `du -sb` 批量化，或轮换玻璃 GPU/UI/安全/电池后台。
+
+## 第 108 轮（2026-12-18）— 主题 A：数据库瘦身合并 WAL checkpoint 与 VACUUM 调用
+
+### 改动
+
+1. **`dbVacuum` 每库少起一次 `sqlite3`**
+   - 原先每个数据库依次执行 `sqlite3 ... 'PRAGMA wal_checkpoint(TRUNCATE);'` 与 `sqlite3 ... 'VACUUM;'` 两次进程；改为一个 `sqlite3 "$db" 'PRAGMA wal_checkpoint(TRUNCATE); VACUUM;'` 调用，失败仍跳过该库并保留文件，integrity_check、属主还原、前后大小统计不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_dbvacuum_combines_checkpoint_and_vacuum_in_one_sqlite_call`：2 个库共 4 次 `sqlite3` 调用（旧 6 次），其中 2 次为合并的 checkpoint+VACUUM 语句，`VACUUM 2 个数据库` 输出正确。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**44 项通过**。
+- 串行其余 `tools/test_*.py` 均 rc=0（详见下轮汇总）。
+- `git diff --check` 通过。未在真机 SQLite 上验证 checkpoint 失败时 VACUUM 的执行差异。

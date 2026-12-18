@@ -857,6 +857,31 @@ class CleanupPerfTest(CleanerSandboxTest):
         awks = [l for l in calls if l.startswith("awk ")]
         self.assertLessEqual(len(awks), 3, awks)
 
+    def test_dbvacuum_combines_checkpoint_and_vacuum_in_one_sqlite_call(self):
+        dbs = self.data / "data"
+        for i in range(2):
+            d = dbs / f"com.app{i}" / "databases"
+            d.mkdir(parents=True)
+            (d / "main.db").write_bytes(b"db" * 10)
+        bindir, log = self.wrappers("sqlite3")
+        sqlite3 = bindir / "sqlite3"
+        sqlite3.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"sqlite3 $2\" >> '{log}'\n"
+            "case \"$2\" in *integrity_check*) echo ok;; esac\n"
+            "exit 0\n"
+        )
+        sqlite3.chmod(0o755)
+        log.write_text("")
+        result = self.run_script(self.export("script", "dbvacuum"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("VACUUM 2 个数据库", result.stdout)
+        calls = [l for l in log.read_text().splitlines() if l.startswith("sqlite3 ")]
+        # Per DB: integrity_check + one combined checkpoint/VACUUM call (old 3).
+        self.assertEqual(len(calls), 4, calls)
+        combined = [l for l in calls if "wal_checkpoint(TRUNCATE); VACUUM;" in l]
+        self.assertEqual(len(combined), 2, calls)
+
     def test_sjk_batches_sqlite_workers_and_avoids_tr_trim(self):
         for i in range(3):
             d = self.user0 / f"com.app{i}" / "databases"
