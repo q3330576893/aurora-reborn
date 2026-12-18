@@ -280,6 +280,8 @@ internal fun LiquidBottomTabs(
     val bodyWidth = with(density) { geometry.bodyWidth.toPx() }
     val baseHeightPx = dimensions.baseHeight
     val reviewStroke = remember(density) { Stroke(width = with(density) { 1.dp.toPx() }) }
+    val pillHeightPx = remember(density, geometry) { with(density) { geometry.pillHeight.toPx() } }
+    val restPillWidth = remember(tabWidth, geometry) { tabWidth * geometry.restWidthRatio }
     val scope = rememberCoroutineScope()
     val latestIndex by rememberUpdatedState(selectedTabIndex())
     val latestSelected by rememberUpdatedState(onTabSelected)
@@ -432,7 +434,7 @@ internal fun LiquidBottomTabs(
                                             glassMix = mix(),
                                             bubbleCenterX = unscaledCenterX() - bodyWidth * 0.5f,
                                             pillCenter = Offset(unscaledCenterX() - size.width / 2f, 0f),
-                                            pillHalfSize = Offset(tabWidth * geometry.restWidthRatio / 2f, geometry.pillHeight.toPx() / 2f),
+                                            pillHalfSize = Offset(restPillWidth / 2f, pillHeightPx / 2f),
                                             drawSelectionPill = !lensMounted,
                                         )
                                     },
@@ -452,8 +454,8 @@ internal fun LiquidBottomTabs(
                                 // selection pill visible and highlighted throughout press & cross-tab drag instead of vanishing.
                                 if (Build.VERSION.SDK_INT < 33 || backdrop == null) {
                                     val press = animation.frame.base.position.coerceIn(0f, 1f)
-                                    val width = tabWidth * geometry.restWidthRatio * lerp(1f, 1.06f, press)
-                                    val height = geometry.pillHeight.toPx()
+                                    val width = restPillWidth * lerp(1f, 1.06f, press)
+                                    val height = pillHeightPx
                                     val localCenterX = unscaledCenterX()
                                     val topLeft = Offset(localCenterX - width / 2f, (size.height - height) / 2f)
                                     val pillSize = Size(width, height)

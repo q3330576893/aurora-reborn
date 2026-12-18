@@ -3903,3 +3903,24 @@
 
 - 巡查其余每脚本重复探测/固定外部命令（如 `date`、`base64` 能力探测）能否按 shell 缓存。
 - `deleteSelectedScript` 仍对勾选项逐项 `stat/du/rm`，可评估在保持逐项安全校验下批量 stat。
+
+## 第 140 轮（2026-12-19）— 主题 D：底栏回退绘制预计算胶囊高度/静止宽度
+
+### 调研
+
+- `LiquidBottomTabs` 无论是否处于 API 33+ 倒影路径，每次重组都会调用 `geometry.pillHeight.toPx()` 构造玻璃参数；在 API < 33 或无 backdrop 的回退 `drawWithContent` 中，每帧又重复 `geometry.pillHeight.toPx()` 与 `tabWidth * geometry.restWidthRatio`。
+- `geometry`/`density`/`tabWidth` 变化频率远低于按压动画帧率，可在组合层用 `remember` 预计算像素高度与静止胶囊宽度。
+
+### 改动
+
+- `LiquidBottomTabs.kt` 新增 `pillHeightPx = remember(density, geometry) { with(density) { geometry.pillHeight.toPx() } }` 与 `restPillWidth = remember(tabWidth, geometry) { tabWidth * geometry.restWidthRatio }`；玻璃参数 `pillHalfSize` 与回退胶囊绘制改复用这两个值，绘制循环内不再做 Dp 转换或比例乘法。
+- `tools/test_ui_details.py` 新增 `test_round140_dock_fallback_pill_metrics_precomputed` 断言两处预计算存在、绘制使用 `pillHeightPx`/`restPillWidth`，且 `geometry.pillHeight.toPx()` 全文件仅出现一次（预计算定义）。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）通过；`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；底栏绘制路径为静态契约校验；未改版本、不发包、不 push。
+
+### 后续
+
+- 巡查 `LiquidButton` 等组件的绘制/阴影路径是否仍有每帧重复 Dp 转换或临时对象分配。

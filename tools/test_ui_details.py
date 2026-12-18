@@ -2432,7 +2432,14 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("style = reviewStroke", tabs)
         self.assertNotIn("Stroke(width = 1.dp.toPx())", tabs)
 
-
+    def test_round140_dock_fallback_pill_metrics_precomputed(self):
+        tabs = (REPO / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/LiquidBottomTabs.kt").read_text()
+        self.assertIn("val pillHeightPx = remember(density, geometry) { with(density) { geometry.pillHeight.toPx() } }", tabs)
+        self.assertIn("val restPillWidth = remember(tabWidth, geometry) { tabWidth * geometry.restWidthRatio }", tabs)
+        self.assertIn("pillHalfSize = Offset(restPillWidth / 2f, pillHeightPx / 2f)", tabs)
+        self.assertIn("val width = restPillWidth * lerp(1f, 1.06f, press)", tabs)
+        self.assertIn("val height = pillHeightPx", tabs)
+        self.assertEqual(tabs.count("geometry.pillHeight.toPx()"), 1)
 
 
 if __name__ == "__main__":
