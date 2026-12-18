@@ -1016,7 +1016,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         ext = self.sd / "Android" / "data" / "com.big.ext" / "cache"
         ext.mkdir(parents=True)
         (ext / "blob").write_bytes(b"E" * (2000 * 1024))
-        bindir, log = self.wrappers("du")
+        bindir, log = self.wrappers("du", "find")
         result = self.run_script(self.export("script", "cachetop"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=0|0", result.stdout)
@@ -1025,8 +1025,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("com.big.ext", out)
         self.assertNotIn("com.small.app", out)
         du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
-        # One batched du per base (/data/data and Android/data), not per dir.
-        self.assertEqual(len(du_calls), 2, du_calls)
+        # One merged find across both bases and one batched du, not per base/dir.
+        self.assertEqual(len(du_calls), 1, du_calls)
+        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
 
     def test_thumbclean_batched_image_cache_and_mindepth(self):
         (self.sd / ".thumbnails").mkdir()

@@ -2867,3 +2867,26 @@
 
 - `cacheTopScan` 报告仍分两个 base 各跑一次 find + 一次 du，并串了 `awk | sort | head | awk`，可合并为一次 find/du 与单次 awk。
 - `corpseScan` 报告/勾选列表仍逐目录 `du -sk`（报告带 `timeout 10` 保护，需保留单目录超时语义）。
+
+## 第 97 轮（2026-12-18）— 主题 A/H：缓存排行合并两基根扫描与单次 awk 输出
+
+### 调研
+
+- 接续第 96 轮后续项：`cacheTopScan` 报告仍对 `/data/data` 与 `Android/data` 分别执行 `[ -d ]` 判断 + `find` + `xargs du`，中间串了 `awk(过滤) | sort | head | awk(格式化)`，共 2 次 find、2 次 du（或按 256 分批）、2 次 awk 与 1 次 head。
+- 两基根合并为一条 `find <两路径> -mindepth 2 -maxdepth 2 ... -print0`（缺失根只写 stderr 并继续），再走一次 `xargs du -sk`；过滤、取前 30 与格式化合并进 sort 后的单个 awk，`n>=30` 即提前 `exit`，输出格式与阈值（>1024KB）保持不变。
+
+### 改动
+
+- `Cleaner.java` 的 `cacheTopScan` 改为单次 find + 单批 du + 单次 awk；保留 `STAT=0|0` 与显示格式 `%8.1f MB  %s`。
+- `test_cleanup_perf.py` 的 `test_cachetop_batched_du_and_size_filter` 更新为断言 1 次 du、1 次 find（原断言 2 次 du），其余输出/小目录过滤断言不变。
+
+### 验证
+
+- HEAD（第 96 轮）副本上旧实现为 2 次 du（每基根一批），断言失败；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：201 项 unittest（cleanup_perf 47、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- `storageScan` 每项大小提取用 `awk 'NR==1{print $1}'`，展示 TOP30 每项还各 fork 两次 `awk` 计算条与 MB，可用 shell `read` 与一次 awk 合并。
+- `corpseScan` 报告/勾选列表仍逐目录 `du -sk`（报告带 `timeout 10` 保护，需保留单目录超时语义）。

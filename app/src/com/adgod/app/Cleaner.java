@@ -1531,11 +1531,10 @@ public final class Cleaner {
     private static String cacheTopScan() {
         return head("应用缓存排行")
             + "echo '缓存占用 TOP30（点「处理」可勾选清理）：'; "
-            + "for base in /data/data '" + SD + "/Android/data'; do [ -d \"$base\" ] || continue; "
-            + "find \"$base\" -mindepth 2 -maxdepth 2 -type d \\( -name cache -o -name code_cache \\) -print0 2>/dev/null "
-            + "| xargs -0 -n 256 sh -c '[ $# -gt 0 ] && du -sk \"$@\" 2>/dev/null' sh; done "
-            + "| awk -F'\\t' '$1 ~ /^[0-9]+$/ && $1+0 > 1024 {print}' "
-            + "| sort -rn | head -30 | awk -F'\\t' '{printf \"%8.1f MB  %s\\n\", $1/1024, $2}'; "
+            + "find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d \\( -name cache -o -name code_cache \\) -print0 2>/dev/null "
+            + "| xargs -0 -n 256 sh -c '[ $# -gt 0 ] && du -sk \"$@\" 2>/dev/null' sh "
+            + "| sort -rn "
+            + "| awk -F'\\t' '$1 ~ /^[0-9]+$/ && $1+0 > 1024 {n++; if (n <= 30) printf \"%8.1f MB  %s\\n\", $1/1024, $2; if (n >= 30) exit}'; "
             + "echo 'STAT=0|0'";
     }
 
