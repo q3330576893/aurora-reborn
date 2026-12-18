@@ -3006,3 +3006,27 @@
 
 - `storageScan` 展示循环每项仍一次 `awk` 做条形/MB 与一次 `adgod_storage_show` 转义，且 TOP 读取用 `IFS="$(printf '\t')"` 每次循环做命令替换；可合并为单次 awk 并缓存 TAB 变量。
 - `brokenLinkScan` 批量 worker 每批仍 `cat`/写 `$T/shown` 文件，可在批次间以参数传递计数或减少文件读。
+
+## 第 103 轮（2026-12-19）— 主题 A/H：存储分析合并展示 awk 并缓存 TAB
+
+### 调研
+
+- 接续第 98/102 轮后续项：`storageScan` 展示循环每项各 fork 一次 `awk` 算条形/MB、再 fork 一次 `adgod_storage_show`（`printf | awk`）转义路径；TOP 读取循环的 `IFS="$(printf '\t')"` 每轮还执行一次命令替换。
+- 将路径转义与条形/MB 合并进单个 awk：路径经 `printf '%s\n'` 管道输入（避免 awk `-v` 对反斜杠转义），BEGIN 预生成条形、主规则逐字符转义（反斜杠、tab、CR、控制字符与换行，与 `adgod_storage_show` 输出逐字符一致），END 以 TAB 分隔输出 `MB<TAB>bar<TAB>escaped`；shell 用 `${var%%...}`/`${var#...}` 拆分。
+- 脚本开头缓存 `ADGOD_TAB=$(printf '\t')`，TOP 循环改为 `IFS="$ADGOD_TAB" read`，避免每轮命令替换；失败路径列表仍保留原 `adgod_storage_show`。
+
+### 改动
+
+- `Cleaner.java` 的 `storageScan` 增加 `ADGOD_TAB` 缓存；展示循环合并为单次 awk 输出并直接打印转义后的 `$adgod_esc`，源 awk 从每项 2 次降为 1 次；TOP 读取不再循环内命令替换。
+- `test_cleanup_perf.py` 更新存储契约断言：3 项排名 awk 不超过 3 次（第 98 轮为 6 次）；新增 1 项契约：含换行+TAB 的目录名被转义为 `A\nB\tC` 且 2 项排名只调用 2 次 awk（旧实现 4 次）。
+
+### 验证
+
+- HEAD（第 102 轮）副本上新契约 awk 调用 4 次 > 2，断言失败；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：209 项 unittest（cleanup_perf 55、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；转义输出格式由含换行/TAB 路径契约锁定；未改版本、不发包、不 push。
+
+### 后续
+
+- `brokenLinkScan` 批量 worker 每批仍 `cat`/写 `$T/shown` 文件，可评估在批次间以参数传递已展示计数或减少文件读写。
+- 规则垃圾回收站模式的 `adgod_trash_move` 每文件都重新 `flock` 索引（安全设计），暂无批量合并计划；后续可评估索引写入批量缓冲但需保证中断可恢复语义。

@@ -783,8 +783,24 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertTrue(any(str(d) in l for l in ranked), (str(d), ranked))
         self.assertRegex(ranked[0], r"^[0-9]+\.[0-9] MB ")
         awk_calls = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
-        # One formatted-size/bar awk plus one display-escaping awk per ranked item.
-        self.assertLessEqual(len(awk_calls), 6, awk_calls)
+        # One combined format/bar/escape awk per ranked item.
+        self.assertLessEqual(len(awk_calls), 3, awk_calls)
+
+    def test_storage_scan_escapes_special_paths_in_single_awk(self):
+        normal = self.sd / "Normal"
+        normal.mkdir()
+        (normal / "f.bin").write_bytes(b"x" * 10)
+        weird = self.sd / "A\nB\tC"
+        weird.mkdir()
+        (weird / "f.bin").write_bytes(b"y" * 20)
+        bindir, log = self.wrappers("awk")
+        result = self.run_script(self.export("script", "storage"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ranked = [l for l in result.stdout.splitlines() if " MB " in l]
+        self.assertEqual(len(ranked), 2, result.stdout)
+        self.assertTrue(any("A\\nB\\tC" in l for l in ranked), ranked)
+        awk_calls = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
+        self.assertLessEqual(len(awk_calls), 2, awk_calls)
 
     def test_storage_scan_base64_wrap_fallback_still_works(self):
         import shlex
