@@ -3307,3 +3307,26 @@
 
 - `storageScan` 成功路径每项仍 `printf | base64` 编码（adgod_storage_b64），可评估在批量后统一编码或接受单项成本。
 - 主题 E（协议解析 helper 去重）/主题 H（补测试覆盖）仍待轮换。
+
+## 第 116 轮（2026-12-19）— 主题 A/H：存储分析路径编码改文件入参，去管道与命令替换
+
+### 调研
+
+- 接续第 115 轮后续项：`storageScan` 成功项用 `adgod_encoded=$(adgod_storage_b64 "$d")`，函数内部 `printf '%s' "$1" | base64`（无 `-w 0` 时再加 `| tr`），每个成功项多出命令替换子壳与管道左侧子壳。
+- 改为：`printf '%s' "$d" > "$T/dpath"`（内建、无 fork）后 `adgod_storage_enc "$T/dpath" "$T/enc"`：支持 `-w 0` 时 `base64 -w 0 < dpath > enc`（单进程、无管道），回退路径 `base64 < dpath | tr -d '\r\n' > enc`；再用内建 `read -r` 取回 `$ADGOD_STORAGE_ENC`（无尾换行时仍赋值），编码失败/空值仍落到“路径编码失败”。字节口径仍是不含换行的原始路径字节。
+
+### 改动
+
+- `Cleaner.java` 的 `storageScan` 用 `adgod_storage_enc`（文件入参、结果变量）替换 `adgod_storage_b64` 命令替换，成功项写入改用 `$ADGOD_STORAGE_ENC`。
+- `test_cleanup_perf.py` 新增 1 项契约：脚本不含 `adgod_storage_b64`、含 `adgod_storage_enc "$T/dpath" "$T/enc"`；含换行+TAB 目录名与普通目录两项时 `base64 -w 0` 恰 3 次（probe+2 编码）、`base64 -d` 2 次（TOP 解码）、无 `tr`，排名输出转义路径正确。
+
+### 验证
+
+- HEAD（第 115 轮）副本上脚本仍用 `adgod_storage_b64`，契约失败；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：217 项 unittest（cleanup_perf 61、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；`base64` 回退分支（无 `-w 0`）行为沿用既有 `base64_wrap_fallback` 用例；未改版本、不发包、不 push。
+
+### 后续
+
+- `storageScan` TOP 展示每条仍 `printf | base64 -d` 解码一次（含子壳），可评估复用文件入参解码并在非长效临时文件上读取。
+- 主题 E（协议解析 helper 去重）/主题 H（补测试覆盖）仍待轮换。

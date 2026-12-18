@@ -929,6 +929,29 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("Fail\\nName\\tX", result.stdout)
         self.assertIn("不可读或测量失败（du退出码 1）", result.stdout)
 
+    def test_storage_scan_encodes_paths_from_file_without_subshell(self):
+        first = self.sd / "One"
+        first.mkdir()
+        (first / "f.bin").write_bytes(b"x" * 10)
+        weird = self.sd / "A\nB\tC"
+        weird.mkdir()
+        (weird / "f.bin").write_bytes(b"y" * 20)
+        bindir, log = self.wrappers("base64", "tr")
+        script = self.export("script", "storage")
+        self.assertNotIn("adgod_storage_b64", script)
+        self.assertIn('adgod_storage_enc "$T/dpath" "$T/enc"', script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ranked = [l for l in result.stdout.splitlines() if " MB " in l]
+        self.assertEqual(len(ranked), 2, result.stdout)
+        self.assertTrue(any("A\\nB\\tC" in l for l in ranked), ranked)
+        calls = log.read_text().splitlines()
+        enc = [l for l in calls if l == "base64 -w 0"]
+        self.assertEqual(len(enc), 3, calls)  # probe + one encode per measured item
+        dec = [l for l in calls if l == "base64 -d"]
+        self.assertEqual(len(dec), 2, calls)  # one decode per ranked item
+        self.assertFalse([l for l in calls if l.startswith("tr ")], calls)
+
     # ------------------------------------------------ round 96 cachetop batched du selection
 
     def test_cachetop_selection_batches_du_across_dirs(self):
