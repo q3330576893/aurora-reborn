@@ -3026,3 +3026,18 @@
 ### 后续
 
 - 可继续评估回收站列表/永久删除的逐条 `du -sb` 批量化、`storageScan` TOP30 两次 awk 合并，或轮换玻璃 GPU/UI/安全/电池后台。
+
+## 第 106 轮（2026-12-18）— 主题 A：存储空间分析 MB 改 shell 整数算术
+
+### 改动
+
+1. **`storageScan` TOP30 每行去掉一次 `awk`**
+   - 原先每行用 `awk -v size=... 'BEGIN{printf "%.1f", size/1048576}'` 格式化 MB；改为 shell 整数四舍五入（`(sz*10+524288)/1048576`）再拼接整数位与十分位，显示为 `X.Y MB`。
+   - 路径显示转义仍需每行一次 `awk`；`du` 解析、条形、Base64 不变。
+2. **回归测试**
+   - 加强 `test_storage_scan_parses_du_encodes_without_tr_and_builds_bar_in_shell`：3 项输出格式断言不变，`awk` 调用上限从每项 2 次收紧为每项 1 次（3 项 ≤ 3 次）。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**42 项通过**。
+- `git diff --check` 通过。未做真机 Android mksh 64 位算术与超大容量验证。

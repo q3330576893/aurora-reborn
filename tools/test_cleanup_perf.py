@@ -835,10 +835,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=0|0", result.stdout)
         calls = log.read_text().splitlines() if log.exists() else []
         self.assertFalse(any(l.startswith("tr ") for l in calls), calls)
-        # Per item: one awk for MB and one for display escaping; bar and du
-        # parsing no longer fork awk. Old code used 3 awk per item.
+        # Per item: only one awk for display escaping; MB formatting, bar and
+        # du parsing are shell arithmetic. Old code used 3 awk per item.
         awks = [l for l in calls if l.startswith("awk ")]
-        self.assertLessEqual(len(awks), 2 * 3, awks)
+        self.assertLessEqual(len(awks), 3, awks)
 
     def test_sjk_batches_sqlite_workers_and_avoids_tr_trim(self):
         for i in range(3):
