@@ -3146,3 +3146,26 @@
 
 - `storageScan` 失败路径列表仍逐项调用 `adgod_storage_show`（`printf | awk` 子壳），可评估在失败路径较少时保持或在展示循环内复用转义函数。
 - 第 107 轮后续：`resetStatsIfRequested` 可等待 `ensureAllAsync` 完成后再读配置，避免旧版中文迁移首读回退 assets。
+
+## 第 109 轮（2026-12-19）— 主题 A/C：勾选删除候选匹配改 shell 集合查找（小批量去逐项 grep）
+
+### 调研
+
+- 接续第 108 轮后续清理引擎项：`deleteSelectedScript` 对每个勾选路径执行 `grep -Fxq "$e" "$ADGOD_SELECTION_DIR/allowed"`，勾选 N 项就 fork N 次 grep（大清单时明显）；`$e` 是 Base64（仅 `[A-Za-z0-9+/=]`，不含 `|`），`allowed` 文件每行一条 Base64。
+- 小批量勾选（`paths.size() <= 256`）在脚本开头用 shell 内建 `read` 把 `allowed` 拼成 `|e1|e2|…|` 变量，逐项用 `case "$adgod_allowed" in *"|$e|"*)` 做精确匹配（与 `grep -Fxq` 同义）；大批量仍保留逐项 grep，避免长串 shell 模式逐项扫描的 O(n²) 开销。`ADGOD_SCAN_DONE` 复验的 grep、`adgod_selection_safe` 校验与删除/回收站流程不变。
+
+### 改动
+
+- `Cleaner.java` 的 `deleteSelectedScript` 新增 `setLookup` 分支：小批量先拼 `adgod_allowed='|'` + `$adgod_a|` 集合变量，逐项 `adgod_hit` 由 `case` 判定；大批量仍 `grep -Fxq`；后续条件改为 `[ "$adgod_hit" = 1 ] && adgod_selection_safe …`。
+- `test_core_logic.py` 的 `test_delete_selected_scope_dedupe_and_special_names` 增加断言：小批量脚本含 `case "$adgod_allowed" in` 且无 `grep -Fxq "$e"`；带 grep wrapper 运行时仅 1 次 grep（`ADGOD_SCAN_DONE`），删除结果仍 `STAT=2|8`；300 个重复路径的大批量脚本回退 grep 且不含集合变量。
+
+### 验证
+
+- HEAD（第 108 轮）副本上小批量脚本无 `case "$adgod_allowed"`，契约失败；实现过程中发现集合拼接需前后都有 `|` 才能匹配最后一项，已修正并通过。
+- 串行全部 12 个 `tools/*.py` rc=0：214 项 unittest（core_logic 31、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- `deleteSelectedScript` 的 `adgod_selection_safe` 仍对每个路径 fork 两次 `readlink -f`（root 与文件），可在同批次缓存 root realpath（需保持防符号链接逃逸语义）。
+- 主题 B/D/E 仍待轮换（第 108 轮后清理引擎连续多轮，下轮可优先 UI/玻璃侧可测项）。

@@ -1788,6 +1788,10 @@ public final class Cleaner {
         sb.append("if ( ").append(scanListScript(c, id)).append(" ) > \"$ADGOD_SELECTION_DIR/current\"; then :; else echo '候选复验失败，未处理文件' >&2; exit 1; fi; ");
         sb.append("grep -Fxq 'ADGOD_SCAN_DONE' \"$ADGOD_SELECTION_DIR/current\" || { echo '候选复验不完整' >&2; exit 1; }; ");
         sb.append("awk -F'\\t' '$1==\"ADGOD_ITEM_B64\" && NF==3 {print $3}' \"$ADGOD_SELECTION_DIR/current\" > \"$ADGOD_SELECTION_DIR/allowed\" || exit 1; n=0; b=0; i=0; adgod_selection_failed=0; ");
+        // 小批量勾选把 allowed 编码表读进 shell 变量做 case 精确匹配，避免每项一次 grep 进程；
+        // 大批量保留 grep 查找，避免长串 shell 模式逐项扫描。
+        boolean setLookup = paths.size() <= 256;
+        if (setLookup) sb.append("adgod_allowed='|'; while IFS= read -r adgod_a; do adgod_allowed=\"$adgod_allowed$adgod_a|\"; done < \"$ADGOD_SELECTION_DIR/allowed\"; ");
         if (trash) sb.append("adgod_stamp=$(date +%Y%m%d%H%M%S); ");
         java.util.Set<String> seen = new java.util.HashSet<String>();
         for (String path : paths) {
@@ -1795,7 +1799,12 @@ public final class Cleaner {
             if (root == null || !seen.add(path)) continue;
             String encoded = android.util.Base64.encodeToString(path.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
             sb.append("f=").append(q(path)).append("; e=").append(q(encoded)).append("; ");
-            sb.append("if grep -Fxq \"$e\" \"$ADGOD_SELECTION_DIR/allowed\" && adgod_selection_safe \"$f\" ")
+            if (setLookup) {
+                sb.append("adgod_hit=0; case \"$adgod_allowed\" in *\"|$e|\"*) adgod_hit=1;; esac; ");
+            } else {
+                sb.append("adgod_hit=0; grep -Fxq \"$e\" \"$ADGOD_SELECTION_DIR/allowed\" && adgod_hit=1; ");
+            }
+            sb.append("if [ \"$adgod_hit\" = 1 ] && adgod_selection_safe \"$f\" ")
                     .append(q(root)).append(link ? " 1" : " 0").append("; then ");
             sb.append(link ? "if [ -L \"$f\" ] && [ ! -e \"$f\" ]; then "
                     : dirs ? "if [ -d \"$f\" ] && [ ! -L \"$f\" ]; then "

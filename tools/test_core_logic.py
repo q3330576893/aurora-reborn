@@ -832,7 +832,20 @@ class CoreLogicTest(unittest.TestCase):
         ]
         for dev, actual in replacements:
             script = script.replace(b64(dev), b64(str(actual)))
-        result = self.run_script(script)
+        self.assertIn('case "$adgod_allowed" in', script)
+        self.assertNotIn('grep -Fxq "$e"', script)
+        import shlex
+        import shutil
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        log = self.root / "calls.log"
+        real_grep = shutil.which("grep")
+        wrapper = bindir / "grep"
+        wrapper.write_text("#!/bin/sh\n"
+                           f"printf 'grep %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+                           f"exec {shlex.quote(real_grep)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=2|8", result.stdout)
         self.assertEqual(result.stdout.count("已删除 "), 2, result.stdout)
@@ -841,6 +854,13 @@ class CoreLogicTest(unittest.TestCase):
         self.assertTrue(wrong.exists())
         self.assertTrue(link.is_symlink())
         self.assertTrue(outside.exists())
+        greps = [l for l in log.read_text().splitlines() if l.startswith("grep ")]
+        self.assertEqual(len(greps), 1, greps)
+        self.assertIn("ADGOD_SCAN_DONE", greps[0])
+
+        big = self.java("delete", "apkclean", *([b64(device_paths[0])] * 300))
+        self.assertIn('grep -Fxq "$e"', big)
+        self.assertNotIn("adgod_allowed='|'", big)
 
         empty_script = self.java("delete", "apkclean")
         result = self.run_script(empty_script)
