@@ -646,6 +646,28 @@ public final class Cleaner {
             if (isWhite(white, e)) continue;
             if (!junk.contains(e)) junk.add(e);
         }
+        // 互为祖先/后代的非 glob 根只保留祖先，避免预估模式把同一文件计数两次。
+        // 该去重同时用于文件扫描与空目录阶段（祖先根遍历已覆盖后代）。
+        List<String> filtered = new ArrayList<String>(junk);
+        for (int i = filtered.size() - 1; i >= 0; i--) {
+            String d = filtered.get(i);
+            if (d.indexOf('*') >= 0 || d.indexOf('?') >= 0) continue;
+            for (int j = 0; j < filtered.size(); j++) {
+                if (i == j) continue;
+                String e = filtered.get(j);
+                if (e.indexOf('*') >= 0 || e.indexOf('?') >= 0) continue;
+                if (d.startsWith(e.endsWith("/") ? e : e + "/")) { filtered.remove(i); break; }
+            }
+        }
+        // 空目录阶段使用去重后的完整根；文件扫描剔除已被 Android/data 缓存广扫覆盖的显式根。
+        List<String> emptyRoots = filtered;
+        List<String> fileJunk = new ArrayList<String>();
+        for (String d : filtered) {
+            boolean glob = d.indexOf('*') >= 0 || d.indexOf('?') >= 0;
+            if (!glob && androidDataCacheCovered(d)) continue;
+            fileJunk.add(d);
+        }
+        junk = fileJunk;
 
         StringBuilder sb = new StringBuilder();
         sb.append(head("规则垃圾清理")).append(tmpInit()).append("d2=0; : > \"$T/white\"; ");
@@ -686,9 +708,14 @@ public final class Cleaner {
         // 文件根起点深度 0 被 -mindepth 1 排除，等价于旧 [ -d ] 过滤；glob 根不参与
         //（与旧行为一致）。重叠根产生的重复条目在实际删除时被 rmdir 失败天然去重，
         // 预估口径与旧逐根遍历相同（同样逐条计数）。
-        if (!roots.isEmpty()) {
+        List<String> emptyRootsArgs = new ArrayList<String>();
+        for (String d : emptyRoots) {
+            if (d.indexOf('*') >= 0 || d.indexOf('?') >= 0) continue;
+            emptyRootsArgs.add(d);
+        }
+        if (!emptyRootsArgs.isEmpty()) {
             sb.append(": > \"$L2\"; find ");
-            for (String d : roots) sb.append(q(d)).append(" ");
+            for (String d : emptyRootsArgs) sb.append(q(d)).append(" ");
             sb.append("-depth -mindepth 1 -type d -empty -print0 > \"$L2\" 2>/dev/null; ");
             sb.append("c=$(adgod_rmdir_list \"$L2\"); d2=$((d2+c)); ");
         }
@@ -1082,6 +1109,18 @@ public final class Cleaner {
             if (".".equals(part) || "..".equals(part)) return true;
         }
         return false;
+    }
+
+    /** 显式根是否已完全被 trashScript 的 Android/data 缓存广扫覆盖。 */
+    private static boolean androidDataCacheCovered(String p) {
+        String base = SD + "/Android/data/";
+        if (!p.startsWith(base)) return false;
+        String rel = p.substring(base.length());
+        int slash = rel.indexOf('/');
+        if (slash <= 0) return false;
+        String rest = rel.substring(slash + 1);
+        return rest.equals("cache") || rest.startsWith("cache/")
+                || rest.equals("files/cache") || rest.startsWith("files/cache/");
     }
 
     private static boolean safeGlobPath(String p) {

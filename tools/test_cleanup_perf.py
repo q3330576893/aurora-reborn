@@ -509,6 +509,26 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines() if log.exists() else []
         self.assertFalse(any(l.startswith("grep -E") for l in calls), calls)
 
+    def test_trash_estimate_dedupes_android_cache_and_ancestor_roots(self):
+        cache = self.sd / "Android" / "data" / "com.app" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "c.bin").write_bytes(b"c" * 10)
+        custom = self.sd / "custom"
+        (custom / "sub").mkdir(parents=True)
+        (custom / "sub" / "f.bin").write_bytes(b"f" * 20)
+        (custom / "g.bin").write_bytes(b"g" * 30)
+        (cache / "emptydir").mkdir()
+        self.write_cfg("blacklist.md",
+                       "/storage/emulated/0/Android/data/com.app/cache\n"
+                       "/storage/emulated/0/custom\n"
+                       "/storage/emulated/0/custom/sub\n")
+        result = self.run_script(self.export("estimate", "trash1"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Wide cache scan + Android/data cache root must count c.bin once;
+        # custom + custom/sub ancestor pair must count both files once each.
+        # The empty-dir pass still covers the explicit Android cache root.
+        self.assertIn("STAT=4|60", result.stdout)
+
     # ------------------------------------------------ round 10 merged find passes
 
     def find_calls(self, log):

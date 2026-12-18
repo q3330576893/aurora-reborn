@@ -2828,3 +2828,24 @@
 ### 后续
 
 - 规则垃圾的显式黑名单根与 `Android/data/*/cache` 广扫范围重叠，预估模式可能重复计数同一文件；可在生成/扫描阶段去重。
+
+## 第 95 轮（2026-12-18）— 主题 A：规则垃圾根去重（Android 缓存广扫与祖先根）
+
+### 改动
+
+1. **`trashScript` 过滤重复根**
+   - 互为祖先/后代的非 glob 根只保留祖先，避免合并 `find` 时同一文件被多个根重复输出、预估模式重复计数；glob 根不参与去重，保持原有展开语义。
+   - 已在 `Android/data/*/cache`、`Android/data/*/files/cache` 广扫范围覆盖的显式根不再加入文件扫描 `find`，避免与广扫重复计数。
+   - 空目录阶段仍使用祖先去重后的完整根（含被广扫覆盖的显式缓存根），保持原有空目录清理范围；此前只清理文件不回退。
+2. **回归测试**
+   - 新增：显式黑名单 `Android/data/com.app/cache`、祖先/后代 `custom` 与 `custom/sub`，预估总项数与字节数只计一次；缓存根内空目录仍被空目录阶段计入清理。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**34 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 34、`test_ui_details` 76、`test_core_logic` 31、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 9、`test_code_quality` 7、`test_size_startup` 3，`test_glass_render` ALL PASS，`test_module_installer` 校验通过。
+- `git diff --check` 通过。未做真机 Android toybox `find` 多路径去重语义验证。
+
+### 后续
+
+- 清理引擎各脚本仍可继续合并子进程与重复扫描；回收站每条记录仍 1 次 `du -sb`，可评估批量统计。
