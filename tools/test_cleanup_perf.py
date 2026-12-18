@@ -903,6 +903,32 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines()
         self.assertTrue(any(l.startswith("tr ") for l in calls), calls)
 
+    def test_storage_scan_failure_paths_escape_without_command_substitution(self):
+        import shlex
+        import shutil
+        ok_dir = self.sd / "Ok"
+        ok_dir.mkdir()
+        (ok_dir / "f.bin").write_bytes(b"x" * 10)
+        bad = self.sd / "Fail\nName\tX"
+        bad.mkdir()
+        real_du = shutil.which("du")
+        bindir, log = self.wrappers("du", "awk")
+        wrapper = bindir / "du"
+        wrapper.write_text("#!/bin/sh\n"
+                           f"printf 'du %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+                           "for a in \"$@\"; do case \"$a\" in *Fail*) exit 1;; esac; done\n"
+                           f"exec {shlex.quote(real_du)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        script = self.export("script", "storage")
+        self.assertNotIn("$(adgod_storage_show", script)
+        self.assertIn('adgod_storage_show "$T/failpath" >> "$T/fail"', script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("部分结果", result.stdout)
+        self.assertIn("未完成路径及原因", result.stdout)
+        self.assertIn("Fail\\nName\\tX", result.stdout)
+        self.assertIn("不可读或测量失败（du退出码 1）", result.stdout)
+
     # ------------------------------------------------ round 96 cachetop batched du selection
 
     def test_cachetop_selection_batches_du_across_dirs(self):

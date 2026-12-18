@@ -3284,3 +3284,26 @@
 
 - 非回收站模式仍逐项 `stat` 取大小，可在不破坏逐项安全守卫的前提下评估批量预取。
 - 主题 E（协议解析 helper 去重）/主题 H（补测试覆盖）仍待轮换。
+
+## 第 115 轮（2026-12-19）— 主题 A/H：存储分析失败路径去命令替换子壳并补失败路径契约
+
+### 调研
+
+- 接续第 113 轮后续项：`storageScan` 失败路径用 `printf '%s：%s\n' "$adgod_reason" "$(adgod_storage_show "$d")" >> "$T/fail"`，命令替换 + 函数内 `printf | awk` 管道，每个失败路径约多出 2 个子壳 fork；且既有测试未覆盖存储分析的失败路径转义与部分结果文案。
+- `adgod_storage_show` 改为读取文件参数（`LC_ALL=C awk '…' "$1"`，转义程序逐字符不变）；失败分支先用内建 `printf` 把原因前缀与路径写入 `$T/failpath`/`$T/fail`，再单次调用 awk 追加转义结果与换行，无命令替换与管道；所有写入失败仍走原“未完成路径记录写入失败：扫描未完成”`exit 1`。
+
+### 改动
+
+- `Cleaner.java` 的 `storageScan`：`adgod_storage_show` 改为文件入参单 awk；失败分支拆为四步内建/单 awk 写入（`$T/failpath` 临时路径文件），去掉 `$(adgod_storage_show …)`。
+- `test_cleanup_perf.py` 新增 1 项契约：脚本无 `$(adgod_storage_show`、含 `adgod_storage_show "$T/failpath" >> "$T/fail"`；注入 du 对含 `Fail` 路径返回 1 时输出“部分结果”“未完成路径及原因”、转义后的 `Fail\nName\tX` 与“不可读或测量失败（du退出码 1）”。
+
+### 验证
+
+- HEAD（第 114 轮）副本上脚本仍有命令替换，契约失败；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：216 项 unittest（cleanup_perf 60、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；失败原因分类、预算、TOP30 与 `STAT=0|0` 口径不变；未改版本、不发包、不 push。
+
+### 后续
+
+- `storageScan` 成功路径每项仍 `printf | base64` 编码（adgod_storage_b64），可评估在批量后统一编码或接受单项成本。
+- 主题 E（协议解析 helper 去重）/主题 H（补测试覆盖）仍待轮换。
