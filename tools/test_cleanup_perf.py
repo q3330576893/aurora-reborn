@@ -597,6 +597,39 @@ class CleanupPerfTest(CleanerSandboxTest):
         greps = [l for l in log.read_text().splitlines() if l.startswith("grep ")]
         self.assertEqual(len(greps), 1, greps)
 
+    # ------------------------------------------------ round 102 corpse report batched stat
+
+    def test_corpse_report_batches_stat_for_leftover_dirs(self):
+        bindir, log = self._corpse_fixture()
+        self.wrappers("stat")
+        result = self.run_script(self.export("script", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("疑似残留 3 处", result.stdout)
+        self.assertEqual(result.stdout.count("最后修改"), 3, result.stdout)
+        self.assertNotIn("最后修改 未知", result.stdout)
+        stat_calls = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
+        self.assertEqual(len(stat_calls), 1, stat_calls)
+
+    def test_corpse_report_stat_misalignment_falls_back_per_dir(self):
+        import shlex
+        import shutil
+        bindir, log = self._corpse_fixture()
+        self.wrappers("stat")
+        real_stat = shutil.which("stat")
+        wrapper = bindir / "stat"
+        wrapper.write_text("#!/bin/sh\n"
+                           f"printf '%s\\n' \"stat $*\" >> '{log}'\n"
+                           "if [ $# -gt 3 ]; then exit 1; fi\n"
+                           f"exec {shlex.quote(real_stat)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("script", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("疑似残留 3 处", result.stdout)
+        self.assertEqual(result.stdout.count("最后修改"), 3, result.stdout)
+        self.assertNotIn("最后修改 未知", result.stdout)
+        stat_calls = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
+        self.assertGreaterEqual(len(stat_calls), 4, stat_calls)
+
     # ------------------------------------------------ round 100 corpse selection batched du
 
     def test_corpse_selection_batches_du_across_leftover_dirs(self):

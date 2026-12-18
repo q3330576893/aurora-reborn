@@ -2983,3 +2983,26 @@
 
 - `corpseScan` 报告每个疑似残留目录仍各 fork `stat -c %y`（`du` 带 `timeout 10` 需保留单目录超时语义），可批量 `stat` 并保留失配回退。
 - `storageScan` 路径清洗仍每项一次 `awk`（TOP30 上限 30 次），可评估合并转义。
+
+## 第 102 轮（2026-12-19）— 主题 A/H：残留报告批量 stat 修改时间
+
+### 调研
+
+- 接续第 100/101 轮后续项：`corpseScan` 报告对每个疑似残留目录各 fork 一次 `stat -c %y`；`du -sk` 带 `timeout 10` 需要保留单目录超时语义，但 `stat` 可以像批量 `du` 一样先收集残留目录再一次批量读取。
+- 残留候选名已通过 `[A-Za-z0-9_.]` 校验，可安全写入 `$T/found` 行列表；`xargs -n 32 stat -c %y --` 输出行数与目录数一致时按顺序从 FD 4 配对读取，不一致（目录消失/stat 失败）则回退逐目录 `stat`，修改时间显示口径（取日期部分，失败显示未知）与统计计数保持不变。
+
+### 改动
+
+- `Cleaner.java` 的 `corpseScan` 拆为两阶段：筛选阶段只累计 matched/system/skipped/bases 并写 `$T/found`；第二阶段批量 `stat`（失配回退）后逐目录保持原有 `timeout 10 du -sk`、大小未知/已知计数与报告文本，`exec 4<` 读取批量时间并在结束时关闭。
+- `test_cleanup_perf.py` 新增 2 项契约：3 个疑似残留目录只调用 1 次 `stat` 且 3 行“最后修改”均非未知；批量 `stat` 被伪造拒绝时回退逐目录（≥4 次调用）且报告仍完整。
+
+### 验证
+
+- HEAD（第 101 轮）副本上旧实现为 3 次逐目录 `stat`，两条契约均失败；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：208 项 unittest（cleanup_perf 54、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；`du` 的 `timeout 10` 单目录语义未改动；未改版本、不发包、不 push。
+
+### 后续
+
+- `storageScan` 展示循环每项仍一次 `awk` 做条形/MB 与一次 `adgod_storage_show` 转义，且 TOP 读取用 `IFS="$(printf '\t')"` 每次循环做命令替换；可合并为单次 awk 并缓存 TAB 变量。
+- `brokenLinkScan` 批量 worker 每批仍 `cat`/写 `$T/shown` 文件，可在批次间以参数传递计数或减少文件读。
