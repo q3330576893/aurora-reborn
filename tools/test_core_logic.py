@@ -939,6 +939,49 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(sum(l.startswith("base64 -d") for l in list_calls), 2 * count, list_calls)
         self.assertEqual(sum(l.startswith("base64 -w 0") for l in list_calls), 2 * count + 1, list_calls)
 
+    def test_trash_base64_uses_work_files_and_cleans_up_on_unlock(self):
+        import shutil
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        orig = self.sd / "-weird\n\t中文 名.txt"
+        dest = trash / "obj-special"
+        dest.write_bytes(b"payload-special")
+        index.write_text(record(dest, orig), encoding="utf-8")
+        script = self.sandbox(self.java("trashrestore"))
+        self.assertIn('adgod_bin="$ADGOD_INDEX_DIR/.work.$$.in"', script)
+        self.assertIn('if printf \'%s\' "$1" > "$adgod_bin"', script)
+        self.assertIn('base64 -w 0 < "$adgod_bin"', script)
+        self.assertIn('base64 -d < "$adgod_din"', script)
+        self.assertIn(".work.$$.in", script[script.index("adgod_unlock_index()"):])
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+        self.assertEqual(orig.read_bytes(), b"payload-special")
+        self.assertFalse(dest.exists())
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # base64 without -w support still restores long paths via file input + read loop.
+        long_orig = self.sd / (("长" * 70) + ".txt")
+        dest2 = trash / "obj-long"
+        dest2.write_bytes(b"long-payload")
+        index.write_text(record(dest2, long_orig), encoding="utf-8")
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        real = shutil.which("base64")
+        wrapper = bindir / "base64"
+        wrapper.write_text("#!/bin/sh\n"
+                           "for a do [ \"$a\" != \"-w\" ] || exit 1; done\n"
+                           f"exec {shlex.quote(real)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.sandbox(self.java("trashrestore")), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+        self.assertEqual(long_orig.read_bytes(), b"long-payload")
+        self.assertFalse(dest2.exists())
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
     def test_trash_selected_generated_script_and_index_guards(self):
         trash = self.sd / ".adgod-trash"
         trash.mkdir(parents=True)

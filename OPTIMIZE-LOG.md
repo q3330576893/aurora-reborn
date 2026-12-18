@@ -3445,3 +3445,28 @@
 
 - `FlatButton`/`CheckMark` 焦点描边等 `drawBehind` 仍每帧创建 `Offset/Size/CornerRadius/Stroke`，可评估继续复用 `drawWithCache`。
 - 主题 A 清理引擎：`adgod_b64`/`adgod_decode_path` 仍用 `printf | base64` 管道，可评估锁内文件入参减少子进程。
+
+## 第 122 轮（2026-12-19）— 主题 A/C：回收站 Base64 编解码改锁内文件入参，去管道子壳
+
+### 调研
+
+- 接续第 120/121 轮后续项与第 118 轮计数基线：`trashShellFunctions` 的 `adgod_b64` 每次编码都执行 `$(printf '%s' "$1" | base64 …)`（多层命令替换 + 管道），`adgod_decode_path` 也执行 `$(printf '%s' "$1" | base64 -d …)`；每条 V2 索引记录解析要 2 次解码 + 2 次重编码校验，额外多出多个 printf/管道子进程。
+- 回收站所有读写都在 `adgod_lock_index`（flock）内串行执行，index 私有目录已由锁创建且 `umask 077`。可把输入写入 `$ADGOD_INDEX_DIR/.work.$$.*`，由 `base64` 直接读文件、输出用 shell 内建 `read` 循环合并（同时替代 fallback 的 `tr`），并在 `adgod_unlock_index` 一次清理工作文件；`base64` 调用次数与规范校验口径不变。
+
+### 改动
+
+- `Cleaner.java` 的 `trashShellFunctions`：
+  - `adgod_b64` 优先把参数写入 `.work.$$.in`，用 `base64 -w 0 < in > .work.$$.out`（无 `-w 0` 时 `base64 < in > out`），再用 `while IFS= read -r` 拼接输出行并去掉 `ADGOD_CR`；仅当锁目录写入失败才回退原管道实现。
+  - `adgod_decode_path` 优先把 token 写入 `.work.$$.dec` 后 `base64 -d < file`，写入失败才回退管道。
+  - `adgod_unlock_index` 解锁后清理 `.work.$$.in/.out/.dec`，避免遗留私有路径临时文件。
+- `test_core_logic.py` 新增 1 项契约/运行回归：断言脚本包含文件入参三处主路径与 unlock 清理；特殊文件名（`-` 开头、换行、TAB、中文）恢复成功且 `.work.*` 已清理；base64 不支持 `-w` 时长中文路径仍通过文件入参 + read 拼接恢复，索引与工作文件无残留。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` rc=0：core_logic 34、cleanup_perf 61、ui_details 76 等，glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；第 118 轮 base64 调用计数断言保持通过（次数未变，仅管道/printf 子进程减少）；未改版本、不发包、不 push。
+
+### 后续
+
+- `adgod_trash_move` 每个文件仍单独 lock/index 重写一次（批量回收站清理 N 文件为 N 次整索引复制），可评估批内一次解锁或批量追加事务。
+- `adgod_consume_index` 永久删除仍逐项 `du -sb`，可在保持失败保留索引语义下批量统计。
