@@ -2100,10 +2100,15 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
                     },
                     leading = { GoldIcon("pulse") },
                     trailing = {
+                        // 名称来自这一行真实可见的标题文字（MochiListRow 合并子节点），
+                        // 开关只补自己的真实开/关状态，不再重复一遍同一个名字。
+                        val recording = state.performanceRecordingEnabled
                         MochiSwitch(
-                            checked = state.performanceRecordingEnabled,
+                            checked = recording,
                             onCheckedChange = state::updatePerformanceRecordingEnabled,
-                            modifier = Modifier.semantics { contentDescription = "帧时间记录与导出" },
+                            modifier = Modifier.semantics {
+                                stateDescription = if (recording) "已开启" else "已关闭"
+                            },
                         )
                     },
                 )
@@ -2954,10 +2959,16 @@ private fun Dialogs(state: AppState) {
                             "switch" -> StaticRow(
                                 title = line.key,
                                 subtitle = line.note,
+                                // 标题、说明与开关合成一个可访问节点：读屏一次读到名字和状态，
+                                // 动作只有那一个开关，不额外造焦点，也不重复朗读同一个名字。
+                                modifier = Modifier.semantics(mergeDescendants = true) {},
                                 trailing = {
+                                    val on = line.value == "1"
                                     MochiSwitch(
-                                        checked = line.value == "1",
-                                        modifier = Modifier.semantics { contentDescription = line.key },
+                                        checked = on,
+                                        modifier = Modifier.semantics {
+                                            stateDescription = if (on) "已开启" else "已关闭"
+                                        },
                                         onCheckedChange = {
                                             line.value = if (it) "1" else "0"
                                         },

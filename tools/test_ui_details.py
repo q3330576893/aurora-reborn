@@ -1267,10 +1267,14 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn('contentDescription = if (analysis) "$title：只分析不删除" else "$title：开始清理"', task)
         self.assertEqual(task.count("enabled = !state.running"), 2)
         settings = extract_fun_body(main, "SettingsPage", marker="private fun ")
-        self.assertIn('modifier = Modifier.semantics { contentDescription = "帧时间记录与导出" }', settings)
+        # Round 83 replaced the duplicated contentDescription with the switch's real state;
+        # the row already carries the name, so it is announced once.
+        self.assertNotIn('contentDescription = "帧时间记录与导出"', settings)
+        self.assertIn('stateDescription = if (recording) "已开启" else "已关闭"', settings)
         self.assertIn("onCheckedChange = state::updatePerformanceRecordingEnabled", settings)
         dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
-        self.assertIn("modifier = Modifier.semantics { contentDescription = line.key }", dialogs)
+        self.assertNotIn("contentDescription = line.key", dialogs)
+        self.assertIn('stateDescription = if (on) "已开启" else "已关闭"', dialogs)
         self.assertIn('contentDescription = "从草稿移除规则：${displayCandidatePath(line.value)}"', dialogs)
         self.assertIn("onClick = { state.configLines.remove(line) }", dialogs)
         self.assertIn('line.value = if (it) "1" else "0"', dialogs)
@@ -1775,6 +1779,64 @@ class UiDetailsTest(unittest.TestCase):
         self.assertEqual(actions.count("minHeight = 48.dp"), 2)
         for forbidden in ("state.saveConfig()", "RootShell", "RootEnv", "File(", "maxLines =", "TextOverflow", "Modifier.weight"):
             self.assertNotIn(forbidden, rule)
+
+    def test_round83_rows_with_switches_announce_real_state_once(self):
+        """R83 (D/H): a row whose only control is a switch must expose one action whose name
+        comes from the visible row text and whose state comes from the real boolean —
+        not a second copy of the name, and not a click on the row as well."""
+        main = MAIN.read_text()
+        settings = extract_fun_body(main, "SettingsPage", marker="private fun ")
+        perf = extract_kotlin_block(settings, 'item(key = "performance")')
+        dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
+        config = dialogs[dialogs.index('"switch" -> StaticRow('):]
+        config = config[: config.index('"param" -> Column(')]
+
+        for name, block, title in (
+            ("performance", perf, '"帧时间记录与导出"'),
+            ("config", config, "line.key"),
+        ):
+            with self.subTest(row=name):
+                # Exactly one control, exactly one way to change the value.
+                self.assertEqual(block.count("MochiSwitch("), 1)
+                self.assertEqual(block.count("onCheckedChange ="), 1)
+                # The row itself is not a second action.
+                self.assertNotIn("onClick =", block)
+                self.assertNotIn(".clickable(", block)
+                self.assertNotIn(".toggleable(", block)
+                # No extra focus node and no wiping of the switch's native semantics.
+                for forbidden in (".focusable(", ".focusTarget(", "clearAndSetSemantics"):
+                    self.assertNotIn(forbidden, block)
+                # The switch does not repeat the row's own name as a description.
+                self.assertNotIn("contentDescription =", block)
+                # The visible text is still there (not deleted to silence duplication).
+                self.assertIn("title =", block)
+
+                # State description is derived from the same boolean the switch is drawn from.
+                checked = re.search(r"checked = (\w+),", block)
+                self.assertIsNotNone(checked, block)
+                state = re.search(
+                    r'stateDescription = if \((\w+)\) "已开启" else "已关闭"', block)
+                self.assertIsNotNone(state, block)
+                self.assertEqual(state.group(1), checked.group(1))
+                self.assertEqual(block.count("stateDescription ="), 1)
+
+        # The switch's checked source is the real app value / the real draft value.
+        self.assertIn("val recording = state.performanceRecordingEnabled", perf)
+        self.assertIn("checked = recording,", perf)
+        self.assertIn("onCheckedChange = state::updatePerformanceRecordingEnabled", perf)
+        self.assertIn("val on = line.value == \"1\"", config)
+        self.assertIn("checked = on,", config)
+        self.assertIn('line.value = if (it) "1" else "0"', config)
+
+        # The config editor row merges its title/description with the single switch so a
+        # screen reader reaches one node, and adds nothing else to the row.
+        self.assertIn("Modifier.semantics(mergeDescendants = true) {}", config)
+        self.assertNotIn("mergeDescendants = true) {\n", config)
+        self.assertIn("title = line.key,", config)
+        self.assertIn("subtitle = line.note,", config)
+        # The performance row still describes what the switch does.
+        self.assertIn('"已启用：记录帧时间、掉帧位置和玻璃表面类型，并纳入日志导出"', perf)
+        self.assertIn('"已关闭：暂停性能记录，并从日志导出中排除"', perf)
 
     def test_round82_hero_counter_and_unit_share_one_wrapping_text_layout(self):
         hero = extract_fun_body(MAIN.read_text(), "Hero", marker="private fun ")
