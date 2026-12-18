@@ -500,6 +500,54 @@ class CleanupPerfTest(CleanerSandboxTest):
         shown = [l for l in result.stdout.splitlines() if l.startswith("失效链接: ")]
         self.assertEqual(len(shown), 50, len(shown))
 
+    # ------------------------------------------------ round 90 corpse scan shell lookups
+
+    def _corpse_fixture(self):
+        import shlex
+        data = self.sd / "Android" / "data"
+        for name in ("com.keep.app", "com.other", "com.stale.one", "com.stale.two",
+                     "com..bad", "nodot", ".leading", "trailing.", "a.b", "android",
+                     "com.android.settings", "com.google.android.gms"):
+            d = data / name
+            d.mkdir(parents=True)
+            (d / "payload").write_bytes(b"x" * 8)
+        bindir, log = self.wrappers("grep")
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\n"
+                      "printf 'package:com.keep.app\\npackage:com.other\\npackage:com.other\\n'\n")
+        pm.chmod(0o755)
+        return bindir, log
+
+    def test_corpse_report_uses_shell_package_lookup_without_per_dir_grep(self):
+        bindir, log = self._corpse_fixture()
+        script = self.export("script", "corpse")
+        self.assertNotIn("grep -Fxq", script)
+        self.assertNotIn("grep -Eq", script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("疑似残留 3 处", result.stdout)
+        self.assertIn("已匹配安装包 2 处；跳过系统目录 2 处、非标准包名目录 4 处。", result.stdout)
+        self.assertIn("com.stale.one", result.stdout)
+        self.assertIn("a.b", result.stdout)
+        self.assertNotIn("com.keep.app", result.stdout)
+        self.assertNotIn("com..bad", result.stdout)
+        greps = [l for l in log.read_text().splitlines() if l.startswith("grep ")]
+        self.assertEqual(len(greps), 1, greps)
+
+    def test_corpse_selection_uses_shell_lookup_and_rejects_bad_names(self):
+        bindir, log = self._corpse_fixture()
+        script = self.export("scanlist", "corpse")
+        self.assertNotIn("grep -Fxq", script)
+        self.assertNotIn("grep -Eq", script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        expected = {str(self.sd / "Android" / "data" / n)
+                    for n in ("com.stale.one", "com.stale.two", "a.b")}
+        self.assertEqual(self.parse_scan_items(result.stdout), expected)
+        greps = [l for l in log.read_text().splitlines() if l.startswith("grep ")]
+        self.assertEqual(len(greps), 1, greps)
+
     # ------------------------------------------------ round 10 merged find passes
 
     def find_calls(self, log):

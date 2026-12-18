@@ -2702,3 +2702,27 @@
 
 - `corpse` 扫描（报告与勾选列表）仍逐目录 fork `grep -Fxq`/`grep -Eq` 做已安装包匹配与包名校验，可改为一次构造内存查找表 + shell case 校验，减少数百次进程创建。
 - `emptyDirScript` 最多 3 轮全存储 `find` 仍可优化，且嵌套黑名单根的 `$L2` 空目录计数待处理。
+
+## 第 90 轮（2026-12-18）— 主题 A/C/H：残留扫描改用内存包名表与内建校验
+
+### 调研
+
+- 结合第 87/89 轮对清理引擎热点的排查：`corpseScan` 与 `scanListScript("corpse")` 对 Android/data、Android/obb、/data/data 的每个包目录分别 fork `grep -Eq` 校验包名与 `grep -Fxq` 查已安装表；目录多时进程开销明显；报告还需逐目录 `awk` 提取 `du` 字节与 `cut` 截断修改日期。
+- 使用 POSIX `case` 模式（字符集、首尾点、连续点、至少一个点）与 `|pkg|` 分隔的 shell 变量查表替代逐目录外部分进程；与旧正则 `^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$` 等价。保持 `pm list packages` 失败时 fail-closed，不改变报告/勾选权限模型。
+
+### 改动
+
+- `corpseScan` 报告：安装包列表改为 `installed="|...|"` 内存字符串一次构造；包名校验改为 `case` 内建检查，已安装匹配改为 `case "$installed" in *"|$pkg|"*)`；删除逐目录 `grep -Eq`/`grep -Fxq`；`du -sk` 字节用 `${usage%%[!0-9]*}` 提取、`stat -c %y` 日期用 `${mt%% *}` 提取，去掉逐目录 `awk`/`cut` fork。
+- `scanListScript("corpse")` 同样改为内建包名校验与 `installed` 内存匹配，`du -sk` 去掉 `cut`；仍输出当前真实候选并用 Base64 协议，不改变删除时的复验/根路径白名单。
+- `test_cleanup_perf.py` 新增 2 项契约：报告在 12 个测试目录下仅调用 1 次 `grep`（初始 `^package:` 守卫）、匹配/系统/非标准/残留计数正确且不出现 `grep -Fxq`/`grep -Eq`；勾选列表仅保留有效未安装包且同样只 1 次 `grep`。
+
+### 验证
+
+- 新契约先在 HEAD（第 89 轮）复现失败（脚本含逐目录 grep 且 `grep` 调用超额）；实现后 `test_cleanup_perf.py` 34 项通过。
+- 提交前串行执行全部 `tools/*.py` 回归 rc=0。
+- 无 Android/toybox 真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- `emptyDirScript` 最多 3 轮全存储 `find`、嵌套根 `$L2` 去重仍待处理。
+- `cachetop` 勾选列表仍逐目录 `du -sk | cut`，可同法去掉 `cut` 并把 `du` 批量合并。
