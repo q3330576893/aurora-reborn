@@ -3192,3 +3192,26 @@
 
 - 同模式可评估 `GlassProgressBar`、`BackdropArt` 等 `drawWithCache` 调用点是否也会因宿主重组重建缓存。
 - `StaticCard` 的 `RoundedCornerShape(20.dp)`/`Color.White.copy` 每次重组重新分配，可评估提升为文件级常量。
+
+## 第 111 轮（2026-12-19）— 主题 B/D：玻璃进度条复用 drawWithCache 元素
+
+### 调研
+
+- 接续第 110 轮后续项：`GlassProgressBar` 直接 `Modifier.drawWithCache { … }`；勾选变化或进度更新触发 `SelectionSummary`/`TrashSummary` 重组时（`fraction` 变化 → 进度条参数变化），都会生成新的 DrawWithCacheElement 使缓存失效并重建 track/fill 渐变 Brush。进度条在勾选弹窗/回收站弹窗滚动区域外，常随勾选/统计刷新重组。
+- 改为 `val bar = remember(progress) { Modifier.drawWithCache { … } }` 并 `.then(bar)`：`progress` 是 `animateFloatAsState` 返回的稳定 State，缓存元素在重组间复用，进度仍只写绘制阶段；`semantics` 块、`target`、RTL 偏移、圆角与渐变不变。
+
+### 改动
+
+- `MainActivity.kt` 的 `GlassProgressBar` 把 `drawWithCache` 抽到 `remember(progress)` 内的 `Modifier` 并在原 modifier 链上 `.then(bar)`。
+- `test_ui_details.py` 新增断言：`GlassProgressBar` 含 `val bar = remember(progress) {`、`Modifier.drawWithCache {` 与 `}.then(bar),`，其余原有进度条契约保留。
+
+### 验证
+
+- HEAD（第 110 轮）副本上进度条仍直接 `drawWithCache`，新断言失败；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：214 项 unittest（ui 76），glass ALL PASS；`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 同模式可评估 `BackdropArt`（当前在 `AdgodApp` 组合内且依赖尺寸，重组频率低）与 `liquid-dock` 内 `graphicsLayer` 块复用。
+- `StaticCard` 的 `RoundedCornerShape(20.dp)`/`Color.White.copy` 每次重组重新分配，可提升为文件级常量或 remember。

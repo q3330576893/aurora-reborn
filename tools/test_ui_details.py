@@ -636,6 +636,9 @@ class UiDetailsTest(unittest.TestCase):
 
         # 2) 玻璃进度条：drawWithCache 缓存 track/fill brush，进度只写 draw 阶段。
         bar = extract_fun_body(main, "GlassProgressBar", marker="private fun ")
+        self.assertIn("val bar = remember(progress) {", bar)
+        self.assertIn("Modifier.drawWithCache {", bar)
+        self.assertIn("}.then(bar),", bar)
         self.assertIn("modifier.fillMaxWidth().height(4.dp).semantics {", bar)
         self.assertIn("progressBarRangeInfo = ProgressBarRangeInfo(target, 0f..1f)", bar)
         self.assertIn('contentDescription = "已勾选占比"', bar)

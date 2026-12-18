@@ -2468,11 +2468,9 @@ private fun GlassProgressBar(fraction: Float, modifier: Modifier = Modifier) {
         animationSpec = if (reduceMotion) snap() else RollSpring,
         label = "glassProgress",
     )
-    Box(
-        modifier.fillMaxWidth().height(4.dp).semantics {
-            contentDescription = "已勾选占比"
-            progressBarRangeInfo = ProgressBarRangeInfo(target, 0f..1f)
-        }.drawWithCache {
+    // 勾选/进度变化触发重组时复用同一个 drawWithCache 元素，避免重建 track/fill 画笔缓存。
+    val bar = remember(progress) {
+        Modifier.drawWithCache {
             val trackRadius = CornerRadius(size.height / 2f, size.height / 2f)
             val fillBrush = Brush.horizontalGradient(
                 colors = listOf(Gold, Cyan),
@@ -2496,7 +2494,13 @@ private fun GlassProgressBar(fraction: Float, modifier: Modifier = Modifier) {
                     )
                 }
             }
-        },
+        }
+    }
+    Box(
+        modifier.fillMaxWidth().height(4.dp).semantics {
+            contentDescription = "已勾选占比"
+            progressBarRangeInfo = ProgressBarRangeInfo(target, 0f..1f)
+        }.then(bar),
     )
 }
 
