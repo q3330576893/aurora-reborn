@@ -1776,6 +1776,22 @@ class UiDetailsTest(unittest.TestCase):
         for forbidden in ("state.saveConfig()", "RootShell", "RootEnv", "File(", "maxLines =", "TextOverflow", "Modifier.weight"):
             self.assertNotIn(forbidden, rule)
 
+    def test_round81_rule_disclosure_exposes_real_expanded_state_and_action(self):
+        dialogs = extract_fun_body(MAIN.read_text(), "Dialogs", marker="private fun ")
+        docs = dialogs[dialogs.index('docs.forEach { (icon, name, desc) ->'):]
+        header = extract_kotlin_block(docs, 'item(key = name, contentType = "header")')
+        self.assertIn("val expanded = state.ruleDocOpen == name", docs)
+        self.assertIn('stateDescription = if (expanded) "已展开" else "已收起"', header)
+        self.assertIn('onClickLabel = if (expanded) "收起规则说明" else "展开规则说明"', header)
+        self.assertIn('state.ruleDocOpen = if (state.ruleDocOpen == name) null else name', header)
+        self.assertNotIn("state.ruleDocOpen = if (expanded)", header)
+        self.assertEqual(header.count("onClick ="), 1)
+        self.assertIn('item(key = "doc:$name", contentType = "body")', docs)
+        self.assertIn("if (expanded)", docs)
+        self.assertIn("RuleDoc.docFor(name)", docs)
+        self.assertNotIn("clearAndSetSemantics", header)
+        self.assertNotIn(".clickable(", header)
+
     def test_round80_interactive_rows_show_focus_without_extra_focus_nodes(self):
         row = extract_fun_body(MAIN.read_text(), "StaticRow", marker="private fun ")
         self.assertIn("val interactive = onClick != null || interactionSource != null", row)

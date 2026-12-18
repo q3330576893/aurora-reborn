@@ -2811,12 +2811,16 @@ private fun Dialogs(state: AppState) {
                     item(key = name, contentType = "header") {
                         StaticRow(
                             title = name, subtitle = desc,
+                            modifier = Modifier.semantics {
+                                stateDescription = if (expanded) "已展开" else "已收起"
+                            },
                             leading = { GoldIcon(icon) },
                             trailing = {
                                 MochiIonicon(if (expanded) "chevron-down" else "chevron-forward",
                                     tint = MochiTheme.colorScheme.onSurfaceVariant, size = 16.dp)
                             },
-                            onClick = { state.ruleDocOpen = if (expanded) null else name },
+                            onClickLabel = if (expanded) "收起规则说明" else "展开规则说明",
+                            onClick = { state.ruleDocOpen = if (state.ruleDocOpen == name) null else name },
                         )
                     }
                     // 正文独立插入，标题始终保持原高度和列表身份。
