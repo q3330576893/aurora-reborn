@@ -2796,3 +2796,26 @@
 
 - `trashScript` 空目录表 `$L2` 在嵌套/重叠黑名单根下仍可能重复计数（预估口径），可评估去重或父根剪枝。
 - `cachetop` 勾选列表/删除仍逐目录 `du -sk`，可评估批量 `du` 或目录剪枝。
+
+## 第 94 轮（2026-12-18）— 主题 C/A：规则垃圾空目录表与文件表同口径去重
+
+### 调研
+
+- 接续第 88 轮遗留：第 88 轮只对文件候选表 `$L` 做 `LC_ALL=C sort -z -u` 去重，空目录表 `$L2` 在嵌套黑名单根/重叠根下仍会重复列出同一个空目录；预估经 `adgod_rmdir_list` 逐条计数会多算，实际删除时重复条目第二次 `rmdir` 失败，导致预估与删除 STAT 不一致。
+- 嵌套根（如 `/custom` 与 `/custom/sub`）下 `find -depth -empty` 只列出初始空叶子，祖先与后代不可能同时为空，因此对 `$L2` 排序去重不改变删除语义；去重仍由 `trashNeedsDedupe` 门控，无重叠配置不增加排序进程。
+
+### 改动
+
+- `trashScript` 空目录收集去掉多余的 `: > "$L2"`；仅当 `needsDedupe` 时在 `adgod_rmdir_list` 前执行 `LC_ALL=C sort -z -u "$L2" > "$T/lst2.u"`，成功 `mv -f` 替换、失败 `rm -f` 保留旧表（与第 88 轮文件表同模式）。
+- `test_cleanup_perf.py` 新增 1 项契约：`/custom` 与 `/custom/sub` 双根下嵌套空目录预估与删除均为 `STAT=1|0`，脚本含 2 处 `LC_ALL=C sort -z -u`。
+
+### 验证
+
+- HEAD（第 93 轮）副本上旧实现：脚本仅 1 处去重，预估 `STAT=2|0`（重复计数）；实现后预估/删除一致 `STAT=1|0`。
+- 串行全部 12 个 `tools/*.py` rc=0：197 项 unittest（cleanup_perf 43、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- `trashScript` 空目录清理仍只跑一轮 `adgod_rmdir_list`：嵌套空目录链（a/b 中 b 空）只删 b，父目录留到下次运行；可复用第 93 轮逐级上爬思路（停在各清理根、保护规则不变）。
+- `cachetop` 勾选列表/删除仍逐目录 `du -sk`，可评估批量 `du` 或目录剪枝。

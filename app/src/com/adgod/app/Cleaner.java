@@ -752,9 +752,13 @@ public final class Cleaner {
         //（与旧行为一致）。重叠根产生的重复条目在实际删除时被 rmdir 失败天然去重，
         // 预估口径与旧逐根遍历相同（同样逐条计数）。
         if (!roots.isEmpty()) {
-            sb.append(": > \"$L2\"; find ");
+            sb.append("find ");
             for (String d : roots) sb.append(q(d)).append(" ");
             sb.append("-depth -mindepth 1 -type d -empty -print0 > \"$L2\" 2>/dev/null; ");
+            if (needsDedupe) {
+                sb.append("if [ -s \"$L2\" ]; then LC_ALL=C sort -z -u \"$L2\" > \"$T/lst2.u\" 2>/dev/null ")
+                  .append("&& mv -f \"$T/lst2.u\" \"$L2\" || rm -f \"$T/lst2.u\"; fi; ");
+            }
             sb.append("c=$(adgod_rmdir_list \"$L2\"); d2=$((d2+c)); ");
         }
         sb.append("set -- $(adgod_sum \"$R\"); n=$1; b=$2; n=$((n+d2)); rm -rf \"$T\"; ");

@@ -415,6 +415,23 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "trash1")
         self.assertNotIn("sort -z -u", script)
 
+    def test_trash1_dedupes_nested_empty_dir_estimate_and_delete(self):
+        self.write_cfg("blacklist.md",
+                       "/storage/emulated/0/custom\n"
+                       "/storage/emulated/0/custom/sub\n")
+        empty = self.sd / "custom" / "sub" / "empty"
+        empty.mkdir(parents=True)
+        script = self.export("script", "trash1")
+        self.assertEqual(script.count("LC_ALL=C sort -z -u"), 2, script.count("LC_ALL=C sort -z -u"))
+        estimate = self.run_script(self.export("estimate", "trash1"))
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=1|0", estimate.stdout)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+        self.assertFalse(empty.exists())
+        self.assertTrue((self.sd / "custom" / "sub").exists())
+
     def test_trash1_cache_root_still_cleans_empty_subdirs(self):
         self.write_cfg("blacklist.md", "/storage/emulated/0/Android/data/com.foo/cache\n")
         cache = self.sd / "Android" / "data" / "com.foo" / "cache"
