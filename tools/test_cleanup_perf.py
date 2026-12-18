@@ -355,6 +355,79 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(stats), 4, stats)
         self.assertIn(" -- ", stats[0])
 
+    # ------------------------------------------------ round 88 trash candidate dedupe
+
+    def test_trash1_deduplicates_cache_overlap_estimate_and_delete(self):
+        self.write_cfg("blacklist.md",
+                       "/storage/emulated/0/Android/data/com.tencent.mm/cache\n"
+                       "/storage/emulated/0/Android/data/com.foo/files/cache/sub\n")
+        mm = self.sd / "Android" / "data" / "com.tencent.mm" / "cache"
+        (mm / "sub").mkdir(parents=True)
+        (mm / "f1").write_bytes(b"1" * 5)
+        (mm / "sub" / ".nomedia").write_bytes(b"")
+        (mm / "sub" / "f2").write_bytes(b"2" * 7)
+        other = self.sd / "Android" / "data" / "com.other" / "cache"
+        other.mkdir(parents=True)
+        (other / "f3").write_bytes(b"3" * 9)
+        foo = self.sd / "Android" / "data" / "com.foo" / "files" / "cache" / "sub"
+        foo.mkdir(parents=True)
+        (foo / ".nomedia").write_bytes(b"")
+        (foo / "f4").write_bytes(b"4" * 11)
+        script = self.export("script", "trash1")
+        self.assertIn("sort -z -u", script)
+        estimate = self.run_script(self.export("estimate", "trash1"))
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=4|32", estimate.stdout)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=4|32", result.stdout)
+        self.assertFalse((mm / "f1").exists())
+        self.assertFalse((mm / "sub" / "f2").exists())
+        self.assertFalse((other / "f3").exists())
+        self.assertFalse((foo / "f4").exists())
+        self.assertTrue((mm / "sub" / ".nomedia").exists())
+        self.assertTrue((foo / ".nomedia").exists())
+
+    def test_trash1_deduplicates_nested_blacklist_roots(self):
+        self.write_cfg("blacklist.md",
+                       "/storage/emulated/0/custom\n"
+                       "/storage/emulated/0/custom/sub\n")
+        custom = self.sd / "custom"
+        (custom / "sub").mkdir(parents=True)
+        (custom / ".nomedia").write_bytes(b"")
+        (custom / "a").write_bytes(b"a" * 3)
+        (custom / "sub" / ".nomedia").write_bytes(b"")
+        (custom / "sub" / "b").write_bytes(b"b" * 4)
+        script = self.export("script", "trash1")
+        self.assertIn("sort -z -u", script)
+        estimate = self.run_script(self.export("estimate", "trash1"))
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=2|7", estimate.stdout)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|7", result.stdout)
+        self.assertFalse((custom / "a").exists())
+        self.assertFalse((custom / "sub" / "b").exists())
+        self.assertTrue((custom / ".nomedia").exists())
+        self.assertTrue((custom / "sub" / ".nomedia").exists())
+
+    def test_trash1_no_overlap_skips_sort_pass(self):
+        script = self.export("script", "trash1")
+        self.assertNotIn("sort -z -u", script)
+
+    def test_trash1_cache_root_still_cleans_empty_subdirs(self):
+        self.write_cfg("blacklist.md", "/storage/emulated/0/Android/data/com.foo/cache\n")
+        cache = self.sd / "Android" / "data" / "com.foo" / "cache"
+        (cache / "empty").mkdir(parents=True)
+        estimate = self.run_script(self.export("estimate", "trash1"))
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=1|0", estimate.stdout)
+        result = self.run_script(self.export("script", "trash1"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+        self.assertFalse((cache / "empty").exists())
+        self.assertTrue(cache.exists())
+
     # ------------------------------------------------ round 10 merged find passes
 
     def find_calls(self, log):

@@ -614,6 +614,44 @@ public final class Cleaner {
              + "echo \"清理 $n 个文件, $b 字节\"; echo \"STAT=$n|$b\"";
     }
 
+    /** 路径是否落在 Android/data 的专用 cache / files/cache 子树内。 */
+    private static boolean isAndroidDataCacheRoot(String p) {
+        String prefix = SD + "/Android/data/";
+        if (!p.startsWith(prefix)) return false;
+        String rel = p.substring(prefix.length());
+        int slash = rel.indexOf('/');
+        if (slash <= 0) return false;
+        String rest = rel.substring(slash + 1);
+        return "cache".equals(rest) || rest.startsWith("cache/")
+                || "files/cache".equals(rest) || rest.startsWith("files/cache/");
+    }
+
+    private static int firstWildcard(String s) {
+        int star = s.indexOf('*'), question = s.indexOf('?');
+        if (star < 0) return question;
+        if (question < 0) return star;
+        return Math.min(star, question);
+    }
+
+    /** 仅当黑名单/内置根可能重叠时插入去重步骤，无重叠配置不增加排序开销。 */
+    private static boolean trashNeedsDedupe(List<String> junk) {
+        for (int i = 0; i < junk.size(); i++) {
+            String a = junk.get(i);
+            boolean ag = a.indexOf('*') >= 0 || a.indexOf('?') >= 0;
+            if (!ag && isAndroidDataCacheRoot(a)) return true;
+            String aprefix = ag ? a.substring(0, firstWildcard(a)) : "";
+            for (int j = i + 1; j < junk.size(); j++) {
+                String b = junk.get(j);
+                boolean bg = b.indexOf('*') >= 0 || b.indexOf('?') >= 0;
+                if (ag && bg) return true;
+                if (ag && b.startsWith(aprefix)) return true;
+                if (bg && a.startsWith(b.substring(0, firstWildcard(b)))) return true;
+                if (!ag && (a.startsWith(b + "/") || b.startsWith(a + "/"))) return true;
+            }
+        }
+        return false;
+    }
+
     // ------------------------------------------------------------- 1) trash1
 
     private static String trashScript(Context c) {
@@ -650,6 +688,7 @@ public final class Cleaner {
             if (isWhite(white, e)) continue;
             if (!junk.contains(e)) junk.add(e);
         }
+        boolean needsDedupe = trashNeedsDedupe(junk);
 
         StringBuilder sb = new StringBuilder();
         sb.append(head("规则垃圾清理")).append(tmpInit()).append("d2=0; : > \"$T/white\"; ");
@@ -684,6 +723,10 @@ public final class Cleaner {
         sb.append("find ").append(q(SD + "/Android/data")).append("/*/cache ")
           .append(q(SD + "/Android/data")).append("/*/files/cache ")
           .append("-mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
+        if (needsDedupe) {
+            sb.append("if [ -s \"$L\" ]; then LC_ALL=C sort -z -u \"$L\" > \"$T/lst.u\" 2>/dev/null ")
+              .append("&& mv -f \"$T/lst.u\" \"$L\" || rm -f \"$T/lst.u\"; fi; ");
+        }
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
 
         // 清理垃圾目录里的空子目录（保留根目录本身）：全部根一次 find + 一次 rmdir_list。

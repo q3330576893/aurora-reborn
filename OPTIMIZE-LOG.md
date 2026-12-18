@@ -2652,3 +2652,28 @@
 
 - `trashScript` 的广扫与显式黑名单/内置根重叠导致预估重复计数；下一轮做候选去重或覆盖根剪枝。
 - `emptyDirScript` 最多 3 次全存储 `find`，可评估一次 `-depth -empty` 收集后循环删除或利用删除后目录状态减少遍历。
+
+## 第 88 轮（2026-12-18）— 主题 C/A：规则垃圾候选去重，预估与删除口径一致
+
+### 调研
+
+- 并行子代理 `r87-trash-dedupe`（jarvisai2，max 推理，exit=0）确认重复来源：`trashScript` 的无条件 `Android/data/*/cache`、`*/files/cache` 广扫与黑名单显式 cache 根重叠；`blacklist.md` 中 `.thumbnails`/`.trash`/`LOST.DIR` 已由 Java 侧 `junk.contains(e)` 去重；建议「拆分扫描根」或 `LC_ALL=C sort -z -u`，两者都保留 `-print0`/`xargs -0`/白名单检查，不能用换行分隔的 `sort`/`awk`。另两路 `r87-review`/`r87-next` 因本地服务 429/403 未返回结论。
+- 核对 toybox `toys/posix/sort.c:10,305,390`：支持 `-z` 零字节分隔与 `-u` 去重（`-z` 下输出仍用 NUL 终止），GNU 宿主亦支持；排序会打乱 `find -depth` 顺序，因此只对文件候选表 `$L` 去重，不碰空目录表 `$L2`。
+- 去重并非无条件执行：Java 侧 `trashNeedsDedupe(junk)` 检测「显式 Android/data cache 子树根」「非通配父/子根」「通配根与其匹配前缀/多通配」三类重叠，无重叠配置（如空黑名单）不增加 `sort` 进程与临时文件。
+
+### 改动
+
+- `Cleaner.java` 新增 `isAndroidDataCacheRoot()`、`firstWildcard()`、`trashNeedsDedupe()`；`trashScript` 在两次 `find` 收集完文件候选后，仅当检测到可能重叠时执行 `LC_ALL=C sort -z -u "$L" > "$T/lst.u" && mv -f ... || rm -f`，失败时保留原列表（旧行为，实际删除仍先验 `[ -f ]`），成功则候选精确去重并保留 TAB/换行/反斜杠文件名。
+- 空目录扫描、根列表、白名单过滤、`SKIP_CASE` 与回收站路径未变；显式 cache 根仍保留在 `roots` 参与空目录清理（新契约锁定）。
+- `test_cleanup_perf.py` 新增 4 项契约：cache 显式根与广扫重叠时预估/实际均为 `STAT=4|32` 且内容保留标记；嵌套黑名单根预估/实际均为 `STAT=2|7`；无重叠配置脚本不包含 `sort -z -u`；显式 cache 根的空子目录仍被清理（`STAT=1|0`）。
+
+### 验证
+
+- 新契约先在 HEAD（第 87 轮）复现失败：重叠/嵌套测试找不到 `sort -z -u` 且旧预估会重复计数；实现后 29 项 `test_cleanup_perf.py` 全部通过。
+- 待本轮提交前串行执行全部 `tools/*.py` 回归（完成后日志状态以提交前结果为准）。
+- 无 Android/toybox 真机验收；`sort -z -u` 来自 toybox 源码确认，未在设备上验证大候选表排序内存/耗时。未改版本、不发包、不 push。
+
+### 后续
+
+- 空目录表 `$L2` 在嵌套黑名单根下仍可能重复计数（本轮未排序以保留 `find -depth` 深度优先顺序）；后续可在 Java 侧剪枝被父根覆盖的子根或改用深度稳定的去重方式。
+- `oldFile` 报告仍逐文件 `stat` 并逐项打印，可接入第 86 轮内联大小/批量统计；`emptyDirScript` 三轮全存储 `find` 仍可优化。
