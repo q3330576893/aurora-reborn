@@ -871,6 +871,35 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(calls), 1, calls)
         self.assertIn("ADGOD_SCAN_DONE", calls[0])
 
+    def test_apptop_reports_both_data_roots(self):
+        inner = self.data / "data" / "com.alpha.app"
+        inner.mkdir(parents=True)
+        (inner / "f.bin").write_bytes(b"a" * 2048)
+        outer = self.sd / "Android" / "data" / "com.beta.app"
+        outer.mkdir(parents=True)
+        (outer / "f.bin").write_bytes(b"b" * 2048)
+        bindir, log = self.wrappers("du")
+        result = self.run_script(self.export("script", "apptop"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("com.alpha.app", result.stdout)
+        self.assertIn("com.beta.app", result.stdout)
+        self.assertIn("STAT=0|0", result.stdout)
+        du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
+        self.assertEqual(len(du_calls), 2, du_calls)
+
+    def test_brokenlink_counts_only_missing_targets(self):
+        broken = self.sd / "broken_link"
+        broken.symlink_to(self.sd / "missing_target")
+        valid = self.sd / "valid_link"
+        (self.sd / "real.txt").write_bytes(b"ok")
+        valid.symlink_to(self.sd / "real.txt")
+        result = self.run_script(self.export("script", "brokenlink"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("共 1 个失效链接", result.stdout)
+        self.assertIn("STAT=1|0", result.stdout)
+        self.assertIn(str(broken), result.stdout)
+        self.assertNotIn(str(valid), result.stdout)
+
     def test_memtrim_script_reads_meminfo_without_awk(self):
         script = self.export("script", "memtrim")
         self.assertNotIn("awk", script)

@@ -2938,3 +2938,22 @@
 ### 后续
 
 - 可继续轮换玻璃 GPU/UI/体积启动/电池后台或补未覆盖脚本测试。
+
+## 第 100 轮（2026-12-18）— 主题 H/E：补应用占用排行与失效链接扫描回归覆盖
+
+### 改动
+
+1. **`apptop` 回归**
+   - 创建内部数据与外部 Android/data 两个包目录，验证两个区域都出现在排行榜、`du` 恰好 2 次、输出 `STAT=0|0`。
+2. **`brokenlink` 回归**
+   - 创建失效链接与有效链接，验证只报告失效链接、计数为 1、`STAT=1|0`，有效链接不出现在输出。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**40 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 40、`test_ui_details` 76、`test_core_logic` 31、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 9、`test_code_quality` 7、`test_size_startup` 3，`test_glass_render` ALL PASS，`test_module_installer` 校验通过。
+- `git diff --check` 通过。未做真机 Android 路径与工具兼容性验证。
+
+### 后续
+
+- 回到清理引擎性能（回收站列表/消费的 `du -sb` 与索引批写），并继续按需轮换玻璃 GPU/UI/安全/体积启动/电池后台。
