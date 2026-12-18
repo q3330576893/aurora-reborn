@@ -548,6 +548,35 @@ class CleanupPerfTest(CleanerSandboxTest):
         greps = [l for l in log.read_text().splitlines() if l.startswith("grep ")]
         self.assertEqual(len(greps), 1, greps)
 
+    # ------------------------------------------------ round 91 drop cut from du sizes
+
+    def test_cachetop_selection_and_delete_parse_du_without_cut(self):
+        from test_common import CLEANER
+        source = CLEANER.read_text()
+        self.assertNotIn("| cut -f1", source)
+        internal = self.data / "data" / "com.big.app" / "cache"
+        internal.mkdir(parents=True)
+        (internal / "blob").write_bytes(b"B" * (1100 * 1024))
+        bindir, log = self.wrappers("cut")
+        script = self.export("scanlist", "cachetop")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(internal)})
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse(any(l.startswith("cut ") for l in calls), calls)
+        self.write_cfg("config.md", "回收站=0\n")
+        device = "/data/data/com.big.app/cache"
+        delete_script = self.export("delete", "cachetop", device)
+        delete_script = delete_script.replace(
+            base64.b64encode(device.encode()).decode(),
+            base64.b64encode(str(internal).encode()).decode())
+        delete = self.run_script(delete_script, bindir)
+        self.assertEqual(delete.returncode, 0, delete.stderr)
+        self.assertRegex(delete.stdout, r"STAT=1\|[1-9][0-9]*")
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse(any(l.startswith("cut ") for l in calls), calls)
+        self.assertFalse(internal.exists())
+
     # ------------------------------------------------ round 10 merged find passes
 
     def find_calls(self, log):

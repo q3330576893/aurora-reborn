@@ -547,7 +547,7 @@ public final class Cleaner {
             + "                        n=$((n+1)); adgod_keep=0; echo \"已恢复 $(adgod_disp \"$orig\")\"\n"
             + "                    else adgod_failure=1; echo \"恢复失败，索引已保留 $(adgod_disp \"$orig\")\" >&2; fi\n"
             + "                else\n"
-            + "                    adgod_sz=$(du -sb \"$dest\" 2>/dev/null | cut -f1); case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac\n"
+            + "                    adgod_sz=$(du -sb \"$dest\" 2>/dev/null); adgod_sz=${adgod_sz%%[!0-9]*}; case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac\n"
             + "                    if rm -rf \"$dest\" 2>/dev/null && ! adgod_path_present \"$dest\"; then\n"
             + "                        n=$((n+1)); b=$((b+adgod_sz)); adgod_keep=0; echo \"已永久删除 $(adgod_disp \"$orig\")\"\n"
             + "                    else adgod_failure=1; echo \"删除失败，索引已保留 $(adgod_disp \"$orig\")\" >&2; fi\n"
@@ -1633,7 +1633,7 @@ public final class Cleaner {
         } else if ("cachetop".equals(id)) {
             body = "for base in /data/data '" + SD + "/Android/data'; do [ -d \"$base\" ] || continue; "
                     + "for f in \"$base\"/*/cache \"$base\"/*/code_cache; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "
-                    + "sz=$(du -sk \"$f\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) continue;; esac; "
+                    + "usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) continue;; esac; "
                     + "[ \"$sz\" -gt 1024 ] || continue; e=$(printf '%s' \"$f\" | base64 | tr -d '\\r\\n'); "
                     + "printf '%s\\t%s\\n' \"$((sz*1024))\" \"$e\"; done; done > \"$T/top\"; "
                     + "sort -rn \"$T/top\" | head -30 | awk -F'\\t' '{printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $1, $2}'; ";
@@ -1669,7 +1669,7 @@ public final class Cleaner {
             sb.append(link ? "if [ -L \"$f\" ] && [ ! -e \"$f\" ]; then "
                     : dirs ? "if [ -d \"$f\" ] && [ ! -L \"$f\" ]; then "
                     : "if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then ");
-            sb.append(dirs ? "sz=$(du -sk \"$f\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
+            sb.append(dirs ? "usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
                     : "sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
             if (trash) {
                 sb.append("i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; ");
@@ -1704,7 +1704,7 @@ public final class Cleaner {
             + "while IFS= read -r adgod_raw || [ -n \"$adgod_raw\" ]; do "
             + "adgod_parse_index_line \"$adgod_raw\" || continue; dest=$ADGOD_PARSED_DEST; orig=$ADGOD_PARSED_ORIG; "
             + "adgod_path_present \"$dest\" || continue; "
-            + "sz=$(du -sb \"$dest\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
+            + "usage=$(du -sb \"$dest\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
             + "printf 'ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n' \"$sz\" \"$(adgod_b64 \"$dest\")\" \"$(adgod_b64 \"$orig\")\"; "
             + "done < \"$ADGOD_INDEX_FILE\"; adgod_unlock_index; echo 'STAT=0|0'";
     }

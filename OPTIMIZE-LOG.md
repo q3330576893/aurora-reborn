@@ -2726,3 +2726,22 @@
 
 - `emptyDirScript` 最多 3 轮全存储 `find`、嵌套根 `$L2` 去重仍待处理。
 - `cachetop` 勾选列表仍逐目录 `du -sk | cut`，可同法去掉 `cut` 并把 `du` 批量合并。
+
+## 第 91 轮（2026-12-18）— 主题 A/H：去掉 du 管道中的 cut 子进程
+
+### 调研与改动
+
+- 清理所有 `du -s... | cut -f1` 管道：`adgod_consume_index`、`trashListScript`、`scanListScript("cachetop")`、`deleteSelectedScript` 目录分支改用 `usage=$(du ...); sz=${usage%%[!0-9]*}` 的 shell 参数展开，省掉每个对象/目录一个 `cut` 进程；大小校验仍为纯数字否则归零或跳过，口径不变。
+- 全仓不再存在 `| cut -f1` 管道；未改回收站索引/恢复与勾选删除授权。
+- `test_cleanup_perf.py` 新增 1 项契约：cachetop 勾选列表与删除目录（含 Base64 授权）均不调用 `cut`，选中项与 `STAT=1|<字节>` 正确、目录删除成功。
+
+### 验证
+
+- 新契约先在 HEAD（第 90 轮）失败于源码仍含 `| cut -f1`；实现后 35 项 `test_cleanup_perf.py` 全部通过。
+- 提交前串行运行全部 `tools/*.py` 确认 rc=0。
+- 未改版本、不发包、不 push；无真机验收。
+
+### 后续
+
+- `adgod_b64`/`adgod_emit_item` 仍每次 `base64 | tr -d '\r\n'`；toybox 支持 `base64 -w 0`，可做能力探测后去掉 tr 子进程并回归换行长路径。
+- `emptyDirScript` 多轮全存储 `find` 与嵌套根 `$L2` 计数仍待处理。
