@@ -2178,3 +2178,26 @@
 ### 后续
 
 - 日志卡片标题、最近行数与展开动作仍挤在固定 Row；应给标题完整宽度，保持单个展开控件与原减少动效高度弹簧。
+
+## 第 68 轮（2026-12-18）— 主题 D/H：日志标题层级与真实展开状态
+
+### 调研
+
+- 实读硬盘 SD Maid SE DashboardHeroCard.kt:106-109、161-177（GPL-3.0，48f4871，仅阅读）：正文自然高度、不要让操作与内边距吞掉长标题宽度。
+- 实读 GitHub Primer SelectPanelParts.tsx:64-82（MIT，5870e7f）：展开状态直接来自真实 open，不能从装饰动画或文字推断。对应到本地 stateDescription，不照搬 Web aria 属性。
+- 对照 LeiBox elastic-panel-resize.html:153-166 的键盘状态更新与尺寸变化保留原状态；保留既有减少动效 snap 与高度弹簧，不复制源码。
+
+### 改动
+
+- 日志卡片顶栏按实际局部宽度与 fontScale 分区：窄于 360dp×fontScale 时标题独占首行，计数和展开动作在第二行；宽窗口保留并排。
+- 标题保留 heading 和完整换行；唯一展开按钮增加对应卡片上下文与已展开/已收起 stateDescription，原 Button 语义与点击仍保留，不新增整卡点击。
+- 保持唯一日志正文、注解缓存、110/340dp 高度与 reduceMotion snap/弹簧路径；更新既有底部动作测试定位，避免新增顶栏 FlowRow 后误取到标题。
+
+### 验证
+
+- 新契约先失败再实现；串行全部 12 个 tools/*.py 均 rc=0：152 项 unittest（UI 60），glass ALL PASS、installer --check 通过；图标硬盘沙盒隔离，git diff --check 通过。
+- 无 Android/Kotlin 编译、实际文本测量与 TalkBack 验收；不将宽度预算模型当真机布局证据。未改版本、不发包、不 push。
+
+### 后续
+
+- 设置页“重新检测 ROOT”仍始终可点且仅提示刷新顶部状态，与顶栏的等待禁用合同不一致；应就地提供等待/结果，并避免重复执行。

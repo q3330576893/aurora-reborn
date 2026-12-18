@@ -106,6 +106,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -1818,13 +1819,29 @@ private fun LogCard(state: AppState, header: String = "执行日志") {
     }
     StaticCard(rim = true) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(header, style = MochiTheme.textStyles.body, color = GoldLight,
-                    modifier = Modifier.weight(1f).semantics { heading() })
-                Text("最近 ${lines.size} 行", style = MochiTheme.textStyles.footnote,
-                    color = MochiTheme.colorScheme.onSurfaceVariant)
-                FlatButton(if (state.logExpanded) "收起" else "展开") {
-                    state.logExpanded = !state.logExpanded
+            val logFontScale = LocalDensity.current.fontScale
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    maxItemsInEachRow = if (maxWidth >= 360.dp * logFontScale) 2 else 1,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(header, style = MochiTheme.textStyles.body, color = GoldLight,
+                        modifier = Modifier.weight(1f).semantics { heading() })
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("最近 ${lines.size} 行", style = MochiTheme.textStyles.footnote,
+                            color = MochiTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        FlatButton(if (state.logExpanded) "收起" else "展开",
+                            modifier = Modifier.semantics {
+                                contentDescription = "$header：调整预览高度"
+                                stateDescription = if (state.logExpanded) "已展开" else "已收起"
+                            }) {
+                            state.logExpanded = !state.logExpanded
+                        }
+                    }
                 }
             }
             // 展开/收起用轻微过冲的高度弹簧，取代原来的 110↔340dp 硬跳。

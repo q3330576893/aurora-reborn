@@ -1678,7 +1678,7 @@ class UiDetailsTest(unittest.TestCase):
         card = extract_fun_body(main, "LogCard", marker="private fun ")
         self.assertIn("最近 ${lines.size} 行", card)
         self.assertIn("仅显示与复制最近记录；清空会删除全部本地日志", card)
-        footer = extract_kotlin_block(card, "FlowRow(")
+        footer = extract_kotlin_block(card[card.index('Text("仅显示与复制最近记录'):], "FlowRow(")
         self.assertIn('FlatButton("复制最近"', footer)
         self.assertIn("state.copyLog()", footer)
         self.assertIn('FlatButton("日志预览"', footer)
@@ -1774,6 +1774,28 @@ class UiDetailsTest(unittest.TestCase):
         self.assertEqual(actions.count("minHeight = 48.dp"), 2)
         for forbidden in ("state.saveConfig()", "RootShell", "RootEnv", "File(", "maxLines =", "TextOverflow", "Modifier.weight"):
             self.assertNotIn(forbidden, rule)
+
+    def test_round68_log_header_reflows_and_toggle_exposes_the_target_state(self):
+        main = MAIN.read_text()
+        card = extract_fun_body(main, "LogCard", marker="private fun ")
+        header = extract_kotlin_block(card, "BoxWithConstraints(")
+        self.assertIn("maxItemsInEachRow = if (maxWidth >= 360.dp * logFontScale) 2 else 1", header)
+        self.assertIn("val logFontScale = LocalDensity.current.fontScale", card)
+        self.assertIn("itemVerticalAlignment = Alignment.CenterVertically", header)
+        self.assertIn("Text(header,", header)
+        self.assertIn(".semantics { heading() }", header)
+        self.assertIn('Text("最近 ${lines.size} 行"', header)
+        self.assertIn('contentDescription = "$header：调整预览高度"', header)
+        self.assertIn('stateDescription = if (state.logExpanded) "已展开" else "已收起"', header)
+        self.assertEqual(header.count("state.logExpanded = !state.logExpanded"), 1)
+        self.assertEqual(card.count("LogText(state, text"), 1)
+        for forbidden in ("maxLines", "fontSize", "clearAndSetSemantics", "requestFocus", "RootShell"):
+            self.assertNotIn(forbidden, header)
+        self.assertIn("if (reduceMotion) snap() else spring(dampingRatio = 0.9f, stiffness = 320f)", card)
+        # Width budget only, not actual Compose measurement.
+        for width, scale, columns in ((220, 1, 1), (359, 1, 1), (360, 1, 2),
+                                       (400, 1.5, 1), (540, 1.5, 2), (720, 2, 2)):
+            self.assertEqual(2 if width >= 360 * scale else 1, columns)
 
     def test_round67_form_and_log_actions_reflow_outside_scrollable_bodies(self):
         main = MAIN.read_text()
