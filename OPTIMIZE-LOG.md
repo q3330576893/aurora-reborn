@@ -2897,3 +2897,23 @@
 
 - 回收站每条记录仍 1 次 `du -sb`；回收站写入路径每条记录仍重写整个索引文件，可评估批量提交。
 - 下一轮可轮换到玻璃 GPU/UI/安全/体积启动/电池后台或补测试覆盖。
+
+## 第 98 轮（2026-12-18）— 主题 C/A：勾选删除的允许清单校验改 shell 内存精确匹配
+
+### 改动
+
+1. **`deleteSelectedScript` 每勾选路径不再 `grep -Fxq`**
+   - 扫描完成后一次性读取 `allowed` 清单到 shell 变量，首尾补换行；封装 `adgod_allowed` 用 `case *"$ADGOD_LF$key$ADGOD_LF"*` 做整行精确匹配（Base64 键不含换行/通配字符）。
+   - 每勾选路径仍先校验是否在当前扫描允许清单中，再执行 `adgod_selection_safe` 根目录/真实路径检查；越界或不在当前候选的路径仍跳过，安全语义不变。
+2. **回归测试**
+   - 新增：删除 3 个候选 apk 并附带 1 个非候选 txt；仅删除 3 个、txt 保留并输出跳过提示；全程 `grep` 仅 1 次（扫描完成标记），旧实现为 1+4 次。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**38 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 38、`test_ui_details` 76、`test_core_logic` 31、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 9、`test_code_quality` 7、`test_size_startup` 3，`test_glass_render` ALL PASS，`test_module_installer` 校验通过。
+- `git diff --check` 通过。未做真机 Android mksh 大变量 `case` 性能与长度上限验证。
+
+### 后续
+
+- 下一轮可轮换玻璃 GPU/UI/体积启动/电池后台或补测试覆盖，之后再回清理引擎。

@@ -835,6 +835,37 @@ class CleanupPerfTest(CleanerSandboxTest):
         tr_calls = [l for l in calls if l.startswith("tr ")]
         self.assertFalse(any(l.startswith("tr -d") for l in tr_calls), tr_calls)
 
+    def test_delete_selected_checks_allowed_in_shell_without_per_path_grep(self):
+        download = self.sd / "Download"
+        download.mkdir()
+        selected = []
+        for name in ("a.apk", "b.apk", "c.apk"):
+            p = download / name
+            p.write_bytes(b"apk")
+            selected.append(p)
+        note = download / "note.txt"
+        note.write_bytes(b"not an apk")
+        device_paths = [f"/storage/emulated/0/Download/{p.name}" for p in selected + [note]]
+        bindir, log = self.wrappers("grep")
+        script = self.export("delete", "apkclean", *device_paths)
+        script = self.sandbox(script)
+        for dev in device_paths:
+            old = base64.b64encode(dev.encode()).decode()
+            new = base64.b64encode(str(download / Path(dev).name).encode()).decode()
+            script = script.replace(old, new)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=3|", result.stdout)
+        for p in selected:
+            self.assertFalse(p.exists())
+        self.assertTrue(note.exists())
+        self.assertIn("跳过不再匹配或越界的候选", result.stderr)
+        calls = log.read_text().splitlines() if log.exists() else []
+        # Only the one-shot scan-complete marker check uses grep; selected-path
+        # allowed membership is matched in shell memory.
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn("ADGOD_SCAN_DONE", calls[0])
+
     def test_memtrim_script_reads_meminfo_without_awk(self):
         script = self.export("script", "memtrim")
         self.assertNotIn("awk", script)

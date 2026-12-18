@@ -1670,7 +1670,10 @@ public final class Cleaner {
         sb.append("trap 'rm -rf \"$ADGOD_SELECTION_DIR\"' EXIT; trap 'exit 1' HUP INT TERM; ");
         sb.append("if ( ").append(scanListScript(c, id)).append(" ) > \"$ADGOD_SELECTION_DIR/current\"; then :; else echo '候选复验失败，未处理文件' >&2; exit 1; fi; ");
         sb.append("grep -Fxq 'ADGOD_SCAN_DONE' \"$ADGOD_SELECTION_DIR/current\" || { echo '候选复验不完整' >&2; exit 1; }; ");
-        sb.append("awk -F'\\t' '$1==\"ADGOD_ITEM_B64\" && NF==3 {print $3}' \"$ADGOD_SELECTION_DIR/current\" > \"$ADGOD_SELECTION_DIR/allowed\" || exit 1; n=0; b=0; i=0; adgod_selection_failed=0; ");
+        sb.append("awk -F'\\t' '$1==\"ADGOD_ITEM_B64\" && NF==3 {print $3}' \"$ADGOD_SELECTION_DIR/current\" > \"$ADGOD_SELECTION_DIR/allowed\" || exit 1; ");
+        sb.append("ADGOD_ALLOWED=$(cat \"$ADGOD_SELECTION_DIR/allowed\" 2>/dev/null); ADGOD_ALLOWED=\"$ADGOD_LF$ADGOD_ALLOWED$ADGOD_LF\"; ");
+        sb.append("adgod_allowed() { case \"$ADGOD_ALLOWED\" in *\"$ADGOD_LF$1$ADGOD_LF\"*) return 0;; *) return 1;; esac; }; ");
+        sb.append("n=0; b=0; i=0; adgod_selection_failed=0; ");
         if (trash) sb.append("adgod_stamp=$(date +%Y%m%d%H%M%S); ");
         java.util.Set<String> seen = new java.util.HashSet<String>();
         for (String path : paths) {
@@ -1678,7 +1681,7 @@ public final class Cleaner {
             if (root == null || !seen.add(path)) continue;
             String encoded = android.util.Base64.encodeToString(path.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
             sb.append("f=").append(q(path)).append("; e=").append(q(encoded)).append("; ");
-            sb.append("if grep -Fxq \"$e\" \"$ADGOD_SELECTION_DIR/allowed\" && adgod_selection_safe \"$f\" ")
+            sb.append("if adgod_allowed \"$e\" && adgod_selection_safe \"$f\" ")
                     .append(q(root)).append(link ? " 1" : " 0").append("; then ");
             sb.append(link ? "if [ -L \"$f\" ] && [ ! -e \"$f\" ]; then "
                     : dirs ? "if [ -d \"$f\" ] && [ ! -L \"$f\" ]; then "
