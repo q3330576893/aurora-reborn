@@ -947,7 +947,7 @@ class CoreLogicTest(unittest.TestCase):
         trash.mkdir(parents=True)
         self.index_dir.mkdir(parents=True)
         index = self.index_dir / "index.tsv"
-        orig = self.sd / "-weird\n\t中文 名.txt"
+        orig = self.sd / "-weird\n\t中文 名.\n"
         dest = trash / "obj-special"
         dest.write_bytes(b"payload-special")
         index.write_text(record(dest, orig), encoding="utf-8")
@@ -955,8 +955,12 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn('adgod_bin="$ADGOD_INDEX_DIR/.work.$$.in"', script)
         self.assertIn('if printf \'%s\' "$1" > "$adgod_bin"', script)
         self.assertIn('base64 -w 0 < "$adgod_bin"', script)
-        self.assertIn('base64 -d < "$adgod_din"', script)
-        self.assertIn(".work.$$.in", script[script.index("adgod_unlock_index()"):])
+        self.assertIn('base64 -d < "$adgod_din" > "$adgod_dout"', script)
+        self.assertIn("adgod_read_var", script)
+        self.assertIn('printf \'.\' >> "$adgod_dout"', script)
+        unlock = script[script.index("adgod_unlock_index()"):]
+        self.assertIn(".work.$$.in", unlock)
+        self.assertIn(".work.$$.dec.out", unlock)
         result = self.run_script(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=1|0", result.stdout)
@@ -1147,6 +1151,19 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn("pad=1", result.stdout)
         self.assertIn("emit=0", result.stdout)
         self.assertIn("ADGOD_ITEM_B64\t5\t" + b64("/a b"), result.stdout)
+
+        sel_tmp = self.root / "sel-tmp"
+        sel_tmp.mkdir()
+        weird = "a\n.b.\n"
+        sel_script = (
+            f"ADGOD_SEL_TMP={shlex.quote(str(sel_tmp))}; " + protocol
+            + f"\nadgod_decode_item {shlex.quote(b64(weird))}; echo \"seldec=$?\"\n"
+            + f"[ \"$ADGOD_DECODED\" = {shlex.quote(weird)} ] && echo selmatch\n"
+        )
+        sel_result = self.run_script(sel_script)
+        self.assertEqual(sel_result.returncode, 0, sel_result.stderr)
+        self.assertIn("seldec=0", sel_result.stdout)
+        self.assertIn("selmatch", sel_result.stdout)
 
         trash = self.sd / ".adgod-trash"
         trash.mkdir(parents=True)

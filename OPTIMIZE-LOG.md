@@ -3629,3 +3629,31 @@
 - 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
 - `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
 - `adgod_decode_path`/`adgod_decode_item` 解码变量捕获仍用命令替换子壳（`$(base64 -d < file; printf '.')`），可评估无子壳读取方案。
+
+## 第 129 轮（2026-12-19）— 主题 A/E：Base64 解码改文件输出 + shell 内建读取，去命令替换子壳
+
+### 调研
+
+- 接续第 128 轮去命令替换子壳：`adgod_decode_path` 与 `adgod_decode_item` 仍用 `$(base64 -d < file; printf '.')` 捕获解码结果，每条 V2 索引字段（2 次/记录）与勾选哈希校验都要 fork 命令替换子壳。
+- 可把 `base64 -d` 输出重定向到私有工作文件并追加 `.` 哨兵，再用 shell 内建 `while IFS= read -r` 逐行重建任意字节路径（保留中间/首尾换行与末尾点号），最后精确去掉一个哨兵 `.`；仅需一次 base64 外部进程与 shell 内建循环，不改变规范重编码校验与 base64 调用次数。
+
+### 改动
+
+- `Cleaner.java`：
+  - `trashShellFunctions` 与 `selectionProtocolFunctions` 新增/复用 `adgod_read_var`（读文件到 `ADGOD_READ_RESULT`，行间补换行，保留空行与任意控制字符）。
+  - `adgod_decode_path` 文件路径分支改为 `base64 -d < "$adgod_din" > "$adgod_dout"; printf '.' >> "$adgod_dout"; adgod_read_var ...; ADGOD_DECODED=${ADGOD_READ_RESULT%.}`；`adgod_unlock_index` 增加清理 `.work.$$.dec.out`。
+  - `adgod_decode_item` 文件路径分支同样改为 `.dec.$work.out` + `adgod_read_var`；保留原管道回退分支。
+- `tools/test_core_logic.py`：
+  - 回收站 Base64 用例改用带首/尾换行与末尾点的文件名，断言脚本含 `base64 -d < "$adgod_din" > "$adgod_dout"`、`adgod_read_var`、`printf '.' >> "$adgod_dout"`，且 unlock 清理 `.work.$$.dec.out`。
+  - 协议解码用例新增带私有临时目录的文件路径分支，断言含首/中/尾换行及末尾点的路径精确还原。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）rc=0：core_logic 35、cleanup_perf 63、ui_details 78 等，glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；`dupscan` 特殊文件名/多分片哈希、回收站索引/恢复/清空回归通过；未改版本、不发包、不 push。
+
+### 后续
+
+- 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
+- `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
+- 勾选协议 `adgod_b64_enc`/`adgod_b64` 薄包装目前仅测试/兼容路径使用，可评估是否还有未覆盖调用点。
