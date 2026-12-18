@@ -811,6 +811,35 @@ class CleanupPerfTest(CleanerSandboxTest):
         awks = [l for l in calls if l.startswith("awk ")]
         self.assertLessEqual(len(awks), 2 * 3, awks)
 
+    def test_sjk_batches_sqlite_workers_and_avoids_tr_trim(self):
+        for i in range(3):
+            d = self.user0 / f"com.app{i}" / "databases"
+            d.mkdir(parents=True)
+            (d / "main.db").write_bytes(b"db")
+        bindir, log = self.wrappers("sh", "tr")
+        sqlite3 = bindir / "sqlite3"
+        sqlite3.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"sqlite3 $*\" >> '{log}'\n"
+            "exit 0\n"
+        )
+        sqlite3.chmod(0o755)
+        result = self.run_script(self.export("script", "sjk"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("扫描 3 个库, 优化成功 3 个", result.stdout)
+        self.assertIn("STAT=3|0", result.stdout)
+        calls = log.read_text().splitlines() if log.exists() else []
+        sh_calls = [l for l in calls if l.startswith("sh ")]
+        # One xargs worker shell for all 3 DBs instead of one shell per DB.
+        self.assertEqual(len(sh_calls), 1, sh_calls)
+        tr_calls = [l for l in calls if l.startswith("tr ")]
+        self.assertFalse(any(l.startswith("tr -d") for l in tr_calls), tr_calls)
+
+    def test_memtrim_script_reads_meminfo_without_awk(self):
+        script = self.export("script", "memtrim")
+        self.assertNotIn("awk", script)
+        self.assertIn("MemAvailable:", script)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

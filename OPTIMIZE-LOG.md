@@ -2872,3 +2872,28 @@
 
 - `storageScan` TOP30 每行仍有一次 `awk` 格式化 MB 与一次 `awk` 显示转义；可评估合并。
 - 回收站每条记录仍 1 次 `du -sb`，可评估批量统计。
+
+## 第 97 轮（2026-12-18）— 主题 A：清理共享计数去 tr、数据库 worker 批量、内存整理去 awk
+
+### 改动
+
+1. **`prelude` 计数与修剪去 `tr`**
+   - `adgod_count` 去掉 `wc -c | tr -d ' '`，改用 shell 分词去空白。
+   - `adgod_rmdir_list` / `adgod_mv_list` 的 `wc -l | tr -d ' '` 同样改为 shell 分词修剪；计数口径不变。
+2. **`dbScript`（数据库优化）批量 worker**
+   - `xargs -0 -n 1 sh -c` 改为 `xargs -0 -n 32 sh -c` 加循环，每个 worker 处理一批数据库，减少每库一次 shell 启动；每库仍先 `stat` 记录属主、成功后 `chown` 还原。
+3. **`memTrimScript` 读取 MemAvailable 改 shell**
+   - 两次 `awk '/MemAvailable/{print $2}' /proc/meminfo` 改为 shell `read` 循环匹配，无效值仍按 0 处理。
+4. **回归测试**
+   - 新增：3 个 mock 数据库下 `sjk` 输出与成功数正确，xargs 仅 1 次 shell，且无 `tr -d` 调用；`memtrim` 生成脚本不含 `awk` 并包含 `MemAvailable:`。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**37 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 37、`test_ui_details` 76、`test_core_logic` 31、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 9、`test_code_quality` 7、`test_size_startup` 3，`test_glass_render` ALL PASS，`test_module_installer` 校验通过。
+- `git diff --check` 通过。未做真机 Android mksh / toybox `xargs -n` 批量参数计数验证。
+
+### 后续
+
+- 回收站每条记录仍 1 次 `du -sb`；回收站写入路径每条记录仍重写整个索引文件，可评估批量提交。
+- 下一轮可轮换到玻璃 GPU/UI/安全/体积启动/电池后台或补测试覆盖。

@@ -280,7 +280,7 @@ public final class Cleaner {
             + tabVar()
             + "adgod_find() { if adgod_pf; then find \"$@\" -printf 'S%s\\t%p\\0' 2>/dev/null; else find \"$@\" -print0 2>/dev/null; fi; }; "
             + "adgod_sum() { adgod_n=0; adgod_b=0; while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; case \"$adgod_y\" in ''|*[!0-9]*) adgod_y=0;; esac; adgod_n=$((adgod_n+adgod_x)); adgod_b=$((adgod_b+adgod_y)); done < \"$1\" 2>/dev/null; echo \"$adgod_n $adgod_b\"; }; "
-            + "adgod_count() { [ -s \"$1\" ] || { echo 0; return 0; }; tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c | tr -d ' '; }; "
+            + "adgod_count() { [ -s \"$1\" ] || { echo 0; return 0; }; adgod_c=$(tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c); set -- $adgod_c; echo \"${1:-0}\"; }; "
             + "adgod_rm_list() { adgod_l=$1; adgod_r=$2; [ -s \"$adgod_l\" ] || return 0; "
             +   "adgod_p=''; if [ \"$ADGOD_TRASH\" != 1 ] && printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then adgod_p='-P 4'; fi; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then "
@@ -299,19 +299,19 @@ public final class Cleaner {
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; "
             + "}; "
             + "adgod_rmdir_list() { adgod_l=$1; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
-            +   "if [ \"$ADGOD_EST\" = 1 ]; then xargs -0 -n 64 sh -c 'for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
-            +     "echo 1; done' sh < \"$adgod_l\" 2>/dev/null | wc -l | tr -d ' '; return 0; fi; "
-            +   "xargs -0 -n 64 sh -c 'for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
-            +     "rmdir \"$d\" 2>/dev/null && echo 1; done' sh < \"$adgod_l\" 2>/dev/null | wc -l | tr -d ' '; "
+            +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_c=$(xargs -0 -n 64 sh -c 'for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
+            +     "echo 1; done' sh < \"$adgod_l\" 2>/dev/null | wc -l); set -- $adgod_c; echo \"${1:-0}\"; return 0; fi; "
+            +   "adgod_c=$(xargs -0 -n 64 sh -c 'for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
+            +     "rmdir \"$d\" 2>/dev/null && echo 1; done' sh < \"$adgod_l\" 2>/dev/null | wc -l); set -- $adgod_c; echo \"${1:-0}\"; "
             + "}; "
             + "adgod_mv_list() { adgod_l=$1; adgod_d=$2; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_count \"$adgod_l\"; return 0; fi; "
-            +   "xargs -0 -n 32 sh -c " + q(uniqueMvFunction()
+            +   "adgod_c=$(xargs -0 -n 32 sh -c " + q(uniqueMvFunction()
             +     "dst=$1; shift; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
             +     "adgod_unique_dest \"$dst\" \"$f\"; [ -n \"$ADGOD_MV_DEST\" ] || continue; "
             +     "if mv -n \"$f\" \"$ADGOD_MV_DEST\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ] "
             +     "&& { [ -e \"$ADGOD_MV_DEST\" ] || [ -L \"$ADGOD_MV_DEST\" ]; }; then echo 1; fi; done")
-            +     " sh \"$adgod_d\" < \"$adgod_l\" 2>/dev/null | wc -l | tr -d ' '; "
+            +     " sh \"$adgod_d\" < \"$adgod_l\" 2>/dev/null | wc -l); set -- $adgod_c; echo \"${1:-0}\"; "
             + "}; ";
     }
 
@@ -980,9 +980,9 @@ public final class Cleaner {
         sb.append("for base in $bases; do [ -d \"$base\" ] || continue; find \"$base\" -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 >> \"$L\" 2>/dev/null; done; ");
         sb.append("total=$(adgod_count \"$L\"); ");
         sb.append("if [ \"$ADGOD_EST\" = 1 ]; then rm -rf \"$T\"; echo \"预估可优化数据库 $total 个\"; echo \"STAT=$total|0\"; else ");
-        sb.append("ok=$(xargs -0 -n 1 sh -c 'sq=$1; db=$2; [ -f \"$db\" ] || exit 0; own=$(stat -c %u:%g \"$db\" 2>/dev/null); ");
+        sb.append("adgod_c=$(xargs -0 -n 32 sh -c 'sq=$1; shift; for db in \"$@\"; do [ -f \"$db\" ] || continue; own=$(stat -c %u:%g \"$db\" 2>/dev/null); ");
         sb.append("if \"$sq\" \"$db\" \"").append(sql).append("\" >/dev/null 2>&1; then ");
-        sb.append("case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; echo 1; fi' sh \"$SQLITE\" < \"$L\" 2>/dev/null | wc -l | tr -d ' '); ");
+        sb.append("case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; echo 1; fi; done' sh \"$SQLITE\" < \"$L\" 2>/dev/null | wc -l); set -- $adgod_c; ok=${1:-0}; ");
         sb.append("rm -rf \"$T\"; echo \"扫描 $total 个库, 优化成功 $ok 个\"; echo \"STAT=$ok|0\"; fi; fi");
         return sb.toString();
     }
@@ -1417,11 +1417,11 @@ public final class Cleaner {
     private static String memTrimScript() {
         return head("内存整理")
             + "if [ \"$ADGOD_EST\" = 1 ]; then echo '预估：内存整理不删文件'; echo 'STAT=0|0'; else "
-            + "before=$(awk '/MemAvailable/{print $2}' /proc/meminfo 2>/dev/null); "
+            + "before=''; while read -r adgod_k adgod_v adgod_rest; do case \"$adgod_k\" in MemAvailable:) before=$adgod_v; break;; esac; done < /proc/meminfo 2>/dev/null; "
             + "case \"$before\" in ''|*[!0-9]*) before=0;; esac; "
             + "sync 2>/dev/null; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; "
             + "am kill-all >/dev/null 2>&1; sleep 1; "
-            + "after=$(awk '/MemAvailable/{print $2}' /proc/meminfo 2>/dev/null); "
+            + "after=''; while read -r adgod_k adgod_v adgod_rest; do case \"$adgod_k\" in MemAvailable:) after=$adgod_v; break;; esac; done < /proc/meminfo 2>/dev/null; "
             + "case \"$after\" in ''|*[!0-9]*) after=0;; esac; "
             + "echo \"可用内存 $((before/1024))MB -> $((after/1024))MB\"; "
             + "echo 'STAT=0|0'; fi";
