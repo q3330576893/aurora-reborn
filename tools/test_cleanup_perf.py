@@ -940,6 +940,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "storage")
         self.assertNotIn("adgod_storage_b64", script)
         self.assertIn('adgod_storage_enc "$T/dpath" "$T/enc"', script)
+        self.assertNotIn("| base64 -d", script)
+        self.assertNotIn("| awk -v size", script)
+        self.assertIn('base64 -d < "$T/b64"', script)
+        self.assertIn('> "$T/fmt"', script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         ranked = [l for l in result.stdout.splitlines() if " MB " in l]

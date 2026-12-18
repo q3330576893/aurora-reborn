@@ -3330,3 +3330,26 @@
 
 - `storageScan` TOP 展示每条仍 `printf | base64 -d` 解码一次（含子壳），可评估复用文件入参解码并在非长效临时文件上读取。
 - 主题 E（协议解析 helper 去重）/主题 H（补测试覆盖）仍待轮换。
+
+## 第 117 轮（2026-12-19）— 主题 A/H：存储分析 TOP 解码与展示去管道子壳
+
+### 调研
+
+- 接续第 116 轮后续项：`storageScan` TOP30 展示循环每条仍 `adgod_path=$(printf '%s' "$adgod_encoded" | base64 -d && printf '.')`（管道左侧子壳）与 `adgod_fmt=$(printf '%s\n' "$adgod_path" | awk …)`（再一条管道与子壳），每条最多 2 次额外子壳。
+- 改为：内建 `printf '%s' > "$T/b64"` 落盘后 `adgod_path=$(base64 -d < "$T/b64" … && printf '.')`；展示 awk 以 `LC_ALL=C awk -v size=… -v max=… '…' "$T/shown" > "$T/fmt"` 直接读临时路径文件，再用内建 `IFS="$ADGOD_TAB" read -r adgod_mb adgod_bar adgod_esc < "$T/fmt"` 取三字段（无尾换行时 `read` 仍赋值，故预先清空三变量）。写入/解码/格式化失败仍分别累加 `adgod_failed` 并继续，文案不变。
+
+### 改动
+
+- `Cleaner.java` 的 `storageScan` 展示循环改为临时文件入参解码与单 awk 输出，去掉 `printf | base64 -d` 与 `printf | awk` 两条管道命令替换。
+- `test_cleanup_perf.py` 的存储契约新增断言：脚本无 `| base64 -d`、无 `| awk -v size`，含 `base64 -d < "$T/b64"` 与 `> "$T/fmt"`（原 `base64` 调用次数与转义路径断言保留并全部通过）。
+
+### 验证
+
+- HEAD（第 116 轮）副本上脚本仍含两条管道命令替换，契约失败；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：217 项 unittest（cleanup_perf 61、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；TOP 展示格式、条形、`LC_ALL=C` 字节转义与部分结果计数不变；未改版本、不发包、不 push。
+
+### 后续
+
+- 存储分析 `/proc/uptime` 每项一次 `adgod_storage_now` 读取，可评估按需减少（需保留每项前预算判定语义）。
+- 主题 E（协议解析 helper 去重）/主题 H（补测试覆盖）仍待轮换。
