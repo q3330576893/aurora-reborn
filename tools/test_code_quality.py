@@ -284,8 +284,10 @@ class CodeQualityTest(unittest.TestCase):
         self.assertIn("appendPackageCacheDirs(sb, pkgs, false)", source)
         self.assertEqual(source.count("appendPackageCacheDirs"), 3)
         self.assertEqual(
-            source.count('String pmListLoop = "for p in $(pm list packages -3'), 1)
+            source.count('String pmListLoop = "while IFS= read -r p; do '), 1)
         self.assertEqual(source.count("sb.append(pmListLoop)"), 2)
+        self.assertIn("private static String packageParseSh()", source)
+        self.assertEqual(source.count("packageParseSh()"), 5)
         self.assertEqual(
             source.count('String selfSkip = "case \\"$p\\" in com.adgod.app) continue;; esac; "'), 1)
         self.assertEqual(source.count("append(selfSkip)"), 2)

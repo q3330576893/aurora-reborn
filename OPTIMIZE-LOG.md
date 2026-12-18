@@ -3736,3 +3736,26 @@
 - `dex2Script` 仍用 `$(pm list packages -3 | sed | tr)` 循环应用列表，可评估复用现有包列表解析片段。
 - `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
 - 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
+
+## 第 133 轮（2026-12-19）— 主题 A/E：Dex2oat 包列表复用 shell 解析，去 sed/tr 命令替换
+
+### 调研
+
+- `dex2Script` 预估与实际编译两处循环仍用 `for p in $(pm list packages -3 2>/dev/null | sed … | tr …)`：每次任务起命令替换子壳与 sed/tr 管道，且预估/实际分支重复一份列表解析代码。
+- 第 132 轮已有 `packageParseSh()`（`adgod_pkg_lines` 去 `package:` 前缀与行尾 CR）。可让 dex2 初始化临时目录后把 `pm` 原始输出写入 `$T/pmraw`、`adgod_pkg_lines` 规范化到 `$T/pkgs`，再在分支内用 `while IFS= read -r p` 在当前 shell 读取，保证 `c`/`n` 计数在当前 shell 累积；各分支末尾清理 `$T`，invalid 配置仍提前 fail-closed 不生成脚本片段。
+
+### 改动
+
+- `Cleaner.java` 的 `dex2Script`：`head + tmpInit + packageParseSh`，预估与实际分支分别将 `pm list packages -3` 落到 `$T/pmraw` 并由 `adgod_pkg_lines` 生成 `$T/pkgs`，`for` 循环改为 `while IFS= read -r p; do … done < "$T/pkgs"`；`cmd` 缺失、预估、实际结束均 `rm -rf "$T"`。模式匹配、自跳过、加速/回退参数与 STAT 口径不变。
+- `tools/test_core_logic.py` 的 Dex2oat 实际过滤用例新增脚本契约（无 `| sed`/`| tr`、含 `adgod_pkg_lines`）与运行后 `/data/local/tmp` 无 `.adgod.*` 残留断言。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）rc=0：core_logic 35、cleanup_perf 65、ui_details 78 等，glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；Dex2oat 加速/强制参数、通配过滤、自跳过、预估口径与非法配置 fail-closed 回归通过；未改版本、不发包、不 push。
+
+### 后续
+
+- `dbScript` 的 `total=$(adgod_count "$L")` 仍用 `tr|wc` 统计 NUL 列表，可评估 shell 内建计数或复用。
+- `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
+- 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。

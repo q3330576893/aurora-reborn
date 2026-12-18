@@ -1074,14 +1074,14 @@ public final class Cleaner {
         boolean accel = "1".equals(val(cfg, "加速编译"));
         String force = "0".equals(val(cfg, "强制重新编译")) ? "" : " -f";
         String patternCase = pattern == null ? "" : "case \"$p\" in " + pattern + ") ;; *) continue;; esac; ";
-        String pmListLoop = "for p in $(pm list packages -3 2>/dev/null | sed 's/^package://' | tr -d '\\r'); do ";
+        String pmListLoop = "while IFS= read -r p; do ";
         String selfSkip = "case \"$p\" in com.adgod.app) continue;; esac; ";
         StringBuilder sb = new StringBuilder();
-        sb.append(head("Dex2oat 编译 (" + mode + ")"));
-        sb.append("if ! command -v cmd >/dev/null 2>&1; then echo 'cmd 不存在，跳过'; echo 'STAT=0|0'; ");
-        sb.append("elif [ \"$ADGOD_EST\" = 1 ]; then c=0; ");
+        sb.append(head("Dex2oat 编译 (" + mode + ")")).append(tmpInit()).append(packageParseSh());
+        sb.append("if ! command -v cmd >/dev/null 2>&1; then echo 'cmd 不存在，跳过'; echo 'STAT=0|0'; rm -rf \"$T\"; ");
+        sb.append("elif [ \"$ADGOD_EST\" = 1 ]; then pm list packages -3 2>/dev/null > \"$T/pmraw\"; adgod_pkg_lines \"$T/pmraw\" > \"$T/pkgs\"; c=0; ");
         sb.append(pmListLoop).append(selfSkip).append(patternCase);
-        sb.append("c=$((c+1)); done; echo \"预估可编译应用 $c 个\"; echo \"STAT=$c|0\"; else n=0; ");
+        sb.append("c=$((c+1)); done < \"$T/pkgs\"; echo \"预估可编译应用 $c 个\"; echo \"STAT=$c|0\"; rm -rf \"$T\"; else pm list packages -3 2>/dev/null > \"$T/pmraw\"; adgod_pkg_lines \"$T/pmraw\" > \"$T/pkgs\"; n=0; ");
         sb.append(pmListLoop).append(selfSkip).append(patternCase);
         sb.append("ok=0; ");
         if (accel) {
@@ -1089,7 +1089,7 @@ public final class Cleaner {
         }
         sb.append("[ \"$ok\" = 0 ] && cmd package compile -m ").append(mode).append(force).append(" \"$p\" >/dev/null 2>&1 && ok=1; ");
         sb.append("if [ \"$ok\" = 1 ]; then n=$((n+1)); echo \"  编译 $p\"; fi; ");
-        sb.append("done; echo \"已编译应用 $n 个\"; echo \"STAT=$n|0\"; fi");
+        sb.append("done < \"$T/pkgs\"; echo \"已编译应用 $n 个\"; echo \"STAT=$n|0\"; rm -rf \"$T\"; fi");
         return sb.toString();
     }
 

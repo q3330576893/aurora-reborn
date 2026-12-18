@@ -1227,9 +1227,14 @@ class CoreLogicTest(unittest.TestCase):
         self.write_cfg("dex2oat.md",
                        "编译模式=speed-profile\n编译应用=com.example.*\n"
                        "强制重新编译=0\n加速编译=0\n")
-        result = self.run_script(self.sandbox(self.java("script", "dex2")), bindir)
+        dex_script = self.sandbox(self.java("script", "dex2"))
+        self.assertNotIn("| sed 's/^package://'", dex_script)
+        self.assertNotIn("| tr -d", dex_script)
+        self.assertIn("adgod_pkg_lines", dex_script)
+        result = self.run_script(dex_script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=1|0", result.stdout)
+        self.assertEqual(list(self.restricted.glob(".adgod.*")), [])
         calls = cmd_log.read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(calls), 1, calls)
         self.assertIn("package compile -m speed-profile com.example.a", calls[0])
