@@ -823,7 +823,7 @@ class UiDetailsTest(unittest.TestCase):
         hero = extract_fun_body(main, "Hero", marker="private fun ")
         self.assertIn('Modifier.targetText("${state.totalItems} 项")', hero)
         self.assertIn('Modifier.targetText("释放 ${AppState.human(state.totalBytes)}")', hero)
-        self.assertIn("Text(items.toString()", hero)
+        self.assertIn("append(items.toString())", hero)
         self.assertIn('Text("释放 ${AppState.human(released)}"', hero)
         stats = extract_fun_body(main, "StatsRow", marker="private fun ")
         self.assertIn("semanticValue = AppState.human(state.totalBytes)", stats)
@@ -1775,6 +1775,27 @@ class UiDetailsTest(unittest.TestCase):
         self.assertEqual(actions.count("minHeight = 48.dp"), 2)
         for forbidden in ("state.saveConfig()", "RootShell", "RootEnv", "File(", "maxLines =", "TextOverflow", "Modifier.weight"):
             self.assertNotIn(forbidden, rule)
+
+    def test_round82_hero_counter_and_unit_share_one_wrapping_text_layout(self):
+        hero = extract_fun_body(MAIN.read_text(), "Hero", marker="private fun ")
+        self.assertIn("val unitStyle = MochiTheme.textStyles.body.toSpanStyle()", hero)
+        counter = extract_kotlin_block(hero, "val countText = buildAnnotatedString")
+        self.assertIn("append(items.toString())", counter)
+        self.assertIn("pushStyle(unitStyle)", counter)
+        self.assertIn('append(" 项")', counter)
+        self.assertIn("pop()", counter)
+        self.assertLess(counter.index("append(items.toString())"), counter.index("pushStyle(unitStyle)"))
+        self.assertIn("BasicText(countText,", hero)
+        self.assertIn("MochiTheme.textStyles.displayMedium.copy(color = MochiTheme.colorScheme.onSurface)", hero)
+        self.assertNotIn("\n            Text(countText,", hero)
+        self.assertIn('Modifier.targetText("${state.totalItems} 项")', hero)
+        self.assertNotIn('Text(" 项"', hero)
+        self.assertNotIn("verticalAlignment = Alignment.Bottom", hero)
+        for forbidden in ("maxLines =", "softWrap = false", "TextOverflow.Ellipsis", "fontSize =", "substring("):
+            self.assertNotIn(forbidden, hero)
+        self.assertIn("rollingCount(state.totalItems)", hero)
+        self.assertIn("enabled = !state.running", hero)
+        self.assertIn("state.confirmAll()", hero)
 
     def test_round81_rule_disclosure_exposes_real_expanded_state_and_action(self):
         dialogs = extract_fun_body(MAIN.read_text(), "Dialogs", marker="private fun ")

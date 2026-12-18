@@ -2495,3 +2495,27 @@
 ### 后续
 
 - 首页累计处理仍用固定 Row 放超大数字与单位；Long 极值/大字/窄宽可能截断，应该保留完整累计值并按内容换行，而非缩字或显示省略号。
+
+## 第 82 轮（2026-12-18）— 主题 D/H：首页累计值与单位共享自然换行
+
+### 调研
+
+- 实读 SD Maid SE DashboardHeroCard.kt:106-109、173-203（GPL-3.0，48f4871，仅阅读）：数字和小号单位可合为一个带 Span 的句子，卡片自然高度；不采用其 maxLines=1 与省略，因为本地累计值应完整保留。
+- 核对 mochi Text.kt:40-68：公开 Text 仅接受 String，不能把 AnnotatedString 直接传入；本地改用已存在的 Compose BasicText，显式主题前景色，单位 Span 取原 body 样式。
+- 对照 GitHub Primer Dialog.module.css:359-372 的自然正文高度原则，以及 LeiBox 稳定后停帧原则；不照搬样式、上游代码或另加动效。
+
+### 改动
+
+- 首页累计值与“项”不再是固定 Row 的两个独立 Text，改成唯一 BasicText、数字大号/单位小号 Span；在窄宽与大字时允许整个文本自然换行，不抢占单位剩余宽度。
+- 保留 rollingCount、完整数字、原 unit 颜色与真实 totalItems 的单一读屏语义，不缩字、不截断、不改统计存储/一键清理确认逻辑。
+- 更新原动画数字合同到真实 append 接线，本轮契约先失败再实现，额外核对依赖签名，避免静态测试通过却误调用不存在的 mochi 重载。
+
+### 验证
+
+- 串行全部 12 个 tools/*.py 均 rc=0：166 项 unittest（UI 73），glass ALL PASS、安装器检查通过；图标硬盘隔离，git diff --check 通过。
+- Android 构建继续定位到真实错误：使用当前代理配置、有限网络超时并过滤调试输出，AGP plugin marker 的 HTTPS GET 报 SocketTimeoutException: Read timed out；不是 Kotlin 源码编译错误，也没有依据降级版本或关闭证书校验。
+- 未进入 Android Kotlin 编译，未做真实 Long 极值文本测量/窄屏大字设备验收；源码合同不等同布局验收。不改版本、不发包、不 push。
+
+### 后续
+
+- Settings 性能记录的开关行需复核键盘操作：不要让整行点击与独立 Switch 形成重复焦点或双重动作。
