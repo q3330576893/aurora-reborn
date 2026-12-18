@@ -597,6 +597,44 @@ class CleanupPerfTest(CleanerSandboxTest):
         greps = [l for l in log.read_text().splitlines() if l.startswith("grep ")]
         self.assertEqual(len(greps), 1, greps)
 
+    # ------------------------------------------------ round 100 corpse selection batched du
+
+    def test_corpse_selection_batches_du_across_leftover_dirs(self):
+        bindir, log = self._corpse_fixture()
+        self.wrappers("du")
+        result = self.run_script(self.export("scanlist", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        expected = {str(self.sd / "Android" / "data" / n)
+                    for n in ("com.stale.one", "com.stale.two", "a.b")}
+        self.assertEqual(self.parse_scan_items(result.stdout), expected)
+        du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
+        self.assertEqual(len(du_calls), 1, du_calls)
+
+    def test_corpse_selection_du_failure_falls_back_per_dir(self):
+        import shlex
+        import shutil
+        bindir, log = self._corpse_fixture()
+        self.wrappers("du")
+        real_du = shutil.which("du")
+        wrapper = bindir / "du"
+        wrapper.write_text("#!/bin/sh\n"
+                           f"printf '%s\\n' \"du $*\" >> '{log}'\n"
+                           "if [ $# -gt 2 ]; then exit 1; fi\n"
+                           f"exec {shlex.quote(real_du)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("scanlist", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = {str(self.sd / "Android" / "data" / n)
+                    for n in ("com.stale.one", "com.stale.two", "a.b")}
+        self.assertEqual(self.parse_scan_items(result.stdout), expected)
+        sizes = [l.split("\t")[1] for l in result.stdout.splitlines()
+                 if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(sizes), 3, sizes)
+        self.assertTrue(all(int(s) > 0 for s in sizes), sizes)
+        du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
+        self.assertGreaterEqual(len(du_calls), 4, du_calls)
+
     # ------------------------------------------------ round 91 drop cut from du sizes
 
     def test_cachetop_selection_and_delete_parse_du_without_cut(self):

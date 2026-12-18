@@ -2936,3 +2936,26 @@
 
 - `corpseScan` 勾选列表仍逐目录 `du -sk`，可接入批量 du + 行数对齐回退（报告端带 `timeout 10`，需保留单目录超时语义）。
 - `corpseScan` 报告每个疑似残留目录仍各 fork 一次 `du` 与 `stat`，可评估在保留单目录超时的前提下减少 `stat` 或合并展示 awk。
+
+## 第 100 轮（2026-12-19）— 主题 A/H：疑似残留勾选候选批量 du
+
+### 调研
+
+- 接续第 96/99 轮后续项：`scanListScript("corpse")` 对每个未匹配已安装包的残留目录逐次 fork `du -sk`；与 cachetop 同样可用批量 `du` 降低进程数。
+- 残留候选目录经过既有包名校验（仅 `[A-Za-z0-9_.]`）后可安全按行写入 `$T/dirs`；每批 32 个目录一次 `du -sk "$@"`，`awk END{print NR}` 校验行数等于参数数后按位置对齐并 `adgod_emit_item`，失配（目录消失/du 失败）回退逐目录 `du`，失败目录仍按原语义报大小 0；协议与 `ADGOD_SCAN_DONE` 完成标记不变（worker 失败即 `exit 1`）。
+
+### 改动
+
+- `Cleaner.java` 新增 `corpseBatchBody()`；`scanListScript("corpse")` 先收集残留目录到 `$T/dirs`，再走 `xargs -n 32` 批量 worker（内联 `selectionProtocolFunctions()`），保留原包名/系统/已安装过滤与 `du` 字节换算 `kb*1024`。
+- `test_cleanup_perf.py` 新增 2 项契约：3 个残留目录只调用 1 次 `du` 且候选集合正确；批量 `du` 被伪造拒绝（多参数即失败）时回退逐目录调用（≥4 次）且 3 项大小均 >0。
+
+### 验证
+
+- HEAD（第 99 轮）副本上旧实现为 3 次逐目录 du，两条契约均失败；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：205 项 unittest（cleanup_perf 51、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- `corpseScan` 报告仍逐目录 `timeout 10 du -sk` 与 `stat -c %y`（需保留单目录超时语义），可批量 `stat` 或在保留超时的前提下减少重复 fork。
+- `storageScan` 展示路径清洗仍每项一次 `awk`，可评估把路径转义并入 shell 或复用单次 awk。

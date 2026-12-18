@@ -1666,6 +1666,23 @@ public final class Cleaner {
             + "rm -f \"$adgod_dup\" 2>/dev/null; ";
     }
 
+    /** corpse 勾选候选：每批 32 个残留目录一次 du -sk，行数逐项对齐失败则逐目录回退（失败目录仍报 0）。 */
+    private static String corpseBatchBody() {
+        return "adgod_tmp=$1; shift; adgod_n=$#; adgod_dup=\"$adgod_tmp/du.$$\"; adgod_ok=0; "
+            + "if [ \"$adgod_n\" -gt 0 ]; then du -sk \"$@\" > \"$adgod_dup\" 2>/dev/null; "
+            + "adgod_lines=$(awk 'END{print NR}' \"$adgod_dup\" 2>/dev/null); "
+            + "case \"$adgod_lines\" in ''|*[!0-9]*) adgod_lines=0;; esac; "
+            + "[ \"$adgod_lines\" = \"$adgod_n\" ] && adgod_ok=1; fi; "
+            + "if [ \"$adgod_ok\" = 1 ]; then "
+            + "while IFS= read -r adgod_line; do f=$1; shift; "
+            + "sz=${adgod_line%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
+            + "adgod_emit_item \"$sz\" \"$f\" || exit 1; done < \"$adgod_dup\"; "
+            + "else for f in \"$@\"; do usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; "
+            + "case \"$sz\" in ''|*[!0-9]*) sz=0;; *) sz=$((sz*1024));; esac; "
+            + "adgod_emit_item \"$sz\" \"$f\" || exit 1; done; fi; "
+            + "rm -f \"$adgod_dup\" 2>/dev/null; ";
+    }
+
     /** 返回完整、无歧义的当前候选；不做任何文件处理。 */
     public static String scanListScript(Context c, String id) {
         if (!isSelectable(id)) return "echo '该任务不支持勾选处理' >&2; exit 1";
@@ -1686,14 +1703,16 @@ public final class Cleaner {
             body = "pm list packages --user 0 > \"$T/packages\" 2>/dev/null || exit 1; "
                     + "grep -q '^package:' \"$T/packages\" || exit 1; "
                     + "installed=\"|$(sed 's/^package://' \"$T/packages\" | tr -d '\\r' | tr '\\n' '|')\"; "
+                    + ": > \"$T/dirs\" || exit 1; "
                     + "for base in '" + SD + "/Android/data' '" + SD + "/Android/obb' /data/data; do "
                     + "[ -d \"$base\" ] || continue; for f in \"$base\"/*; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "
                     + "pkg=${f##*/}; case \"$pkg\" in *[!A-Za-z0-9_.]*|.*|*.|*..*) continue;; esac; "
                     + "case \"$pkg\" in *.*) ;; *) continue;; esac; "
                     + "case \"$pkg\" in android|com.android.*|com.google.android.*) continue;; esac; "
                     + "case \"$installed\" in *\"|$pkg|\"*) continue;; esac; "
-                    + "usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; *) sz=$((sz*1024));; esac; "
-                    + item + "done; done; ";
+                    + "printf '%s\\n' \"$f\" >> \"$T/dirs\" || exit 1; done; done; "
+                    + "if [ -s \"$T/dirs\" ]; then xargs -n 32 sh -c "
+                    + q(selectionProtocolFunctions() + corpseBatchBody()) + " sh \"$T\" < \"$T/dirs\" || exit 1; fi; ";
         } else if ("dupscan".equals(id)) {
             int minMb = valInt(cfg(c, "scan.md"), "重复最小MB", 1);
             body = selectionFind(SD, "-type f -size +" + minMb + "M", false)
