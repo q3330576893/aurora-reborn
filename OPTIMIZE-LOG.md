@@ -2519,3 +2519,27 @@
 ### 后续
 
 - Settings 性能记录的开关行需复核键盘操作：不要让整行点击与独立 Switch 形成重复焦点或双重动作。
+
+## 第 83 轮（2026-12-18）— 主题 D/H：开关行的名称与状态各说一次
+
+### 调研
+
+- 实读 GitHub Primer `Checkbox.tsx:55-118`（MIT）：可访问状态始终从真实 `checked`/`indeterminate` 推导并同步写回 `aria-checked`，名称来自 label 关联，不额外复制一份字符串。
+- 用 python 正则抽取 LeiBox `liquid-glass-switch.html:379` 的开关实现：`role:"switch"` + `focus:"tab-stop"` + `aria-checked:String(a.checked)`，`aria-labelledby` 指向真实可见 label，`omega:16 / zeta:.6` 弹簧；`shift-slot` 细节不移植。核心机制是「名字来自可见文字、状态来自真实布尔、只有一个 tab 停靠点」，只借鉴机制，不复制上游代码。
+- 并行子代理（max 推理）：test-design（omniai，exit=0）产出轮次断言设计，采用其「按 title 唯一定位目标行 → 取真实 MochiSwitch → 比对 stateDescription 条件与 checked 同源、行级操作数=0、额外焦点=0」的检查骨架，并据此收窄旧 Round 44 对 contentDescription 的逐字断言；primer-switch / ui-review / leibox-switch / mochi-row 三个切片超时或 503，未形成最终报告，参数与结论由主代理复核代码得出。
+
+### 改动
+
+- 设置页「帧时间记录与导出」与配置编辑器 switch 行的开关，不再用 contentDescription 重复一遍行标题，改为从真实布尔给出「已开启/已关闭」stateDescription；MochiListRow 本就合并子节点，名字仍由可见标题提供，一次朗读即可得知名称与状态。
+- 配置编辑器 switch 行显式 `semantics(mergeDescendants = true) {}`，让「标题 + 说明 + 开关」成为一个可访问节点；只有一个开关、一个 onCheckedChange，行本身没有 onClick/clickable/toggleable，也没有新增 focusable。
+- 视觉文字、副标题、单一原生控件与批次草稿写入路径（`line.value = if (it) "1" else "0"`）原样保留；不动持久化、导出与统计。
+
+### 验证
+
+- 新契约先在旧 HEAD 上复现失败（`contentDescription =` 仍存在），实现后通过；旧 Round 44 的逐字断言按新语义收窄，未删除其余检查。
+- 串行全部 12 个 tools/*.py 均 rc=0：167 项 unittest（UI 74），glass ALL PASS、installer --check 通过；图标硬盘沙盒，git diff --check 通过。
+- 无 Android/Kotlin 编译与真机 TalkBack 朗读验收：本轮是源码合同，不能证明合并后的朗读顺序与焦点顺序在设备上确实如此。未改版本、不发包、不 push。
+
+### 后续
+
+- 开关行已无重复名称，但「性能记录」被切换后没有任何就地确认或错误路径提示；应复核关闭记录时是否丢弃已采集数据、以及大字体下副标题两行截断是否会让用户看不到实际状态变化。
