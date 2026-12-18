@@ -1813,7 +1813,8 @@ public final class Cleaner {
         for (String[] entry : entries) {
             String path = entry[0], root = entry[1];
             String encoded = android.util.Base64.encodeToString(path.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
-            sb.append("f=").append(q(path)).append("; e=").append(q(encoded)).append("; ");
+            sb.append("f=").append(q(path)).append("; e=").append(q(encoded)).append("; ")
+                    .append("adgod_name=$f; adgod_name=${adgod_name%%\"$ADGOD_LF\"*}; adgod_name=${adgod_name%%\"$ADGOD_CR\"*}; ");
             if (setLookup) {
                 sb.append("adgod_hit=0; case \"$adgod_allowed\" in *\"|$e|\"*) adgod_hit=1;; esac; ");
             } else {
@@ -1829,13 +1830,13 @@ public final class Cleaner {
                     : "sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
             if (trash) {
                 sb.append("i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; ");
-                sb.append("if adgod_trash_move \"$f\" \"$dest\"; then n=$((n+1)); printf '已移入回收站 %s\\n' \"$(adgod_disp \"$f\")\"; else adgod_selection_failed=1; printf '移入回收站失败 %s\\n' \"$(adgod_disp \"$f\")\" >&2; fi; ");
+                sb.append("if adgod_trash_move \"$f\" \"$dest\"; then n=$((n+1)); printf '已移入回收站 %s\\n' \"$adgod_name\"; else adgod_selection_failed=1; printf '移入回收站失败 %s\\n' \"$adgod_name\" >&2; fi; ");
             } else {
                 sb.append(dirs ? "if rm -rf \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then "
                         : "if rm -f \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then ");
-                sb.append("n=$((n+1)); b=$((b+sz)); printf '已删除 %s\\n' \"$(adgod_disp \"$f\")\"; else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$(adgod_disp \"$f\")\" >&2; fi; ");
+                sb.append("n=$((n+1)); b=$((b+sz)); printf '已删除 %s\\n' \"$adgod_name\"; else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$adgod_name\" >&2; fi; ");
             }
-            sb.append("fi; else printf '跳过不再匹配或越界的候选 %s\\n' \"$(adgod_disp \"$f\")\" >&2; fi; ");
+            sb.append("fi; else printf '跳过不再匹配或越界的候选 %s\\n' \"$adgod_name\" >&2; fi; ");
         }
         sb.append("echo \"处理 $n 项, $b 字节\"; echo \"STAT=$n|$b\"; [ \"$adgod_selection_failed\" = 0 ]");
         return sb.toString();

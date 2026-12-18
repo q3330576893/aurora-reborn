@@ -834,6 +834,9 @@ class CoreLogicTest(unittest.TestCase):
             script = script.replace(b64(dev), b64(str(actual)))
         self.assertIn('case "$adgod_allowed" in', script)
         self.assertNotIn('grep -Fxq "$e"', script)
+        self.assertNotIn('$(adgod_disp "$f")', script)
+        self.assertIn('adgod_name=${adgod_name%%"$ADGOD_LF"*}', script)
+        self.assertIn('adgod_name=${adgod_name%%"$ADGOD_CR"*}', script)
         import shlex
         import shutil
         bindir = self.root / "bin"

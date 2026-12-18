@@ -3238,3 +3238,26 @@
 
 - `deleteSelectedScript` 回收站模式下 `adgod_disp` 命令替换仍每项一个子壳，可评估直接内联清洗（同第 104 轮 brokenlink）。
 - 主题 E（去重解析 helper）与 H（补测试）仍待轮换。
+
+## 第 113 轮（2026-12-19）— 主题 A/H：勾选删除显示名内联展开，去每项子壳
+
+### 调研
+
+- 接续第 112 轮后续项：`deleteSelectedScript` 每条删除/移入回收站/跳过/失败提示都写 `\"$(adgod_disp \"$f\")\"`，命令替换为每个选中（及被跳过）路径 fork 一个子壳，只为执行内建 printf 的清洗函数。
+- 改为在拿到 `f=` 后立即内联一次清洗：`adgod_name=$f; adgod_name=${adgod_name%%"$ADGOD_LF"*}; adgod_name=${adgod_name%%"$ADGOD_CR"*};`（`ADGOD_LF`/`ADGOD_CR` 已由 prelude 的 `displayShFunction()` 定义），各处 printf 直接引用 `$adgod_name`；显示截断口径（首个换行/回车之前）与原 `adgod_disp` 逐字符一致，真实删除/回收路径仍用原始 `$f`。
+
+### 改动
+
+- `Cleaner.java` 的 `deleteSelectedScript` 每个路径生成 `adgod_name` 内联清洗，替换原有 4 处 `$(adgod_disp "$f")` 命令替换。
+- `test_core_logic.py` 的删除契约新增断言：脚本无 `$(adgod_disp "$f")`，并含两条 `adgod_name=${adgod_name%%…}` 清洗语句（原有 `STAT=2|8`、跳过/拒绝与 grep/readlink 计数断言不变）。
+
+### 验证
+
+- HEAD（第 112 轮）副本上脚本仍有 `$(adgod_disp "$f")`，契约失败；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：214 项 unittest（core_logic 31、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；含 TAB/换行的特殊文件名在既有用例中显示为截断前内容且其余项计数/删除结果不变；未改版本、不发包、不 push。
+
+### 后续
+
+- `deleteSelectedScript` 非回收站模式每项仍一次 `stat -c %s`（或 `du -sk`）取大小，可在筛选后按批统计（需保持逐项跳过/失败语义）。
+- 主题 E（协议解析 helper 去重）与 H（补测试）仍待轮换。
