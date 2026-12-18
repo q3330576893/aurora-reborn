@@ -188,6 +188,29 @@ class SecuritySafetyTest(CleanerSandboxTest):
         lines = (self.index_dir / "index.tsv").read_text().splitlines()
         self.assertEqual(len(lines), 2)
 
+    def test_trash_unlock_releases_flock_and_exit_trap_cleans_work_files(self):
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        helper = self.trash_helper
+        overrides = (
+            f"\nADGOD_SD={shlex.quote(str(self.sd))}\n"
+            f"ADGOD_TRASH_DIR={shlex.quote(str(trash))}\n"
+            f"ADGOD_INDEX_DIR={shlex.quote(str(self.index_dir))}\n"
+        )
+        cmd = (
+            helper + overrides
+            + "\nadgod_lock_index || exit 1\n"
+            + "adgod_b64_fill 'payload' || exit 1\n"
+            + "adgod_unlock_index\n"
+            + "if flock -n \"$ADGOD_INDEX_DIR/lock\" true; then echo RELOCKED; else echo STILL_HELD; fi\n"
+        )
+        result = subprocess.run(SHELL, input=cmd, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("RELOCKED", result.stdout)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
     def test_trash_permanent_delete_requires_confirmation(self):
         source = (REPO / "app/src/com/adgod/app/MainActivity.kt").read_text()
         body = re.search(r"    fun trashSelected\(restore: Boolean\) \{\n(.*?)\n    \}\n",

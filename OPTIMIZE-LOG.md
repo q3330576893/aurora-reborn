@@ -3657,3 +3657,29 @@
 - 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
 - `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
 - 勾选协议 `adgod_b64_enc`/`adgod_b64` 薄包装目前仅测试/兼容路径使用，可评估是否还有未覆盖调用点。
+
+## 第 130 轮（2026-12-19）— 主题 A/C：回收站解锁改 fd 关闭释放，工作文件清理移到 EXIT trap
+
+### 调研
+
+- 回收站 `adgod_trash_move` 每移入一个文件都要加锁/解锁一次；`adgod_unlock_index` 原先同时执行外部 `flock -u 1 >&9` 与 `rm -f .work.*`，每次解锁多启动 2 个外部进程（批量回收 N 个文件即多 2N 个进程）。
+- Linux flock 锁属于打开文件描述；锁期间所有外部命令均同步执行并已退出，关闭持有锁的 FD 9 即可释放锁。工作文件（`.work.$$.in/.out/.dec/.dec.out`）都在应用私有 0700 索引目录内，可在脚本退出时由 EXIT trap 一次清理，不必每次解锁都 fork `rm`。
+
+### 改动
+
+- `Cleaner.java` 的 `trashShellFunctions`：
+  - 新增 `adgod_cleanup_work` 与 `trap 'adgod_cleanup_work' EXIT`，统一清理本进程四个工作文件（xargs worker 各自 trap 清理自己的 PID 文件）。
+  - `adgod_unlock_index` 简化为 `exec 9>&-`，通过关闭锁 FD 释放 flock；`adgod_lock_index` 的加锁与失败清理路径保持不变。
+- `tools/test_core_logic.py` 更新工作文件契约断言：检查 trap/cleanup 函数及解锁形式，保留运行后无 `.work.*` 残留断言。
+- `tools/test_security_safety.py` 新增 `test_trash_unlock_releases_flock_and_exit_trap_cleans_work_files`：在真实 helper 中加锁、写工作文件、解锁后用 `flock -n` 验证锁已释放，进程退出后断言无 `.work.*` 残留。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）rc=0：security_safety 10、core_logic 35、cleanup_perf 63、ui_details 78 等，glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；`adgod_trash_move` 失败回滚、索引迁移与恢复/清空回归通过；未改版本、不发包、不 push。
+
+### 后续
+
+- `adgod_trash_move` 每个文件仍做一次 flock 加锁与整索引原子重写（安全语义保留），可评估批内缓冲且不破坏中断可恢复性。
+- `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
+- 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
