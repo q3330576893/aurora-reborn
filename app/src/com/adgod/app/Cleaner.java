@@ -321,7 +321,7 @@ public final class Cleaner {
             + "ADGOD_INDEX_DIR='/data/data/com.adgod.app/files/.adgod-recycle'\n"
             + "ADGOD_SD='/storage/emulated/0'\n"
             + "ADGOD_TAB=$(printf '\\t')\n"
-            + "adgod_b64() { adgod_encoded=$(printf '%s' \"$1\" | base64 2>/dev/null) || return 1; printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'; }\n"
+            + base64Functions() + "\n"
             + "adgod_path_present() { [ -e \"$1\" ] || [ -L \"$1\" ]; }\n"
             + "adgod_decode_path() {\n"
             + "    ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null; printf '.')\n"
@@ -468,7 +468,7 @@ public final class Cleaner {
             + "                        n=$((n+1)); adgod_keep=0; echo \"已恢复 $(adgod_disp \"$orig\")\"\n"
             + "                    else adgod_failure=1; echo \"恢复失败，索引已保留 $(adgod_disp \"$orig\")\" >&2; fi\n"
             + "                else\n"
-            + "                    adgod_sz=$(du -sb \"$dest\" 2>/dev/null | cut -f1); case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac\n"
+                                + "                    adgod_du=$(du -sb \"$dest\" 2>/dev/null) || adgod_du=''; adgod_sz=${adgod_du%%[!0-9]*}; case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac\n"
             + "                    if rm -rf \"$dest\" 2>/dev/null && ! adgod_path_present \"$dest\"; then\n"
             + "                        n=$((n+1)); b=$((b+adgod_sz)); adgod_keep=0; echo \"已永久删除 $(adgod_disp \"$orig\")\"\n"
             + "                    else adgod_failure=1; echo \"删除失败，索引已保留 $(adgod_disp \"$orig\")\" >&2; fi\n"
@@ -1436,8 +1436,22 @@ public final class Cleaner {
                 || "brokenlink".equals(id);
     }
 
+    /**
+     * base64 编码函数：优先 `base64 -w 0`（GNU/toybox 都支持），不支持时退回 tr 去换行。
+     * 探测结果缓存进 ADGOD_B64_OPT，每个脚本只探测一次；长路径换行不会破坏编码。
+     */
+    private static String base64Functions() {
+        return "if [ -z \"${ADGOD_B64_OPT+x}\" ]; then ADGOD_B64_OPT=''; "
+             + "base64 -w 0 </dev/null >/dev/null 2>&1 && ADGOD_B64_OPT='-w 0'; export ADGOD_B64_OPT; fi; "
+             + "adgod_b64() { adgod_encoded=$(printf '%s' \"$1\" | base64 $ADGOD_B64_OPT 2>/dev/null) || return 1; "
+             + "[ -n \"$ADGOD_B64_OPT\" ] || adgod_encoded=$(printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'); "
+             + "printf '%s' \"$adgod_encoded\"; }; ";
+    }
+
     private static String selectionProtocolFunctions() {
-        return "adgod_emit_item() { adgod_encoded=$(printf '%s' \"$2\" | base64 2>/dev/null | tr -d '\\r\\n'); [ -n \"$adgod_encoded\" ] || return 1; printf 'ADGOD_ITEM_B64\\t%s\\t%s\\n' \"$1\" \"$adgod_encoded\"; }; adgod_decode_item() { [ -n \"$1\" ] || return 1; ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null && printf '.') || return 1; ADGOD_DECODED=${ADGOD_DECODED%.}; [ -n \"$ADGOD_DECODED\" ] && [ \"$(printf '%s' \"$ADGOD_DECODED\" | base64 | tr -d '\\r\\n')\" = \"$1\" ]; }; ";
+        return base64Functions()
+            + "adgod_emit_item() { adgod_encoded=$(adgod_b64 \"$2\") || return 1; [ -n \"$adgod_encoded\" ] || return 1; printf 'ADGOD_ITEM_B64\\t%s\\t%s\\n' \"$1\" \"$adgod_encoded\"; }; "
+            + "adgod_decode_item() { [ -n \"$1\" ] || return 1; ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null && printf '.') || return 1; ADGOD_DECODED=${ADGOD_DECODED%.}; [ -n \"$ADGOD_DECODED\" ] && [ \"$(adgod_b64 \"$ADGOD_DECODED\")\" = \"$1\" ]; }; ";
     }
 
     /** 制表符变量：prelude 定义一次，其它脚本只读变量不再 fork。 */
@@ -1557,7 +1571,7 @@ public final class Cleaner {
             int minMb = valInt(cfg(c, "scan.md"), "重复最小MB", 1);
             body = selectionFind(SD, "-type f -size +" + minMb + "M", false)
                     + "{ " + selectionWorker("[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
-                        + "e=$(printf '%s' \"$f\" | base64 2>/dev/null | tr -d '\\r\\n'); [ -n \"$e\" ] || exit 1; "
+                        + "e=$(adgod_b64 \"$f\") || exit 1; [ -n \"$e\" ] || exit 1; "
                         + "printf '%s\\t%s\\n' \"$sz\" \"$e\" || exit 1; ")
                     + "} > \"$T/sized\" 2>/dev/null || exit 1; "
                     + "sort -n \"$T/sized\" > \"$T/sized.n\" || exit 1; "
@@ -1649,7 +1663,7 @@ public final class Cleaner {
             + "while IFS= read -r adgod_raw || [ -n \"$adgod_raw\" ]; do "
             + "adgod_parse_index_line \"$adgod_raw\" || continue; dest=$ADGOD_PARSED_DEST; orig=$ADGOD_PARSED_ORIG; "
             + "adgod_path_present \"$dest\" || continue; "
-            + "sz=$(du -sb \"$dest\" 2>/dev/null | cut -f1); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
+            + "adgod_du=$(du -sb \"$dest\" 2>/dev/null) || adgod_du=''; sz=${adgod_du%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
             + "printf 'ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n' \"$sz\" \"$(adgod_b64 \"$dest\")\" \"$(adgod_b64 \"$orig\")\"; "
             + "done < \"$ADGOD_INDEX_FILE\"; adgod_unlock_index; echo 'STAT=0|0'";
     }

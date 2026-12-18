@@ -2660,3 +2660,32 @@
 
 - `apkClean` / `thumbClean` / `logFilesScript` 等走 `adgod_rm_list` 的任务仍在预估与删除时逐文件 `stat`，可评估把内联大小传入删除/统计路径。
 - 回收站列表 `trashListScript` 每条记录两次 `base64` + 一次 `du`，可评估批量编码与并行测量。
+
+## 第 88 轮（2026-12-18）— 主题 A：base64 编码免 tr、回收站列表/消费免 cut
+
+### 接续核对与改动
+
+1. **`base64 -w 0` 能力探测（`base64Functions()`）**
+   - 新增共用片段：脚本内只探测一次 `base64 -w 0`，支持时直接输出无换行编码，不再为每次编码 fork `tr`；不支持时退回 `base64 | tr -d '\r\n'`，长路径换行仍被剥离。
+   - `selectionProtocolFunctions()` 的 `adgod_emit_item` / `adgod_decode_item`、`trashShellFunctions()` 的 `adgod_b64`、`dupscan` 勾选路径编码全部改走 `adgod_b64`。
+2. **回收站列表与消费去掉 `du | cut`**
+   - `trashListScript` 与 `adgod_consume_index` 删除路径由 `du -sb | cut -f1` 改为一次 `du -sb` + shell 前缀截取，少一次 `cut` 子进程；非法值仍回落 0。
+3. **测试与基准**
+   - `test_common` 的 Export 桩新增 `trashlist` 模式；`trash_shell_helper()` 同步提取 `base64Functions()`。
+   - `bench_cleanup.py` 合成树加入 120 条回收站索引与对象，新增 `trashlist:trashlist` 任务。
+   - 新增 3 项回归：长路径无 `tr`、`base64 -w` 不支持时回退 `tr`、回收站列表无 `cut`/`tr` 且解码字段正确。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**25 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：172 项 unittest（UI 76），`test_glass_render.py` ALL PASS，`test_module_installer.py --check` 通过。
+- `python3 tools/bench_cleanup.py --baseline-ref HEAD --files 48 --repeat 5`：
+  - `trashlist:trashlist`：median 3466.0ms → 2146.2ms，`cut` 120→0，输出摘要一致（`8a6c9d582947`）。
+  - `dupscan:scanlist`：median 1986.9ms → 880.9ms，输出摘要一致；其余任务输出摘要一致。
+  - 宿主 wall time 波动仍明显，耗时只作参考；`cut`/`tr`/`stat` 计数与输出摘要为确定性证据。
+- `git diff --check` 通过。未做真机 Android toybox `base64 -w 0` 兼容性验证（代码已带探测回退）。
+
+### 后续
+
+- `adgod_rm_list` 预估/删除仍逐文件 `stat`，可评估内联大小协议；回收站列表逐条 `du` 可评估并行测量。
+- `trashListScript` 仍对每条记录做两次 `base64 -d` 与一次重编码校验，可评估批量校验方案。

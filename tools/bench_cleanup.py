@@ -45,6 +45,19 @@ class Bench:
             directory.mkdir(exist_ok=True)
             (directory / f"u{i}.bin").write_bytes(bytes([i % 251]) * dup_bytes)
         (self.sd / "Download" / "chain" / "deep").mkdir(parents=True)
+        self.index = root / "private" / "recycle"
+        self.index.mkdir(parents=True)
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir()
+        import base64 as _b64
+        records = []
+        for i in range(120):
+            dest = trash / f"obj{i}"
+            dest.write_bytes(b"t" * (10 + i))
+            orig = self.sd / "Download" / f"old{i}.bin"
+            records.append("ADGOD_TRASH_V2\t" + _b64.b64encode(str(dest).encode()).decode()
+                           + "\t" + _b64.b64encode(str(orig).encode()).decode() + "\n")
+        (self.index / "index.tsv").write_text("".join(records))
         old = time.time() - 10 * 86400
         for i in range(24):
             p = self.sd / "Download" / f"old{i}.bin"
@@ -88,7 +101,8 @@ class Bench:
              "com.adgod.app.Export", mode, task],
             check=True, capture_output=True, text=True, timeout=30).stdout
         mapping = {"/storage/emulated/0": str(self.sd),
-                   "/data/local/tmp": str(self.root / "tmp")}
+                   "/data/local/tmp": str(self.root / "tmp"),
+                   "/data/data/com.adgod.app/files/.adgod-recycle": str(self.index)}
         pattern = re.compile("|".join(re.escape(k) for k in mapping))
         return pattern.sub(lambda m: mapping[m.group()], script)
 
@@ -140,6 +154,7 @@ def main() -> int:
         print(f"# files={args.files + 8} bytes_per_noise={args.dup_bytes} repeats={args.repeat}")
         for task, mode in (("dupscan", "script"), ("dupscan", "scanlist"),
                            ("bigfiles", "script"), ("oldfile", "script"),
+                           ("trashlist", "trashlist"),
                            ("emptydir", "estimate"), ("brokenlink", "scanlist")):
             baseline_output = None
             for label, classes in versions:

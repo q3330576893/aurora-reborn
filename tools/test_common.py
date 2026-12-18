@@ -147,6 +147,8 @@ CLEANER_STUBS = {
         "      List<String> paths = new ArrayList<String>();\n"
         "      for (int i = 2; i < args.length; i++) paths.add(args[i]);\n"
         "      System.out.print(Cleaner.deleteSelectedScript(ctx, args[1], paths));\n"
+        "    } else if (\"trashlist\".equals(mode)) {\n"
+        "      System.out.print(Cleaner.trashListScript());\n"
         "    }\n"
         "  }\n}\n"
     ),
@@ -179,15 +181,19 @@ def trash_shell_helper() -> str:
         r"    private static String trashShellFunctions\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
-    # trashShellFunctions() 复用 displayShFunction()（显示路径清洗），提取时一并编译。
+    # trashShellFunctions() 复用 displayShFunction()（显示路径清洗）与 base64Functions()，提取时一并编译。
     display = re.search(
         r"    private static String displayShFunction\(\) \{\n.*?^    \}",
+        source, re.M | re.S,
+    ).group()
+    base64_fn = re.search(
+        r"    private static String base64Functions\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
     with tempfile.TemporaryDirectory(prefix="adgod-trash-java-") as tmp:
         java = Path(tmp) / "TrashShell.java"
         java.write_text(
-            "public class TrashShell {\n" + display + "\n" + method
+            "public class TrashShell {\n" + display + "\n" + base64_fn + "\n" + method
             + "\npublic static void main(String[] args) {"
             + "System.out.print(trashShellFunctions());}\n}\n"
         )

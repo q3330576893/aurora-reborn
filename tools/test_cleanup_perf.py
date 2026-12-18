@@ -265,6 +265,56 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertEqual(fast.stdout, fallback.stdout)
 
+    # ------------------------------------------------ round 88 base64 -w 0 and no cut
+
+    def test_selection_long_path_uses_base64_w0_without_tr(self):
+        download = self.sd / "Download"
+        download.mkdir()
+        p = download / ("长" * 40 + ".apk")
+        p.write_bytes(b"apk")
+        bindir, log = self.wrappers("tr")
+        result = self.run_script(self.export("scanlist", "apkclean"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(p)})
+        self.assertFalse(log.exists(), "base64 -w 0 must avoid tr")
+
+    def test_selection_base64_without_w_falls_back_to_tr(self):
+        import shlex
+        import shutil
+        download = self.sd / "Download"
+        download.mkdir()
+        p = download / ("长" * 40 + ".apk")
+        p.write_bytes(b"apk")
+        bindir, log = self.wrappers("tr")
+        wrapper = bindir / "base64"
+        wrapper.write_text("#!/bin/sh\nfor a do [ \"$a\" != -w ] || exit 1; done\nexec "
+                           + shlex.quote(shutil.which("base64")) + ' "$@"\n')
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("scanlist", "apkclean"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(p)})
+        self.assertTrue(any(l.startswith("tr ") for l in log.read_text().splitlines()))
+
+    def test_trash_list_avoids_cut_and_tr(self):
+        from test_common import record
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir()
+        self.index_dir.mkdir(parents=True)
+        dest = trash / "obj1"
+        dest.write_bytes(b"x" * 12345)
+        orig = self.sd / "Download" / ("长" * 40 + ".bin")
+        (self.index_dir / "index.tsv").write_text(record(dest, orig))
+        bindir, log = self.wrappers("cut", "tr")
+        result = self.run_script(self.export("trashlist", "trashlist"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(lines), 1, result.stdout)
+        fields = lines[0].split("\t")
+        self.assertEqual(fields[1], "12345")
+        self.assertEqual(base64.b64decode(fields[2]).decode(), str(dest))
+        self.assertEqual(base64.b64decode(fields[3]).decode(), str(orig))
+        self.assertFalse(log.exists(), "trash list must avoid cut and tr")
+
     # ------------------------------------------------ round 10 merged find passes
 
     def find_calls(self, log):
