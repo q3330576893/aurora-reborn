@@ -3169,3 +3169,26 @@
 
 - `deleteSelectedScript` 的 `adgod_selection_safe` 仍对每个路径 fork 两次 `readlink -f`（root 与文件），可在同批次缓存 root realpath（需保持防符号链接逃逸语义）。
 - 主题 B/D/E 仍待轮换（第 108 轮后清理引擎连续多轮，下轮可优先 UI/玻璃侧可测项）。
+
+## 第 110 轮（2026-12-19）— 主题 B/D：玻璃沿边高光复用 drawWithCache 元素
+
+### 调研
+
+- 按第 109 轮后续轮换回 UI/玻璃侧：`StaticCard(rim = true)` 的 `Modifier.glassRim(live)` 每次卡片重组都会重新调用 `drawWithCache { … }` 构建新的 `DrawWithCacheElement` 与 lambda；`LogCard` 等卡片在日志流式追加（`state.logLines` 变化）时随卡片重组，Compose 会因 element 变化使缓存失效并重建两个渐变 Brush、Stroke 与 CornerRadius。玻璃视觉、常开材质与 LazyColumn+glass rows 完全不变。
+- 改为 `return remember(rimAlpha) { drawWithCache { … } }`：`rimAlpha` 本身由 `remember`/`rememberInfiniteTransition` 稳定持有，缓存元素在重组间复用，仅在首次组合/`rimAlpha` 对象变化时重建；呼吸动画仍只改绘制阶段 alpha。
+
+### 改动
+
+- `MainActivity.kt` 的 `Modifier.glassRim` 把 `drawWithCache` 包进 `remember(rimAlpha)`（缩进与内部绘制代码逐行不变）。
+- `test_ui_details.py` 新增 2 项断言：`glassRim` 含 `return remember(rimAlpha) {` 且不再直接 `return drawWithCache {`（保留原有 `drawWithCache {`、零尺寸守卫、渐变/描边与呼吸开关断言）。
+
+### 验证
+
+- HEAD（第 109 轮）副本上 `glassRim` 仍直接返回 `drawWithCache`，新断言失败；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：214 项 unittest（ui 76），glass ALL PASS；`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；未改版本、不发包、不 push。
+
+### 后续
+
+- 同模式可评估 `GlassProgressBar`、`BackdropArt` 等 `drawWithCache` 调用点是否也会因宿主重组重建缓存。
+- `StaticCard` 的 `RoundedCornerShape(20.dp)`/`Color.White.copy` 每次重组重新分配，可评估提升为文件级常量。

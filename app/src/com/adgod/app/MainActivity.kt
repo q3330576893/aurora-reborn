@@ -1824,33 +1824,36 @@ private fun Modifier.glassRim(live: Boolean): Modifier {
     } else {
         remember { mutableStateOf(0.55f) }
     }
-    return drawWithCache {
-        if (size.minDimension <= 0f) return@drawWithCache onDrawBehind { }
-        val rim = Brush.linearGradient(
-            colors = listOf(
-                Gold.copy(alpha = 0.75f),
-                Cyan.copy(alpha = 0.45f),
-                Color(0xFFA855F7).copy(alpha = 0.6f),
-            ),
-            start = Offset.Zero,
-            end = Offset(size.width, size.height),
-        )
-        val gloss = Brush.verticalGradient(
-            colors = listOf(Color.White.copy(alpha = 0.10f), Color.Transparent),
-            startY = 0f,
-            endY = size.height * 0.42f,
-        )
-        val stroke = Stroke(width = 1.2.dp.toPx())
-        val radius = CornerRadius(20.dp.toPx(), 20.dp.toPx())
-        onDrawBehind {
-            val alpha = rimAlpha.value.coerceIn(0f, 1f)
-            drawRoundRect(brush = rim, cornerRadius = radius, style = stroke, alpha = alpha)
-            drawRoundRect(
-                brush = gloss,
-                size = Size(size.width, size.height * 0.42f),
-                cornerRadius = radius,
-                alpha = alpha * 0.9f,
+    // 卡片（如流式日志）重组时复用同一个 drawWithCache 元素，避免重建画笔与描边缓存。
+    return remember(rimAlpha) {
+        drawWithCache {
+            if (size.minDimension <= 0f) return@drawWithCache onDrawBehind { }
+            val rim = Brush.linearGradient(
+                colors = listOf(
+                    Gold.copy(alpha = 0.75f),
+                    Cyan.copy(alpha = 0.45f),
+                    Color(0xFFA855F7).copy(alpha = 0.6f),
+                ),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
             )
+            val gloss = Brush.verticalGradient(
+                colors = listOf(Color.White.copy(alpha = 0.10f), Color.Transparent),
+                startY = 0f,
+                endY = size.height * 0.42f,
+            )
+            val stroke = Stroke(width = 1.2.dp.toPx())
+            val radius = CornerRadius(20.dp.toPx(), 20.dp.toPx())
+            onDrawBehind {
+                val alpha = rimAlpha.value.coerceIn(0f, 1f)
+                drawRoundRect(brush = rim, cornerRadius = radius, style = stroke, alpha = alpha)
+                drawRoundRect(
+                    brush = gloss,
+                    size = Size(size.width, size.height * 0.42f),
+                    cornerRadius = radius,
+                    alpha = alpha * 0.9f,
+                )
+            }
         }
     }
 }

@@ -445,6 +445,8 @@ class UiDetailsTest(unittest.TestCase):
 
         # 4) 液态玻璃沿边高光：brush 按尺寸缓存、无模糊滤镜、只有运行中才呼吸。
         rim = extract_fun_body(main, "glassRim", marker="private fun Modifier.")
+        self.assertIn("return remember(rimAlpha) {", rim)
+        self.assertNotIn("return drawWithCache {", rim)
         self.assertIn("drawWithCache {", rim)
         self.assertIn("if (size.minDimension <= 0f) return@drawWithCache onDrawBehind { }", rim)
         self.assertIn("Brush.linearGradient(", rim)
