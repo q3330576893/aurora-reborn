@@ -2689,3 +2689,32 @@
 
 - `adgod_rm_list` 预估/删除仍逐文件 `stat`，可评估内联大小协议；回收站列表逐条 `du` 可评估并行测量。
 - `trashListScript` 仍对每条记录做两次 `base64 -d` 与一次重编码校验，可评估批量校验方案。
+
+## 第 89 轮（2026-12-18）— 主题 A：删除/预估路径内联大小，去掉逐文件 stat
+
+### 接续核对与改动
+
+接单时工作区已有半成品（`Cleaner.java`，未写测试/日志）：`adgod_find` 把 `find -printf 'S%s\t%p\0'` 内联大小接到 `adgod_rm_list` 及其调用者。审查发现三处必须修的缺陷后补齐：
+
+1. **修正 `prelude` 的 `ADGOD_TAB` 定义**
+   - 半成品写成 `ADGOD_TAB='\t'`（单引号内是字面反斜杠加 t，不是制表符），`adgod_rec` 无法按 TAB 拆分内联记录，所有 `adgod_rm_list` 预估/删除都得到 0 项。
+   - 改为复用 `tabVar()`（`$(printf '\t')`），已有 `ADGOD_TAB` 时保持不变。
+2. **修正预估分支 `sh -c` 单引号拼接**
+   - `adgod_rm_list` 预估分支把含 `''|*[!0-9]*)` 的 `selectionRecordSplit()` 直接拼进单引号 `sh -c '...'`，内层单引号提前闭合，子 shell 报语法错误并吞掉结果；改用 `q()` 正确转义内层脚本。
+3. **补齐 `logFilesScript` 内联大小与 `thumbClean` 探测保护**
+   - `logFilesScript` 的 `Download`/`Android/data` 查找改用 `adgod_find`（仍保留原谓词与 `-maxdepth 6`），删除/预估不再逐文件 `stat`。
+   - `thumbClean` 的图片磁盘缓存 `xargs` 子 shell 读取 `${ADGOD_PF:-0}`，避免未定义变量误判。
+4. **回归测试与基准口径**
+   - `find_calls()` 过滤一次性 `find / -maxdepth 0 -printf` 能力探测，旧 find 次数断言保持原语义；第 86 轮的内联大小测试改为 1 次真实 find + 1 次探测。
+   - 新增 2 项回归：`apkclean` 报告与 `thumbclean` 删除（含 TAB/换行/中文文件名与 `image_manager_disk_cache`）内联大小正确、无 `stat`、`ADGOD_PF=0` 回退输出一致；`logfiles` 报告内联大小正确且无 `stat`。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**27 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 27、`test_ui_details` 76、`test_core_logic` 31、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 9、`test_code_quality` 7、`test_size_startup` 3，`test_glass_render` ALL PASS，`test_module_installer --check` 通过。
+- `git diff --check` 通过。未做真机 Android toybox `find -printf '\0'` / `%s` 兼容性验证（代码保留无 `-printf` 回退）。
+
+### 后续
+
+- `trashListScript` 对每条记录做两次 `base64 -d`、一次重编码校验与一次 `du -sb`，可评估并行测量或批量校验。
+- `adgod_rmdir_list` / 空目录阶段仍是两次全量 find；`corpseScan` 的 `du -sk | cut` 仍可去 `cut`。

@@ -170,7 +170,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         result = self.run_script(self.export("scanlist", "apkclean"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.parse_scan_items(result.stdout), expected)
-        self.assertEqual(len(self.find_calls(log)), 2)  # one capability probe
+        self.assertEqual(len(self.find_calls(log)), 1)
+        probes = [l for l in log.read_text().splitlines()
+                  if l.startswith("find / -maxdepth 0 -printf ")]
+        self.assertEqual(len(probes), 1)
         self.assertFalse(any(l.startswith("stat ") for l in log.read_text().splitlines()))
         sizes = {base64.b64decode(line.split("\t")[2]).decode(): int(line.split("\t")[1])
                  for line in result.stdout.splitlines() if line.startswith("ADGOD_ITEM_B64\t")}
@@ -265,6 +268,57 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertEqual(fast.stdout, fallback.stdout)
 
+    # ------------------------------------------------ round 89 rm_list inline sizes
+
+    def test_rm_list_inline_sizes_skip_stat_and_fallback_agrees(self):
+        # apkclean is selectable: scriptFor only reports (estimate) but still
+        # goes through adgod_rm_list with inline sizes.
+        download = self.sd / "Download"
+        download.mkdir()
+        names = ["a.apk", "空格 中文.apks", "换行\n.xapk"]
+        uploads = [download / n for n in names]
+        for i, p in enumerate(uploads):
+            p.write_bytes(b"k" * (101 + i * 17))
+        total = sum(p.stat().st_size for p in uploads)
+        bindir, log = self.wrappers("stat")
+        script = self.export("script", "apkclean")
+        est = self.run_script(script, bindir)
+        self.assertEqual(est.returncode, 0, est.stderr)
+        self.assertIn(f"STAT=3|{total}", est.stdout)
+        self.assertFalse(log.exists(), "inline sizes must not spawn stat")
+        fallback = self.run_script("ADGOD_PF=0; " + script)
+        self.assertEqual(fallback.stdout, est.stdout)
+        # thumbclean deletes from known-safe roots; inline sizes feed STAT on rm.
+        thumbs = self.sd / ".thumbnails"
+        thumbs.mkdir()
+        (thumbs / "t1").write_bytes(b"t" * 33)
+        (thumbs / "t 2.tmp").write_bytes(b"t" * 44)
+        glide = self.sd / "Android" / "data" / "com.glide.app" / "image_manager_disk_cache"
+        glide.mkdir(parents=True)
+        (glide / "g1").write_bytes(b"g" * 55)
+        bindir, log = self.wrappers("stat")
+        run = self.run_script(self.export("script", "thumbclean"), bindir)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("STAT=3|132", run.stdout)
+        self.assertEqual(list(thumbs.iterdir()), [])
+        self.assertEqual(list(glide.iterdir()), [])
+        self.assertFalse(log.exists(), "thumbclean inline sizes must not spawn stat")
+
+    def test_logfiles_report_inline_sizes_skip_stat(self):
+        log_dir = self.sd / "Download"
+        log_dir.mkdir()
+        older = __import__("time").time() - 10 * 86400
+        lp = log_dir / "old.log"
+        lp.write_bytes(b"l" * 77)
+        os.utime(lp, (older, older))
+        bindir, log = self.wrappers("stat")
+        script = self.export("script", "logfiles")
+        res = self.run_script(script, bindir)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("STAT=1|77", res.stdout)
+        self.assertFalse(log.exists(), "logfiles inline sizes must not spawn stat")
+        self.assertEqual(self.run_script("ADGOD_PF=0; " + script).stdout, res.stdout)
+
     # ------------------------------------------------ round 88 base64 -w 0 and no cut
 
     def test_selection_long_path_uses_base64_w0_without_tr(self):
@@ -318,7 +372,10 @@ class CleanupPerfTest(CleanerSandboxTest):
     # ------------------------------------------------ round 10 merged find passes
 
     def find_calls(self, log):
-        return [l for l in log.read_text().splitlines() if l.startswith("find ")]
+        # Exclude the one-time `find -printf` capability probe (find / -maxdepth 0 ...).
+        return [l for l in log.read_text().splitlines()
+                if l.startswith("find ") and not l.startswith("find / -maxdepth 0 -printf ")]
+
 
     def test_trash1_merged_find_roots_glob_and_file_root(self):
         # Glob root matches a directory (traversed) and a plain file (matched by
