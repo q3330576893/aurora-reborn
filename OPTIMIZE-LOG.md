@@ -3759,3 +3759,28 @@
 - `dbScript` 的 `total=$(adgod_count "$L")` 仍用 `tr|wc` 统计 NUL 列表，可评估 shell 内建计数或复用。
 - `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
 - 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
+
+## 第 134 轮（2026-12-19）— 主题 A/H：白名单大小写归一化按需调用 tr，小写路径跳过子进程
+
+### 调研
+
+- 规则垃圾清理的 `WHITE_SKIP_CASE`（候选逐文件）与白名单预计算 `white.lc` 对每个路径无条件执行 `printf | tr [:upper:] [:lower:]`；绝大多数路径/白名单条目全小写（或仅中文/数字），tr 结果与原串相同，仍为每候选起一次外部 tr + 命令替换子壳。
+- 可用 POSIX `case "$p" in *[[:upper:]]*)` 先判断是否存在当前 locale 下的可大写字符：无大写时直接复用原串（与 tr 恒等语义一致），有大写才执行原 tr 逻辑（保留尾部点哨兵处理换行）。xargs worker/空目录 climb 内联此判断，不依赖额外 shell 函数。
+
+### 改动
+
+- `Cleaner.java`：
+  - `WHITE_SKIP_CASE` 对 `$f` 与解析链接后的 `adgod_fc` 改为先 `case *[[:upper:]]*` 再决定是否调用 tr；回退白名单循环同样按需 tr。
+  - `trashScript` 的 `white.lc` 预计算对白名单词法路径与 realpath 同样按需 tr。
+- `tools/test_cleanup_perf.py` 新增 `test_trash_lowercase_paths_skip_tr_and_uppercase_fallback_matches`：小写白名单路径与全小写候选不调用 tr，含大写目录的候选仍经 tr 归一后匹配保护；断言运行后仅大写候选触发 1 次 tr。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）rc=0：cleanup_perf 66、core_logic 35、ui_details 78 等，glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；白名单大小写/符号链接/空目录 climb 既有回归通过；未改版本、不发包、不 push。
+
+### 后续
+
+- `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
+- 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
+- `WHITE_SKIP_CASE` 每候选仍执行一次 `readlink -f` 解析链接路径，可评估仅白名单存在链接风险时或按目录缓存。

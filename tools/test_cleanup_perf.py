@@ -105,6 +105,27 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertLessEqual(len(trs), 6 * 3 + 90 * 2 + 10, len(trs))
         self.assertTrue(any(l.startswith("xargs -0 -n 64 -P 4 ") for l in lines), lines[:5])
 
+    def test_trash_lowercase_paths_skip_tr_and_uppercase_fallback_matches(self):
+        self.write_cfg("whitelist.md",
+                       "/storage/emulated/0/.thumbnails/keep\n"
+                       "/storage/emulated/0/.thumbnails/upper\n")
+        keep = self.sd / ".thumbnails" / "keep"
+        keep.mkdir(parents=True)
+        (keep / "a.tmp").write_bytes(b"a")
+        upper = self.sd / ".thumbnails" / "Upper"
+        upper.mkdir(parents=True)
+        (upper / "b.tmp").write_bytes(b"b")
+        bindir, log = self.wrappers("tr")
+        result = self.run_script(self.export("estimate", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=0|0", result.stdout)
+        self.assertTrue((keep / "a.tmp").exists())
+        self.assertTrue((upper / "b.tmp").exists())
+        calls = log.read_text().splitlines() if log.exists() else []
+        tr_calls = [l for l in calls if l.startswith("tr ")]
+        # Only the uppercase candidate path needs tr; lowercase path/whitelist skip it entirely.
+        self.assertEqual(len(tr_calls), 1, tr_calls)
+
     def test_trash_mode_batches_timestamp_and_skips_unused_stat(self):
         self.write_cfg("config.md", "回收站=1\n")
         (self.sd / ".thumbnails" / "bulk").mkdir(parents=True)
