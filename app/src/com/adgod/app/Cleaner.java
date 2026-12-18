@@ -613,6 +613,29 @@ public final class Cleaner {
           + "case \"$f\" in */.adgod-trash|*/.adgod-trash/*) continue;; esac; "
           + WHITE_SKIP_CASE;
 
+    /** 规则垃圾空目录删除：逐级上爬清理变空的父目录，停在清理根与保护边界。 */
+    private static String trashDirClimbWorker(List<String> roots) {
+        StringBuilder rootCase = new StringBuilder();
+        for (int i = 0; i < roots.size(); i++) {
+            if (i > 0) rootCase.append('|');
+            rootCase.append(q(roots.get(i)));
+        }
+        return "for adgod_td in \"$@\"; do adgod_cur=$adgod_td; "
+            + "while :; do "
+            + "adgod_protected=1; "
+            + "for adgod_once in 1; do "
+            + "d=$adgod_cur; f=$adgod_cur; "
+            + RMDIR_SKIP_CASE
+            + WHITE_SKIP_CASE
+            + "adgod_protected=0; "
+            + "done; "
+            + "[ \"$adgod_protected\" = 0 ] || break; "
+            + "rmdir \"$adgod_cur\" 2>/dev/null || break; echo 1; "
+            + "adgod_cur=${adgod_cur%/*}; "
+            + "case \"$adgod_cur\" in " + rootCase + ") break;; esac; "
+            + "done; done";
+    }
+
     private static String head(String label) {
         return "echo \"== ${ADGOD_TAG}" + label + " ==\"; n=0; b=0; ";
     }
@@ -759,7 +782,11 @@ public final class Cleaner {
                 sb.append("if [ -s \"$L2\" ]; then LC_ALL=C sort -z -u \"$L2\" > \"$T/lst2.u\" 2>/dev/null ")
                   .append("&& mv -f \"$T/lst2.u\" \"$L2\" || rm -f \"$T/lst2.u\"; fi; ");
             }
-            sb.append("c=$(adgod_rmdir_list \"$L2\"); d2=$((d2+c)); ");
+            sb.append("c=0; if [ -s \"$L2\" ]; then ")
+              .append("if [ \"$ADGOD_EST\" = 1 ]; then c=$(adgod_rmdir_list \"$L2\"); ")
+              .append("else c=$(xargs -0 -n 64 sh -c ").append(q(trashDirClimbWorker(roots)))
+              .append(" sh < \"$L2\" 2>/dev/null | wc -l | tr -d ' '); fi; fi; ");
+            sb.append("d2=$((d2+c)); ");
         }
         sb.append("set -- $(adgod_sum \"$R\"); n=$1; b=$2; n=$((n+d2)); rm -rf \"$T\"; ");
         sb.append("echo \"清理 $n 项, $b 字节\"; echo \"STAT=$n|$b\"");

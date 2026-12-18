@@ -432,6 +432,38 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(empty.exists())
         self.assertTrue((self.sd / "custom" / "sub").exists())
 
+    def test_trash1_empty_chain_climbs_within_root_but_not_past_root(self):
+        self.write_cfg("blacklist.md", "/storage/emulated/0/custom\n")
+        (self.sd / "custom" / "a" / "b" / "c").mkdir(parents=True)
+        estimate = self.run_script(self.export("estimate", "trash1"))
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=1|0", estimate.stdout)
+        result = self.run_script(self.export("script", "trash1"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=3|0", result.stdout)
+        self.assertFalse((self.sd / "custom" / "a").exists())
+        self.assertTrue((self.sd / "custom").exists())
+
+    def test_trash1_empty_climb_respects_whitelist_and_nested_roots(self):
+        self.write_cfg("blacklist.md",
+                       "/storage/emulated/0/custom\n"
+                       "/storage/emulated/0/custom/sub\n")
+        self.write_cfg("whitelist.md", "/storage/emulated/0/custom/keep\n")
+        (self.sd / "custom" / "a" / "b" / "c").mkdir(parents=True)
+        (self.sd / "custom" / "sub" / "leaf").mkdir(parents=True)
+        (self.sd / "custom" / "keep" / "inner").mkdir(parents=True)
+        estimate = self.run_script(self.export("estimate", "trash1"))
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=2|0", estimate.stdout)
+        result = self.run_script(self.export("script", "trash1"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=4|0", result.stdout)
+        self.assertFalse((self.sd / "custom" / "a").exists())
+        self.assertFalse((self.sd / "custom" / "sub" / "leaf").exists())
+        self.assertTrue((self.sd / "custom" / "keep" / "inner").exists())
+        self.assertTrue((self.sd / "custom" / "sub").exists())
+        self.assertTrue((self.sd / "custom" / "keep").exists())
+
     def test_trash1_cache_root_still_cleans_empty_subdirs(self):
         self.write_cfg("blacklist.md", "/storage/emulated/0/Android/data/com.foo/cache\n")
         cache = self.sd / "Android" / "data" / "com.foo" / "cache"

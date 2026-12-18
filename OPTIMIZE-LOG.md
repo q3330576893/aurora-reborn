@@ -2819,3 +2819,27 @@
 
 - `trashScript` 空目录清理仍只跑一轮 `adgod_rmdir_list`：嵌套空目录链（a/b 中 b 空）只删 b，父目录留到下次运行；可复用第 93 轮逐级上爬思路（停在各清理根、保护规则不变）。
 - `cachetop` 勾选列表/删除仍逐目录 `du -sk`，可评估批量 `du` 或目录剪枝。
+
+## 第 95 轮（2026-12-18）— 主题 C/A：规则垃圾空目录逐级上爬（停在各清理根与白名单）
+
+### 调研
+
+- 接续第 94 轮后续项：`trashScript` 空目录表 `$L2` 只跑一轮 `adgod_rmdir_list`，`find -depth -empty` 只列初始空叶子，`a/b/c` 链只能每轮删一层，父目录要等下次运行才清掉。
+- 复用第 93 轮逐级上爬思路，但规则垃圾的边界是“各非 glob 清理根”而非 `SD` 深度：`trashDirClimbWorker(roots)` 在 `rmdir` 成功后把 `adgod_cur` 上移一级，遇到清理根（Java 侧生成 `case` 字面量列表）立即停止；初始候选本身仍可直接删除（保留旧行为：嵌套根的子根若被父根遍历列为空目录时依然会被删）。
+- 保护规则继续复用 `RMDIR_SKIP_CASE` + `WHITE_SKIP_CASE`，预估仍走 `adgod_rmdir_list`（只统计初始空目录），新增 `[ -s "$L2" ]` 守卫避免空表时仍启动 xargs/wc/tr（第 92 轮“回收站模式无 tr”契约要求）。
+
+### 改动
+
+- `Cleaner.java` 新增 `trashDirClimbWorker(List<String> roots)`；`trashScript` 删除分支改用该 worker，预估分支不变；空目录表为空时跳过整段统计命令。
+- `test_cleanup_perf.py` 新增 2 项契约：单根 `custom/a/b/c` 预估 `STAT=1|0`、删除 `STAT=3|0` 且根保留；嵌套根 + 白名单下预估 `STAT=2|0`、删除 `STAT=4|0`，清理根 `custom/sub` 与白名单子树 `custom/keep/inner` 保持不动。
+
+### 验证
+
+- HEAD（第 94 轮）副本上两条新契约均失败：旧实现只删初始空叶子（`STAT=1|0` / `STAT=2|0`）；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：199 项 unittest（cleanup_perf 45、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；规则垃圾目录的嵌套空链现在单次运行全清（旧实现逐轮残留）；未改版本、不发包、不 push。
+
+### 后续
+
+- `cachetop` 勾选列表与目录删除仍逐目录 `du -sk`（每个缓存目录一个 du 进程），可评估批量 du 或先按目录存在性剪枝。
+- `corpseScan`/`cachetop` 报告与勾选列表对同一批目录重复扫描，可评估复用扫描结果或减少 `du` 调用。
