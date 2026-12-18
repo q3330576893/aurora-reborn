@@ -3030,3 +3030,26 @@
 
 - `brokenLinkScan` 批量 worker 每批仍 `cat`/写 `$T/shown` 文件，可评估在批次间以参数传递已展示计数或减少文件读写。
 - 规则垃圾回收站模式的 `adgod_trash_move` 每文件都重新 `flock` 索引（安全设计），暂无批量合并计划；后续可评估索引写入批量缓冲但需保证中断可恢复语义。
+
+## 第 104 轮（2026-12-19）— 主题 A/H：失效链接扫描去批次 cat/awk 与显示子壳
+
+### 调研
+
+- 接续第 103 轮后续项：`brokenLinkScan` 的 xargs 批次 worker 每批执行 `shown=$(cat "$shownf")` 取已展示计数、写回 `$shownf`，结束后再 `awk '{s+=$1} END{print s+0}' "$T/n"` 汇总总数；每个展示条目还以 `$(adgod_disp "$f")` 命令替换（子壳 fork）清洗换行/CR。
+- 计数文件读取改为 shell 内建 `read -r ... < file`（不再 fork `cat`）；总数在批次间以 `read`/`printf >` 就地累加，收尾同样用 `read` 读总数，去掉 `awk`；展示清洗内联为参数展开（`${v%%"$ADGOD_LF"*}`、`${v%%"$ADGOD_CR"*}`）直接赋给 `$adgod_disp_v`，不再为每条展示开子壳。50 条展示上限、`-e` 判失效、`STAT=n|0` 与文案不变。
+
+### 改动
+
+- `Cleaner.java` 的 `brokenLinkScan` 去掉 `displayShFunction()` 包装（仅内联 `ADGOD_LF`/`ADGOD_CR`），批次 worker 用内建 `read` 读取 `$T/n`/`$T/shown` 并就地累加总数，收尾用 `read` 替代 `awk` 求和。
+- `test_cleanup_perf.py` 新增 1 项契约：7 个失效链接强制按 3 条一批（xargs -n 3）时 `STAT=7|0`、7 行展示完整，调用日志中无 `cat`/`awk`，且脚本不再出现 `$(adgod_disp` 子壳。
+
+### 验证
+
+- HEAD（第 103 轮）副本上旧实现有 1 次 `cat` + 1 次 `awk` + 7 次显示子壳，新契约失败；实现后通过（期间发现并修正 `ADGOD_LF`/`ADGOD_CR` 需为真实换行/CR 字面量，与 `displayShFunction` 一致）。
+- 串行全部 12 个 `tools/*.py` rc=0：210 项 unittest（cleanup_perf 56、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- `corpseScan` 报告阶段仍每目录一次 `timeout 10 du -sk`（需保留单目录超时语义），可评估在超时包装不变的前提下减少重复 fork。
+- `storageScan` 失败路径列表仍逐项调用 `adgod_storage_show`，可评估并入展示 awk 或复用同一转义展开。

@@ -1561,14 +1561,20 @@ public final class Cleaner {
         return head("失效链接扫描") + tmpInit()
             + ": > \"$T/n\"; : > \"$T/shown\"; "
             + "find '" + SD + "' -type l -print0 2>/dev/null > \"$L\"; "
-            + "xargs -0 -n 64 sh -c " + q(displayShFunction()
-                + "out=$1; shownf=$2; shift 2; n=0; "
-                + "shown=$(cat \"$shownf\" 2>/dev/null); case \"$shown\" in ''|*[!0-9]*) shown=0;; esac; "
-                + "for f in \"$@\"; do [ -e \"$f\" ] && continue; n=$((n+1)); "
-                + "if [ \"$shown\" -lt 50 ]; then printf \"失效链接: %s\\n\" \"$(adgod_disp \"$f\")\"; shown=$((shown+1)); fi; done; "
-                + "printf '%s\\n' \"$n\" >> \"$out\"; printf '%s\\n' \"$shown\" > \"$shownf\"")
+            + "xargs -0 -n 64 sh -c " + q("ADGOD_LF='\n'; ADGOD_CR='\r'; "
+                + "out=$1; shownf=$2; shift 2; total=0; shown=0; "
+                + "if [ -r \"$out\" ]; then read -r total < \"$out\" || total=0; fi; "
+                + "case \"$total\" in ''|*[!0-9]*) total=0;; esac; "
+                + "if [ -r \"$shownf\" ]; then read -r shown < \"$shownf\" || shown=0; fi; "
+                + "case \"$shown\" in ''|*[!0-9]*) shown=0;; esac; "
+                + "for f in \"$@\"; do [ -e \"$f\" ] && continue; total=$((total+1)); "
+                + "if [ \"$shown\" -lt 50 ]; then adgod_disp_v=$f; "
+                + "adgod_disp_v=${adgod_disp_v%%\"$ADGOD_LF\"*}; adgod_disp_v=${adgod_disp_v%%\"$ADGOD_CR\"*}; "
+                + "printf \"失效链接: %s\\n\" \"$adgod_disp_v\"; shown=$((shown+1)); fi; done; "
+                + "printf '%s\\n' \"$total\" > \"$out\"; printf '%s\\n' \"$shown\" > \"$shownf\"")
             + " sh \"$T/n\" \"$T/shown\" < \"$L\" 2>/dev/null; "
-            + "n=$(awk '{s+=$1} END{print s+0}' \"$T/n\" 2>/dev/null); case \"$n\" in ''|*[!0-9]*) n=0;; esac; "
+            + "n=0; if [ -r \"$T/n\" ]; then read -r n < \"$T/n\" || n=0; fi; "
+            + "case \"$n\" in ''|*[!0-9]*) n=0;; esac; "
             + "rm -rf \"$T\"; echo \"共 $n 个失效链接（点「处理」勾选删除）\"; echo \"STAT=$n|0\"";
     }
 

@@ -536,6 +536,30 @@ class CleanupPerfTest(CleanerSandboxTest):
         shown = [l for l in result.stdout.splitlines() if l.startswith("失效链接: ")]
         self.assertEqual(len(shown), 7, shown)
 
+    def test_brokenlink_batches_sum_without_cat_awk_or_display_subshell(self):
+        import shlex
+        import shutil
+        links = self.sd / "links"
+        links.mkdir()
+        for i in range(7):
+            (links / f"link{i}").symlink_to(self.sd / f"missing{i}")
+        real_xargs = shutil.which("xargs")
+        bindir, log = self.wrappers("xargs", "cat", "awk")
+        wrapper = bindir / "xargs"
+        wrapper.write_text("#!/bin/sh\n"
+                           f"printf 'xargs %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+                           f"exec {shlex.quote(real_xargs)} -n 3 \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("script", "brokenlink"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=7|0", result.stdout)
+        calls = log.read_text().splitlines()
+        self.assertFalse([l for l in calls if l.startswith("cat ")], calls)
+        self.assertFalse([l for l in calls if l.startswith("awk ")], calls)
+        script = self.export("script", "brokenlink")
+        self.assertNotIn("adgod_disp \"$f\"", script)
+        self.assertNotIn("$(adgod_disp", script)
+
     def test_brokenlink_report_caps_display_and_sanitizes_newlines(self):
         for i in range(59):
             (self.sd / f"broken{i}").symlink_to(self.sd / f"target{i}")
