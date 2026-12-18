@@ -254,12 +254,10 @@ class UiDetailsTest(unittest.TestCase):
 
         # Exercise the actual stats-reset regex literal against whitespace/full-width variants.
         match = re.search(
-            r'val updated = Regex\("((?:[^"\\]|\\.)*)"\)\s*'
-            r'\.replace\(cfg\) \{ it\.groupValues\[1\] \+ "0" \+ it\.groupValues\[2\] \}',
-            main,
-        )
+            r'private val statsResetPattern = Regex\("""(.*?)"""\)', main, re.S)
         self.assertIsNotNone(match, "stats reset regex not found")
-        pattern = re.compile(kotlin_string_literal_to_python(match.group(1)))
+        self.assertIn("statsResetPattern.replace(cfg)", main)
+        pattern = re.compile(match.group(1))
         cases = [
             ("统计清零=1\n清理垃圾=1\n", "统计清零=0\n清理垃圾=1\n"),
             (" 统计清零 = 1 \n", " 统计清零 = 0 \n"),
@@ -2420,6 +2418,19 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("private val DockLensShape = Capsule()", tabs)
         self.assertIn("shape = { DockLensShape }", tabs)
         self.assertIn(".background(surfaceColor, DockLensShape)", tabs)
+
+
+
+    def test_round136_static_stats_regex_and_review_stroke_reused(self):
+        main = MAIN.read_text()
+        self.assertIn('private val statsResetPattern = Regex("""(?m)^([ \\t]*统计清零', main)
+        reset = extract_fun_body(main, "resetStatsIfRequested", marker="private fun ")
+        self.assertIn("statsResetPattern.replace(cfg)", reset)
+        self.assertNotIn("Regex(", reset)
+        tabs = (REPO / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/LiquidBottomTabs.kt").read_text()
+        self.assertIn("val reviewStroke = remember(density) { Stroke(width = with(density) { 1.dp.toPx() }) }", tabs)
+        self.assertIn("style = reviewStroke", tabs)
+        self.assertNotIn("Stroke(width = 1.dp.toPx())", tabs)
 
 
 

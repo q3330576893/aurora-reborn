@@ -389,8 +389,7 @@ class AppState(private val activity: ComponentActivity) {
                     activity.runOnUiThread {
                         totalItems = 0; totalBytes = 0
                     }
-                    val updated = Regex("(?m)^([ \\t]*统计清零[ \\t]*[=＝][ \\t]*)1([ \\t]*)$")
-                        .replace(cfg) { it.groupValues[1] + "0" + it.groupValues[2] }
+                    val updated = statsResetPattern.replace(cfg) { it.groupValues[1] + "0" + it.groupValues[2] }
                     if (updated != cfg) RootEnv.write(activity, "config.md", updated)
                 }
             } catch (_: Throwable) {
@@ -2063,6 +2062,7 @@ private fun LogCard(state: AppState, header: String = "执行日志") {
 private val logPath = Regex("""(?m)(?:^|[ \t:：])(/(?!/|[ \t])[^\r\n]*)""")
 private val dfPaths = Regex("""^(/\S+)\s+\S+\s+\S+\s+\S+\s+\d+%\s+(/.*)$""")
 private val duplicateSize = Regex(""" \(\d+ 字节\)$""")
+private val statsResetPattern = Regex("""(?m)^([ \t]*统计清零[ \t]*[=＝][ \t]*)1([ \t]*)$""")
 
 // 按行缓存注解结果：日志追加时只对新增行跑正则，未变化行直接复用。
 internal class LogAnnotationCache(private val limit: Int = 1024) {

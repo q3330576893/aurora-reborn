@@ -3807,3 +3807,27 @@
 - `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
 - 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
 - 主题 B/D 可继续巡查 `LiquidButton` 阴影绘制与 `LiquidBottomTabs` 回退路径的每帧分配。
+
+## 第 136 轮（2026-12-19）— 主题 D/B：统计清零正则常量化，底栏回退描边预缓存
+
+### 调研
+
+- `AppState.resetStatsIfRequested` 每次启动检测清零时重新编译固定正则；可像日志解析正则一样提升为文件级 `statsResetPattern`。
+- `LiquidBottomTabs` 在 API < 33 或无 backdrop 的回退绘制 `drawWithContent` 中每次按下动画帧创建 `Stroke(width = 1.dp.toPx())`；描边宽度只依赖 density，可在组合层 `remember(density)` 预建并复用。
+
+### 改动
+
+- `MainActivity.kt` 新增文件级 `statsResetPattern`，`resetStatsIfRequested` 复用该 Pattern，替换行为不变。
+- `LiquidBottomTabs.kt` 在组合层新增 `val reviewStroke = remember(density) { Stroke(width = with(density) { 1.dp.toPx() }) }`，回退选中胶囊高亮改用 `style = reviewStroke`。
+- `tools/test_ui_details.py`：原统计清零正则行为测试改为读取文件级常量并验证 `statsResetPattern.replace(cfg)`；新增 `test_round136_static_stats_regex_and_review_stroke_reused` 断言正则不再在函数内编译、底栏描边只构造一次。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）rc=0：ui_details 79、core_logic 35、cleanup_perf 67 等，glass ALL PASS；`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；统计清零正则空白/全角变体用例保持通过；未改版本、不发包、不 push。
+
+### 后续
+
+- `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
+- 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
+- `LiquidBottomTabs` 回退路径仍每帧计算 `Offset/Size/CornerRadius`（值类无堆分配）与 `pillHeight.toPx()`，可评估按 density 预计算高度/圆角。

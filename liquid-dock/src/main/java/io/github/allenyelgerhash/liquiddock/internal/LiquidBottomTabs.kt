@@ -279,6 +279,7 @@ internal fun LiquidBottomTabs(
     val inset = with(density) { geometry.listInsetH.toPx() }
     val bodyWidth = with(density) { geometry.bodyWidth.toPx() }
     val baseHeightPx = dimensions.baseHeight
+    val reviewStroke = remember(density) { Stroke(width = with(density) { 1.dp.toPx() }) }
     val scope = rememberCoroutineScope()
     val latestIndex by rememberUpdatedState(selectedTabIndex())
     val latestSelected by rememberUpdatedState(onTabSelected)
@@ -469,7 +470,7 @@ internal fun LiquidBottomTabs(
                                             topLeft = topLeft,
                                             size = pillSize,
                                             cornerRadius = corner,
-                                            style = Stroke(width = 1.dp.toPx()),
+                                            style = reviewStroke,
                                         )
                                     }
                                 }
