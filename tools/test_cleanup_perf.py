@@ -993,6 +993,39 @@ class CleanupPerfTest(CleanerSandboxTest):
 
     # ------------------------------------------------ round 96 cachetop batched du selection
 
+    # ------------------------------------------------ round 132 package list shell parsing
+
+    def test_corpse_package_list_parsing_uses_shell_without_sed_tr(self):
+        bindir, log = self._corpse_fixture()
+        self.wrappers("sed", "tr")
+        result = self.run_script(self.export("script", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("已匹配安装包 2 处", result.stdout)
+        result = self.run_script(self.export("scanlist", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        expected = {str(self.sd / "Android" / "data" / n)
+                    for n in ("com.stale.one", "com.stale.two", "a.b")}
+        self.assertEqual(self.parse_scan_items(result.stdout), expected)
+        calls = log.read_text().splitlines()
+        self.assertFalse([l for l in calls if l.startswith(("sed ", "tr "))], calls)
+
+    def test_app_package_list_parsing_uses_shell_without_sed_tr(self):
+        good = self.user0 / "com.good.app"
+        (good / "cache").mkdir(parents=True)
+        (good / "cache" / "f1").write_bytes(b"1" * 5)
+        bindir, log = self.wrappers("sed", "tr")
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\n"
+                      "printf 'package:com.good.app\\r\\npackage:com.other\\r\\n'\n")
+        pm.chmod(0o755)
+        result = self.run_script(self.export("script", "app"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|5", result.stdout)
+        self.assertFalse((good / "cache" / "f1").exists())
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse([l for l in calls if l.startswith(("sed ", "tr "))], calls)
+
     def test_cachetop_selection_batches_du_across_dirs(self):
         internal = self.data / "data"
         big = []

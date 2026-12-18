@@ -3711,3 +3711,28 @@
 - 回收站索引 `adgod_index_append_locked` 仍每个文件一次 mktemp + cat 整索引 + mv（O(N²) 复制），可评估批内一次索引重写且保持 write-ahead/回滚语义。
 - `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
 - 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
+
+## 第 132 轮（2026-12-19）— 主题 A/E：包列表解析改 shell 内建，去 sed/tr 管道
+
+### 调研
+
+- `appCacheScript` 每次用 `pm list packages -3 | sed 's/^package://' | tr -d '\r'` 生成包名文件，`corpseScan` 与勾选 `corpse` 扫描也用 `sed | tr | tr` 构造已安装包名索引；每次任务额外起 3 个外部进程与管道子壳。
+- 改为 shell 内建 `adgod_pkg_lines`/`adgod_pkg_index` 按行 `read`，参数展开去 `package:` 前缀与行尾 CR（用 `adgod_pcr=$(printf '\r')` 生成 CR，避免依赖脚本中可能被文本通道转换的字面 CR）。app 缓存直接写原始 `pm` 输出到临时文件再由内建循环规范化；残留报告与勾选扫描复用同一解析片段。
+
+### 改动
+
+- `Cleaner.java` 新增 `packageParseSh()`（`adgod_pkg_lines`、`adgod_pkg_index`）。
+- `appCacheScript`：`pm list packages -3 > "$T/pkgs.raw"` 后由 `adgod_pkg_lines` 写入 `$T/pkgs`，去掉 sed/tr 管道。
+- `corpseScan` 与 `scanListScript("corpse")`：改用 `adgod_pkg_index "$T/packages"` 生成 `ADGOD_PKGS` 再赋给 `installed`，保留原有 grep 包前缀存在性检查与空结果失败语义。
+- `tools/test_cleanup_perf.py` 新增 `test_corpse_package_list_parsing_uses_shell_without_sed_tr` 与 `test_app_package_list_parsing_uses_shell_without_sed_tr`：分别覆盖残留报告/勾选扫描与 app 缓存（含带 CRLF 的 `pm` 输出），断言结果正确且无 sed/tr 调用。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）rc=0：cleanup_perf 65、core_logic 35、ui_details 78 等，glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；包名查询失败/空结果与 `pm` 缺失回退 `ls -1` 既有回归通过；未改版本、不发包、不 push。
+
+### 后续
+
+- `dex2Script` 仍用 `$(pm list packages -3 | sed | tr)` 循环应用列表，可评估复用现有包列表解析片段。
+- `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
+- 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。

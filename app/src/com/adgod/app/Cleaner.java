@@ -285,6 +285,15 @@ public final class Cleaner {
         return "ADGOD_TAB=${ADGOD_TAB-}; [ -n \"$ADGOD_TAB\" ] || ADGOD_TAB=$(printf '\\t'); export ADGOD_TAB; ";
     }
 
+    /** 解析 `pm list packages` 输出：shell 内建按行去 package: 前缀与行尾 CR，避免 sed/tr 管道。 */
+    private static String packageParseSh() {
+        return "adgod_pcr=$(printf '\\r'); "
+            + "adgod_pkg_lines() { while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do "
+            + "adgod_pl=${adgod_pl#package:}; adgod_pl=${adgod_pl%\"$adgod_pcr\"}; printf '%s\\n' \"$adgod_pl\"; done < \"$1\"; }; "
+            + "adgod_pkg_index() { adgod_pi='|'; while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do "
+            + "adgod_pl=${adgod_pl#package:}; adgod_pl=${adgod_pl%\"$adgod_pcr\"}; adgod_pi=\"$adgod_pi$adgod_pl|\"; done < \"$1\"; ADGOD_PKGS=$adgod_pi; }; ";
+    }
+
     /**
      * 收集 `大小<TAB>路径` 行（报告类扫描用）。
      * 支持 find -printf 时一次 find 直接带出大小，省掉每文件一个 stat 子进程；
@@ -945,8 +954,8 @@ public final class Cleaner {
 
     private static String appCacheScript() {
         StringBuilder sb = new StringBuilder();
-        sb.append(head("应用缓存清理")).append(tmpInit());
-        sb.append("PK=\"$T/pkgs\"; pm list packages -3 2>/dev/null | sed 's/^package://' | tr -d '\\r' > \"$PK\"; ");
+        sb.append(head("应用缓存清理")).append(tmpInit()).append(packageParseSh());
+        sb.append("PK=\"$T/pkgs\"; pm list packages -3 2>/dev/null > \"$T/pkgs.raw\"; adgod_pkg_lines \"$T/pkgs.raw\" > \"$PK\"; ");
         sb.append(APP_DATA_BASES);
         sb.append("for base in $bases; do [ -d \"$base\" ] || continue; ");
         sb.append("if [ ! -s \"$PK\" ]; then ls -1 \"$base\" 2>/dev/null > \"$PK\"; fi; ");
@@ -1328,11 +1337,12 @@ public final class Cleaner {
     /** 包名缺席只能作为疑似残留证据；包管理器查询失败时停止推断。 */
     private static String corpseScan() {
         return head("疑似残留扫描（归属未确认，只报告）")
+            + packageParseSh()
             + "T=$(mktemp -d /data/local/tmp/.adgod-corpse.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-corpse.XXXXXX) || exit 1; "
             + "trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; "
             + "if ! pm list packages --user 0 > \"$T/packages\" 2>/dev/null || ! grep -q '^package:' \"$T/packages\"; then "
             + "echo '包名查询失败或结果为空，无法判断归属；未生成残留结论，未删除文件。'; echo 'STAT=0|0'; exit 1; fi; "
-            + "installed=\"|$(sed 's/^package://' \"$T/packages\" | tr -d '\\r' | tr '\\n' '|')\"; "
+            + "adgod_pkg_index \"$T/packages\"; installed=$ADGOD_PKGS; "
             + "echo '范围：主用户（user 0）的 Android/data、Android/obb 和 /data/data 一级包名目录；不跟随符号链接。'; "
             + "echo '依据：目录名与 user 0 已安装包名精确比对；未匹配不代表可安全删除，可能是保留数据、其他用户数据或自定义目录。'; "
             + "echo '体积口径：du -sk 已分配空间估算；测量失败显示未知，不计入已知体积。'; "
@@ -1790,9 +1800,10 @@ public final class Cleaner {
                     + selectionFind(SD + "/Pictures/Screenshots", "-type f -mtime +" + shotDays, true)
                     + selectionWorker(regular);
         } else if ("corpse".equals(id)) {
-            body = "pm list packages --user 0 > \"$T/packages\" 2>/dev/null || exit 1; "
+            body = packageParseSh()
+                    + "pm list packages --user 0 > \"$T/packages\" 2>/dev/null || exit 1; "
                     + "grep -q '^package:' \"$T/packages\" || exit 1; "
-                    + "installed=\"|$(sed 's/^package://' \"$T/packages\" | tr -d '\\r' | tr '\\n' '|')\"; "
+                    + "adgod_pkg_index \"$T/packages\"; installed=$ADGOD_PKGS; "
                     + ": > \"$T/dirs\" || exit 1; "
                     + "for base in '" + SD + "/Android/data' '" + SD + "/Android/obb' /data/data; do "
                     + "[ -d \"$base\" ] || continue; for f in \"$base\"/*; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "
