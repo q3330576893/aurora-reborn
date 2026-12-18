@@ -1776,6 +1776,33 @@ class UiDetailsTest(unittest.TestCase):
         for forbidden in ("state.saveConfig()", "RootShell", "RootEnv", "File(", "maxLines =", "TextOverflow", "Modifier.weight"):
             self.assertNotIn(forbidden, rule)
 
+    def test_round75_log_paths_have_an_explicit_lazy_readonly_browser(self):
+        main = MAIN.read_text()
+        opened = extract_fun_body(main, "openLogPaths", marker="internal fun ")
+        self.assertIn('text.getStringAnnotations("path", 0, text.length)', opened)
+        self.assertIn(".map { it.item }.distinct()", opened)
+        for forbidden in ("RootShell", "readText", "displayCandidatePath", "trim()"):
+            self.assertNotIn(forbidden, opened)
+        card = extract_fun_body(main, "LogCard", marker="private fun ")
+        self.assertIn('FlatButton("浏览路径") { state.openLogPaths(text) }', card)
+        dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
+        self.assertIn("state.openLogPaths(state.textDialogAnnotated)", dialogs)
+        self.assertIn('FlatButton("浏览路径", Modifier.fillMaxWidth(), enabled = !state.fullLogLoading)', dialogs)
+        self.assertLess(dialogs.index("LogPathsDialog(state, paths)"), dialogs.index("FolderDialog(target)"))
+        picker = extract_fun_body(main, "LogPathsDialog", marker="private fun ")
+        lazy = extract_kotlin_block(picker, "LazyColumn(")
+        self.assertIn('items(paths, key = { it }, contentType = { "log-path" })', lazy)
+        self.assertIn("title = displayCandidatePath(path)", lazy)
+        self.assertIn("onClick = { state.browse(path) }", lazy)
+        self.assertIn("当前预览没有可浏览路径", lazy)
+        self.assertIn("state.logBrowsePaths = null", picker)
+        for forbidden in ("RootShell", "deleteSelected", "runAsync", "running", ".targetText("):
+            self.assertNotIn(forbidden, picker)
+        log = extract_fun_body(main, "LogText", marker="private fun ")
+        self.assertEqual(log.count("BasicText("), 1)
+        self.assertIn("detectTapGestures", log)
+        self.assertIn("logBrowsePaths = null", extract_fun_body(main, "switchTab"))
+
     def test_round74_button_hit_target_is_not_scaled_and_focus_is_visible(self):
         button = extract_fun_body(MAIN.read_text(), "FlatButton", marker="private fun ")
         click = button.index(".clickable(")

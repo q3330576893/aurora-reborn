@@ -308,6 +308,11 @@ class AppState(private val activity: ComponentActivity) {
     internal var selection by mutableStateOf<ScanSelection?>(null)
         private set
     internal var browseTarget by mutableStateOf<File?>(null)
+    internal var logBrowsePaths by mutableStateOf<List<String>?>(null)
+
+    internal fun openLogPaths(text: AnnotatedString) {
+        logBrowsePaths = text.getStringAnnotations("path", 0, text.length).map { it.item }.distinct()
+    }
 
     internal fun browse(path: String) {
         if (!path.startsWith('/') || '\u0000' in path || browseTarget != null) return
@@ -319,6 +324,7 @@ class AppState(private val activity: ComponentActivity) {
         Snapshot.withMutableSnapshot {
             if (confirmItems.isNotEmpty()) dismissConfirm()
             browseTarget = null
+            logBrowsePaths = null
             selection = null
             tab = index
         }
@@ -950,6 +956,7 @@ class AppState(private val activity: ComponentActivity) {
         logGeneration++
         fullLogSeq++
         logLines = emptyList()
+        logBrowsePaths = null
         fullLogLoading = false
         if (textDialogTitle == FULL_LOG_TITLE) {
             textDialogAnnotated = buildAnnotatedString { append("日志已清空。点击刷新可查看之后新增的记录。") }
@@ -1910,6 +1917,7 @@ private fun LogCard(state: AppState, header: String = "执行日志") {
             ) {
                 FlatButton("复制最近") { state.copyLog() }
                 FlatButton("日志预览") { state.openFullLog() }
+                FlatButton("浏览路径") { state.openLogPaths(text) }
                 FlatButton("清空全部", destructive = true) { state.confirmClearLog() }
             }
         }
@@ -2796,6 +2804,9 @@ private fun Dialogs(state: AppState) {
             } else {
                 LogText(state, state.textDialogAnnotated, Modifier.weight(1f).padding(horizontal = 8.dp))
             }
+            FlatButton("浏览路径", Modifier.fillMaxWidth(), enabled = !state.fullLogLoading) {
+                state.openLogPaths(state.textDialogAnnotated)
+            }
             val logFontScale = LocalDensity.current.fontScale
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 FlowRow(
@@ -3010,8 +3021,33 @@ private fun Dialogs(state: AppState) {
         }
     }
 
+    state.logBrowsePaths?.let { paths -> LogPathsDialog(state, paths) }
     state.browseTarget?.let { target ->
         FolderDialog(target) { state.browseTarget = null }
+    }
+}
+
+@Composable
+private fun LogPathsDialog(state: AppState, paths: List<String>) {
+    StaticListDialog("日志路径 · 只读", onDismissRequest = { state.logBrowsePaths = null }) {
+        DialogNote("打开时的预览识别到 ${paths.size} 条不同路径。选择后只读浏览，不修改文件。")
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            overscrollEffect = null,
+        ) {
+            if (paths.isEmpty()) {
+                item(key = "empty", contentType = "empty") {
+                    ListEmptyState("folder-open", "当前预览没有可浏览路径",
+                        "仅列出当前显示日志中识别的路径；未扫描其他文件。")
+                }
+            }
+            items(paths, key = { it }, contentType = { "log-path" }) { path ->
+                StaticRow(title = displayCandidatePath(path), subtitle = "只读浏览路径或所在目录",
+                    leading = { GoldIcon("folder-open") }, onClick = { state.browse(path) })
+            }
+        }
+        FlatButton("关闭", Modifier.fillMaxWidth()) { state.logBrowsePaths = null }
     }
 }
 
