@@ -238,6 +238,33 @@ class CleanupPerfTest(CleanerSandboxTest):
         fallback = self.run_script("ADGOD_PF=0; " + script)
         self.assertEqual(fast.stdout, fallback.stdout)
 
+    # ------------------------------------------------ round 87 oldfile inline metadata
+
+    def test_oldfile_report_inline_sizes_skip_stat_and_match_fallback(self):
+        self.write_cfg("scan.md", "重复最小MB=1\n大文件阈值MB=50\n旧文件天数=1\n截图天数=1\n")
+        download = self.sd / "Download"
+        download.mkdir()
+        big = download / "big.bin"
+        with big.open("wb") as fh:
+            fh.truncate(11_000_000)
+        self.age_file(big, days=5)
+        shots = self.sd / "DCIM" / "Screenshots"
+        shots.mkdir(parents=True)
+        special = shots / "旧 截图\t换行\n.png"
+        special.write_bytes(b"p" * 1234)
+        self.age_file(special, days=5)
+        bindir, log = self.wrappers("stat")
+        script = self.export("script", "oldfile")
+        fast = self.run_script(script, bindir)
+        self.assertEqual(fast.returncode, 0, fast.stderr)
+        self.assertIn("STAT=2|11001234", fast.stdout)
+        self.assertIn(str(big), fast.stdout)
+        self.assertIn(str(special), fast.stdout)
+        self.assertFalse(log.exists(), "inline find metadata must not spawn stat")
+        fallback = self.run_script("ADGOD_PF=0; " + script)
+        self.assertEqual(fallback.returncode, 0, fallback.stderr)
+        self.assertEqual(fast.stdout, fallback.stdout)
+
     # ------------------------------------------------ round 10 merged find passes
 
     def find_calls(self, log):

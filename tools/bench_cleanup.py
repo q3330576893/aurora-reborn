@@ -34,7 +34,7 @@ class Bench:
         self.cfg.mkdir()
         (root / "tmp").mkdir()
         (self.cfg / "config.md").write_text("回收站=0\n")
-        (self.cfg / "scan.md").write_text("重复最小MB=1\n大文件阈值MB=1\n")
+        (self.cfg / "scan.md").write_text("重复最小MB=1\n大文件阈值MB=1\n旧文件天数=1\n截图天数=1\n")
         for name in ("whitelist.md", "blacklist.md", "file_sort.md", "mounter_mover.md"):
             (self.cfg / name).write_text("")
         for g in range(4):
@@ -45,6 +45,18 @@ class Bench:
             directory.mkdir(exist_ok=True)
             (directory / f"u{i}.bin").write_bytes(bytes([i % 251]) * dup_bytes)
         (self.sd / "Download" / "chain" / "deep").mkdir(parents=True)
+        old = time.time() - 10 * 86400
+        for i in range(24):
+            p = self.sd / "Download" / f"old{i}.bin"
+            with p.open("wb") as fh:
+                fh.truncate(11_000_000 + i * 1000)
+            os.utime(p, (old, old))
+        shots = self.sd / "DCIM" / "Screenshots"
+        shots.mkdir(parents=True)
+        for i in range(8):
+            p = shots / f"shot{i}.png"
+            p.write_bytes(b"s" * (100 + i))
+            os.utime(p, (old, old))
         for i in range(20):
             (self.sd / f"link{i}").symlink_to(self.sd / f"missing{i}")
         self.log = root / "calls.log"
@@ -127,8 +139,8 @@ def main() -> int:
         versions.append(("current", bench.compile("current-classes", test_common.CLEANER)))
         print(f"# files={args.files + 8} bytes_per_noise={args.dup_bytes} repeats={args.repeat}")
         for task, mode in (("dupscan", "script"), ("dupscan", "scanlist"),
-                           ("bigfiles", "script"), ("emptydir", "estimate"),
-                           ("brokenlink", "scanlist")):
+                           ("bigfiles", "script"), ("oldfile", "script"),
+                           ("emptydir", "estimate"), ("brokenlink", "scanlist")):
             baseline_output = None
             for label, classes in versions:
                 median, best, output, calls = bench.run(bench.export(classes, mode, task), args.repeat)

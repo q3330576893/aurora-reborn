@@ -1314,20 +1314,19 @@ public final class Cleaner {
             + "adgod_rm_list \"$L\" \"$R\"; " + tailFiles();
     }
 
-    /** 旧文件报告：与勾选候选使用同一份扫描规则，截图也计入报告。 */
+    /** 旧文件报告：与勾选候选使用同一份扫描规则，截图也计入报告；内联大小免逐文件 stat。 */
     private static String oldFile(Context c) {
         String scan = cfg(c, "scan.md");
         int dlDays = valInt(scan, "旧文件天数", 90);
         int shotDays = valInt(scan, "截图天数", 180);
-        return head("旧文件报告（只报告）") + tmpInit()
-            + "find '" + SD + "/Download' -type f -size +10M -mtime +" + dlDays
-            + " ! -path '*/.adgod-trash/*' -print0 2>/dev/null > \"$L\"; "
-            + "find '" + SD + "/DCIM/Screenshots' '" + SD + "/Pictures/Screenshots' "
-            + "-type f -mtime +" + shotDays + " -print0 2>/dev/null >> \"$L\"; "
-            + "xargs -0 -n 64 sh -c 'out=$1; shift; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
-            + "sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=0; case \"$sz\" in \"\"|*[!0-9]*) sz=0;; esac; "
-            + "printf \"%s 字节  %s\\n\" \"$sz\" \"$f\"; printf \"1 %s\\n\" \"$sz\" >> \"$out\"; "
-            + "done' sh \"$R\" < \"$L\" 2>/dev/null; "
+        String worker = "out=$1; shift; for r in \"$@\"; do adgod_rec \"$r\"; [ -f \"$f\" ] || continue; "
+            + "printf \"%s 字节  %s\\n\" \"$sz\" \"$f\"; printf \"1 %s\\n\" \"$sz\" >> \"$out\"; done";
+        return head("旧文件报告（只报告）") + tmpInit() + tabVar()
+            + selectionFind(SD + "/Download", "-type f -size +10M -mtime +" + dlDays, false, false)
+            + selectionFind(SD + "/DCIM/Screenshots", "-type f -mtime +" + shotDays, true, false)
+            + selectionFind(SD + "/Pictures/Screenshots", "-type f -mtime +" + shotDays, true, false)
+            + "xargs -0 -n 64 sh -c " + q(selectionProtocolFunctions() + selectionRecordSplit() + worker)
+            + " sh \"$R\" < \"$L\" 2>/dev/null; "
             + "set -- $(adgod_sum \"$R\"); echo \"旧文件 $1 个，共 $2 字节（只报告，点「处理」可勾选删除）\"; "
             + "echo \"STAT=$1|$2\"; rm -rf \"$T\"";
     }
@@ -1506,12 +1505,18 @@ public final class Cleaner {
      * 两种记录都用 NUL 分隔，路径里的换行/TAB 不会拆记录。
      */
     private static String selectionFind(String root, String predicate, boolean append) {
+        return selectionFind(root, predicate, append, true);
+    }
+
+    /** strict=true 用于勾选候选（失败必须中止）；只读报告允许部分结果。 */
+    private static String selectionFind(String root, String predicate, boolean append, boolean strict) {
         String redirect = (append ? ">>" : ">") + " \"$L\"";
+        String fail = strict ? " || exit 1" : "";
         return "if [ -d " + q(root) + " ]; then "
                 + "if adgod_pf; then find " + q(root) + " " + predicate
-                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null " + redirect + " || exit 1; "
+                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null " + redirect + fail + "; "
                 + "else find " + q(root) + " " + predicate
-                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null " + redirect + " || exit 1; fi; fi; ";
+                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null " + redirect + fail + "; fi; fi; ";
     }
 
     /** 逐记录处理候选；body 里可用 $f（路径）与 $sz（大小）。 */

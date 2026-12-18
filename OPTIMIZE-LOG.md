@@ -2633,3 +2633,30 @@
 
 - 真机确认 toybox `find -printf` 对 `\0`/`%s`/`%p` 的实际行为；若 `\0` 不支持需换记录分隔方案。
 - 可选继续：`hashShards` 分片数/并发度调参、回收站模式并行写索引的可行性。
+
+## 第 87 轮（2026-12-18）— 主题 A：旧文件报告内联大小，去掉逐文件 stat
+
+### 接续核对与改动
+
+1. **`oldFile` 报告改用 `selectionFind` 内联大小**
+   - 复用第 86 轮的 `find -printf 'S%s\t%p\0'` 记录与 `adgod_rec` 解析：支持 `-printf` 时一次 find 直接带出大小，不再为每个候选 fork `stat`；不支持时退回裸路径 + 逐文件 `stat`，输出口径一致。
+   - `selectionFind` 增加 `strict` 重载：勾选候选仍 `|| exit 1`（失败必须中止），只读报告传 `false`，单个目录不可读时保留部分结果，不整份报告失败。
+   - 记录仍用 NUL 分隔，文件名含 TAB/换行时记录边界不丢；报告展示格式与统计行保持原样。
+2. **基准工具覆盖 `oldfile:script`**
+   - 合成树加入 24 个 11MB 稀疏旧下载文件与 8 个旧截图；`scan.md` 增加旧文件/截图天数配置。
+3. **回归测试**
+   - 新增 `test_oldfile_report_inline_sizes_skip_stat_and_match_fallback`：含 TAB/换行截图名，断言 `STAT=2|11001234`、无 `stat` 调用、`ADGOD_PF=0` 回退输出逐字节一致。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**22 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：169 项 unittest（UI 76），`test_glass_render.py` ALL PASS，`test_module_installer.py --check` 通过。
+- `python3 tools/bench_cleanup.py --baseline-ref HEAD --files 48 --repeat 5`：
+  - `oldfile:script`：median 201.4ms → 70.3ms，`stat` 32→0，`find` 2→3（一次能力探测），输出摘要一致（`43debf19102d`）。
+  - 其余任务输出摘要与基线一致；宿主 wall time 波动仍明显（`emptydir:estimate` 无代码路径变化但本轮偏慢），耗时只作参考。
+- `git diff --check` 通过。未做真机 Android toybox `find -printf '\0'` 兼容性验证。
+
+### 后续
+
+- `apkClean` / `thumbClean` / `logFilesScript` 等走 `adgod_rm_list` 的任务仍在预估与删除时逐文件 `stat`，可评估把内联大小传入删除/统计路径。
+- 回收站列表 `trashListScript` 每条记录两次 `base64` + 一次 `du`，可评估批量编码与并行测量。
