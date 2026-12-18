@@ -1268,6 +1268,7 @@ private fun TopBar(state: AppState) {
                     .semantics {
                         contentDescription = if (state.rootOk == null) "ROOT 状态：$label，请稍候"
                             else "ROOT 状态：$label，点击重新检测"
+                        if (state.rootOk == null) progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
                         role = Role.Button
                     }
                     .clickable(
@@ -1967,7 +1968,16 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
                 MochiListRow(title = "自定义 ROOT 命令", subtitle = "以 ROOT 权限直接执行",
                     leading = { GoldIcon("terminal") }, chevron = true,
                     onClick = { state.showCmd = true })
-                MochiListRow(title = "重新检测 ROOT", subtitle = "刷新顶部状态显示",
+                MochiListRow(title = "重新检测 ROOT",
+                    subtitle = when (state.rootOk) {
+                        true -> "已获得 ROOT 权限，可重新检测"
+                        false -> "未获得 ROOT 权限，点此重试"
+                        null -> "正在检测 ROOT 权限，请稍候…"
+                    },
+                    enabled = state.rootOk != null,
+                    modifier = Modifier.semantics {
+                        if (state.rootOk == null) progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+                    },
                     leading = { GoldIcon("search") }, chevron = true,
                     onClick = { state.checkRoot() })
             }

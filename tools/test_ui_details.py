@@ -1775,6 +1775,28 @@ class UiDetailsTest(unittest.TestCase):
         for forbidden in ("state.saveConfig()", "RootShell", "RootEnv", "File(", "maxLines =", "TextOverflow", "Modifier.weight"):
             self.assertNotIn(forbidden, rule)
 
+    def test_round69_root_settings_waits_in_place_and_reports_actual_result(self):
+        main = MAIN.read_text()
+        settings = extract_fun_body(main, "SettingsPage", marker="private fun ")
+        start = settings.index('MochiListRow(title = "重新检测 ROOT"')
+        row = settings[start:settings.index('item(key = "schedule")', start)]
+        self.assertIn("subtitle = when (state.rootOk)", row)
+        for message in ("已获得 ROOT 权限，可重新检测", "未获得 ROOT 权限，点此重试", "正在检测 ROOT 权限，请稍候…"):
+            self.assertIn(message, row)
+        self.assertIn("enabled = state.rootOk != null", row)
+        self.assertIn("if (state.rootOk == null)", row)
+        self.assertIn("progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate", row)
+        self.assertEqual(row.count("state.checkRoot()"), 1)
+        self.assertNotIn("state.running", row)
+        self.assertNotIn("loading = true", row)
+        self.assertNotIn("LaunchedEffect", row)
+        self.assertNotIn("clearAndSetSemantics", row)
+        top = extract_fun_body(main, "TopBar", marker="private fun ")
+        self.assertIn("if (state.rootOk == null) progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate", top)
+        check = extract_fun_body(main, "checkRoot")
+        self.assertIn("rootCheckBusy.compareAndSet(false, true)", check)
+        self.assertEqual(check.count("RootShell.hasRoot()"), 1)
+
     def test_round68_log_header_reflows_and_toggle_exposes_the_target_state(self):
         main = MAIN.read_text()
         card = extract_fun_body(main, "LogCard", marker="private fun ")
