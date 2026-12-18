@@ -642,6 +642,30 @@ class CleanupPerfTest(CleanerSandboxTest):
         greps = [l for l in log.read_text().splitlines() if l.startswith("grep ")]
         self.assertEqual(len(greps), 1, greps)
 
+    def test_batch_line_counts_use_shell_read_not_awk(self):
+        bindir, log = self._corpse_fixture()
+        self.wrappers("awk")
+        result = self.run_script(self.export("script", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("疑似残留 3 处", result.stdout)
+        result = self.run_script(self.export("scanlist", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        internal = self.data / "data"
+        cache_dir = internal / "com.cache.app" / "cache"
+        cache_dir.mkdir(parents=True)
+        (cache_dir / "blob").write_bytes(b"c" * (1100 * 1024))
+        result = self.run_script(self.export("scanlist", "cachetop"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(cache_dir)})
+        awks = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
+        self.assertEqual(len(awks), 1, awks)
+        self.assertIn("ADGOD_ITEM_B64", awks[0])
+        self.assertFalse([l for l in awks if "END{print NR}" in l], awks)
+        self.assertNotIn("END{print NR}", self.export("scanlist", "cachetop"))
+        self.assertNotIn("END{print NR}", self.export("scanlist", "corpse"))
+        self.assertNotIn("END{print NR}", self.export("script", "corpse"))
+
     def test_corpse_selection_uses_shell_lookup_and_rejects_bad_names(self):
         bindir, log = self._corpse_fixture()
         script = self.export("scanlist", "corpse")

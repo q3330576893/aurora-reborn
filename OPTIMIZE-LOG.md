@@ -3123,3 +3123,26 @@
 
 - 主题 B（玻璃 GPU）自第 20 轮后未再触，可安排轮换（优先低风险重组/绘制分配项，需真机的项留待有帧数据）。
 - 旧版中文配置名迁移场景下 `init` 的后台读取仍可能与 `ensureAllAsync` 竞争首次回退 assets，可评估 `resetStatsIfRequested` 等待 `ensureDone`。
+
+## 第 108 轮（2026-12-19）— 主题 A/H：批次行数校验改用 shell 内建 read，去掉 awk 计数
+
+### 调研
+
+- 接续第 104/105 轮去掉子进程的同向优化：`rmListBatchBody`、`corpseScan` 报告（`$T/found` 与 `$T/mt`）、`cacheTopBatchBody`、`corpseBatchBody` 共 5 处仍用 `awk 'END{print NR}'` 统计行数，每个批次/每次报告各 fork 一次 awk；行数校验本身只需逐行读计数。
+- 全部替换为 shell 内建 `while IFS= read -r adgod_ln || [ -n "$adgod_ln" ]; do n=$((n+1)); done < file`（带 `|| [ -n ]` 以兼容无尾换行的最后一行），行数不符仍走原有逐项回退；删除条件、协议与输出口径不变。`corpse` 勾选列表的 `ADGOD_ITEM_B64` 输出 awk 保留（那是输出协议不是计数）。
+
+### 改动
+
+- `Cleaner.java` 5 处 `awk 'END{print NR}'` 行计数改为内建 `read` 循环（`rmListBatchBody`、`corpseScan` 的 `found`/`mt`、`cacheTopBatchBody`、`corpseBatchBody`）。
+- `test_cleanup_perf.py` 新增 1 项契约：corpse 报告 + corpse/cachetop 勾选扫描全程 `awk` 仅剩 1 次（corpse 勾选输出协议），无 `END{print NR}` awk，三份导出脚本均不再出现 `END{print NR}`。
+
+### 验证
+
+- HEAD（第 107 轮）副本上 5 处计数 awk 仍存在，契约失败；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：214 项 unittest（cleanup_perf 59、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；行数语义含无尾换行文件由 shell 循环 `|| [ -n ]` 兜底；未改版本、不发包、不 push。
+
+### 后续
+
+- `storageScan` 失败路径列表仍逐项调用 `adgod_storage_show`（`printf | awk` 子壳），可评估在失败路径较少时保持或在展示循环内复用转义函数。
+- 第 107 轮后续：`resetStatsIfRequested` 可等待 `ensureAllAsync` 完成后再读配置，避免旧版中文迁移首读回退 assets。
