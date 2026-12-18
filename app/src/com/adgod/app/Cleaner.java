@@ -1627,7 +1627,7 @@ public final class Cleaner {
     }
 
     private static String selectionPathGuard() {
-        return "adgod_selection_realpath() { ADGOD_REAL=$(readlink -f \"$1\" 2>/dev/null && printf '.') || return 1; ADGOD_REAL=${ADGOD_REAL%.}; ADGOD_REAL=${ADGOD_REAL%?}; [ -n \"$ADGOD_REAL\" ]; }; adgod_selection_safe() { adgod_f=$1; adgod_root=$2; adgod_link=$3; case \"$adgod_f\" in \"$adgod_root\"/*) ;; *) return 1;; esac; adgod_selection_realpath \"$adgod_root\" || return 1; adgod_expected=\"$ADGOD_REAL/${adgod_f#\"$adgod_root\"/}\"; if [ \"$adgod_link\" = 1 ]; then adgod_selection_realpath \"${adgod_f%/*}\" || return 1; [ \"$ADGOD_REAL\" = \"${adgod_expected%/*}\" ]; else adgod_selection_realpath \"$adgod_f\" || return 1; [ \"$ADGOD_REAL\" = \"$adgod_expected\" ]; fi; }; ";
+        return "adgod_selection_realpath() { ADGOD_REAL=$(readlink -f \"$1\" 2>/dev/null && printf '.') || return 1; ADGOD_REAL=${ADGOD_REAL%.}; ADGOD_REAL=${ADGOD_REAL%?}; [ -n \"$ADGOD_REAL\" ]; }; adgod_selection_safe() { adgod_f=$1; adgod_root=$2; adgod_root_real=$3; adgod_link=$4; case \"$adgod_f\" in \"$adgod_root\"/*) ;; *) return 1;; esac; [ -n \"$adgod_root_real\" ] || return 1; adgod_expected=\"$adgod_root_real/${adgod_f#\"$adgod_root\"/}\"; if [ \"$adgod_link\" = 1 ]; then adgod_selection_realpath \"${adgod_f%/*}\" || return 1; [ \"$ADGOD_REAL\" = \"${adgod_expected%/*}\" ]; else adgod_selection_realpath \"$adgod_f\" || return 1; [ \"$ADGOD_REAL\" = \"$adgod_expected\" ]; fi; }; ";
     }
 
     /** 规则根必须在扫描和删除两端相同；拒绝路径别名、目录根和回收站。 */
@@ -1794,9 +1794,24 @@ public final class Cleaner {
         if (setLookup) sb.append("adgod_allowed='|'; while IFS= read -r adgod_a; do adgod_allowed=\"$adgod_allowed$adgod_a|\"; done < \"$ADGOD_SELECTION_DIR/allowed\"; ");
         if (trash) sb.append("adgod_stamp=$(date +%Y%m%d%H%M%S); ");
         java.util.Set<String> seen = new java.util.HashSet<String>();
+        java.util.LinkedHashMap<String, String> rootVars = new java.util.LinkedHashMap<String, String>();
+        java.util.List<String[]> entries = new java.util.ArrayList<String[]>();
         for (String path : paths) {
             String root = selectionRoot(id, path);
             if (root == null || !seen.add(path)) continue;
+            entries.add(new String[]{path, root});
+            if (!rootVars.containsKey(root)) {
+                rootVars.put(root, "adgod_root_real_" + rootVars.size());
+            }
+        }
+        // 同一任务根的 realpath 全批只需解析一次，避免每个勾选项重复 readlink root。
+        for (java.util.Map.Entry<String, String> e : rootVars.entrySet()) {
+            sb.append("adgod_selection_realpath ").append(q(e.getKey())).append(" && ")
+                    .append(e.getValue()).append("=$ADGOD_REAL || ")
+                    .append(e.getValue()).append("=''; ");
+        }
+        for (String[] entry : entries) {
+            String path = entry[0], root = entry[1];
             String encoded = android.util.Base64.encodeToString(path.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
             sb.append("f=").append(q(path)).append("; e=").append(q(encoded)).append("; ");
             if (setLookup) {
@@ -1805,7 +1820,8 @@ public final class Cleaner {
                 sb.append("adgod_hit=0; grep -Fxq \"$e\" \"$ADGOD_SELECTION_DIR/allowed\" && adgod_hit=1; ");
             }
             sb.append("if [ \"$adgod_hit\" = 1 ] && adgod_selection_safe \"$f\" ")
-                    .append(q(root)).append(link ? " 1" : " 0").append("; then ");
+                    .append(q(root)).append(" \"$").append(rootVars.get(root)).append("\" ")
+                    .append(link ? "1" : "0").append("; then ");
             sb.append(link ? "if [ -L \"$f\" ] && [ ! -e \"$f\" ]; then "
                     : dirs ? "if [ -d \"$f\" ] && [ ! -L \"$f\" ]; then "
                     : "if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then ");

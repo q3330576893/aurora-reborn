@@ -3215,3 +3215,26 @@
 
 - 同模式可评估 `BackdropArt`（当前在 `AdgodApp` 组合内且依赖尺寸，重组频率低）与 `liquid-dock` 内 `graphicsLayer` 块复用。
 - `StaticCard` 的 `RoundedCornerShape(20.dp)`/`Color.White.copy` 每次重组重新分配，可提升为文件级常量或 remember。
+
+## 第 112 轮（2026-12-19）— 主题 A/C：勾选删除批内缓存任务根 realpath
+
+### 调研
+
+- 接续第 109 轮后续项：`deleteSelectedScript` 的 `adgod_selection_safe` 对每个勾选路径都 fork 一次 `readlink -f "$adgod_root"` 再 fork 一次 `readlink -f "$adgod_f"`；同一任务的勾选路径根相同（apkclean 等只有一个根），root realpath 在整批删除期间不变（系统根，且候选已在同一脚本开头复扫确认）。
+- 在生成脚本时按唯一根预解析一次：`adgod_selection_realpath <root> && adgod_root_real_N=$ADGOD_REAL || adgod_root_real_N=''`，`adgod_selection_safe` 改为接收预解析 root real（第四个参数为 link 标志），空值直接判失败；文件本身/父目录的 `readlink -f` 防符号链接逃逸校验保持原样。
+
+### 改动
+
+- `Cleaner.java` 的 `selectionPathGuard` 签名改为 `adgod_selection_safe f root root_real link`；`deleteSelectedScript` 先收集去重路径与唯一根、预解析各根 realpath 变量，再生成逐项处理代码（`"$adgod_root_real_N"` 传入）。
+- `test_core_logic.py` 的删除契约补充：脚本含 `adgod_root_real_0=$ADGOD_REAL` 与 `"$adgod_root_real_0"`；带 grep+readlink wrapper 运行时 grep 仍 1 次（`ADGOD_SCAN_DONE`）、`readlink` 从每匹配项 2 次降为 3 次（1 次根预解析 + 2 个匹配文件）。
+
+### 验证
+
+- HEAD（第 111 轮）副本上脚本无根预解析，断言失败；实现后通过（首次断言按路径数预估 readlink=4，实测未入选中清单的路径不触发校验，修正为 3）。
+- 串行全部 12 个 `tools/*.py` rc=0：214 项 unittest（core_logic 31、security_safety 9、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；防逃逸语义由既有 security/`delete_selected` 用例覆盖（符号链接、`..`、越界路径均拒绝）；未改版本、不发包、不 push。
+
+### 后续
+
+- `deleteSelectedScript` 回收站模式下 `adgod_disp` 命令替换仍每项一个子壳，可评估直接内联清洗（同第 104 轮 brokenlink）。
+- 主题 E（去重解析 helper）与 H（补测试）仍待轮换。

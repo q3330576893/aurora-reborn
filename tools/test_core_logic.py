@@ -839,12 +839,20 @@ class CoreLogicTest(unittest.TestCase):
         bindir = self.root / "bin"
         bindir.mkdir(exist_ok=True)
         log = self.root / "calls.log"
+        self.assertIn("adgod_root_real_0=$ADGOD_REAL", script)
+        self.assertIn('"$adgod_root_real_0"', script)
         real_grep = shutil.which("grep")
         wrapper = bindir / "grep"
         wrapper.write_text("#!/bin/sh\n"
                            f"printf 'grep %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
                            f"exec {shlex.quote(real_grep)} \"$@\"\n")
         wrapper.chmod(0o755)
+        real_readlink = shutil.which("readlink")
+        link_wrapper = bindir / "readlink"
+        link_wrapper.write_text("#!/bin/sh\n"
+                                f"printf 'readlink %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+                                f"exec {shlex.quote(real_readlink)} \"$@\"\n")
+        link_wrapper.chmod(0o755)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=2|8", result.stdout)
@@ -854,9 +862,12 @@ class CoreLogicTest(unittest.TestCase):
         self.assertTrue(wrong.exists())
         self.assertTrue(link.is_symlink())
         self.assertTrue(outside.exists())
-        greps = [l for l in log.read_text().splitlines() if l.startswith("grep ")]
+        calls = log.read_text().splitlines()
+        greps = [l for l in calls if l.startswith("grep ")]
         self.assertEqual(len(greps), 1, greps)
         self.assertIn("ADGOD_SCAN_DONE", greps[0])
+        readlinks = [l for l in calls if l.startswith("readlink ")]
+        self.assertEqual(len(readlinks), 3, readlinks)
 
         big = self.java("delete", "apkclean", *([b64(device_paths[0])] * 300))
         self.assertIn('grep -Fxq "$e"', big)
