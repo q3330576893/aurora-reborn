@@ -880,14 +880,14 @@ class UiDetailsTest(unittest.TestCase):
     def test_round26_forms_keep_actions_outside_scrollable_content(self):
         main = MAIN.read_text()
         form = extract_fun_body(main, "FormDialog", marker="private fun ")
-        self.assertIn("actions: @Composable RowScope.() -> Unit", form)
+        self.assertIn("actions: @Composable FlowRowScope.() -> Unit", form)
         self.assertIn("StaticCard(modifier = Modifier.padding(vertical = 12.dp).heightIn(max = 640.dp).popIn())", form)
         self.assertIn("Modifier.weight(1f, fill = false)", form)
         self.assertIn(".verticalScroll(rememberScrollState(), overscrollEffect = null)", form)
         self.assertIn("content = content", form)
         self.assertIn("content = actions", form)
         self.assertLess(form.index("content = content"), form.index("content = actions"))
-        actions_row = form[form.index("            Row("):]
+        actions_row = extract_kotlin_block(form, "BoxWithConstraints(")
         self.assertNotIn("verticalScroll", actions_row)
         self.assertNotIn("weight(", actions_row)
         self.assertIn(".semantics { heading() }", form)
@@ -1774,6 +1774,37 @@ class UiDetailsTest(unittest.TestCase):
         self.assertEqual(actions.count("minHeight = 48.dp"), 2)
         for forbidden in ("state.saveConfig()", "RootShell", "RootEnv", "File(", "maxLines =", "TextOverflow", "Modifier.weight"):
             self.assertNotIn(forbidden, rule)
+
+    def test_round67_form_and_log_actions_reflow_outside_scrollable_bodies(self):
+        main = MAIN.read_text()
+        form = extract_fun_body(main, "FormDialog", marker="private fun ")
+        self.assertIn("actions: @Composable FlowRowScope.() -> Unit", form)
+        footer = extract_kotlin_block(form, "BoxWithConstraints(")
+        actions = footer[footer.index("FlowRow("):]
+        self.assertIn("val formFontScale = LocalDensity.current.fontScale", form)
+        self.assertIn("maxItemsInEachRow = if (maxWidth >= 260.dp * formFontScale) 2 else 1", actions)
+        self.assertIn("verticalArrangement = Arrangement.spacedBy(8.dp)", actions)
+        self.assertEqual(actions.count("content = actions"), 1)
+        self.assertGreater(form.index(footer), form.index("content = content"))
+        self.assertNotIn("verticalScroll", footer)
+        self.assertNotIn("remember", footer)
+        editor = extract_fun_body(main, "ConfigRuleDialog", marker="private fun ")
+        self.assertEqual(editor.count("line.value = trimmed"), 1)
+        self.assertIn("var draft by remember(line)", editor)
+        dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
+        command = extract_kotlin_block(dialogs, "if (state.showCmd)")
+        self.assertEqual(command.count("state.runCmd()"), 1)
+        self.assertIn("enabled = !state.running && state.cmdText.isNotBlank()", command)
+        log = extract_kotlin_block(dialogs[dialogs.index("state.textDialogTitle?.takeUnless"):], "?.let { title ->")
+        log_footer = extract_kotlin_block(log, "BoxWithConstraints(")
+        self.assertIn("maxItemsInEachRow = if (maxWidth >= 260.dp * logFontScale) 2 else 1", log_footer)
+        self.assertEqual(log_footer.count("state.openFullLog()"), 1)
+        self.assertIn("enabled = !state.fullLogLoading", log_footer)
+        self.assertIn("state.textDialogTitle = null", log_footer)
+        for footer in (footer, log_footer):
+            self.assertNotIn("fontSize", footer)
+            self.assertNotIn("maxLines", footer)
+            self.assertNotIn("verticalScroll", footer)
 
     def test_round65_export_read_failures_are_not_reported_as_successful_files(self):
         export = extract_fun_body(MAIN.read_text(), "exportLog")

@@ -41,7 +41,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -1329,11 +1329,12 @@ private fun ListEmptyState(icon: String, title: String, message: String) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FormDialog(
     title: String,
     onDismissRequest: () -> Unit,
-    actions: @Composable RowScope.() -> Unit,
+    actions: @Composable FlowRowScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(onDismissRequest = onDismissRequest) {
@@ -1348,11 +1349,16 @@ private fun FormDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 content = content,
             )
-            Row(
-                Modifier.fillMaxWidth().padding(18.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                content = actions,
-            )
+            val formFontScale = LocalDensity.current.fontScale
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(18.dp)) {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    maxItemsInEachRow = if (maxWidth >= 260.dp * formFontScale) 2 else 1,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    content = actions,
+                )
+            }
         }
     }
 }
@@ -2703,9 +2709,17 @@ private fun Dialogs(state: AppState) {
             } else {
                 LogText(state, state.textDialogAnnotated, Modifier.weight(1f).padding(horizontal = 8.dp))
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FlatButton("刷新", Modifier.weight(1f), enabled = !state.fullLogLoading) { state.openFullLog() }
-                FlatButton("关闭", Modifier.weight(1f)) { state.textDialogTitle = null }
+            val logFontScale = LocalDensity.current.fontScale
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    maxItemsInEachRow = if (maxWidth >= 260.dp * logFontScale) 2 else 1,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FlatButton("刷新", Modifier.weight(1f), enabled = !state.fullLogLoading) { state.openFullLog() }
+                    FlatButton("关闭", Modifier.weight(1f)) { state.textDialogTitle = null }
+                }
             }
         }
     }
