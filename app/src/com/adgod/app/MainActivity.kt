@@ -1870,25 +1870,44 @@ private fun FlatButton(
     val source = remember { MutableInteractionSource() }
     val press = pressProgress(source)
     val focused by source.collectIsFocusedAsState()
+    val density = LocalDensity.current
     val backgroundColor = if (destructive) MochiTheme.colorScheme.error else Gold
     val contentColor = if (destructive) MochiTheme.colorScheme.error else GoldLight
+    val focusRing = remember(enabled, focused, contentColor, density) {
+        Modifier.drawWithCache {
+            if (!enabled || !focused) return@drawWithCache onDrawBehind { }
+            val inset = 1.dp.toPx()
+            val radius = CornerRadius(size.height / 2f, size.height / 2f)
+            val stroke = Stroke(width = 2.dp.toPx())
+            onDrawBehind {
+                drawRoundRect(
+                    color = contentColor,
+                    topLeft = Offset(inset, inset),
+                    size = Size((size.width - 2 * inset).coerceAtLeast(0f),
+                        (size.height - 2 * inset).coerceAtLeast(0f)),
+                    cornerRadius = radius,
+                    style = stroke,
+                )
+            }
+        }
+    }
+    val fill = remember(press, backgroundColor, enabled, density) {
+        Modifier.drawWithCache {
+            val radius = CornerRadius(size.height / 2f, size.height / 2f)
+            onDrawBehind {
+                val amount = if (enabled) press.value else 0f
+                drawRoundRect(
+                    color = backgroundColor.copy(alpha = 0.14f + 0.18f * amount),
+                    cornerRadius = radius,
+                )
+            }
+        }
+    }
     Box(
         modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clickable(interactionSource = source, indication = null, enabled = enabled,
                 role = Role.Button, onClick = onClick)
-            .drawBehind {
-                if (enabled && focused) {
-                    val inset = 1.dp.toPx()
-                    drawRoundRect(
-                        color = contentColor,
-                        topLeft = Offset(inset, inset),
-                        size = Size((size.width - 2 * inset).coerceAtLeast(0f),
-                            (size.height - 2 * inset).coerceAtLeast(0f)),
-                        cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
-                        style = Stroke(width = 2.dp.toPx()),
-                    )
-                }
-            }
+            .then(focusRing)
             .padding(vertical = 5.dp),
         contentAlignment = Alignment.Center,
         propagateMinConstraints = true,
@@ -1898,13 +1917,7 @@ private fun FlatButton(
                 val scale = if (enabled) 1f - 0.06f * press.value else 1f
                 scaleX = scale
                 scaleY = scale
-            }.drawBehind {
-                val amount = if (enabled) press.value else 0f
-                drawRoundRect(
-                    color = backgroundColor.copy(alpha = 0.14f + 0.18f * amount),
-                    cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
-                )
-            }.padding(horizontal = 8.dp, vertical = 6.dp),
+            }.then(fill).padding(horizontal = 8.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(text, style = MochiTheme.textStyles.footnote,
@@ -2821,27 +2834,34 @@ private fun StaticRow(
 ) {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val indication = LocalIndication.current
+    val density = LocalDensity.current
     val interactive = onClick != null || interactionSource != null
     val focused = if (interactive) source.collectIsFocusedAsState().value else false
+    val focusRing = remember(focused, density) {
+        Modifier.drawWithCache {
+            if (!focused) return@drawWithCache onDrawBehind { }
+            val inset = 1.dp.toPx()
+            val radius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
+            val stroke = Stroke(width = 2.dp.toPx())
+            onDrawBehind {
+                drawRoundRect(
+                    color = Cyan,
+                    topLeft = Offset(inset, inset),
+                    size = Size((size.width - 2 * inset).coerceAtLeast(0f),
+                        (size.height - 2 * inset).coerceAtLeast(0f)),
+                    cornerRadius = radius,
+                    style = stroke,
+                )
+            }
+        }
+    }
     Row(
         modifier.fillMaxWidth().heightIn(min = 56.dp)
             // 按下只缩 1.5%，保留行内文字清晰度，不回弹到相邻行。
             .then(if (onClick != null || interactionSource != null)
                 Modifier.pressRebound(source, depth = 0.015f) else Modifier)
             .rowSurface(highlighted)
-            .drawBehind {
-                if (focused) {
-                    val inset = 1.dp.toPx()
-                    drawRoundRect(
-                        color = Cyan,
-                        topLeft = Offset(inset, inset),
-                        size = Size((size.width - 2 * inset).coerceAtLeast(0f),
-                            (size.height - 2 * inset).coerceAtLeast(0f)),
-                        cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
-                        style = Stroke(width = 2.dp.toPx()),
-                    )
-                }
-            }
+            .then(focusRing)
             .then(if (onClick == null) Modifier else Modifier.clickable(
                 interactionSource = source, indication = indication,
                 role = Role.Button, onClickLabel = onClickLabel, onClick = onClick))

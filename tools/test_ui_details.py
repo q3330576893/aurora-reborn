@@ -380,9 +380,16 @@ class UiDetailsTest(unittest.TestCase):
         button = extract_fun_body(main, "FlatButton", marker="private fun ")
         layer = button.index(".graphicsLayer {")
         clickable = button.index(".clickable(")
-        fill = button.index(".drawBehind {")
+        fill = button.index(".then(fill)")
+        ring = button.index(".then(focusRing)")
         self.assertLess(clickable, layer)
-        self.assertLess(clickable, fill)
+        self.assertLess(clickable, ring)
+        self.assertLess(layer, fill)
+        self.assertIn("val focusRing = remember(enabled, focused, contentColor, density) {", button)
+        self.assertIn("val fill = remember(press, backgroundColor, enabled, density) {", button)
+        self.assertIn("Modifier.drawWithCache {", button)
+        self.assertIn("val stroke = Stroke(width = 2.dp.toPx())", button)
+        self.assertIn("style = stroke", button)
         self.assertIn("val scale = if (enabled) 1f - 0.06f * press.value else 1f", button)
         self.assertIn("backgroundColor.copy(alpha = 0.14f + 0.18f * amount)", button)
         self.assertEqual(button.count("pressProgress(source)"), 1)
@@ -2011,14 +2018,17 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("val interactive = onClick != null || interactionSource != null", row)
         self.assertIn("val focused = if (interactive) source.collectIsFocusedAsState().value else false", row)
         self.assertIn(".rowSurface(highlighted)", row)
-        focus = extract_kotlin_block(row, ".drawBehind {")
-        self.assertIn("if (focused)", focus)
+        focus = extract_kotlin_block(row, "val focusRing = remember(focused, density) {")
+        self.assertIn("if (!focused) return@drawWithCache onDrawBehind { }", focus)
+        self.assertIn("Modifier.drawWithCache {", focus)
         self.assertIn("color = Cyan", focus)
         self.assertIn("val inset = 1.dp.toPx()", focus)
-        self.assertIn("CornerRadius(14.dp.toPx(), 14.dp.toPx())", focus)
-        self.assertIn("style = Stroke(width = 2.dp.toPx())", focus)
-        self.assertLess(row.index(".rowSurface(highlighted)"), row.index(focus))
-        self.assertLess(row.index(focus), row.index(".padding(horizontal = 12.dp"))
+        self.assertIn("val radius = CornerRadius(14.dp.toPx(), 14.dp.toPx())", focus)
+        self.assertIn("val stroke = Stroke(width = 2.dp.toPx())", focus)
+        self.assertIn("style = stroke", focus)
+        self.assertNotIn(".drawBehind {", row)
+        self.assertLess(row.index(".rowSurface(highlighted)"), row.index(".then(focusRing)"))
+        self.assertLess(row.index(".then(focusRing)"), row.index(".padding(horizontal = 12.dp"))
         self.assertEqual(row.count("Modifier.clickable("), 1)
         for forbidden in (".focusable(", "onKeyEvent", "clearAndSetSemantics", "rememberInfiniteTransition"):
             self.assertNotIn(forbidden, row)
@@ -2153,8 +2163,9 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)", button)
         self.assertIn("propagateMinConstraints = true", button)
         self.assertIn("val focused by source.collectIsFocusedAsState()", button)
-        self.assertIn("if (enabled && focused)", button[:layer])
-        self.assertIn("style = Stroke(width = 2.dp.toPx())", button[:layer])
+        self.assertIn("if (!enabled || !focused) return@drawWithCache onDrawBehind { }", button[:layer])
+        self.assertIn("val stroke = Stroke(width = 2.dp.toPx())", button[:layer])
+        self.assertIn("style = stroke", button[:layer])
         self.assertIn("val scale = if (enabled) 1f - 0.06f * press.value else 1f", button)
         self.assertIn("if (enabled) press.value else 0f", button)
         self.assertEqual(button.count(".clickable("), 1)
@@ -2363,6 +2374,33 @@ class UiDetailsTest(unittest.TestCase):
             self.assertIn("一键清理任务开关缺行等于 1", result.stdout)
             self.assertIn("定时任务/通知/回收站等开关必须显式写 1", result.stdout)
             self.assertIn("安装包清理与日志文件清理需先扫描逐项勾选", result.stdout)
+
+    def test_round124_focus_rings_and_button_fill_use_draw_with_cache(self):
+        main = MAIN.read_text()
+        button = extract_fun_body(main, "FlatButton", marker="private fun ")
+        ring = extract_kotlin_block(button, "val focusRing = remember(")
+        self.assertIn("if (!enabled || !focused) return@drawWithCache onDrawBehind { }", ring)
+        self.assertLess(ring.index("val radius = CornerRadius(size.height / 2f"),
+                        ring.rindex("onDrawBehind {"))
+        self.assertLess(ring.index("val stroke = Stroke(width = 2.dp.toPx())"),
+                        ring.rindex("onDrawBehind {"))
+        fill = extract_kotlin_block(button, "val fill = remember(")
+        self.assertIn("Modifier.drawWithCache {", fill)
+        self.assertLess(fill.index("val radius = CornerRadius(size.height / 2f"),
+                        fill.rindex("onDrawBehind {"))
+        self.assertIn("press.value", fill[fill.rindex("onDrawBehind {"):])
+
+        row = extract_fun_body(main, "StaticRow", marker="private fun ")
+        row_ring = extract_kotlin_block(row, "val focusRing = remember(")
+        self.assertIn("if (!focused) return@drawWithCache onDrawBehind { }", row_ring)
+        self.assertLess(row_ring.index("val radius = CornerRadius(14.dp.toPx"),
+                        row_ring.rindex("onDrawBehind {"))
+        self.assertLess(row_ring.index("val stroke = Stroke(width = 2.dp.toPx())"),
+                        row_ring.rindex("onDrawBehind {"))
+        self.assertIn(".then(focusRing)", row)
+        self.assertNotIn(".drawBehind {", row)
+
+
 
 
 if __name__ == "__main__":

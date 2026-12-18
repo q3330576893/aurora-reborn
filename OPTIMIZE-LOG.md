@@ -3499,3 +3499,30 @@
 - 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
 - `adgod_consume_index` 永久删除仍逐项 `du -sb`，可评估在失败保留索引语义下批量统计。
 - `FlatButton`/`StaticRow` 焦点描边 `drawBehind` 仍每帧创建 `Offset/Size/CornerRadius/Stroke`，可评估继续复用 `drawWithCache`。
+
+## 第 124 轮（2026-12-19）— 主题 B/D：按钮焦点/底色与交互行焦点复用 drawWithCache
+
+### 调研
+
+- 接续第 120/121 轮玻璃/勾选绘制缓存：`FlatButton` 焦点描边 `drawBehind` 与按下底色 `drawBehind` 在焦点/按压动画帧或重组时重复创建 `Offset/Size/CornerRadius/Stroke`；`StaticRow` 焦点描边也在每次绘制重建圆角与描边。焦点与按压状态是稳定的 `State`/布尔值，可按 density 与静态颜色在 `remember` 中缓存 `drawWithCache` 元素。
+- 继续保持视觉、命中区域、图层缩放与原生语义不变；未聚焦时在 `drawWithCache` 缓存块直接返回空 `onDrawBehind`，避免绘制期做条件分支与形状分配。
+
+### 改动
+
+- `MainActivity.kt`：
+  - `FlatButton` 新增 `val density = LocalDensity.current`，焦点描边改 `val focusRing = remember(enabled, focused, contentColor, density) { Modifier.drawWithCache { … } }`，圆角/内缩/描边在缓存块计算，`onDrawBehind` 只绘制；按下底色改 `val fill = remember(press, backgroundColor, enabled, density) { Modifier.drawWithCache { … } }`，圆角缓存，`onDrawBehind` 只读取 `press.value` 插值 alpha；modifier 链改为 `.then(focusRing)` / `.then(fill)`。
+  - `StaticRow` 焦点描边改 `val focusRing = remember(focused, density) { Modifier.drawWithCache { … } }`，缓存 14dp 圆角与 2dp 描边，未聚焦返回空 `onDrawBehind`，链上改用 `.then(focusRing)`。
+- `tools/test_ui_details.py`：
+  - 更新 round74/round80 焦点与底色契约以匹配 `remember`/`drawWithCache` 结构，保留命中区域、语义与链上顺序断言。
+  - 新增 `test_round124_focus_rings_and_button_fill_use_draw_with_cache`：断言两处焦点环与按钮底色的形状/描边声明位于 `onDrawBehind` 之前、未聚焦早退与 `press.value` 仅在绘制阶段读取。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）rc=0：ui_details 77、core_logic 34、cleanup_perf 62 等，glass ALL PASS；`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；未改版本、不发包、不 push。
+
+### 后续
+
+- 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
+- `adgod_consume_index` 永久删除仍逐项 `du -sb`，可评估在失败保留索引语义下批量统计。
+- 其余零散 `drawBehind`（TopBar 状态点、其余图标/背景分支）可继续巡查是否每帧分配对象。
