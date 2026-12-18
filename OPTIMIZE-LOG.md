@@ -2766,3 +2766,25 @@
 ### 后续
 
 - 回收站每条记录仍解码 2 次路径并各重编码校验一次（4 次 base64）加 1 次 `du -sb`；可评估在保持规范校验下的并行/批量方案。
+
+## 第 92 轮（2026-12-18）— 主题 A：回收站消费复用 Base64 字段并跳过非勾选键计算
+
+### 改动
+
+1. **`adgod_consume_index` 区分整批与勾选路径**
+   - 整批操作（`adgod_all=1`，恢复全部 / 清空回收站）不再逐条构造 `adgod_selected` 用的 Base64 键，直接进入处理分支。
+   - 勾选操作复用 `adgod_parse_index_line` 已校验保存的 `ADGOD_PARSED_DEST_B64`/`ADGOD_PARSED_ORIG_B64`，仅旧格式记录才调用 `adgod_b64`。
+   - 索引写回、失败保留、`du -sb` 统计与加锁顺序不变。
+2. **测试桩与回归**
+   - `tools/test_common.py` 的导出桩增加 `trashempty`/`trashrestore` 模式。
+   - 新增回归：5 条回收站记录清空后对象与索引清空、`STAT=5|总字节` 正确，`base64` 调用不超过 1 次探测 + 4×5（旧实现多 2×5 次键编码）。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**31 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 31、`test_ui_details` 76、`test_core_logic` 31、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 9、`test_code_quality` 7、`test_size_startup` 3，`test_glass_render` ALL PASS，`test_module_installer --check` 通过。
+- `git diff --check` 通过。未做真机 Android toybox `base64` 兼容性验证。
+
+### 后续
+
+- 空目录清理仍是两次全量 find（公共目录 + Android/data 缓存），可评估合并为单次查找。

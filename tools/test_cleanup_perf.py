@@ -437,6 +437,29 @@ class CleanupPerfTest(CleanerSandboxTest):
         # the legacy record's output edges; no extra output re-encode for V2.
         self.assertLessEqual(len(calls), 1 + 4 * 2 + 2, calls)
 
+    def test_trash_empty_skips_selection_key_encoding(self):
+        from test_common import record
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir()
+        self.index_dir.mkdir(parents=True)
+        lines = []
+        total = 0
+        for i in range(5):
+            dest = trash / f"obj{i}"
+            dest.write_bytes(b"x" * (10 + i))
+            total += 10 + i
+            lines.append(record(dest, self.sd / f"orig{i}.bin"))
+        (self.index_dir / "index.tsv").write_text("".join(lines))
+        bindir, log = self.wrappers("base64")
+        result = self.run_script(self.export("trashempty", "trashempty"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=5|{total}", result.stdout)
+        self.assertEqual(list(trash.iterdir()), [])
+        self.assertEqual((self.index_dir / "index.tsv").read_text(), "")
+        calls = log.read_text().splitlines()
+        # 1 probe + 4 per record (2 decode + 2 canonical re-encode); no key encode.
+        self.assertLessEqual(len(calls), 1 + 4 * 5, calls)
+
     # ------------------------------------------------ round 10 merged find passes
 
     def find_calls(self, log):
