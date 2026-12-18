@@ -1324,6 +1324,8 @@ class CoreLogicTest(unittest.TestCase):
         device = "/storage/emulated/0/Download/pkg.apk"
         script = self.java("delete", "apkclean", b64(device))
         script = self.sandbox(script).replace(b64(device), b64(str(pkg)))
+        # One top-level prelude definition plus the xargs trash worker's own copy (was 3 with duplicate prelude).
+        self.assertEqual(script.count("adgod_disp() {"), 2)
         self.assertNotIn('sz=$(stat -c %s "$f")', script)
         bindir = self.root / "bin"
         bindir.mkdir(exist_ok=True)

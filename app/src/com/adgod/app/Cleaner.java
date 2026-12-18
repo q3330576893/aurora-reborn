@@ -63,6 +63,8 @@ public final class Cleaner {
     };
 
     private static final String SD = "/storage/emulated/0";
+    private static final Pattern STAT_PATTERN =
+            Pattern.compile("(?m)^[ \\t]*(?:STAT|EST)=([0-9]+)\\|([0-9]+)[ \\t\\r]*$");
 
     private static final String APP_DATA_BASES =
             "if [ -d /data/user/0 ]; then bases='/data/user/0 /data/user_de/0'; else bases='/data/data'; fi; ";
@@ -152,7 +154,7 @@ public final class Cleaner {
     public static long[] parseStats(String text) {
         long n = 0, b = 0;
         if (text == null) return new long[]{0, 0};
-        Matcher m = Pattern.compile("(?m)^[ \\t]*(?:STAT|EST)=([0-9]+)\\|([0-9]+)[ \\t\\r]*$").matcher(text);
+        Matcher m = STAT_PATTERN.matcher(text);
         while (m.find()) {
             try {
                 long dn = Long.parseLong(m.group(1));
@@ -369,7 +371,7 @@ public final class Cleaner {
             ? "ADGOD_TRASH=1; ADGOD_TRASH_DIR='" + SD + "/.adgod-trash'; "
               + "mkdir -p \"$ADGOD_TRASH_DIR\" 2>/dev/null; export ADGOD_TRASH ADGOD_TRASH_DIR; "
             : "ADGOD_TRASH=0; ADGOD_TRASH_DIR=''; export ADGOD_TRASH ADGOD_TRASH_DIR; ";
-        return displayShFunction()
+        return (trash ? "" : displayShFunction())
             + "ADGOD_EST=${ADGOD_EST:-0}; ADGOD_TAG=${ADGOD_TAG:-}; " + trashInit
             + "ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; "
             + (trash ? trashShellFunctions() + "adgod_lock_index || exit 1; adgod_unlock_index; " : "")
@@ -1511,7 +1513,7 @@ public final class Cleaner {
             + "case \"$db\" in *com.adgod.app*) continue;; esac; "
             + "ok=$(sqlite3 \"$db\" 'PRAGMA integrity_check;' 2>/dev/null | head -n 1); "
             + "[ \"$ok\" = ok ] || { echo \"  跳过(校验失败) $db\"; continue; }; "
-            + "before=$(stat -c %s \"$db\" 2>/dev/null); own=$(stat -c %u:%g \"$db\" 2>/dev/null); "
+            + "adgod_meta=$(stat -c '%s %u:%g' \"$db\" 2>/dev/null); before=${adgod_meta%% *}; own=${adgod_meta#* }; "
             + "sqlite3 \"$db\" 'PRAGMA wal_checkpoint(TRUNCATE);' >/dev/null 2>&1; "
             + "sqlite3 \"$db\" 'VACUUM;' >/dev/null 2>&1 || continue; "
             + "case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; "

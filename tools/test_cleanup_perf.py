@@ -1367,6 +1367,38 @@ class CleanupPerfTest(CleanerSandboxTest):
         # static find + outer discovery find + one batched inner find.
         self.assertEqual(len(self.find_calls(log)), 3, self.find_calls(log))
 
+    # ------------------------------------------------ round 126 dbvacuum combined stat
+
+    def test_dbvacuum_reads_metadata_once_and_runs_three_sqlite_steps(self):
+        import shlex
+        base = self.data / "data"
+        dbs = []
+        for i in range(2):
+            d = base / f"com.app{i}.test" / "databases"
+            d.mkdir(parents=True)
+            db = d / "main.db"
+            db.write_bytes(b"sqlite" * (i + 1))
+            dbs.append(db)
+        bindir, log = self.wrappers("stat")
+        sqlite = bindir / "sqlite3"
+        sqlite.write_text(
+            "#!/bin/sh\n"
+            f"printf 'sqlite3 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \"$*\" in *integrity_check*) printf 'ok\\n';; esac\n"
+            "exit 0\n")
+        sqlite.chmod(0o755)
+        result = self.run_script(self.export("script", "dbvacuum"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|0", result.stdout)
+        calls = log.read_text().splitlines()
+        stats = [l for l in calls if l.startswith("stat ")]
+        self.assertEqual(len(stats), 2 * len(dbs), stats)  # before/own combined + after
+        sq = [l for l in calls if l.startswith("sqlite3 ")]
+        self.assertEqual(sum("integrity_check" in l for l in sq), len(dbs), sq)
+        self.assertEqual(sum("wal_checkpoint" in l for l in sq), len(dbs), sq)
+        self.assertEqual(sum("VACUUM" in l for l in sq), len(dbs), sq)
+
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

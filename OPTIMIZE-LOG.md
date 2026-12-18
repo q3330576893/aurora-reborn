@@ -3551,3 +3551,30 @@
 - `adgod_consume_index` 永久删除仍逐项 `du -sb`，可评估在失败保留索引语义下批量统计。
 - `trashListScript` 每项仍逐次 `du -sb`，可评估在不改变条目顺序/特殊文件名语义下批量统计。
 - 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
+
+## 第 126 轮（2026-12-19）— 主题 A/E：数据库瘦身合并元数据 stat，回收站前奏去重复函数定义
+
+### 调研
+
+- 接续第 125 轮清理引擎细节：`dbVacuum` 对每个数据库分别执行 `stat -c %s` 与 `stat -c %u:%g` 两次取元数据，随后 VACUUM 后再 `stat -c %s`；前两次可合并为一次 `stat -c '%s %u:%g'`（输出字段固定为 `大小 uid:gid`），保留 VACUUM 后大小统计与 chown 归属。
+- `prelude(trash=true)` 先拼接 `displayShFunction()`，又拼接自带 `displayShFunction()` 的 `trashShellFunctions()`，导致回收站模式生成脚本重复定义 `ADGOD_LF/ADGOD_CR/adgod_disp`；回收站函数已自带显示清洗，可只在非回收站时前置定义。同时 `parseStats` 每次调用都重新编译固定正则，可提升为静态 Pattern。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增静态 `STAT_PATTERN`，`parseStats` 复用。
+  - `prelude` 在 `trash=true` 时不再额外前置 `displayShFunction()`，由 `trashShellFunctions()` 提供唯一顶层定义（xargs 回收站 worker 内嵌副本仍保留）。
+  - `dbVacuum` 将 `before`/`own` 两次 stat 合并为一次 `stat -c '%s %u:%g'`，用参数展开拆出 `before` 与 `own`，保留 VACUUM 后 stat 与 chown。
+- `tools/test_cleanup_perf.py` 新增 `test_dbvacuum_reads_metadata_once_and_runs_three_sqlite_steps`：用伪 sqlite3/stat 运行真实 dbVacuum 脚本，断言每个库 stat 仅 2 次（合并元数据 + VACUUM 后）、integrity_check/wal_checkpoint/VACUUM 各 1 次、`STAT=2|0`。
+- `tools/test_core_logic.py` 回收站勾选删除用例新增顶层脚本函数计数断言（顶层 + xargs worker 共 2 处，旧版重复前奏为 3 处）。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）rc=0：cleanup_perf 63、core_logic 35、ui_details 77 等，glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；`parseStats` 既有锚定/饱和用例通过；未改版本、不发包、不 push。
+
+### 后续
+
+- `dbVacuum` 的 `wal_checkpoint` 与 `VACUUM` 仍各起一次 sqlite3（需保持 checkpoint 失败仍尝试 VACUUM 语义，暂不合并）。
+- `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
+- 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
