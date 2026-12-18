@@ -364,7 +364,7 @@ public final class Cleaner {
             + findPrintfProbeFunction()
             + tabVar()
             + "adgod_sum() { adgod_n=0; adgod_b=0; while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; case \"$adgod_y\" in ''|*[!0-9]*) adgod_y=0;; esac; adgod_n=$((adgod_n+adgod_x)); adgod_b=$((adgod_b+adgod_y)); done < \"$1\" 2>/dev/null; echo \"$adgod_n $adgod_b\"; }; "
-            + "adgod_count() { [ -s \"$1\" ] || { echo 0; return 0; }; tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c | tr -d ' '; }; "
+            + "adgod_count() { [ -s \"$1\" ] || { echo 0; return 0; }; adgod_cc=$(tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c); echo \"${adgod_cc##* }\"; }; "
             + "adgod_rm_list() { adgod_l=$1; adgod_r=$2; [ -s \"$adgod_l\" ] || return 0; "
             +   "adgod_p=''; if [ \"$ADGOD_TRASH\" != 1 ] && printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then adgod_p='-P 4'; fi; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then "
@@ -380,19 +380,19 @@ public final class Cleaner {
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; fi; "
             + "}; "
             + "adgod_rmdir_list() { adgod_l=$1; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
-            +   "if [ \"$ADGOD_EST\" = 1 ]; then xargs -0 -n 64 sh -c 'for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
-            +     "echo 1; done' sh < \"$adgod_l\" 2>/dev/null | wc -l | tr -d ' '; return 0; fi; "
-            +   "xargs -0 -n 64 sh -c 'for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
-            +     "rmdir \"$d\" 2>/dev/null && echo 1; done' sh < \"$adgod_l\" 2>/dev/null | wc -l | tr -d ' '; "
+            +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_c=$(xargs -0 -n 64 sh -c 'for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
+            +     "echo 1; done' sh < \"$adgod_l\" 2>/dev/null | wc -l); adgod_c=${adgod_c##* }; echo \"$adgod_c\"; return 0; fi; "
+            +   "adgod_c=$(xargs -0 -n 64 sh -c 'for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
+            +     "rmdir \"$d\" 2>/dev/null && echo 1; done' sh < \"$adgod_l\" 2>/dev/null | wc -l); adgod_c=${adgod_c##* }; echo \"$adgod_c\"; "
             + "}; "
             + "adgod_mv_list() { adgod_l=$1; adgod_d=$2; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_count \"$adgod_l\"; return 0; fi; "
-            +   "xargs -0 -n 32 sh -c " + q(uniqueMvFunction()
+            +   "adgod_c=$(xargs -0 -n 32 sh -c " + q(uniqueMvFunction()
             +     "dst=$1; shift; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
             +     "adgod_unique_dest \"$dst\" \"$f\"; [ -n \"$ADGOD_MV_DEST\" ] || continue; "
             +     "if mv -n \"$f\" \"$ADGOD_MV_DEST\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ] "
             +     "&& { [ -e \"$ADGOD_MV_DEST\" ] || [ -L \"$ADGOD_MV_DEST\" ]; }; then echo 1; fi; done")
-            +     " sh \"$adgod_d\" < \"$adgod_l\" 2>/dev/null | wc -l | tr -d ' '; "
+            +     " sh \"$adgod_d\" < \"$adgod_l\" 2>/dev/null | wc -l); adgod_c=${adgod_c##* }; echo \"$adgod_c\"; "
             + "}; ";
     }
 
@@ -784,8 +784,8 @@ public final class Cleaner {
             }
             sb.append("c=0; if [ -s \"$L2\" ]; then ")
               .append("if [ \"$ADGOD_EST\" = 1 ]; then c=$(adgod_rmdir_list \"$L2\"); ")
-              .append("else c=$(xargs -0 -n 64 sh -c ").append(q(trashDirClimbWorker(roots)))
-              .append(" sh < \"$L2\" 2>/dev/null | wc -l | tr -d ' '); fi; fi; ");
+              .append("else adgod_wc=$(xargs -0 -n 64 sh -c ").append(q(trashDirClimbWorker(roots)))
+              .append(" sh < \"$L2\" 2>/dev/null | wc -l); c=${adgod_wc##* }; fi; fi; ");
             sb.append("d2=$((d2+c)); ");
         }
         sb.append("set -- $(adgod_sum \"$R\"); n=$1; b=$2; n=$((n+d2)); rm -rf \"$T\"; ");
@@ -832,10 +832,9 @@ public final class Cleaner {
         // 空目录阶段：公共目录合并为一次 find + 一次 rmdir_list（原为每目录各一次）。
         sb.append(": > \"$L2\"; find ");
         for (String d : COMMON_SCAN_DIRS) sb.append(q(d)).append(" ");
-        sb.append("-depth -mindepth 1 -type d -empty -print0 > \"$L2\" 2>/dev/null; ");
-        sb.append("c=$(adgod_rmdir_list \"$L2\"); d2=$((d2+c)); ");
-        sb.append(": > \"$L2\"; [ -d ").append(q(SD + "/Android/data")).append(" ] && find ").append(q(SD + "/Android/data"))
-          .append(" -depth -type d -empty -path '*/cache/*' -print0 > \"$L2\" 2>/dev/null; ");
+        sb.append("-depth -mindepth 1 -type d -empty -print0 >> \"$L2\" 2>/dev/null; ");
+        sb.append("[ -d ").append(q(SD + "/Android/data")).append(" ] && find ").append(q(SD + "/Android/data"))
+          .append(" -depth -type d -empty -path '*/cache/*' -print0 >> \"$L2\" 2>/dev/null; ");
         sb.append("c=$(adgod_rmdir_list \"$L2\"); d2=$((d2+c)); ");
         sb.append("set -- $(adgod_sum \"$R\"); n=$1; b=$2; rm -rf \"$T\"; ");
         sb.append("echo \"删除空文件 $((n)) 个, 空目录 $d2 个\"; echo \"STAT=$((n+d2))|$b\"");
@@ -1051,7 +1050,7 @@ public final class Cleaner {
         sb.append("if [ \"$ADGOD_EST\" = 1 ]; then rm -rf \"$T\"; echo \"预估可优化数据库 $total 个\"; echo \"STAT=$total|0\"; else ");
         sb.append("ok=$(xargs -0 -n 16 sh -c 'sq=$1; shift; for db in \"$@\"; do [ -f \"$db\" ] || continue; own=$(stat -c %u:%g \"$db\" 2>/dev/null); ");
         sb.append("if \"$sq\" \"$db\" \"").append(sql).append("\" >/dev/null 2>&1; then ");
-        sb.append("case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; echo 1; fi; done' sh \"$SQLITE\" < \"$L\" 2>/dev/null | wc -l | tr -d ' '); ");
+        sb.append("case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; echo 1; fi; done' sh \"$SQLITE\" < \"$L\" 2>/dev/null | wc -l); ok=${ok##* }; ");
         sb.append("rm -rf \"$T\"; echo \"扫描 $total 个库, 优化成功 $ok 个\"; echo \"STAT=$ok|0\"; fi; fi");
         return sb.toString();
     }
@@ -1512,7 +1511,7 @@ public final class Cleaner {
             + "! -path '*/DCIM*' ! -path '*/Pictures*' "
             + "! -path '*/Movies*' ! -path '*/Music*' -print0 2>/dev/null > \"$L2\"; "
             + "if [ \"$ADGOD_EST\" = 1 ]; then c=$(adgod_rmdir_list \"$L2\"); "
-            + "else c=$(xargs -0 -n 64 sh -c " + q(worker) + " sh < \"$L2\" 2>/dev/null | wc -l | tr -d ' '); fi; "
+            + "else adgod_wc=$(xargs -0 -n 64 sh -c " + q(worker) + " sh < \"$L2\" 2>/dev/null | wc -l); c=${adgod_wc##* }; fi; "
             + "d2=$((d2+c)); "
             + "rm -rf \"$T\"; echo \"删除空文件夹 $d2 个\"; echo \"STAT=$d2|0\"";
     }

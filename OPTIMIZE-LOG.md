@@ -2959,3 +2959,27 @@
 
 - `corpseScan` 报告仍逐目录 `timeout 10 du -sk` 与 `stat -c %y`（需保留单目录超时语义），可批量 `stat` 或在保留超时的前提下减少重复 fork。
 - `storageScan` 展示路径清洗仍每项一次 `awk`，可评估把路径转义并入 shell 或复用单次 awk。
+
+## 第 101 轮（2026-12-19）— 主题 A/H：去掉 wc 计数后的 tr 子进程并合并空目录清理轮次
+
+### 调研
+
+- `adgod_count`、`adgod_rmdir_list`、`adgod_mv_list`、`trashScript`/`emptyDirScript` 的空目录计数、`dbScript` 成功计数都以 `... | wc -l | tr -d ' '` 取纯数字，每次计数多 fork 一个 `tr`；`wc` 输出仅前导空格，可用 shell 参数展开 `${c##* }` 在 shell 内完成裁剪。
+- `emptyScript` 的空目录阶段分两次 `find` 各自调用 `adgod_rmdir_list`（每次独立 xargs/wc/tr）；两批候选都是初始空叶子且目录根互不重叠，可追加到同一 `$L2` 后只调用一次 rmdir 列表，总删除数与语义不变。
+
+### 改动
+
+- `Cleaner.java` 将全部 `wc -l/-c | tr -d ' '` 改为 `c=$(... | wc -l); c=${c##* }`（预定义 `adgod_count`/`adgod_rmdir_list`/`adgod_mv_list`、`trashScript` 空目录上爬计数、`emptyDirScript`、`dbScript`）。
+- `emptyScript` 的 Android/data 空目录 `find` 改为 `>> "$L2"`，删除第二轮独立 `adgod_rmdir_list` 调用，统一一次 rmdir 统计。
+- `test_cleanup_perf.py` 新增 1 项契约：`.cache/empty_sub` 与 `Android/data/.../cache/sub` 下预估/删除均为 `STAT=2|0`，无 `tr` 调用且预估+删除合计仅 2 次 xargs（旧实现为 4 次）；`dbScript` 契约补充无 `tr -d` 子进程断言。
+
+### 验证
+
+- HEAD（第 100 轮）副本上旧实现存在 `tr -d ' '` 且 `emptyScript` 单次运行两次调用 rmdir 列表，契约失败；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：206 项 unittest（cleanup_perf 52、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；`adgod_count` 内部仍保留 `tr -cd '\000'` 统计 NUL 记录（必要）；未改版本、不发包、不 push。
+
+### 后续
+
+- `corpseScan` 报告每个疑似残留目录仍各 fork `stat -c %y`（`du` 带 `timeout 10` 需保留单目录超时语义），可批量 `stat` 并保留失配回退。
+- `storageScan` 路径清洗仍每项一次 `awk`（TOP30 上限 30 次），可评估合并转义。

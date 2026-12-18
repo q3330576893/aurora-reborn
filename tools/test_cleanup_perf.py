@@ -821,7 +821,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         dbdir.mkdir(parents=True)
         for i in range(18):
             (dbdir / f"db{i}.db").write_bytes(b"SQLite format 3\x00" + b"x" * 10)
-        bindir, log = self.wrappers("sh", "stat")
+        bindir, log = self.wrappers("sh", "stat", "tr")
         sqlite = bindir / "sqlite3"
         sqlite.write_text(
             "#!/bin/sh\n"
@@ -837,6 +837,27 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines()
         self.assertEqual(len([l for l in calls if l.startswith("sqlite3 ")]), 18, calls)
         self.assertLessEqual(len([l for l in calls if l.startswith("sh ")]), 2, calls)
+        self.assertFalse(any(l.startswith("tr -d") for l in calls), calls)
+
+    # ------------------------------------------------ round 101 wc trim and empty dir pass merge
+
+    def test_empty_script_merges_dir_lists_and_trims_counts_without_tr(self):
+        cache = self.sd / "Android" / "data" / "com.example.app" / "cache"
+        (cache / "sub").mkdir(parents=True)
+        common = self.sd / ".cache"
+        (common / "empty_sub").mkdir(parents=True)
+        bindir, log = self.wrappers("tr", "xargs")
+        estimate = self.run_script(self.export("estimate", "empty"), bindir)
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=2|0", estimate.stdout)
+        result = self.run_script(self.export("script", "empty"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|0", result.stdout)
+        self.assertFalse((cache / "sub").exists())
+        self.assertFalse((common / "empty_sub").exists())
+        calls = log.read_text().splitlines()
+        self.assertFalse(any(l.startswith("tr ") for l in calls), calls)
+        self.assertEqual(len([l for l in calls if l.startswith("xargs ")]), 2, calls)
 
     # ------------------------------------------------ round 93 empty dir single find pass
 
