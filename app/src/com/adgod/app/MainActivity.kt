@@ -523,10 +523,21 @@ class AppState(private val activity: ComponentActivity) {
                         exportFile = it
                         it.writeText(logSnapshot + performanceSnapshot)
                     }
-                    val r = RootShell.run(
-                        "mkdir -p /storage/emulated/0/Download && cp " +
-                            RootShell.quote(source.absolutePath) + " " + RootShell.quote(dst) +
-                            " && chmod 644 " + RootShell.quote(dst), 30000L)
+                    val exportScript = """
+                        src=${RootShell.quote(source.absolutePath)}
+                        dst=${RootShell.quote(dst)}
+                        dir=${'$'}{dst%/*}
+                        mkdir -p "${'$'}dir" || exit 1
+                        [ ! -d "${'$'}dst" ] || exit 1
+                        stage=${'$'}(mktemp "${'$'}dir/.adgod-export.XXXXXX") || exit 1
+                        trap 'rm -f "${'$'}stage"' EXIT
+                        trap 'exit 1' HUP INT TERM
+                        cp "${'$'}src" "${'$'}stage" &&
+                        cmp -s "${'$'}src" "${'$'}stage" &&
+                        chmod 644 "${'$'}stage" &&
+                        mv -fT "${'$'}stage" "${'$'}dst"
+                    """.trimIndent()
+                    val r = RootShell.run(exportScript, 30000L)
                     activity.runOnUiThread {
                         if (r.ok()) {
                             exportStatus = "已导出到 Download/adgod.log"

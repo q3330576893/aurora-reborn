@@ -338,6 +338,47 @@ class CoreLogicTest(unittest.TestCase):
         for name in ("whitelist.md", "blacklist.md", "file_sort.md", "mounter_mover.md"):
             self.write_cfg(name, "")
 
+    def test_log_export_publishes_only_verified_complete_files(self):
+        source = self.root / "source ' ; $ log.txt"
+        source.write_bytes(("完整日志\n".encode("utf-8") + bytes(range(256))) * 100)
+        directory = self.root / "Download ' ; $ space"
+        destination = directory / "adgod.log"
+        main = MAIN.read_text()
+        match = re.search(r'val exportScript = """(.*?)"""\.trimIndent\(\)', main, re.S)
+        self.assertIsNotNone(match, "execute the actual Kotlin export shell template")
+        template = match.group(1).replace("${'$'}", "$")
+        script = template.replace("${RootShell.quote(source.absolutePath)}", shlex.quote(str(source)))
+        script = script.replace("${RootShell.quote(dst)}", shlex.quote(str(destination)))
+        self.assertNotIn("${RootShell", script)
+        cases = (
+            ("", True),
+            ('cp() { printf partial > "$2"; return 1; }', False),
+            ('cp() { printf corrupt > "$2"; }', False),
+            ('chmod() { return 1; }', False),
+            ('mv() { return 1; }', False),
+            ('mkdir() { return 1; }', False),
+            ('mktemp() { return 1; }', False),
+        )
+        directory.mkdir()
+        for injected, success in cases:
+            with self.subTest(injected=injected):
+                destination.write_bytes(b"previous successful export")
+                result = self.run_script(injected + "\n" + script)
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                self.assertEqual(destination.read_bytes(),
+                                 source.read_bytes() if success else b"previous successful export")
+                self.assertEqual(sorted(path.name for path in directory.iterdir()), ["adgod.log"])
+                self.assertEqual(source.read_bytes()[:len("完整日志\n".encode("utf-8"))], "完整日志\n".encode("utf-8"))
+        destination.unlink()
+        destination.mkdir()
+        sentinel = destination / "keep.txt"
+        sentinel.write_bytes(b"not a log file")
+        result = self.run_script(script)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(list(destination.iterdir()), [sentinel])
+        self.assertEqual(sentinel.read_bytes(), b"not a log file")
+        self.assertEqual(sorted(path.name for path in directory.iterdir()), ["adgod.log"])
+
     def test_log_tail_executes_production_reader_on_unicode_boundaries(self):
         cases = (
             ("", ""), ("one\n两行", "one\n两行"), (" \t\n\u2003", " \t\n\u2003"),
