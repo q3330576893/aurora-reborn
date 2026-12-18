@@ -3924,3 +3924,25 @@
 ### 后续
 
 - 巡查 `LiquidButton` 等组件的绘制/阴影路径是否仍有每帧重复 Dp 转换或临时对象分配。
+
+## 第 141 轮（2026-12-19）— 主题 A：回收站索引追加从整文件复制改为锁内直接追加
+
+### 调研
+
+- `adgod_index_append_locked` 每次移入回收站都执行 `mktemp` + `cat index.tsv > tmp` + `mv tmp index.tsv`，把整个索引重写一遍；批量移入 N 项时总复制量 O(N²)，还额外起 3 个外部进程。
+- 调用点均在已持有独占 flock 的锁内（兼容单文件 `adgod_trash_move` 与批量 `adgod_rm_list`/`deleteSelectedScript`）；写前记录仍必须在 `mv` 前落到索引中。
+
+### 改动
+
+- `Cleaner.java` 的 `adgod_index_append_locked` 改为在当前锁内完成两次 Base64 路径填充后，用一次 `printf ... >> "$ADGOD_INDEX_FILE"` 追加 V2 记录；取消每项 `mktemp`/`cat`/`mv` 与整索引复制。
+- 保持写前顺序：追加失败直接返回 1 不移动文件；移动失败仍由现有 `adgod_index_drop_record_locked` 回滚索引。
+- `tools/test_cleanup_perf.py` 在回收站批量测试中加 `mktemp` wrapper，断言 70 项批量移入只初始化索引时创建 1 次临时文件（旧实现为 71 次）。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）通过；含 `test_trash_move_failure_rolls_back_write_ahead_record` 回滚测试与回收站恢复/列表测试；`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；未改版本、不发包、不 push。
+
+### 后续
+
+- `adgod_index_drop_record_locked` 仅失败回滚时仍整文件重写，可接受；继续巡查其他按条目重复复制/重写临时文件的路径。

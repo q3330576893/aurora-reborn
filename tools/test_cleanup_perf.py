@@ -149,7 +149,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         (self.sd / ".thumbnails" / "bulk").mkdir(parents=True)
         for i in range(70):
             (self.sd / ".thumbnails" / "bulk" / f"f{i}.tmp").write_bytes(b"z")
-        bindir, log = self.wrappers("date", "stat", "flock")
+        bindir, log = self.wrappers("date", "stat", "flock", "mktemp")
         result = self.run_script(self.export("script", "trash1"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=71|0", result.stdout)
@@ -169,6 +169,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(stats), 0, stats)
         # One outer index init lock + one lock per xargs batch, not one flock per file.
         self.assertEqual(len(flocks), 3, flocks)
+        # Only index initialization allocates a temp file; per-file append is O(1).
+        self.assertEqual(len([l for l in lines if l.startswith("mktemp ")]), 1, lines)
 
     def test_delete_selected_trash_reuses_one_timestamp(self):
         self.write_cfg("config.md", "回收站=1\n")
