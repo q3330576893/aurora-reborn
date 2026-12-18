@@ -371,15 +371,28 @@ class AppState(private val activity: ComponentActivity) {
         totalBytes = prefs.getLong("total_bytes", 0).coerceAtLeast(0L)
         performanceRecordingEnabled = prefs.getBoolean("performance_recording_enabled", false)
         frameMetricsRecorder.setEnabled(performanceRecordingEnabled)
-        val cfg = RootEnv.read(activity, "config.md")
-        if ("1" == valueOf(cfg, "统计清零")) {
-            totalItems = 0; totalBytes = 0
-            prefs.edit().putLong("total_items", 0).putLong("total_bytes", 0).apply()
-            val updated = Regex("(?m)^([ \\t]*统计清零[ \\t]*[=＝][ \\t]*)1([ \\t]*)$")
-                .replace(cfg) { it.groupValues[1] + "0" + it.groupValues[2] }
-            if (updated != cfg) RootEnv.write(activity, "config.md", updated)
-        }
+        resetStatsIfRequested()
         initStartupLog()
+    }
+
+    // 读取 config.md 与「统计清零」处理放在后台线程，避免启动时在主线程做磁盘 IO；
+    // 清零后的累计值回主线程更新，配置回写仍在同一后台流程内完成。
+    private fun resetStatsIfRequested() {
+        Thread({
+            try {
+                val cfg = RootEnv.read(activity, "config.md")
+                if ("1" == valueOf(cfg, "统计清零")) {
+                    prefs.edit().putLong("total_items", 0).putLong("total_bytes", 0).apply()
+                    activity.runOnUiThread {
+                        totalItems = 0; totalBytes = 0
+                    }
+                    val updated = Regex("(?m)^([ \\t]*统计清零[ \\t]*[=＝][ \\t]*)1([ \\t]*)$")
+                        .replace(cfg) { it.groupValues[1] + "0" + it.groupValues[2] }
+                    if (updated != cfg) RootEnv.write(activity, "config.md", updated)
+                }
+            } catch (_: Throwable) {
+            }
+        }, "adgod-stats-reset").apply { isDaemon = true }.start()
     }
 
     // 读取历史日志和追加“就绪”日志都在后台线程，避免启动路径上打开/写入日志文件。

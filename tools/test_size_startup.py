@@ -125,6 +125,15 @@ class SizeStartupTest(unittest.TestCase):
         self.assertNotIn("checkRoot()", init)
         self.assertNotIn("log(\"adgod 3.4.9 就绪", init)
 
+        self.assertNotIn('RootEnv.read(activity, "config.md")', init)
+        self.assertIn("resetStatsIfRequested()", init)
+        stats_reset = extract_fun_body(main, "resetStatsIfRequested", marker="private fun ")
+        self.assertIn("Thread({", stats_reset)
+        self.assertIn('RootEnv.read(activity, "config.md")', stats_reset)
+        self.assertIn("activity.runOnUiThread", stats_reset)
+        self.assertIn('}, "adgod-stats-reset").apply { isDaemon = true }.start()', stats_reset)
+        self.assertIn("catch (_: Throwable)", stats_reset)
+
         startup_log = extract_fun_body(main, "initStartupLog")
         self.assertIn("Thread({", startup_log)
         self.assertIn("val recent = loadRecentLogLines()", startup_log)

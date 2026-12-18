@@ -3100,3 +3100,26 @@
 
 - `BootReceiver`/`ScheduleReceiver` 收到广播后的 `goAsync` 与通知路径可再审查唤醒次数与重复通知。
 - 主题 B（玻璃 GPU）与主题 F（体积启动）自早期轮次后未再触，可安排轮换。
+
+## 第 107 轮（2026-12-19）— 主题 F：启动时配置读取与统计清零移出主线程
+
+### 调研
+
+- 接续第 6 轮主题 F 后续项（第 350 行）：`AppState.init()` 在主线程同步执行 `RootEnv.read(activity, "config.md")`，首次启动还会与 `ensureAllAsync` 争抢/回退读取 assets，并运行正则替换与可能的 `RootEnv.write`（完整 fsync）；`initStartupLog` 已经把日志读写放到后台，配置读取却仍在首帧路径上。
+- 新增 `resetStatsIfRequested()` 后台线程（`adgod-stats-reset`，daemon）只在 `统计清零=1` 时清零 prefs 并在 `runOnUiThread` 更新 `totalItems`/`totalBytes`，随后按原正则把 `1` 写回 `0` 并 `RootEnv.write`；无该开关时仅后台读一次配置，主线程不再做文件 IO；异常静默同原语义。
+
+### 改动
+
+- `MainActivity.kt` 的 `init()` 去掉同步 `RootEnv.read`/统计清零块，调用新 `resetStatsIfRequested()`（保留 `initStartupLog()` 调用与正则字面量形式）。
+- `test_size_startup.py` 新增契约断言：`init` 内无 `RootEnv.read(activity, "config.md")` 且调用 `resetStatsIfRequested()`；helper 含 `Thread({`、`runOnUiThread`、`adgod-stats-reset` daemon 线程名与 `catch (_: Throwable)`。
+
+### 验证
+
+- HEAD（第 106 轮）副本上 `init` 仍同步读取配置，新契约失败；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：213 项 unittest（size_startup 3、ui 76），glass ALL PASS；`git diff --check` 通过；`test_ui_details` 的统计清零正则契约仍通过。
+- 无真机验收；极端时序下（开启清零且首帧先于后台读完成）累计值可能先显示旧值再归零，prefs 与配置回写口径不变；未改版本、不发包、不 push。
+
+### 后续
+
+- 主题 B（玻璃 GPU）自第 20 轮后未再触，可安排轮换（优先低风险重组/绘制分配项，需真机的项留待有帧数据）。
+- 旧版中文配置名迁移场景下 `init` 的后台读取仍可能与 `ensureAllAsync` 竞争首次回退 assets，可评估 `resetStatsIfRequested` 等待 `ensureDone`。
