@@ -24,9 +24,16 @@ internal class ScanSelection(val id: String, val label: String) {
     val checked = mutableStateMapOf<Long, ScanItem>()
 }
 
+private val protocolBase64Pattern = Regex("[A-Za-z0-9+/]+={0,2}")
+private val protocolUtf8Decoder = object : ThreadLocal<CharsetDecoder>() {
+    override fun initialValue(): CharsetDecoder = Charsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+}
+
 /** Decode the versioned root-shell path field without accepting malformed or lossy UTF-8. */
 internal fun decodeProtocolPath(encoded: String): String? {
-    if (encoded.isEmpty() || !encoded.matches(Regex("[A-Za-z0-9+/]+={0,2}"))) return null
+    if (encoded.isEmpty() || !protocolBase64Pattern.matches(encoded)) return null
     val bytes = try {
         Base64.decode(encoded, Base64.NO_WRAP)
     } catch (_: IllegalArgumentException) {
@@ -34,11 +41,10 @@ internal fun decodeProtocolPath(encoded: String): String? {
     }
     // Reject alternate spellings so every path has one protocol representation.
     if (Base64.encodeToString(bytes, Base64.NO_WRAP) != encoded) return null
+    val decoder = protocolUtf8Decoder.get()
+    decoder.reset()
     val path = try {
-        Charsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(bytes)).toString()
+        decoder.decode(ByteBuffer.wrap(bytes)).toString()
     } catch (_: CharacterCodingException) {
         return null
     }

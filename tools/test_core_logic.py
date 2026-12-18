@@ -1653,20 +1653,25 @@ class CoreLogicTest(unittest.TestCase):
     def test_scanmodels_protocol_and_display_contract(self):
         source = SCAN_MODELS.read_text(encoding="utf-8")
         body = extract_fun_body(source, "decodeProtocolPath")
-        regex_literal = re.search(r'Regex\("((?:[^"\\]|\\.)*)"\)', body).group(1)
+        regex_literal = re.search(
+            r'private val protocolBase64Pattern = Regex\("((?:[^"\\]|\\.)*)"\)', source).group(1)
         pattern = re.compile(kotlin_string_literal_to_python(regex_literal))
         for ok in (b64("/data/local/tmp/a"), b64("/a"), "YQ==", "YQ"):
             self.assertIsNotNone(pattern.fullmatch(ok), ok)
         for bad in ("", "YQ===", "Y Q==", "YQ--", "YQ\n", "a=b=", "YQ==\t"):
             self.assertIsNone(pattern.fullmatch(bad), bad)
 
-        self.assertIn('if (encoded.isEmpty() || !encoded.matches(Regex(', body)
+        self.assertIn('if (encoded.isEmpty() || !protocolBase64Pattern.matches(encoded)) return null', body)
+        self.assertNotIn('Regex(', body)
         self.assertIn("Base64.decode(encoded, Base64.NO_WRAP)", body)
         self.assertIn("catch (_: IllegalArgumentException)", body)
         self.assertIn("Base64.encodeToString(bytes, Base64.NO_WRAP) != encoded", body)
-        self.assertIn("Charsets.UTF_8.newDecoder()", body)
-        self.assertIn(".onMalformedInput(CodingErrorAction.REPORT)", body)
-        self.assertIn(".onUnmappableCharacter(CodingErrorAction.REPORT)", body)
+        self.assertIn("Charsets.UTF_8.newDecoder()", source)
+        self.assertIn(".onMalformedInput(CodingErrorAction.REPORT)", source)
+        self.assertIn(".onUnmappableCharacter(CodingErrorAction.REPORT)", source)
+        self.assertIn("val decoder = protocolUtf8Decoder.get()", body)
+        self.assertIn("decoder.reset()", body)
+        self.assertNotIn("newDecoder()", body)
         self.assertIn("catch (_: CharacterCodingException)", body)
         self.assertIn("if (!path.startsWith('/') || '\\u0000' in path) return null", body)
 

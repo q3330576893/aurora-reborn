@@ -3855,3 +3855,26 @@
 
 - `adgod_rm_list` 的并行探测仍每次调用跑一次 `xargs -P 1 true`，可在 prelude 内缓存能力结果。
 - `dex2Script` 结束仍创建/清理临时目录；`deleteSelectedScript` 复验扫描仍整体重跑 `scanListScript`。
+
+## 第 138 轮（2026-12-19）— 主题 B：协议路径解码复用 Base64 正则与线程内 UTF-8 解码器
+
+### 调研
+
+- `ScanModels.decodeProtocolPath` 在每一条勾选协议记录解码时都执行 `Regex("[A-Za-z0-9+/]+={0,2}")`，为固定字符集重复编译正则。
+- 同一函数每次调用还创建并配置一个 `CharsetDecoder`（三段链式配置），批量列表/删除勾选记录时会按条目重复分配；`CharsetDecoder` 非线程安全，可用 `ThreadLocal` 按线程复用并在每次使用前 `reset()`。
+
+### 改动
+
+- `ScanModels.kt` 提升 `protocolBase64Pattern` 为文件级常量，`decodeProtocolPath` 改用 `protocolBase64Pattern.matches(encoded)`。
+- 新增 `protocolUtf8Decoder`（`ThreadLocal<CharsetDecoder>`，初始值保持 malformed/unmappable REPORT 配置）；解码前 `decoder.reset()`，异常处理与严格 UTF-8、canonical Base64 校验口径不变。
+- `tools/test_core_logic.py`：协议解码契约测试改从文件级常量读取正则并校验不变量，新增断言函数体不再构造 `Regex`/`newDecoder()`、复用线程解码器并先 `reset()`。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）通过；`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；正则非法字符与格式契约由 `test_scanmodels_protocol_and_display_contract` 覆盖；未改版本、不发包、不 push。
+
+### 后续
+
+- 巡查其余主线程/高频协议解析路径，寻找 similar 每次调用分配（如 `displayCandidatePath` 之外的列表构建、扫描脚本拼接）。
+- `adgod_rm_list` 的 `xargs -P 1` 能力探测可在同一 shell 内缓存，减少同一任务多次调用的外部进程。
