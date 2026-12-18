@@ -665,6 +665,49 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines()
         self.assertTrue(any(l.startswith("tr ") for l in calls), calls)
 
+    # ------------------------------------------------ round 93 empty dir single find pass
+
+    def test_emptydir_single_find_clears_chain_and_keeps_protected(self):
+        download = self.sd / "Download"
+        (download / "a" / "b" / "c" / "d" / "e").mkdir(parents=True)
+        (download / "keep.txt").write_text("keep")
+        (download / "s1").mkdir()
+        (download / "s2").mkdir()
+        protected = [
+            self.sd / "Movies" / "empty",
+            self.sd / "DCIM" / "Camera",
+            self.sd / "Android" / "data" / "com.x" / "empty",
+            self.sd / "Documents" / ".stfolder",
+            self.sd / "TopEmpty",
+        ]
+        for p in protected:
+            p.mkdir(parents=True)
+        estimate = self.run_script(self.export("estimate", "emptydir"))
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=3|0", estimate.stdout)
+        bindir, log = self.wrappers("find")
+        result = self.run_script(self.export("script", "emptydir"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=7|0", result.stdout)
+        self.assertFalse((download / "a").exists())
+        self.assertTrue((download / "keep.txt").exists())
+        self.assertFalse((download / "s1").exists())
+        self.assertFalse((download / "s2").exists())
+        for p in protected:
+            self.assertTrue(p.exists(), str(p))
+        finds = [l for l in log.read_text().splitlines() if l.startswith("find ")]
+        self.assertEqual(len(finds), 1, finds)
+
+    def test_emptydir_climb_removes_parent_after_siblings_gone(self):
+        parent = self.sd / "Download" / "parent"
+        (parent / "one").mkdir(parents=True)
+        (parent / "two").mkdir()
+        result = self.run_script(self.export("script", "emptydir"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=3|0", result.stdout)
+        self.assertFalse(parent.exists())
+        self.assertTrue((self.sd / "Download").exists())
+
     # ------------------------------------------------ round 10 merged find passes
 
     def find_calls(self, log):

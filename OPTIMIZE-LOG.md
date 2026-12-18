@@ -2771,3 +2771,28 @@
 
 - `emptyDirScript` 最多 3 轮全存储 `find`、嵌套黑名单根 `$L2` 去重仍待处理。
 - `cachetop` 勾选列表仍逐目录 `du -sk`，可评估批量 `du` 或按大小门槛剪枝。
+
+## 第 93 轮（2026-12-18）— 主题 A/C：空目录清理单次 find + 逐级上爬 rmdir
+
+### 调研
+
+- 接续第 91/92 轮后续项：`emptyDirScript` 原实现最多 3 轮全存储 `find`（`pass<3`），每轮 `adgod_rmdir_list` 独立 xargs/wc/tr；深度超过 3 层的空目录链会残留，且每轮重扫整棵 SD 树。
+- `find -depth -empty` 只列出初始空叶子；删除叶子后父目录才变空。改为一次 find 收集初始空目录，删除 worker 在 `rmdir` 成功后把路径上移一级继续尝试，直到非空/受保护/到达深度 1/失败。兄弟目录中最后一个删除者自然上爬父目录（与旧多轮 rmdir 等价），不必重扫。
+- 保护规则复用现有 `RMDIR_SKIP_CASE`/`WHITE_SKIP_CASE` 常量并在上爬时逐个祖先应用，同时镜像原 find 的排除模式（`.adgod-trash*`、Android、DCIM/Pictures/Movies/Music）；`mindepth 2` 通过 `"$ADGOD_EMPTY_ROOT"/*/*` 模式守住，深度 1 及 SD 根绝不删除。预估分支保持原 `adgod_rmdir_list` 口径（只统计初始空目录）。
+
+### 改动
+
+- `emptyDirScript` 单次 `find`；删除走 `xargs -0 -n 64 sh -c` worker：每个祖先先过排除模式和 `RMDIR_SKIP_CASE`/`WHITE_SKIP_CASE`，再 `rmdir`，成功 `echo 1` 并 `adgod_cur=${adgod_cur%/*}` 上爬；总数一次 `wc -l | tr -d ' '`。
+- `ADGOD_EMPTY_ROOT` 由 Java 侧用 `q(SD)` 生成并导出给 worker；无新增外部依赖；未改预估口径与其他任务。
+- `test_cleanup_perf.py` 新增 2 项契约：深层链 a→e + 兄弟 s1/s2 + 5 类保护路径（Movies/DCIM/Android/.stfolder/深度1），预估 `STAT=3|0`、删除 `STAT=7|0` 且只调用 1 次 find；兄弟目录删除后父目录被上爬删除 `STAT=3|0`。
+
+### 验证
+
+- HEAD（第 92 轮）副本上首条契约失败：旧实现 3 轮上限只删 5 个；实现后两条通过。
+- 串行全部 12 个 `tools/*.py` rc=0：196 项 unittest（cleanup_perf 42、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；深层空目录链现在单轮全清（旧实现深度>3 会残留），属于清理完整性提升；未改版本、不发包、不 push。
+
+### 后续
+
+- `trashScript` 空目录表 `$L2` 在嵌套/重叠黑名单根下仍可能重复计数（预估口径），可评估去重或父根剪枝。
+- `cachetop` 勾选列表/删除仍逐目录 `du -sk`，可评估批量 `du` 或目录剪枝。

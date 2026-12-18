@@ -1458,13 +1458,31 @@ public final class Cleaner {
 
     /** 全存储空文件夹深度清理：多轮 rmdir 处理嵌套空目录，保护相册类目录、Android 子树与回收站。 */
     private static String emptyDirScript() {
+        // 一次 find 收集初始空目录，删除时在子壳里逐级 rmdir 父目录：
+        // 同级兄弟删除完后最后一个成功上爬，等价于旧多轮 rmdir，但不再重扫全存储。
+        String worker = "for adgod_ed in \"$@\"; do adgod_cur=$adgod_ed; "
+            + "while :; do "
+            + "case \"$adgod_cur\" in \"$ADGOD_EMPTY_ROOT\"/*/*) ;; *) break;; esac; "
+            + "adgod_protected=1; "
+            + "for adgod_once in 1; do "
+            + "case \"$adgod_cur\" in */.adgod-trash*|\"$ADGOD_EMPTY_ROOT\"/Android|\"$ADGOD_EMPTY_ROOT\"/Android/*|*/DCIM*|*/Pictures*|*/Movies*|*/Music*) continue;; esac; "
+            + "d=$adgod_cur; f=$adgod_cur; "
+            + RMDIR_SKIP_CASE
+            + WHITE_SKIP_CASE
+            + "adgod_protected=0; "
+            + "done; "
+            + "[ \"$adgod_protected\" = 0 ] || break; "
+            + "rmdir \"$adgod_cur\" 2>/dev/null || break; echo 1; adgod_cur=${adgod_cur%/*}; "
+            + "done; done";
         return head("空文件夹深度清理") + tmpInit() + "d2=0; "
-            + "pass=0; while [ \"$pass\" -lt 3 ]; do pass=$((pass+1)); : > \"$L2\"; "
+            + "ADGOD_EMPTY_ROOT=" + q(SD) + "; export ADGOD_EMPTY_ROOT; "
             + "find '" + SD + "' -depth -mindepth 2 -type d -empty "
             + "! -path '*/.adgod-trash*' ! -path " + q(SD + "/Android") + " ! -path " + q(SD + "/Android/*") + " "
             + "! -path '*/DCIM*' ! -path '*/Pictures*' "
             + "! -path '*/Movies*' ! -path '*/Music*' -print0 2>/dev/null > \"$L2\"; "
-            + "c=$(adgod_rmdir_list \"$L2\"); d2=$((d2+c)); if [ \"$ADGOD_EST\" = 1 ] || [ \"$c\" = 0 ]; then break; fi; done; "
+            + "if [ \"$ADGOD_EST\" = 1 ]; then c=$(adgod_rmdir_list \"$L2\"); "
+            + "else c=$(xargs -0 -n 64 sh -c " + q(worker) + " sh < \"$L2\" 2>/dev/null | wc -l | tr -d ' '); fi; "
+            + "d2=$((d2+c)); "
             + "rm -rf \"$T\"; echo \"删除空文件夹 $d2 个\"; echo \"STAT=$d2|0\"";
     }
 
