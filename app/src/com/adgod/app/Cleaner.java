@@ -283,10 +283,16 @@ public final class Cleaner {
      * 不支持时回退 -print0 + 逐文件 stat，口径一致（非数字/取不到大小即跳过）。
      */
     private static String collectSizes(String findArgs, String outFile) {
-        return "if adgod_pf; then find " + findArgs + " -printf '%s\\t%p\\n' > \"" + outFile + "\" 2>/dev/null; "
-            + "else : > \"" + outFile + "\"; find " + findArgs + " -print0 2>/dev/null > \"$T/psz\"; "
+        return collectSizes(findArgs, outFile, false);
+    }
+
+    private static String collectSizes(String findArgs, String outFile, boolean append) {
+        String op = append ? ">>" : ">";
+        String pre = append ? "" : ": > \"" + outFile + "\"; ";
+        return "if adgod_pf; then find " + findArgs + " -printf '%s\\t%p\\n' " + op + " \"" + outFile + "\" 2>/dev/null; "
+            + "else " + pre + "find " + findArgs + " -print0 2>/dev/null > \"$T/psz\"; "
             + "xargs -0 -n 64 sh -c 'for f in \"$@\"; do s=$(stat -c %s \"$f\" 2>/dev/null); "
-            + "case \"$s\" in \"\"|*[!0-9]*) continue;; esac; printf \"%s\\t%s\\n\" \"$s\" \"$f\"; done' sh < \"$T/psz\" 2>/dev/null >> \"" + outFile + "\"; fi; ";
+            + "case \"$s\" in \"\"|*[!0-9]*) continue;; esac; printf \"%s\\t%s\\n\" \"$s\" \"$f\"; done' sh < \"$T/psz\" 2>/dev/null " + op + " \"" + outFile + "\"; fi; ";
     }
 
     /**
@@ -1382,15 +1388,15 @@ public final class Cleaner {
         String scan = cfg(c, "scan.md");
         int dlDays = valInt(scan, "旧文件天数", 90);
         int shotDays = valInt(scan, "截图天数", 180);
+        String downloadArgs = "'" + SD + "/Download' -type f -size +10M -mtime +" + dlDays
+                + " ! -path '*/.adgod-trash/*'";
+        String shotArgs = "'" + SD + "/DCIM/Screenshots' '" + SD + "/Pictures/Screenshots' "
+                + "-type f -mtime +" + shotDays;
         return head("旧文件报告（只报告）") + tmpInit()
-            + "find '" + SD + "/Download' -type f -size +10M -mtime +" + dlDays
-            + " ! -path '*/.adgod-trash/*' -print0 2>/dev/null > \"$L\"; "
-            + "find '" + SD + "/DCIM/Screenshots' '" + SD + "/Pictures/Screenshots' "
-            + "-type f -mtime +" + shotDays + " -print0 2>/dev/null >> \"$L\"; "
-            + "xargs -0 -n 64 sh -c 'out=$1; shift; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
-            + "sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=0; case \"$sz\" in \"\"|*[!0-9]*) sz=0;; esac; "
-            + "printf \"%s 字节  %s\\n\" \"$sz\" \"$f\"; printf \"1 %s\\n\" \"$sz\" >> \"$out\"; "
-            + "done' sh \"$R\" < \"$L\" 2>/dev/null; "
+            + ": > \"$T/sized\"; "
+            + collectSizes(downloadArgs, "$T/sized", true)
+            + collectSizes(shotArgs, "$T/sized", true)
+            + "awk -F'\\t' -v out=\"$R\" '{printf \"%s 字节  %s\\n\", $1, $2; printf \"1 %s\\n\", $1 >> out}' \"$T/sized\" || exit 1; "
             + "set -- $(adgod_sum \"$R\"); echo \"旧文件 $1 个，共 $2 字节（只报告，点「处理」可勾选删除）\"; "
             + "echo \"STAT=$1|$2\"; rm -rf \"$T\"";
     }
@@ -1482,10 +1488,16 @@ public final class Cleaner {
 
     private static String brokenLinkScan() {
         return head("失效链接扫描") + tmpInit()
+            + ": > \"$T/n\"; : > \"$T/shown\"; "
             + "find '" + SD + "' -type l -print0 2>/dev/null > \"$L\"; "
-            + "xargs -0 sh -c 'out=$1; shift; n=0; for f in \"$@\"; do [ -e \"$f\" ] && continue; "
-            + "n=$((n+1)); [ \"$n\" -le 50 ] && printf \"失效链接: %s\\n\" \"$f\"; done; echo \"$n\" > \"$out\" ' sh \"$T/n\" < \"$L\" 2>/dev/null; "
-            + "n=$(cat \"$T/n\" 2>/dev/null); case \"$n\" in ''|*[!0-9]*) n=0;; esac; "
+            + "xargs -0 -n 64 sh -c " + q(displayShFunction()
+                + "out=$1; shownf=$2; shift 2; n=0; "
+                + "shown=$(cat \"$shownf\" 2>/dev/null); case \"$shown\" in ''|*[!0-9]*) shown=0;; esac; "
+                + "for f in \"$@\"; do [ -e \"$f\" ] && continue; n=$((n+1)); "
+                + "if [ \"$shown\" -lt 50 ]; then printf \"失效链接: %s\\n\" \"$(adgod_disp \"$f\")\"; shown=$((shown+1)); fi; done; "
+                + "printf '%s\\n' \"$n\" >> \"$out\"; printf '%s\\n' \"$shown\" > \"$shownf\"")
+            + " sh \"$T/n\" \"$T/shown\" < \"$L\" 2>/dev/null; "
+            + "n=$(awk '{s+=$1} END{print s+0}' \"$T/n\" 2>/dev/null); case \"$n\" in ''|*[!0-9]*) n=0;; esac; "
             + "rm -rf \"$T\"; echo \"共 $n 个失效链接（点「处理」勾选删除）\"; echo \"STAT=$n|0\"";
     }
 

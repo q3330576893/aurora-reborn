@@ -428,6 +428,78 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse((cache / "empty").exists())
         self.assertTrue(cache.exists())
 
+    # ------------------------------------------------ round 89 report scan accuracy
+
+    def test_oldfile_report_uses_inline_sizes_and_fallback(self):
+        self.write_cfg("scan.md", "旧文件天数=90\n截图天数=180\n")
+        download = self.sd / "Download"
+        download.mkdir()
+        big = download / "old.bin"
+        with big.open("wb") as f:
+            f.truncate(11 * 1024 * 1024)
+        self.age_file(big, 120)
+        small = download / "new.bin"
+        small.write_bytes(b"n" * 1024 * 1024)
+        self.age_file(small, 120)
+        shot1 = self.sd / "DCIM" / "Screenshots" / "s.png"
+        shot2 = self.sd / "Pictures" / "Screenshots" / "p.png"
+        shot1.parent.mkdir(parents=True)
+        shot2.parent.mkdir(parents=True)
+        shot1.write_bytes(b"s" * 20)
+        shot2.write_bytes(b"p" * 30)
+        self.age_file(shot1, 200)
+        self.age_file(shot2, 200)
+        bindir, log = self.wrappers("find", "stat")
+        script = self.export("script", "oldfile")
+        fast = self.run_script(script, bindir)
+        self.assertEqual(fast.returncode, 0, fast.stderr)
+        total = 11 * 1024 * 1024 + 20 + 30
+        self.assertIn(f"STAT=3|{total}", fast.stdout)
+        self.assertIn(str(big), fast.stdout)
+        self.assertIn(str(shot1), fast.stdout)
+        self.assertNotIn(str(small), fast.stdout)
+        lines = log.read_text().splitlines()
+        self.assertFalse(any(l.startswith("stat ") for l in lines), lines)
+        finds = [l for l in lines if l.startswith("find ")]
+        self.assertEqual(len(finds), 3, finds)  # cached probe + Download + screenshots
+        fallback = self.run_script("ADGOD_PF=0; " + script, bindir)
+        self.assertEqual(fallback.returncode, 0, fallback.stderr)
+        self.assertEqual(fast.stdout, fallback.stdout)
+
+    def test_brokenlink_report_sums_across_forced_batches(self):
+        import shlex
+        import shutil
+        links = self.sd / "links"
+        links.mkdir()
+        for i in range(7):
+            (links / f"link{i}").symlink_to(self.sd / f"missing{i}")
+        real_xargs = shutil.which("xargs")
+        bindir, log = self.wrappers("xargs")
+        wrapper = bindir / "xargs"
+        wrapper.write_text("#!/bin/sh\n"
+                           f"printf 'xargs %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+                           f"exec {shlex.quote(real_xargs)} -n 3 \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("script", "brokenlink"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=7|0", result.stdout)
+        self.assertIn("共 7 个失效链接", result.stdout)
+        shown = [l for l in result.stdout.splitlines() if l.startswith("失效链接: ")]
+        self.assertEqual(len(shown), 7, shown)
+
+    def test_brokenlink_report_caps_display_and_sanitizes_newlines(self):
+        for i in range(59):
+            (self.sd / f"broken{i}").symlink_to(self.sd / f"target{i}")
+        evil = self.sd / "evil\nSTAT=99|99"
+        evil.symlink_to(self.sd / "target_evil")
+        result = self.run_script(self.export("script", "brokenlink"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("\nSTAT=99|99", result.stdout)
+        self.assertIn("\nSTAT=60|0", result.stdout)
+        self.assertEqual(result.stdout.count("STAT="), 1, result.stdout[-300:])
+        shown = [l for l in result.stdout.splitlines() if l.startswith("失效链接: ")]
+        self.assertEqual(len(shown), 50, len(shown))
+
     # ------------------------------------------------ round 10 merged find passes
 
     def find_calls(self, log):

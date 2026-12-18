@@ -2677,3 +2677,28 @@
 
 - 空目录表 `$L2` 在嵌套黑名单根下仍可能重复计数（本轮未排序以保留 `find -depth` 深度优先顺序）；后续可在 Java 侧剪枝被父根覆盖的子根或改用深度稳定的去重方式。
 - `oldFile` 报告仍逐文件 `stat` 并逐项打印，可接入第 86 轮内联大小/批量统计；`emptyDirScript` 三轮全存储 `find` 仍可优化。
+
+## 第 89 轮（2026-12-18）— 主题 A/C/H：报告扫描内联大小与失效链接分批计数/防伪造
+
+### 调研
+
+- 接续第 86 轮 toybox `find.c:598-663` 的 `-printf %s/%p` 能力与第 87 轮批量统计，核对报告类扫描：`oldFile` 仍先 `find -print0` 再用 xargs 逐文件 `stat`；`brokenLinkScan` 用未限批的 `xargs` 且每批覆盖 `$T/n`（多批时只保留最后一批计数）、显示路径未清洗换行，可伪造 `STAT=n|b` 行影响 `parseStats`。
+- 无新增外部依赖；本轮未启动成功的新调研子代理（上轮多路 429/403），由主代理直接核对现行脚本与测试夹具。
+
+### 改动
+
+- `collectSizes` 增加 `append` 重载：支持把多段 `find -printf` 或回退 `-print0 + stat` 结果追加到同一 `$T/sized`，不覆盖前一段。
+- `oldFile` 报告改用 `collectSizes` 收集 Download 与两个截图目录，一次 `awk -F'\t'` 同时输出人类可读行与 `$R` 的 `1 <字节>` 计数，不再逐文件 `stat`；保留 `printf "%s 字节  %s\\n"` 输出合同，快/回退路径输出逐字节一致。
+- `brokenLinkScan` 改为 `xargs -0 -n 64` 固定批次，每批把本批计数追加到 `$T/n`，最后用 `awk` 求和，修复多批计数被覆盖；显示上限 50 改为跨批次共享 `$T/shown` 计数；显示路径经 `adgod_disp` 清洗换行/回车，避免文件名伪造 `STAT=` 行；清理逻辑仍只报告不删除。
+- `test_cleanup_perf.py` 新增 3 项契约：`oldFile` 零 `stat` 且快/回退输出一致、强制分 3 批的 7 个失效链接总计 `STAT=7|0` 且展示 7 行、60 个（含换行伪造名）只展示 50 行且仅产生一行 `STAT=60|0`。
+
+### 验证
+
+- 新契约先在 HEAD（第 88 轮）复现失败：`oldFile` 逐文件 `stat`、分批强制时 `STAT=1|0`、伪造名产生额外 `STAT=99|99` 行；实现后 `test_cleanup_perf.py` 32 项全部通过。
+- 提交前串行执行全部 `tools/*.py` 回归并确认 rc=0。
+- 无 Android/toybox 真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- `corpse` 扫描（报告与勾选列表）仍逐目录 fork `grep -Fxq`/`grep -Eq` 做已安装包匹配与包名校验，可改为一次构造内存查找表 + shell case 校验，减少数百次进程创建。
+- `emptyDirScript` 最多 3 轮全存储 `find` 仍可优化，且嵌套黑名单根的 `$L2` 空目录计数待处理。
