@@ -3078,3 +3078,23 @@
 - `python3 tools/test_cleanup_perf.py`：**44 项通过**。
 - 串行其余 `tools/test_*.py` 均 rc=0（详见下轮汇总）。
 - `git diff --check` 通过。未在真机 SQLite 上验证 checkpoint 失败时 VACUUM 的执行差异。
+
+## 第 109 轮（2026-12-18）— 主题 A：勾选删除缓存根目录真实路径
+
+### 改动
+
+1. **`adgod_selection_safe` 缓存根目录 `readlink -f`**
+   - 原实现每条勾选路径都重新解析根目录真实路径（根 + 文件各一次 `readlink -f`）；批量删除同一根目录下文件时根目录不变。
+   - 新增 `ADGOD_SEL_ROOT_KEY/REAL` 与 `adgod_selection_root_real`：键为原始根字符串，命中则复用已解析真实路径；失败或空结果不写缓存，后续文件真实路径比较与越界判定不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_delete_selected_caches_root_realpath`：同一目录 20 个 APK 勾选删除，`STAT=20|` 且全部删除，`readlink` ≤ 25 次（旧约 40 次）。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**45 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 45、`test_ui_details` 76、`test_core_logic` 32、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 10、`test_code_quality` 7、`test_size_startup` 3、`test_module_installer` 7，`test_glass_render` ALL PASS。
+- `git diff --check` 通过。未做真机 Android 符号链接竞态验证。
+
+### 后续
+
+- 可继续轮换玻璃 GPU/UI/安全/电池后台，或回收站列表/永久删除的逐条 `du -sb` 批量化。

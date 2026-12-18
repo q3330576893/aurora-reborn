@@ -937,6 +937,31 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(calls), 1, calls)
         self.assertIn("ADGOD_SCAN_DONE", calls[0])
 
+    def test_delete_selected_caches_root_realpath(self):
+        download = self.sd / "Download"
+        download.mkdir()
+        selected = []
+        for i in range(20):
+            p = download / f"p{i}.apk"
+            p.write_bytes(b"apk")
+            selected.append(p)
+        device_paths = [f"/storage/emulated/0/Download/{p.name}" for p in selected]
+        bindir, log = self.wrappers("readlink")
+        script = self.export("delete", "apkclean", *device_paths)
+        script = self.sandbox(script)
+        for dev in device_paths:
+            old = base64.b64encode(dev.encode()).decode()
+            new = base64.b64encode(str(download / Path(dev).name).encode()).decode()
+            script = script.replace(old, new)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=20|", result.stdout)
+        for p in selected:
+            self.assertFalse(p.exists())
+        readlinks = [l for l in log.read_text().splitlines() if l.startswith("readlink ")]
+        # One realpath per selected file + cached root realpath (old: 2 per file).
+        self.assertLessEqual(len(readlinks), 20 + 5, len(readlinks))
+
     def test_apptop_reports_both_data_roots(self):
         inner = self.data / "data" / "com.alpha.app"
         inner.mkdir(parents=True)
