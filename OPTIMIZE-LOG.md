@@ -2597,3 +2597,33 @@
 
 - `ListEmptyState` 已加 `liveRegion`，但「正在扫描」到「没有匹配」之间若同一节点直接换文案，部分 TalkBack 版本只在内容真正变化时才播报；需确认空态在列表中间被移除/重建时的播报行为。
 - 回收站与确认框的破坏性动作仍只有金色/文字区分，SD Maid 的做法是错误色 + 默认焦点落取消，可作下一轮候选。
+
+## 第 86 轮（2026-12-18）— 主题 A/H：扫描内联大小与有界并行 SHA-256
+
+### 调研
+
+- 并行子代理（均开 max 推理）：`s3-tests`（openminds）返回 8 条断言设计（含 `sha256sum` 并发 2..4、换行/TAB/反斜杠路径、`find -printf` 回退逐字节一致、哈希失败不得输出完成标记、候选消失仍跳过）；`s1/s2/s4/s5` 因本地服务 429/403 超时或无有效返回，结论由主代理直接读源码核实。
+- **fclones**（`~workspace/adgod-codex-loop/research-r86/fclones`，MIT，commit `a74f90d`）：`fclones/src/group.rs:1221-1250` 分阶段按「大小 → 路径/inode 去重 → 前缀采样 → 后缀采样 → 全文哈希」逐级缩小候选；`hasher.rs:246-286` 哈希前按 `FileMetadata` 快照做缓存键，文件不存在（NotFound）返回 None 跳过；`semaphore.rs` 用计数信号量限制同时打开的文件数；`build.rs/group.rs` 多线程排序与处理。借鉴「先按大小筛掉唯一项、再做有界 4 路并行哈希、单文件失败/消失不扩大结论」，不复制 Rust 实现，也不引入前缀/后缀额外读盘（Android 共享存储小文件场景收益未测）。
+- **SD Maid SE**（`48f4871`，GPL-3.0 仅阅读）：`ChecksumSleuth.kt:66-128` 先按 size 分桶并只保留 size>=2 的桶，`flatMapMerge` 并发读取（`DEFAULT_CONCURRENCY`），单个文件读失败记录后跳过；`Hasher.kt:10-30` 8KB 缓冲流式 SHA-256。借鉴「只对同大小候选哈希、逐文件失败不影响整批语义、有界并发」，不移植协程/字节实现。
+- **toybox 源码核对**（`research-repo-wb/toybox`，仅阅读）：`toys/posix/find.c:598-663` 支持 `-printf` 的 `%s`（`st_size`）、`%p`（路径）与 `unescape2` 的 `\0` 转义；`toys/other/stat.c:179-192` 逐参数输出；`toys/posix/xargs.c` 支持 `-0` 与 `-P`。因此内联大小改走 `find -printf 'S%s\t%p\0'`，不支持时保留 `-print0` + `stat` 回退；每脚本只探测一次并缓存，探测不依赖 find 退出码（不可读子目录也会非零）。
+
+### 改动
+
+- `Cleaner.java` 新增 `findPrintfProbeFunction()`、`tabVar()`、`collectSizes()`、`hashShards()`、`selectionRecordSplit()`；`find -printf` 能力按脚本缓存到 `ADGOD_PF`，不做环境导出；探测命令只 `-maxdepth 0` 读根目录，不支持 `-printf` 时所有路径回退旧 `stat` 口径。
+- `scanListScript(apkclean/oldfile/logfiles/dupscan)` 的候选记录支持 `S%s\t%p\0` 内联大小，工作线程直接用 `$sz` 发协议，**不再为每个候选 fork 一次 `stat`**；回退路径仍逐文件 `stat`，输出与快路径一致。NUL 分隔保留 TAB/换行/反斜杠文件名，Base64 协议不变。
+- `dupScan` 报告与勾选分支改为至多 4 路后台 shard 并行 `sha256sum < file`：候选表非空才启动 4 个 worker，各自处理 `行号 % 4 == k`，逐个 `wait` 检查退出码，合并后统一排序，分组与 `STAT` 与串行版逐字节一致；去掉逐行 `IFS=$(printf '\t')` fork 与 `cut -d' '` fork；`sha256sum` 对仍存在可读文件失败时整批非零退出（不回 `SCAN_DONE`/`STAT`），文件在扫描间隙消失仍按旧语义跳过；worker 子 shell 重置信号 trap，父 shell 中断时 `kill` 全部 worker，报告分支失败前清理临时目录。
+- `bigFiles` 改用 `collectSizes` 内联大小后 `sort -rn | head`，省掉每文件 `stat`；输出与回退路径一致。
+- `test_cleanup_perf.py` 新增 7 项契约：内联大小零 `stat`/探测一次、拒绝 `-printf` 回退与逐字节一致、三根共用一次探测、dupscan 快/回退一致且无 `stat`/`cut`、哈希失败失败关闭、分片写失败失败关闭、大文件内联/回退一致。
+
+### 验证
+
+- 串行全部 12 个 `tools/*.py` 均 rc=0：169 项 unittest（UI 76），glass ALL PASS、installer `--check` 通过；`git diff --check` 通过。
+- 宿主机合成树（40 个 >1MB 文件，wrapper 计数，仅代表宿主调用次数与墙钟非手机性能）：
+  - `dupscan scanlist`：baseline 739ms（`stat` 40、`cut` 40、`sha256sum` 40）→ current 605ms（`stat` 0、`cut` 0、`sha256sum` 40，4 路并行），输出逐字节一致。
+  - `bigfiles script`：baseline 133ms（`stat` 40）→ current 20ms（`stat` 0），输出逐字节一致。
+- 无 Android 编译与真机 toybox/超时/中断验收：本轮是脚本源码与宿主沙盒回归，不能证明 toybox `find -printf '\0'` 与真机并发 I/O 行为；未改版本、不发包、不 push。
+
+### 后续
+
+- `adgod_rm_list` 预估与删除仍逐文件 fork `stat`（文件清理主路径），可评估用 `find -printf` 内联大小或批量 `stat` 降到每批一次。
+- `trashScript` 的 `Android/data/*/cache` 广扫与 blacklist 显式 cache 根重叠，预估模式会重复计数，真实删除第二次因文件已不存在而跳过；下一步应统一去重候选或跳过被广扫覆盖的显式根。

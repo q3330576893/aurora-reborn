@@ -262,6 +262,54 @@ public final class Cleaner {
     }
 
     /**
+     * find / stat 能力探测：结果缓存进 ADGOD_PF，每个脚本最多探测一次。
+     * 不能用 find 的退出码判断能力（不可读子目录也会非零），所以只探测一条根目录记录，
+     * 并要求同时接受 %s/%p 与 \0 记录分隔。不支持 -printf 时退回 -print0 + 逐文件 stat。
+     */
+    private static String findPrintfProbeFunction() {
+        return "adgod_pf() { if [ -z \"${ADGOD_PF:-}\" ]; then ADGOD_PF=0; "
+            + "find / -maxdepth 0 -printf '%s\\t%p\\0' >/dev/null 2>&1 && ADGOD_PF=1; "
+            + "fi; [ \"$ADGOD_PF\" = 1 ]; }; ";
+    }
+
+    /** 制表符变量只求值一次，避免 while read 每行都执行 IFS=$(printf '\t') 子进程。 */
+    private static String tabVar() {
+        return "ADGOD_TAB=${ADGOD_TAB-}; [ -n \"$ADGOD_TAB\" ] || ADGOD_TAB=$(printf '\\t'); export ADGOD_TAB; ";
+    }
+
+    /**
+     * 收集 `大小<TAB>路径` 行（报告类扫描用）。
+     * 支持 find -printf 时一次 find 直接带出大小，省掉每文件一个 stat 子进程；
+     * 不支持时回退 -print0 + 逐文件 stat，口径一致（非数字/取不到大小即跳过）。
+     */
+    private static String collectSizes(String findArgs, String outFile) {
+        return "if adgod_pf; then find " + findArgs + " -printf '%s\\t%p\\n' > \"" + outFile + "\" 2>/dev/null; "
+            + "else : > \"" + outFile + "\"; find " + findArgs + " -print0 2>/dev/null > \"$T/psz\"; "
+            + "xargs -0 -n 64 sh -c 'for f in \"$@\"; do s=$(stat -c %s \"$f\" 2>/dev/null); "
+            + "case \"$s\" in \"\"|*[!0-9]*) continue;; esac; printf \"%s\\t%s\\n\" \"$s\" \"$f\"; done' sh < \"$T/psz\" 2>/dev/null >> \"" + outFile + "\"; fi; ";
+    }
+
+    /**
+     * 同大小候选的至多 4 路并行 SHA-256。
+     * 4 个后台 worker 各自读一遍候选表，只处理行号 % 4 == 分片号的行；wait 逐个回收
+     * 并检查退出码；合并后统一排序，输出与串行版一致。最多 4 个哈希同时运行，
+     * 进程数不随候选数增长；候选表为空时直接生成空结果，不启动 worker。
+     */
+    private static String hashShards(String candFile, String readVars, String workerBody, String onFail) {
+        return tabVar()
+            + "if [ ! -s \"" + candFile + "\" ]; then : > \"$T/hashed\" || { " + onFail + "; }; : > \"$T/hsorted\" || { " + onFail + "; }; "
+            + "else for k in 0 1 2 3; do : > \"$T/hashed.$k\" || { " + onFail + "; }; done; adgod_pids=''; "
+            + "trap 'kill $adgod_pids 2>/dev/null; wait; " + onFail + ";' HUP INT TERM; "
+            + "for k in 0 1 2 3; do ( trap 'exit 1' HUP INT TERM; i=0; while IFS=\"$ADGOD_TAB\" read -r " + readVars
+            + "; do i=$((i+1)); [ $((i%4)) -eq \"$k\" ] || continue; " + workerBody
+            + "done < \"" + candFile + "\"; exit 0 ) & adgod_pids=\"$adgod_pids $!\"; done; "
+            + "adgod_hash_failed=0; for adgod_pid in $adgod_pids; do wait \"$adgod_pid\" || adgod_hash_failed=1; done; "
+            + "trap 'exit 1' HUP INT TERM; [ \"$adgod_hash_failed\" = 0 ] || { " + onFail + "; }; "
+            + ": > \"$T/hashed\" || { " + onFail + "; }; for k in 0 1 2 3; do cat \"$T/hashed.$k\" >> \"$T/hashed\" 2>/dev/null || { " + onFail + "; }; done; "
+            + "sort \"$T/hashed\" > \"$T/hsorted\" || { " + onFail + "; }; fi; ";
+    }
+
+    /**
      * 公共 shell 前奏。trash=true 时删除改为移入 /storage/emulated/0/.adgod-trash，
      * 并在应用私有目录记录 Base64 路径索引，设置页可恢复/清空。
      * 回收站模式串行执行，避免并行写索引互相覆盖。
@@ -276,6 +324,8 @@ public final class Cleaner {
             + "ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; "
             + (trash ? trashShellFunctions() + "adgod_lock_index || exit 1; adgod_unlock_index; " : "")
             + uniqueMvFunction()
+            + findPrintfProbeFunction()
+            + tabVar()
             + "adgod_sum() { adgod_n=0; adgod_b=0; while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; case \"$adgod_y\" in ''|*[!0-9]*) adgod_y=0;; esac; adgod_n=$((adgod_n+adgod_x)); adgod_b=$((adgod_b+adgod_y)); done < \"$1\" 2>/dev/null; echo \"$adgod_n $adgod_b\"; }; "
             + "adgod_count() { [ -s \"$1\" ] || { echo 0; return 0; }; tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c | tr -d ' '; }; "
             + "adgod_rm_list() { adgod_l=$1; adgod_r=$2; [ -s \"$adgod_l\" ] || return 0; "
@@ -1072,17 +1122,19 @@ public final class Cleaner {
     /** 真重复：>1MB 先按大小分组，同大小再 SHA256，哈希同才报组；可释放=组内除排序首份外之和。 */
     private static String dupScan(Context c) {
         int minMb = valInt(cfg(c, "scan.md"), "重复最小MB", 1);
+        String findArgs = "'" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*'";
+        String onFail = "rm -rf \"$T\"; exit 1";
         return head("重复文件扫描（SHA256，只报告）") + tmpInit()
-            + "find '" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*' -print0 2>/dev/null > \"$L\"; "
-            + "xargs -0 -n 64 sh -c 'for f in \"$@\"; do s=$(stat -c %s \"$f\" 2>/dev/null); "
-            + "case \"$s\" in \"\"|*[!0-9]*) continue;; esac; printf \"%s\\t%s\\n\" \"$s\" \"$f\"; done' sh < \"$L\" 2>/dev/null "
-            + "| sort -n > \"$T/sized\"; "
-            + ": > \"$T/hashed\"; "
-            + "awk -F'\\t' '{if($1==p){if(!s){print b;s=1}print} else {p=$1;b=$0;s=0}}' \"$T/sized\" > \"$T/cand\"; "
-            + "while IFS=$(printf '\\t') read -r sz f; do [ -f \"$f\" ] || continue; "
-            + "h=$(sha256sum \"$f\" 2>/dev/null | cut -d' ' -f1); [ -n \"$h\" ] || continue; "
-            + "printf \"%s\\t%s\\t%s\\n\" \"$h\" \"$sz\" \"$f\" >> \"$T/hashed\"; done < \"$T/cand\"; "
-            + "sort \"$T/hashed\" > \"$T/hsorted\"; "
+            + collectSizes(findArgs, "$T/sized")
+            + "sort -n \"$T/sized\" > \"$T/sized.n\" || { " + onFail + "; }; "
+            + "awk -F'\\t' '{if($1==p){if(!s){print b;s=1}print} else {p=$1;b=$0;s=0}}' \"$T/sized.n\" > \"$T/cand\" || { " + onFail + "; }; "
+            + hashShards("$T/cand", "sz f",
+                "[ -f \"$f\" ] || continue; "
+                + "h=$(sha256sum < \"$f\" 2>/dev/null) || { [ -f \"$f\" ] && [ -r \"$f\" ] && exit 1; continue; }; "
+                + "h=${h%% *}; [ \"${#h}\" -eq 64 ] || continue; "
+                + "case \"$h\" in *[!a-f0-9]*) continue;; esac; "
+                + "printf \"%s\\t%s\\t%s\\n\" \"$h\" \"$sz\" \"$f\" >> \"$T/hashed.$k\" || exit 1; ",
+                onFail)
             + "awk -F'\\t' '{if($1==ph){if(!shown){print \"组 \"substr(ph,1,12)\"… 首份保留: \"pf; shown=1} "
             + "n++; b+=$2; print \"  重复: \"$3\" (\"$2\" 字节)\"} "
             + "else {ph=$1; pf=$3; shown=0}} "
@@ -1090,14 +1142,13 @@ public final class Cleaner {
             + "echo '只报告未删除；保留每组首份，点「处理」可勾选删除其余'; rm -rf \"$T\"";
     }
 
-    /** 大文件 TOP100：全盘 find 不截断，stat 排序，分类标注，>100MB 高亮标记。 */
+    /** 大文件 TOP100：全盘 find 不截断，带内联大小排序，分类标注，>100MB 高亮标记。 */
     private static String bigFiles(Context c) {
         int minMb = valInt(cfg(c, "scan.md"), "大文件阈值MB", 50);
+        String findArgs = "'" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*'";
         return head("大文件分析 TOP100（只报告）") + tmpInit()
-            + "find '" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*' -print0 2>/dev/null > \"$L\"; "
-            + "xargs -0 -n 64 sh -c 'for f in \"$@\"; do s=$(stat -c %s \"$f\" 2>/dev/null); "
-            + "case \"$s\" in \"\"|*[!0-9]*) continue;; esac; printf \"%s\\t%s\\n\" \"$s\" \"$f\"; done' sh < \"$L\" 2>/dev/null "
-            + "| sort -rn | head -n 100 > \"$T/top\"; "
+            + collectSizes(findArgs, "$T/sized")
+            + "sort -rn \"$T/sized\" | head -n 100 > \"$T/top\"; "
             + "awk -F'\\t' '{mb=$1/1048576; tag=\"其他\"; "
             + "if($2 ~ /\\.(mp4|mkv|mov|avi|webm)$/) tag=\"视频\"; "
             + "else if($2 ~ /\\.(apk|apks|xapk)$/) tag=\"安装包\"; "
@@ -1390,6 +1441,18 @@ public final class Cleaner {
         return "command -v base64 >/dev/null 2>&1 && command -v readlink >/dev/null 2>&1 || exit 1; T=$(mktemp -d /data/local/tmp/.adgod-selection.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-selection.XXXXXX) || exit 1; trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; L=\"$T/lst\"; R=\"$T/res\"; : > \"$L\" || exit 1; : > \"$R\" || exit 1; ";
     }
 
+    /** 拆分一条候选记录：`S大小<TAB>路径`（find -printf）或裸路径（回退）：得到 $sz 与 $f。 */
+    private static String selectionRecordSplit() {
+        return "adgod_rec() { case \"$1\" in S*) adgod_rs=${1#S}; sz=${adgod_rs%%\"$ADGOD_TAB\"*}; "
+            + "case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; f=${adgod_rs#*\"$ADGOD_TAB\"};; "
+            + "*) f=$1; sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=0; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac;; esac; }; ";
+    }
+
+    /** prelude 已定义 adgod_pf 时直接复用，避免 deleteSelectedScript 重复定义。 */
+    private static String ensureSizeProbe() {
+        return "command -v adgod_pf >/dev/null 2>&1 || { " + findPrintfProbeFunction() + "}; ";
+    }
+
     private static String selectionPathGuard() {
         return "adgod_selection_realpath() { ADGOD_REAL=$(readlink -f \"$1\" 2>/dev/null && printf '.') || return 1; ADGOD_REAL=${ADGOD_REAL%.}; ADGOD_REAL=${ADGOD_REAL%?}; [ -n \"$ADGOD_REAL\" ]; }; adgod_selection_safe() { adgod_f=$1; adgod_root=$2; adgod_link=$3; case \"$adgod_f\" in \"$adgod_root\"/*) ;; *) return 1;; esac; adgod_selection_realpath \"$adgod_root\" || return 1; adgod_expected=\"$ADGOD_REAL/${adgod_f#\"$adgod_root\"/}\"; if [ \"$adgod_link\" = 1 ]; then adgod_selection_realpath \"${adgod_f%/*}\" || return 1; [ \"$ADGOD_REAL\" = \"${adgod_expected%/*}\" ]; else adgod_selection_realpath \"$adgod_f\" || return 1; [ \"$ADGOD_REAL\" = \"$adgod_expected\" ]; fi; }; ";
     }
@@ -1422,14 +1485,20 @@ public final class Cleaner {
         return selectionRoot(id, path) != null;
     }
 
+    /** 勾选扫描候选：支持 -printf 时每条记录自带大小（`S大小<TAB>路径\0`），省掉逐文件 stat。 */
     private static String selectionFind(String root, String predicate, boolean append) {
-        return "if [ -d " + q(root) + " ]; then find " + q(root) + " " + predicate
-                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null "
-                + (append ? ">>" : ">") + " \"$L\" || exit 1; fi; ";
+        String redirect = (append ? ">>" : ">") + " \"$L\"";
+        return "if [ -d " + q(root) + " ]; then "
+                + "if adgod_pf; then find " + q(root) + " " + predicate
+                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null " + redirect + " || exit 1; "
+                + "else find " + q(root) + " " + predicate
+                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null " + redirect + " || exit 1; fi; fi; ";
     }
 
+    /** 逐记录处理候选（NUL 分隔，路径中的 TAB/换行不拆记录）；body 里可用 $f 与 $sz。 */
     private static String selectionWorker(String body) {
-        return "xargs -0 -n 64 sh -c " + q(selectionProtocolFunctions() + body)
+        return "xargs -0 -n 64 sh -c " + q(selectionProtocolFunctions() + selectionRecordSplit()
+                + "for adgod_record in \"$@\"; do adgod_rec \"$adgod_record\"; " + body + "done")
                 + " sh < \"$L\" 2>/dev/null || exit 1; ";
     }
 
@@ -1437,8 +1506,7 @@ public final class Cleaner {
     public static String scanListScript(Context c, String id) {
         if (!isSelectable(id)) return "echo '该任务不支持勾选处理' >&2; exit 1";
         String item = "adgod_emit_item \"$sz\" \"$f\" || exit 1; ";
-        String sizeOf = "sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=0; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ";
-        String regular = "for f in \"$@\"; do [ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; " + sizeOf + item + "done; ";
+        String regular = "[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; " + item;
         String body;
         if ("apkclean".equals(id)) {
             body = selectionFind(SD + "/Download", "-type f \\( -iname '*.apk' -o -iname '*.apks' -o -iname '*.xapk' \\)", false)
@@ -1465,18 +1533,19 @@ public final class Cleaner {
         } else if ("dupscan".equals(id)) {
             int minMb = valInt(cfg(c, "scan.md"), "重复最小MB", 1);
             body = selectionFind(SD, "-type f -size +" + minMb + "M", false)
-                    + "xargs -0 -n 64 sh -c " + q(selectionProtocolFunctions()
-                        + "for f in \"$@\"; do [ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; " + sizeOf
-                        + "e=$(printf '%s' \"$f\" | base64 | tr -d '\\r\\n'); [ -n \"$e\" ] || exit 1; printf '%s\\t%s\\n' \"$sz\" \"$e\"; done;")
-                    + " sh < \"$L\" > \"$T/sized.raw\" 2>/dev/null || exit 1; "
-                    + "sort -n \"$T/sized.raw\" > \"$T/sized\"; "
-                    + "awk -F'\\t' '{if($1==p){if(!s){print b;s=1}print} else {p=$1;b=$0;s=0}}' \"$T/sized\" > \"$T/cand\"; "
-                    + ": > \"$T/hashed\"; while IFS=$(printf '\\t') read -r sz e; do "
-                    + "adgod_decode_item \"$e\" || exit 1; f=$ADGOD_DECODED; [ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
-                    + "h=$(sha256sum < \"$f\" 2>/dev/null | cut -d' ' -f1); [ \"${#h}\" -eq 64 ] || continue; "
-                    + "case \"$h\" in *[!a-f0-9]*) continue;; esac; "
-                    + "printf '%s\\t%s\\t%s\\n' \"$h\" \"$sz\" \"$e\" >> \"$T/hashed\" || exit 1; done < \"$T/cand\"; "
-                    + "sort \"$T/hashed\" > \"$T/hsorted\"; "
+                    + "{ " + selectionWorker("[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
+                        + "e=$(printf '%s' \"$f\" | base64 2>/dev/null | tr -d '\\r\\n'); [ -n \"$e\" ] || exit 1; "
+                        + "printf '%s\\t%s\\n' \"$sz\" \"$e\" || exit 1; ")
+                    + "} > \"$T/sized.raw\" || exit 1; "
+                    + "sort -n \"$T/sized.raw\" > \"$T/sized\" || exit 1; "
+                    + "awk -F'\\t' '{if($1==p){if(!s){print b;s=1}print} else {p=$1;b=$0;s=0}}' \"$T/sized\" > \"$T/cand\" || exit 1; "
+                    + hashShards("$T/cand", "sz e",
+                        "adgod_decode_item \"$e\" || exit 1; f=$ADGOD_DECODED; [ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
+                        + "h=$(sha256sum < \"$f\" 2>/dev/null) || { [ -f \"$f\" ] && [ -r \"$f\" ] && exit 1; continue; }; "
+                        + "h=${h%% *}; [ \"${#h}\" -eq 64 ] || continue; "
+                        + "case \"$h\" in *[!a-f0-9]*) continue;; esac; "
+                        + "printf '%s\\t%s\\t%s\\n' \"$h\" \"$sz\" \"$e\" >> \"$T/hashed.$k\" || exit 1; ",
+                        "exit 1")
                     + "awk -F'\\t' '{if($1==ph){printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $2, $3} else {ph=$1}}' \"$T/hsorted\"; ";
         } else if ("logfiles".equals(id)) {
             String predicate = "-maxdepth 6 -type f \\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7";
@@ -1491,9 +1560,9 @@ public final class Cleaner {
                     + "sort -rn \"$T/top\" | head -30 | awk -F'\\t' '{printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $1, $2}'; ";
         } else {
             body = selectionFind(SD, "-type l", false)
-                    + selectionWorker("for f in \"$@\"; do [ -L \"$f\" ] && [ ! -e \"$f\" ] || continue; adgod_emit_item 0 \"$f\" || exit 1; done;");
+                    + selectionWorker("[ -L \"$f\" ] && [ ! -e \"$f\" ] || continue; adgod_emit_item 0 \"$f\" || exit 1; ");
         }
-        return selectionTmpInit() + selectionProtocolFunctions() + body + "printf 'ADGOD_SCAN_DONE\\n'; ";
+        return selectionTmpInit() + ensureSizeProbe() + tabVar() + selectionProtocolFunctions() + body + "printf 'ADGOD_SCAN_DONE\\n'; ";
     }
 
     /** 仅处理本任务当前候选中的勾选路径；不接受旧的 dirs 布尔授权。 */
