@@ -206,6 +206,19 @@ public class LogicHarness {
           + spawn.timeout + "|" + interrupted.timeout + "|" + esc(ok.combined()) + "|"
           + esc(onlyErr.combined()) + "|" + esc(onlyOut.combined()) + "|"
           + spawn.out.length() + "|" + spawn.err.length());
+    } else if ("rootshellserial".equals(mode)) {
+      final String[] outs = new String[2];
+      Thread[] threads = new Thread[2];
+      for (int i = 0; i < 2; i++) {
+        final int idx = i;
+        threads[i] = new Thread(() -> {
+          RootShell.Result r = RootShell.exec("fake-cmd-" + idx, 5000L);
+          outs[idx] = r.exit + ":" + r.out.trim() + ":" + r.err.trim();
+        });
+      }
+      for (Thread t : threads) t.start();
+      for (Thread t : threads) t.join();
+      System.out.print(outs[0] + "|" + outs[1]);
     } else if ("envnames".equals(mode)) {
       String n = args.length > 1 ? unb64(args[1]) : null;
       System.out.print(esc(RootEnv.fileNameOf(n)) + "|" + esc(RootEnv.displayNameOf(n))
@@ -337,6 +350,31 @@ class CoreLogicTest(unittest.TestCase):
                        "编译模式=speed-profile\n编译应用=app\n强制重新编译=1\n加速编译=1\n")
         for name in ("whitelist.md", "blacklist.md", "file_sort.md", "mounter_mover.md"):
             self.write_cfg(name, "")
+
+    def test_rootshell_serializes_concurrent_commands(self):
+        fakebin = self.root / "fakebin"
+        fakebin.mkdir()
+        log = self.root / "su.log"
+        su = fakebin / "su"
+        su.write_text(
+            "#!/bin/sh\n"
+            "echo S >> \"$FAKE_SU_LOG\"\n"
+            "sleep 0.3\n"
+            "echo E >> \"$FAKE_SU_LOG\"\n"
+            "echo ok\n",
+            encoding="utf-8",
+        )
+        su.chmod(0o755)
+        env = os.environ.copy()
+        env["PATH"] = str(fakebin) + ":" + env.get("PATH", "")
+        env["FAKE_SU_LOG"] = str(log)
+        result = subprocess.run(
+            ["java", "-cp", str(self.classes), "com.adgod.app.LogicHarness",
+             "rootshellserial"],
+            check=True, capture_output=True, text=True, env=env, timeout=30,
+        )
+        self.assertEqual(result.stdout, "0:ok:|0:ok:")
+        self.assertEqual(log.read_text().splitlines(), ["S", "E", "S", "E"])
 
     def test_log_export_publishes_only_verified_complete_files(self):
         source = self.root / "source ' ; $ log.txt"

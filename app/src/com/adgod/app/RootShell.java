@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.nio.charset.Charset;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * root 命令执行器：一次性 su -c，不常驻 shell、不起 daemon、不联网。
@@ -54,6 +55,12 @@ public final class RootShell {
 
     private static final Method M_PID =
             find(Process.class, "pid", new Class<?>[0]);
+
+    /**
+     * 全进程级串行执行锁：UI 清理、定时任务、开机恢复、root 检测共用，
+     * 避免并发 root 脚本同时读改回收站索引或互相拖慢 I/O。
+     */
+    private static final ReentrantLock EXEC_LOCK = new ReentrantLock(true);
 
     // ---------------------------------------------------------------- Result
 
@@ -201,15 +208,20 @@ public final class RootShell {
             return new Result(Result.NO_SU, "",
                     "未找到 su：设备未 root，或 su 未安装/未授权（检查 Magisk/KernelSU 的授权与 PATH）");
         }
-        Result r = spawn(new String[]{su, "-c", cmd}, timeoutMs);
-        if (r.exit == Result.SPAWN_FAILED) {
-            // su 文件在、但 fork/exec 失败（被删、无执行权限、SELinux 拒绝等）：
-            // 对上层统一按“没有可用的 su”处理，返回 -1 并保留具体原因。
-            forgetSu();   // 换一个候选路径再试
-            return new Result(Result.NO_SU, r.out, "无法启动 su：" + r.err,
-                    false, r.truncated, r.outBytes, r.errBytes);
+        EXEC_LOCK.lock();
+        try {
+            Result r = spawn(new String[]{su, "-c", cmd}, timeoutMs);
+            if (r.exit == Result.SPAWN_FAILED) {
+                // su 文件在、但 fork/exec 失败（被删、无执行权限、SELinux 拒绝等）：
+                // 对上层统一按“没有可用的 su”处理，返回 -1 并保留具体原因。
+                forgetSu();   // 换一个候选路径再试
+                return new Result(Result.NO_SU, r.out, "无法启动 su：" + r.err,
+                        false, r.truncated, r.outBytes, r.errBytes);
+            }
+            return r;
+        } finally {
+            EXEC_LOCK.unlock();
         }
-        return r;
     }
 
     public static Result exec(String cmd) {

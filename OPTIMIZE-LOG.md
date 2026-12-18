@@ -2990,3 +2990,19 @@
 2. **回归测试**
    - `tools/test_battery_background.py` 新增 `receiver_wakelock` 场景与 `test_receiver_holds_partial_wake_lock_and_releases_it`：验证定时执行创建 1 个锁、acquire/release 各 1 次、结束后不再持有、超时 ≥ 240s、tag 正确；静态断言权限与释放逻辑存在。
    - 更新 `test_code_quality.py` 的最小编译 stub（Context.POWER_SERVICE / PowerManager）。
+
+## 第 104 轮（2026-12-18）— 主题 C：全进程级串行 root 执行锁
+
+### 改动
+
+1. **`RootShell.exec` 统一串行化所有 root 脚本**
+   - 原先 UI 清理、`ScheduleReceiver` 定时任务、`BootReceiver` 重排恢复与 `hasRoot()` 可并发启动多个 root shell；回收站索引读写、文件移动/删除与高 I/O 清理会互相竞争，同一路径也可能被重复处理（OPTIMIZATION.md P2）。
+   - 新增静态公平 `ReentrantLock EXEC_LOCK`，在选好 su 路径后的 `spawn()` 外层获取，`finally` 释放；同一时刻只有一个 root 子进程运行。等待发生在调用方后台线程，超时仍只约束进程实际运行时间；`suPath()` 只读缓存，不参与锁。
+2. **回归测试**
+   - `tools/test_core_logic.py` 新增 `rootshellserial` 场景与 `test_rootshell_serializes_concurrent_commands`：用假 `su` 脚本记录 S/E 标记并发执行两条命令，断言日志严格为 `S,E,S,E` 而非交错；同时验证两条命令均返回 0 与输出。
+
+### 验证结果
+
+- `python3 tools/test_core_logic.py`：**32 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 41、`test_ui_details` 76、`test_core_logic` 32、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 10、`test_code_quality` 7、`test_size_startup` 3，`test_glass_render` ALL PASS，`test_module_installer` 校验通过。
+- `git diff --check` 通过。未做真机 Android 并发 su 授权弹窗与锁等待验证。
