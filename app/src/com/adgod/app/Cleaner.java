@@ -422,21 +422,24 @@ public final class Cleaner {
             + "ADGOD_SD='/storage/emulated/0'\n"
             + "ADGOD_TAB=$(printf '\\t')\n"
             + base64Probe() + "\n"
-            + "adgod_b64() { adgod_bin=\"$ADGOD_INDEX_DIR/.work.$$.in\"; adgod_bout=\"$ADGOD_INDEX_DIR/.work.$$.out\"; "
+            + "adgod_b64_fill() { ADGOD_B64_RESULT=''; adgod_bin=\"$ADGOD_INDEX_DIR/.work.$$.in\"; adgod_bout=\"$ADGOD_INDEX_DIR/.work.$$.out\"; "
             + "if printf '%s' \"$1\" > \"$adgod_bin\" 2>/dev/null; then "
             + "if [ \"$ADGOD_B64W\" = 1 ]; then base64 -w 0 < \"$adgod_bin\" > \"$adgod_bout\" 2>/dev/null || return 1; "
             + "else base64 < \"$adgod_bin\" > \"$adgod_bout\" 2>/dev/null || return 1; fi; "
             + "adgod_encoded=''; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_ln=${adgod_ln%\"$ADGOD_CR\"}; adgod_encoded=\"$adgod_encoded$adgod_ln\"; done < \"$adgod_bout\"; "
             + "else if [ \"$ADGOD_B64W\" = 1 ]; then adgod_encoded=$(printf '%s' \"$1\" | base64 -w 0 2>/dev/null) || return 1; "
             + "else adgod_encoded=$(printf '%s' \"$1\" | base64 2>/dev/null) || return 1; adgod_encoded=$(printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'); fi; fi; "
-            + "printf '%s' \"$adgod_encoded\"; }\n"
+            + "ADGOD_B64_RESULT=$adgod_encoded; }\n"
+            + "adgod_b64() { adgod_b64_fill \"$1\" || return 1; printf '%s' \"$ADGOD_B64_RESULT\"; }\n"
             + "adgod_path_present() { [ -e \"$1\" ] || [ -L \"$1\" ]; }\n"
             + "adgod_decode_path() {\n"
             + "    adgod_din=\"$ADGOD_INDEX_DIR/.work.$$.dec\"\n"
             + "    if printf '%s' \"$1\" > \"$adgod_din\" 2>/dev/null; then ADGOD_DECODED=$(base64 -d < \"$adgod_din\" 2>/dev/null; printf '.'); "
             + "else ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null; printf '.'); fi\n"
             + "    ADGOD_DECODED=${ADGOD_DECODED%.}\n"
-            + "    [ -n \"$ADGOD_DECODED\" ] && [ \"$(adgod_b64 \"$ADGOD_DECODED\")\" = \"$1\" ]\n"
+            + "    [ -n \"$ADGOD_DECODED\" ] || return 1\n"
+            + "    adgod_b64_fill \"$ADGOD_DECODED\" || return 1\n"
+            + "    [ \"$ADGOD_B64_RESULT\" = \"$1\" ]\n"
             + "}\n"
             + "adgod_root_for_path() {\n"
             + "    case \"$1\" in\n"
@@ -506,11 +509,11 @@ public final class Cleaner {
             + "}\n"
             + "adgod_index_key() {\n"
             + "    adgod_kd=$ADGOD_PARSED_DEST_B64; adgod_ko=$ADGOD_PARSED_ORIG_B64\n"
-            + "    [ -n \"$adgod_kd\" ] || adgod_kd=$(adgod_b64 \"$ADGOD_PARSED_DEST\") || return 1\n"
-            + "    [ -n \"$adgod_ko\" ] || adgod_ko=$(adgod_b64 \"$ADGOD_PARSED_ORIG\") || return 1\n"
+            + "    if [ -z \"$adgod_kd\" ]; then adgod_b64_fill \"$ADGOD_PARSED_DEST\" || return 1; adgod_kd=$ADGOD_B64_RESULT; fi\n"
+            + "    if [ -z \"$adgod_ko\" ]; then adgod_b64_fill \"$ADGOD_PARSED_ORIG\" || return 1; adgod_ko=$ADGOD_B64_RESULT; fi\n"
             + "    ADGOD_RECORD_KEY=\"$adgod_kd$ADGOD_TAB$adgod_ko\"\n"
             + "}\n"
-            + "adgod_write_record() { adgod_d64_out=$(adgod_b64 \"$1\") && adgod_o64_out=$(adgod_b64 \"$2\") || return 1; printf 'ADGOD_TRASH_V2\\t%s\\t%s\\n' \"$adgod_d64_out\" \"$adgod_o64_out\"; }\n"
+            + "adgod_write_record() { adgod_b64_fill \"$1\" || return 1; adgod_d64_out=$ADGOD_B64_RESULT; adgod_b64_fill \"$2\" || return 1; adgod_o64_out=$ADGOD_B64_RESULT; printf 'ADGOD_TRASH_V2\\t%s\\t%s\\n' \"$adgod_d64_out\" \"$adgod_o64_out\"; }\n"
             + "adgod_lock_index() {\n"
             + "    [ ! -L \"$ADGOD_INDEX_DIR\" ] && [ ! -L \"$ADGOD_TRASH_DIR\" ] || return 1\n"
             + "    umask 077\n"
@@ -1635,7 +1638,7 @@ public final class Cleaner {
     }
 
     private static String selectionProtocolFunctions() {
-        return "ADGOD_CR='\r'; adgod_b64_enc() { adgod_sw=${ADGOD_SEL_WORK:-$$}; "
+        return "ADGOD_CR='\r'; adgod_b64_enc_fill() { ADGOD_B64_RESULT=''; adgod_sw=${ADGOD_SEL_WORK:-$$}; "
             + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && printf '%s' \"$1\" > \"$ADGOD_SEL_TMP/.b64.$adgod_sw.in\" 2>/dev/null; then "
             + "adgod_sbin=\"$ADGOD_SEL_TMP/.b64.$adgod_sw.in\"; adgod_sbout=\"$ADGOD_SEL_TMP/.b64.$adgod_sw.out\"; "
             + "if [ \"${ADGOD_B64W:-0}\" = 1 ]; then base64 -w 0 < \"$adgod_sbin\" > \"$adgod_sbout\" 2>/dev/null || return 1; "
@@ -1643,13 +1646,14 @@ public final class Cleaner {
             + "adgod_encoded=''; while IFS= read -r adgod_sln || [ -n \"$adgod_sln\" ]; do adgod_sln=${adgod_sln%\"$ADGOD_CR\"}; adgod_encoded=\"$adgod_encoded$adgod_sln\"; done < \"$adgod_sbout\"; "
             + "else if [ \"${ADGOD_B64W:-0}\" = 1 ]; then adgod_encoded=$(printf '%s' \"$1\" | base64 -w 0 2>/dev/null) || return 1; "
             + "else adgod_encoded=$(printf '%s' \"$1\" | base64 2>/dev/null) || return 1; adgod_encoded=$(printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'); fi; fi; "
-            + "printf '%s' \"$adgod_encoded\"; }; "
-            + "adgod_emit_item() { adgod_encoded=$(adgod_b64_enc \"$2\"); [ -n \"$adgod_encoded\" ] || return 1; printf 'ADGOD_ITEM_B64\\t%s\\t%s\\n' \"$1\" \"$adgod_encoded\"; }; "
+            + "ADGOD_B64_RESULT=$adgod_encoded; }; "
+            + "adgod_b64_enc() { adgod_b64_enc_fill \"$1\" || return 1; printf '%s' \"$ADGOD_B64_RESULT\"; }; "
+            + "adgod_emit_item() { adgod_b64_enc_fill \"$2\" || return 1; adgod_encoded=$ADGOD_B64_RESULT; [ -n \"$adgod_encoded\" ] || return 1; printf 'ADGOD_ITEM_B64\\t%s\\t%s\\n' \"$1\" \"$adgod_encoded\"; }; "
             + "adgod_decode_item() { [ -n \"$1\" ] || return 1; adgod_sw=${ADGOD_SEL_WORK:-$$}; "
             + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && printf '%s' \"$1\" > \"$ADGOD_SEL_TMP/.dec.$adgod_sw.in\" 2>/dev/null; then "
             + "adgod_sdin=\"$ADGOD_SEL_TMP/.dec.$adgod_sw.in\"; ADGOD_DECODED=$(base64 -d < \"$adgod_sdin\" 2>/dev/null; printf '.'); "
             + "else ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null; printf '.'); fi; "
-            + "ADGOD_DECODED=${ADGOD_DECODED%.}; [ -n \"$ADGOD_DECODED\" ] && [ \"$(adgod_b64_enc \"$ADGOD_DECODED\")\" = \"$1\" ]; }; ";
+            + "ADGOD_DECODED=${ADGOD_DECODED%.}; [ -n \"$ADGOD_DECODED\" ] || return 1; adgod_b64_enc_fill \"$ADGOD_DECODED\" || return 1; [ \"$ADGOD_B64_RESULT\" = \"$1\" ]; }; ";
     }
 
     private static String selectionTmpInit() {
@@ -1730,11 +1734,11 @@ public final class Cleaner {
             + "if [ \"$adgod_ok\" = 1 ]; then "
             + "while IFS= read -r adgod_line; do f=$1; shift; "
             + "sz=${adgod_line%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
-            + "[ \"$sz\" -gt 1024 ] || continue; e=$(adgod_b64_enc \"$f\"); [ -n \"$e\" ] || exit 1; "
+            + "[ \"$sz\" -gt 1024 ] || continue; adgod_b64_enc_fill \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
             + "printf '%s\\t%s\\n' \"$((sz*1024))\" \"$e\"; done < \"$adgod_dup\"; "
             + "else for f in \"$@\"; do usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; "
             + "case \"$sz\" in ''|*[!0-9]*) continue;; esac; [ \"$sz\" -gt 1024 ] || continue; "
-            + "e=$(adgod_b64_enc \"$f\"); [ -n \"$e\" ] || exit 1; "
+            + "adgod_b64_enc_fill \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
             + "printf '%s\\t%s\\n' \"$((sz*1024))\" \"$e\"; done; fi; "
             + "rm -f \"$adgod_dup\" 2>/dev/null; ";
     }
@@ -1790,7 +1794,7 @@ public final class Cleaner {
             int minMb = valInt(cfg(c, "scan.md"), "重复最小MB", 1);
             body = selectionFind(SD, "-type f -size +" + minMb + "M", false)
                     + "{ " + selectionWorker("[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
-                        + "e=$(adgod_b64_enc \"$f\"); [ -n \"$e\" ] || exit 1; "
+                        + "adgod_b64_enc_fill \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
                         + "printf '%s\\t%s\\n' \"$sz\" \"$e\" || exit 1; ")
                     + "} > \"$T/sized.raw\" || exit 1; "
                     + "sort -n \"$T/sized.raw\" > \"$T/sized\" || exit 1; "
@@ -1908,8 +1912,8 @@ public final class Cleaner {
             + "adgod_parse_index_line \"$adgod_raw\" || continue; dest=$ADGOD_PARSED_DEST; orig=$ADGOD_PARSED_ORIG; "
             + "adgod_path_present \"$dest\" || continue; "
             + "usage=$(du -sb \"$dest\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
-            + "adgod_d64=$ADGOD_PARSED_DEST_B64; [ -n \"$adgod_d64\" ] || adgod_d64=$(adgod_b64 \"$dest\"); "
-            + "adgod_o64=$ADGOD_PARSED_ORIG_B64; [ -n \"$adgod_o64\" ] || adgod_o64=$(adgod_b64 \"$orig\"); "
+            + "adgod_d64=$ADGOD_PARSED_DEST_B64; if [ -z \"$adgod_d64\" ]; then if adgod_b64_fill \"$dest\"; then adgod_d64=$ADGOD_B64_RESULT; fi; fi; "
+            + "adgod_o64=$ADGOD_PARSED_ORIG_B64; if [ -z \"$adgod_o64\" ]; then if adgod_b64_fill \"$orig\"; then adgod_o64=$ADGOD_B64_RESULT; fi; fi; "
             + "printf 'ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n' \"$sz\" \"$adgod_d64\" \"$adgod_o64\"; "
             + "done < \"$ADGOD_INDEX_FILE\"; adgod_unlock_index; echo 'STAT=0|0'";
     }

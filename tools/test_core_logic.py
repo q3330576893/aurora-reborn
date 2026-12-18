@@ -910,6 +910,8 @@ class CoreLogicTest(unittest.TestCase):
         restore_script = self.sandbox(self.java("trashrestore"))
         self.assertIn("adgod_index_key", restore_script)
         self.assertIn("ADGOD_PARSED_DEST_B64", restore_script)
+        self.assertNotIn('$(adgod_b64 "', restore_script)
+        self.assertIn("ADGOD_B64_RESULT", restore_script)
         result = self.run_script(restore_script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"STAT={count}|0", result.stdout)

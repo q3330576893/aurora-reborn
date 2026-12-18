@@ -3603,3 +3603,29 @@
 - `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
 - 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
 - `LiquidButton` 阴影 `drawBehind` 与 `LiquidBottomTabs` 回退 `drawWithContent` 仍每帧计算变换/形状，可继续评估 `drawWithCache` 或复用缓存。
+
+## 第 128 轮（2026-12-19）— 主题 A/E：Base64 编解码去命令替换子壳，结果走全局变量
+
+### 调研
+
+- 接续第 122/123 轮文件入参 Base64 改造：回收站 `adgod_b64` 与勾选协议 `adgod_b64_enc` 仍通过 `$(adgod_b64 ...)`/`$(adgod_b64_enc ...)` 调用，每编码一个字段或校验一项就 fork 一次命令替换子壳（外部 base64 次数已优化但 shell 子壳仍存在）。
+- 改为 `adgod_b64_fill` / `adgod_b64_enc_fill` 在当前 shell 内计算并写入全局 `ADGOD_B64_RESULT`，原 `adgod_b64` / `adgod_b64_enc` 保留为薄输出包装；索引写入/键生成/解码校验/列表回退以及勾选项输出、dupscan 候选编码、cachetop 候选编码、哈希阶段校验全部改用 fill 版本，保持外部 base64 调用次数、文件入参、规范重编码校验与错误返回口径不变。
+
+### 改动
+
+- `Cleaner.java`：
+  - `trashShellFunctions`：新增 `adgod_b64_fill`（原逻辑结果写入 `ADGOD_B64_RESULT`），`adgod_b64` 保留输出包装；`adgod_decode_path`、`adgod_index_key`、`adgod_write_record`、`trashListScript` 回退编码改用 fill。
+  - `selectionProtocolFunctions`：新增 `adgod_b64_enc_fill`，`adgod_b64_enc` 保留输出包装；`adgod_emit_item`、`adgod_decode_item` 校验改用 fill；`cacheTopBatchBody` 两处与 `dupscan` 候选编码改用 fill。
+- `tools/test_core_logic.py` 回收站索引复用用例新增断言：恢复脚本不含 `$(adgod_b64 "` 且包含 `ADGOD_B64_RESULT`。
+- `tools/test_cleanup_perf.py` 勾选文件 Base64 契约用例新增断言：脚本含 `adgod_b64_enc_fill` 且不含 `$(adgod_b64_enc`。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）rc=0：core_logic 35、cleanup_perf 63、ui_details 78 等，glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；Base64 调用次数回归断言（回收站 4 次/记录、勾选探测+编码计数）与特殊文件名/多分片哈希回归保持通过；未改版本、不发包、不 push。
+
+### 后续
+
+- 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
+- `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
+- `adgod_decode_path`/`adgod_decode_item` 解码变量捕获仍用命令替换子壳（`$(base64 -d < file; printf '.')`），可评估无子壳读取方案。
