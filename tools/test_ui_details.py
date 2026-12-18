@@ -316,7 +316,7 @@ class UiDetailsTest(unittest.TestCase):
 
         button = LIQUID_BUTTON.read_text()
         clickable = button.index(".clickable(")
-        clip = button.index(".clip(Capsule())")
+        clip = button.index(".clip(ButtonShape)")
         highlight = button.index(".then(interactiveHighlight.modifier)")
         self.assertLess(clickable, clip)
         self.assertLess(clip, highlight)
@@ -879,7 +879,7 @@ class UiDetailsTest(unittest.TestCase):
         row = extract_fun_body(main, "CheckRow", marker="private fun ")
         link = extract_kotlin_block(row, "if (onBrowse != null)")
         self.assertIn("Modifier.fillMaxWidth().heightIn(min = 48.dp)", link)
-        self.assertIn(".clip(RoundedCornerShape(8.dp))", link)
+        self.assertIn(".clip(RowLinkShape)", link)
         self.assertIn('role = Role.Button, onClickLabel = "浏览所在目录", onClick = onBrowse', link)
         self.assertIn("contentAlignment = Alignment.CenterStart", link)
         self.assertIn(".padding(vertical = 8.dp)", link)
@@ -2399,6 +2399,27 @@ class UiDetailsTest(unittest.TestCase):
                         row_ring.rindex("onDrawBehind {"))
         self.assertIn(".then(focusRing)", row)
         self.assertNotIn(".drawBehind {", row)
+
+
+
+    def test_round127_static_shapes_reused_across_compose_frames(self):
+        main = MAIN.read_text()
+        self.assertIn("private val RowLinkShape = RoundedCornerShape(8.dp)", main)
+        self.assertIn("private val DialogShape = RoundedCornerShape(22.dp)", main)
+        self.assertEqual(main.count("RoundedCornerShape(8.dp)"), 1)
+        self.assertEqual(main.count("RoundedCornerShape(22.dp)"), 1)
+        dialog = extract_fun_body(main, "StaticListDialog", marker="private fun ")
+        self.assertNotIn("RoundedCornerShape(", dialog)
+        self.assertEqual(dialog.count("DialogShape"), 2)
+
+        button = LIQUID_BUTTON.read_text()
+        self.assertEqual(button.count("Capsule()"), 1)
+        self.assertIn("private val ButtonShape = Capsule()", button)
+        tabs = (REPO / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/LiquidBottomTabs.kt").read_text()
+        self.assertEqual(tabs.count("Capsule()"), 1)
+        self.assertIn("private val DockLensShape = Capsule()", tabs)
+        self.assertIn("shape = { DockLensShape }", tabs)
+        self.assertIn(".background(surfaceColor, DockLensShape)", tabs)
 
 
 

@@ -170,6 +170,8 @@ private val Gold = Color(0xFFC9A227)
 private val GoldLight = Color(0xFFE8C874)
 private val Cyan = Color(0xFF7EE8D8)
 private val CardShape = RoundedCornerShape(20.dp)
+private val RowLinkShape = RoundedCornerShape(8.dp)
+private val DialogShape = RoundedCornerShape(22.dp)
 private val BgTop = Color(0xFF0A0C16)
 private val BgBottom = Color(0xFF05060B)
 private const val RULE_DOC_TITLE = "规则说明与模板"
@@ -2308,7 +2310,7 @@ private fun CheckRow(path: String, subtitle: String, checked: Boolean, enabled: 
             if (onBrowse != null) {
                 Box(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RowLinkShape)
                         .clickable(role = Role.Button, onClickLabel = "浏览所在目录", onClick = onBrowse)
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.CenterStart,
@@ -2748,12 +2750,11 @@ private fun StaticListDialog(
     DialogFrame(onDismissRequest) { measured ->
         val metrics = dialogMetrics(measured)
         MochiMaterialsScope(MochiMaterials(scrollEdge = null)) {
-            val shape = RoundedCornerShape(22.dp)
             Column(
                 Modifier.fillMaxWidth().heightIn(max = metrics.maxHeight)
                     .popIn()
-                    .background(MochiTheme.colorScheme.surfaceContainer, shape)
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
+                    .background(MochiTheme.colorScheme.surfaceContainer, DialogShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), DialogShape)
                     .padding(if (metrics.compact) 8.dp else 12.dp)
                     .semantics { paneTitle = title },
             ) {

@@ -3578,3 +3578,28 @@
 - `dbVacuum` 的 `wal_checkpoint` 与 `VACUUM` 仍各起一次 sqlite3（需保持 checkpoint 失败仍尝试 VACUUM 语义，暂不合并）。
 - `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
 - 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
+
+## 第 127 轮（2026-12-19）— 主题 B/D：静态圆角与胶囊形状常量复用
+
+### 调研
+
+- 接续第 121 轮 `CardShape` 清理：`CheckRow` 每次重组仍新建 `RoundedCornerShape(8.dp)`，`StaticListDialog` 每次重组新建 `RoundedCornerShape(22.dp)`；两大热路径（勾选行浏览链接、列表弹窗）均可在文件级复用形状常量。
+- `liquid-dock` 内 `LiquidBottomTabs` 已有 `private val DockLensShape = Capsule()` 但有两处仍调用 `Capsule()`；`LiquidButton` 三处 `Capsule()` 每次组合/重组重建。`Capsule()` 形状静态，可提升为文件级常量并全部复用，视觉与 `drawBackdrop`/`clip` 语义不变。
+
+### 改动
+
+- `MainActivity.kt` 新增 `RowLinkShape = RoundedCornerShape(8.dp)`、`DialogShape = RoundedCornerShape(22.dp)`；`CheckRow` 浏览器链接改用 `.clip(RowLinkShape)`，`StaticListDialog` 去掉局部 `val shape` 并用 `DialogShape` 于背景/描边。
+- `LiquidBottomTabs.kt` 的 `drawBackdrop(shape = { ... })` 与无 backdrop 回退背景改用 `DockLensShape`。
+- `LiquidButton.kt` 新增 `private val ButtonShape = Capsule()`，`drawBackdrop` 形状、回退背景与 `.clip(...)` 全部复用。
+- `tools/test_ui_details.py` 更新两处形状契约，并新增 `test_round127_static_shapes_reused_across_compose_frames`：断言形状常量各只构造一次、弹窗不含局部形状构造、`Capsule()` 在 liquid-dock 两文件内各仅常量调用一次且引用统一。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）rc=0：ui_details 78、cleanup_perf 63、core_logic 35 等，glass ALL PASS；`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；未改版本、不发包、不 push。
+
+### 后续
+
+- `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
+- 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
+- `LiquidButton` 阴影 `drawBehind` 与 `LiquidBottomTabs` 回退 `drawWithContent` 仍每帧计算变换/形状，可继续评估 `drawWithCache` 或复用缓存。

@@ -423,7 +423,7 @@ internal fun LiquidBottomTabs(
                             }
                             .then(if (backdrop != null) {
                                 Modifier.drawBackdrop(
-                                    backdrop = backdrop, shape = { Capsule() },
+                                    backdrop = backdrop, shape = { DockLensShape },
                                     effects = {
                                         val p = animation.frame.base.position.coerceAtLeast(0f)
                                         dockBaseGlass(
@@ -443,7 +443,7 @@ internal fun LiquidBottomTabs(
                                     },
                                 )
                             } else {
-                                Modifier.background(surfaceColor, Capsule())
+                                Modifier.background(surfaceColor, DockLensShape)
                             })
                             .drawWithContent {
                                 // API 33+ renders the per-pixel luminance-adaptive resting dark capsule inside dockBaseGlass;

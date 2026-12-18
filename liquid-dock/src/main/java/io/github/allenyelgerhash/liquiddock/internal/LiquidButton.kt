@@ -47,6 +47,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.tanh
 
+private val ButtonShape = Capsule()
+
 private data class ButtonTransform(
     val translationX: Float,
     val translationY: Float,
@@ -168,7 +170,7 @@ internal fun LiquidButton(
             .then(if (backdrop != null) {
                 Modifier.drawBackdrop(
                     backdrop = backdrop,
-                    shape = { Capsule() },
+                    shape = { ButtonShape },
                     effects = {
                         dockBaseGlass(pressProgress = interactiveHighlight.pressProgress * 0.6f)
                     },
@@ -183,7 +185,7 @@ internal fun LiquidButton(
             } else {
                 Modifier
                     .graphicsLayer(layerBlock)
-                    .background(if (surfaceColor.isSpecified) surfaceColor else Color.DarkGray, Capsule())
+                    .background(if (surfaceColor.isSpecified) surfaceColor else Color.DarkGray, ButtonShape)
             })
             .clickable(
                 interactionSource = null,
@@ -191,7 +193,7 @@ internal fun LiquidButton(
                 role = Role.Button,
                 onClick = onClick
             )
-            .clip(Capsule())
+            .clip(ButtonShape)
             .then(interactiveHighlight.modifier)
             .then(interactiveHighlight.gestureModifier),
         horizontalArrangement = Arrangement.spacedBy(8f.dp, Alignment.CenterHorizontally),
