@@ -405,6 +405,38 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(base64.b64decode(fields[3]).decode(), str(orig))
         self.assertFalse(log.exists(), "trash list must avoid cut and tr")
 
+    def test_trash_list_reuses_validated_base64_fields(self):
+        from test_common import record
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir()
+        self.index_dir.mkdir(parents=True)
+        pairs = []
+        lines = []
+        for i in range(2):
+            dest = trash / f"obj{i}"
+            dest.write_bytes(b"x" * (100 + i))
+            orig = self.sd / f"orig{i}.bin"
+            pairs.append((dest, orig))
+            lines.append(record(dest, orig))
+        legacy = (trash / "legacy", self.sd / "legacy.bin")
+        legacy[0].write_bytes(b"l" * 7)
+        pairs.append(legacy)
+        lines.append(f"{legacy[0]}\t{legacy[1]}\n")
+        (self.index_dir / "index.tsv").write_text("".join(lines))
+        bindir, log = self.wrappers("base64")
+        result = self.run_script(self.export("trashlist", "trashlist"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(out), 3, result.stdout)
+        for line, (dest, orig) in zip(out, pairs):
+            fields = line.split("\t")
+            self.assertEqual(base64.b64decode(fields[2]).decode(), str(dest))
+            self.assertEqual(base64.b64decode(fields[3]).decode(), str(orig))
+        calls = log.read_text().splitlines()
+        # 1 probe + 4 per V2 record (2 decode + 2 canonical re-encode) + 2 for
+        # the legacy record's output edges; no extra output re-encode for V2.
+        self.assertLessEqual(len(calls), 1 + 4 * 2 + 2, calls)
+
     # ------------------------------------------------ round 10 merged find passes
 
     def find_calls(self, log):

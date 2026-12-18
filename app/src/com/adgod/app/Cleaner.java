@@ -375,6 +375,7 @@ public final class Cleaner {
             + "}\n"
             + "adgod_parse_index_line() {\n"
             + "    adgod_line=$1; ADGOD_PARSED_DEST=''; ADGOD_PARSED_ORIG=''\n"
+            + "    ADGOD_PARSED_DEST_B64=''; ADGOD_PARSED_ORIG_B64=''\n"
             + "    case \"$adgod_line\" in\n"
             + "        ADGOD_TRASH_V2\"$ADGOD_TAB\"*)\n"
             + "            adgod_rest=${adgod_line#*\"$ADGOD_TAB\"}; adgod_d64=${adgod_rest%%\"$ADGOD_TAB\"*}\n"
@@ -382,7 +383,8 @@ public final class Cleaner {
             + "            adgod_o64=${adgod_rest#*\"$ADGOD_TAB\"}\n"
             + "            case \"$adgod_o64\" in *\"$ADGOD_TAB\"*) return 1;; esac\n"
             + "            adgod_decode_path \"$adgod_d64\" || return 1; ADGOD_PARSED_DEST=$ADGOD_DECODED\n"
-            + "            adgod_decode_path \"$adgod_o64\" || return 1; ADGOD_PARSED_ORIG=$ADGOD_DECODED;;\n"
+            + "            adgod_decode_path \"$adgod_o64\" || return 1; ADGOD_PARSED_ORIG=$ADGOD_DECODED\n"
+            + "            ADGOD_PARSED_DEST_B64=$adgod_d64; ADGOD_PARSED_ORIG_B64=$adgod_o64;;\n"
             + "        *)\n"
             + "            case \"$adgod_line\" in\n"
             + "                *\"$ADGOD_TAB\"*) ADGOD_PARSED_DEST=${adgod_line%%\"$ADGOD_TAB\"*}; ADGOD_PARSED_ORIG=${adgod_line#*\"$ADGOD_TAB\"};;\n"
@@ -1668,7 +1670,10 @@ public final class Cleaner {
             + "adgod_parse_index_line \"$adgod_raw\" || continue; dest=$ADGOD_PARSED_DEST; orig=$ADGOD_PARSED_ORIG; "
             + "adgod_path_present \"$dest\" || continue; "
             + "adgod_du=$(du -sb \"$dest\" 2>/dev/null) || adgod_du=''; sz=${adgod_du%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
-            + "printf 'ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n' \"$sz\" \"$(adgod_b64 \"$dest\")\" \"$(adgod_b64 \"$orig\")\"; "
+            + "adgod_db64=$ADGOD_PARSED_DEST_B64; adgod_ob64=$ADGOD_PARSED_ORIG_B64; "
+            + "[ -n \"$adgod_db64\" ] || adgod_db64=$(adgod_b64 \"$dest\") || continue; "
+            + "[ -n \"$adgod_ob64\" ] || adgod_ob64=$(adgod_b64 \"$orig\") || continue; "
+            + "printf 'ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n' \"$sz\" \"$adgod_db64\" \"$adgod_ob64\"; "
             + "done < \"$ADGOD_INDEX_FILE\"; adgod_unlock_index; echo 'STAT=0|0'";
     }
 

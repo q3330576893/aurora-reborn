@@ -22,7 +22,7 @@ import time
 
 import test_common
 
-TRACKED = ("find", "stat", "sha256sum", "cut", "rmdir", "awk", "sort", "xargs", "sh")
+TRACKED = ("find", "stat", "sha256sum", "cut", "rmdir", "awk", "sort", "xargs", "sh", "base64")
 
 
 class Bench:

@@ -2741,3 +2741,28 @@
 
 - `trashListScript` 对每条记录仍做 4 次 base64（2 解码 + 2 重编码校验）和 1 次 `du -sb`，可评估批量/并行处理。
 - `appTopScan`/`cacheTopScan` 仍分别调用 `du` 两次（内部与外部数据），可评估合并进程或共享一次遍历。
+
+## 第 91 轮（2026-12-18）— 主题 A：回收站列表复用已校验 Base64 字段
+
+### 改动
+
+1. **`adgod_parse_index_line` 保留原始 Base64 字段**
+   - V2 记录解析时 `adgod_decode_path` 已用重编码校验确认输入是规范 Base64；新增 `ADGOD_PARSED_DEST_B64`/`ADGOD_PARSED_ORIG_B64` 在解码成功且 `adgod_pair_safe` 通过前保存原始字段。
+   - 每次调用开头清空两个变量，旧格式（裸路径）记录仍为空，保持兼容。
+2. **`trashListScript` 输出不再重复编码**
+   - V2 记录直接输出解析时保存的 Base64 字段，省去每条记录 2 次 `base64` 子进程；旧格式记录仍按需调用 `adgod_b64`，编码失败跳过该行。
+   - 解析与安全校验顺序不变：先验规范 Base64、再验路径配对，最后才取 `du -sb` 与输出。
+3. **基准与回归**
+   - `tools/bench_cleanup.py` 的 `TRACKED` 增加 `base64` 计数。
+   - 新增回归：2 条 V2 + 1 条旧格式记录，输出路径往返正确，且 `base64` 调用数不超过 1 次探测 + 2×4 + 2 = 11（旧实现为 15）。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**30 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 30、`test_ui_details` 76、`test_core_logic` 31、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 9、`test_code_quality` 7、`test_size_startup` 3，`test_glass_render` ALL PASS，`test_module_installer --check` 通过。
+- `python3 tools/bench_cleanup.py --baseline-ref HEAD --files 24 --repeat 2`（120 条回收站记录）：`trashlist` 的 `base64` 调用 721→481，输出摘要一致（`76b973b62c5f`）；宿主 wall time 波动明显，耗时只作参考。
+- `git diff --check` 通过。未做真机 Android toybox `base64` 兼容性验证。
+
+### 后续
+
+- 回收站每条记录仍解码 2 次路径并各重编码校验一次（4 次 base64）加 1 次 `du -sb`；可评估在保持规范校验下的并行/批量方案。
