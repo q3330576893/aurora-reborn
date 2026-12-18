@@ -499,6 +499,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=1|", report.stdout)
         calls = log.read_text().splitlines() if log.exists() else []
         self.assertFalse(any(l.startswith("grep -E") for l in calls), calls)
+        self.assertFalse(any(l.startswith("grep -F") for l in calls), calls)
+        self.assertEqual(len(calls), 1, calls)
+        log.unlink()
         bindir, log = self.wrappers("grep")
         pm = bindir / "pm"
         pm.write_text("#!/bin/sh\necho package:com.new.app\n")
@@ -508,6 +511,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(self.parse_scan_items(scanned.stdout), {str(base / "com.foo.bar")})
         calls = log.read_text().splitlines() if log.exists() else []
         self.assertFalse(any(l.startswith("grep -E") for l in calls), calls)
+        self.assertFalse(any(l.startswith("grep -F") for l in calls), calls)
+        self.assertEqual(len(calls), 1, calls)
 
     def test_trash_estimate_dedupes_android_cache_and_ancestor_roots(self):
         cache = self.sd / "Android" / "data" / "com.app" / "cache"

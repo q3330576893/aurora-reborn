@@ -2917,3 +2917,24 @@
 ### 后续
 
 - 下一轮可轮换玻璃 GPU/UI/体积启动/电池后台或补测试覆盖，之后再回清理引擎。
+
+## 第 99 轮（2026-12-18）— 主题 A/C：已安装包名校验改 shell 内存匹配
+
+### 改动
+
+1. **`corpseScan` 与勾选 `corpse` 扫描去掉每目录 `grep -Fxq`**
+   - `sort -u` 生成的已安装包名表一次性读入 shell 变量，首尾补换行；`adgod_is_installed` 用 `case *"$ADGOD_LF$pkg$ADGOD_LF"*` 做整行精确匹配（包名只含 `[A-Za-z0-9_.]`）。
+   - 报告计数（已匹配/系统目录/非标准包名）与勾选候选过滤语义不变；仅保留一次 `grep -q '^package:'` 校验查询非空。
+   - 勾选扫描脚本内联定义 `ADGOD_LF`，不依赖通用前奏。
+2. **回归测试**
+   - 加强残留扫描测试：报告与勾选扫描全程 `grep` 各仅 1 次，且无 `grep -E` / `grep -F` 调用。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**38 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 38、`test_ui_details` 76、`test_core_logic` 31、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 9、`test_code_quality` 7、`test_size_startup` 3，`test_glass_render` ALL PASS，`test_module_installer` 校验通过。
+- `git diff --check` 通过。未做真机 Android mksh 大变量 `case` 性能验证。
+
+### 后续
+
+- 可继续轮换玻璃 GPU/UI/体积启动/电池后台或补未覆盖脚本测试。

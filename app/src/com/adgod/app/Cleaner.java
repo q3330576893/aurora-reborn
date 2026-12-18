@@ -1221,6 +1221,8 @@ public final class Cleaner {
             + "if ! pm list packages --user 0 > \"$T/packages\" 2>/dev/null || ! grep -q '^package:' \"$T/packages\"; then "
             + "echo '包名查询失败或结果为空，无法判断归属；未生成残留结论，未删除文件。'; echo 'STAT=0|0'; exit 1; fi; "
             + "sed 's/^package://' \"$T/packages\" | tr -d '\\r' | sort -u > \"$T/installed\"; "
+            + "ADGOD_INSTALLED=$(cat \"$T/installed\") || ADGOD_INSTALLED=''; ADGOD_INSTALLED=\"$ADGOD_LF$ADGOD_INSTALLED$ADGOD_LF\"; "
+            + "adgod_is_installed() { case \"$ADGOD_INSTALLED\" in *\"$ADGOD_LF$1$ADGOD_LF\"*) return 0;; *) return 1;; esac; }; "
             + "echo '范围：主用户（user 0）的 Android/data、Android/obb 和 /data/data 一级包名目录；不跟随符号链接。'; "
             + "echo '依据：目录名与 user 0 已安装包名精确比对；未匹配不代表可安全删除，可能是保留数据、其他用户数据或自定义目录。'; "
             + "echo '体积口径：du -sk 已分配空间估算；测量失败显示未知，不计入已知体积。'; "
@@ -1232,7 +1234,7 @@ public final class Cleaner {
             + "pkg=${d##*/}; case \"$pkg\" in *[!A-Za-z0-9_.]*) skipped=$((skipped+1)); continue;; esac; "
             + "case \"$pkg\" in *.*) ;; *) skipped=$((skipped+1)); continue;; esac; "
             + "case \"$pkg\" in .*|*.|*..*) skipped=$((skipped+1)); continue;; esac; "
-            + "if grep -Fxq \"$pkg\" \"$T/installed\"; then matched=$((matched+1)); continue; fi; "
+            + "if adgod_is_installed \"$pkg\"; then matched=$((matched+1)); continue; fi; "
             + "case \"$pkg\" in android|com.android.*|com.google.android.*) system=$((system+1)); continue;; esac; "
             + "size_label='大小未知（不可读、命令失败或超时）'; "
             + "if usage=$(timeout 10 du -sk \"$d\" 2>/dev/null); then kb=${usage%%[!0-9]*}; "
@@ -1611,15 +1613,17 @@ public final class Cleaner {
                     + selectionFind(SD + "/Pictures/Screenshots", "-type f -mtime +" + shotDays, true)
                     + selectionWorker(regular);
         } else if ("corpse".equals(id)) {
-            body = "pm list packages --user 0 > \"$T/packages\" 2>/dev/null || exit 1; "
+            body = "ADGOD_LF='\n'; pm list packages --user 0 > \"$T/packages\" 2>/dev/null || exit 1; "
                     + "grep -q '^package:' \"$T/packages\" || exit 1; "
                     + "sed 's/^package://' \"$T/packages\" | tr -d '\\r' | sort -u > \"$T/installed\"; "
+                    + "ADGOD_INSTALLED=$(cat \"$T/installed\") || ADGOD_INSTALLED=''; ADGOD_INSTALLED=\"$ADGOD_LF$ADGOD_INSTALLED$ADGOD_LF\"; "
+                    + "adgod_is_installed() { case \"$ADGOD_INSTALLED\" in *\"$ADGOD_LF$1$ADGOD_LF\"*) return 0;; *) return 1;; esac; }; "
                     + "for base in '" + SD + "/Android/data' '" + SD + "/Android/obb' /data/data; do "
                     + "[ -d \"$base\" ] || continue; for f in \"$base\"/*; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "
                     + "pkg=${f##*/}; case \"$pkg\" in *.*) ;; *) continue;; esac; "
                     + "case \"$pkg\" in *[!A-Za-z0-9_.]*|android|com.android.*|com.google.android.*) continue;; esac; "
                     + "case \"$pkg\" in .*|*.|*..*) continue;; esac; "
-                    + "grep -Fxq \"$pkg\" \"$T/installed\" && continue; "
+                    + "adgod_is_installed \"$pkg\" && continue; "
                     + "adgod_du=$(du -sk \"$f\" 2>/dev/null) || adgod_du=''; sz=${adgod_du%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
                     + item + "done; done; ";
         } else if ("dupscan".equals(id)) {
