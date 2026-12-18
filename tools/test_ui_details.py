@@ -1776,6 +1776,26 @@ class UiDetailsTest(unittest.TestCase):
         for forbidden in ("state.saveConfig()", "RootShell", "RootEnv", "File(", "maxLines =", "TextOverflow", "Modifier.weight"):
             self.assertNotIn(forbidden, rule)
 
+    def test_round78_trash_results_settle_busy_state_without_reopening_after_navigation(self):
+        main = MAIN.read_text()
+        opened = extract_fun_body(main, "openTrash")
+        self.assertIn("val request = ++trashOpenRevision", opened)
+        self.assertIn("private var trashOpenRevision = 0L", main)
+        callback = extract_kotlin_block(opened, "activity.runOnUiThread")
+        guard = "if (request != trashOpenRevision) return@runOnUiThread"
+        self.assertLess(callback.index("running = false"), callback.index(guard))
+        self.assertLess(callback.index("trashLoading = false"), callback.index(guard))
+        self.assertLess(callback.index(guard), callback.index("trashItems.clear()"))
+        failure = extract_kotlin_block(opened, "catch (t: Throwable)")
+        self.assertIn(guard, failure)
+        switch = extract_fun_body(main, "switchTab")
+        self.assertLess(switch.index("tab == index) return"), switch.index("trashOpenRevision++"))
+        self.assertNotIn("running = false", switch)
+        close = extract_fun_body(main, "close")
+        self.assertIn("trashOpenRevision++", close)
+        self.assertIn("frameMetricsRecorder.close()", close)
+        self.assertIn("trashLoading = false", opened)
+
     def test_round77_trash_load_shows_local_wait_and_recovers_thread_start_failure(self):
         main = MAIN.read_text()
         for declaration in ('var trashLoading by mutableStateOf(false)',

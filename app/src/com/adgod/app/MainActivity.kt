@@ -297,6 +297,7 @@ class AppState(private val activity: ComponentActivity) {
         private set
     var trashLoadError by mutableStateOf<String?>(null)
         private set
+    private var trashOpenRevision = 0L
     val trashItems = mutableStateListOf<Triple<Long, String, String>>()
     val trashChecked = mutableStateListOf<Boolean>()
 
@@ -325,6 +326,7 @@ class AppState(private val activity: ComponentActivity) {
 
     fun switchTab(index: Int) {
         if (index !in TabNames.indices || tab == index) return
+        trashOpenRevision++
         Snapshot.withMutableSnapshot {
             if (confirmItems.isNotEmpty()) dismissConfirm()
             browseTarget = null
@@ -419,7 +421,10 @@ class AppState(private val activity: ComponentActivity) {
         frameMetricsRecorder.updateUiContext(surfaceType, uiLocation)
     }
 
-    fun close() = frameMetricsRecorder.close()
+    fun close() {
+        trashOpenRevision++
+        frameMetricsRecorder.close()
+    }
 
     // 清空可发生在后台写入和主线程回调之间，已清空的预览不能重新显示。
     private var logGeneration = 0L
@@ -858,6 +863,7 @@ class AppState(private val activity: ComponentActivity) {
 
     fun openTrash() {
         if (running || !requireRoot()) return
+        val request = ++trashOpenRevision
         running = true
         trashLoading = true
         trashLoadError = null
@@ -883,6 +889,7 @@ class AppState(private val activity: ComponentActivity) {
                     activity.runOnUiThread {
                         running = false
                         trashLoading = false
+                        if (request != trashOpenRevision) return@runOnUiThread
                         if (!r.ok() || r.truncated || invalidProtocol) {
                             trashLoadError = "回收站清单读取失败或不完整，点此重试"
                             toast("回收站清单读取失败或不完整，请重试")
@@ -896,6 +903,7 @@ class AppState(private val activity: ComponentActivity) {
                     activity.runOnUiThread {
                         running = false
                         trashLoading = false
+                        if (request != trashOpenRevision) return@runOnUiThread
                         trashLoadError = "回收站清单读取失败，点此重试"
                         toast("回收站清单读取失败：${t.message ?: "未知错误"}")
                     }
