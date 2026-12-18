@@ -464,7 +464,8 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("progress.animateTo(1f, EntrySpring)", pop)
         self.assertIn("val scale = 0.94f + 0.06f * p", pop)
         form = extract_fun_body(main, "FormDialog", marker="private fun ")
-        self.assertIn(".heightIn(max = dialogMaxHeight()).popIn()", form)
+        self.assertIn(".heightIn(max = metrics.maxHeight)", form)
+        self.assertIn(".popIn()", form)
         self.assertIn("Modifier.weight(1f, fill = false)", form)
         self.assertIn("content = actions", form)
         list_dialog = extract_fun_body(main, "StaticListDialog", marker="private fun ")
@@ -881,7 +882,8 @@ class UiDetailsTest(unittest.TestCase):
         main = MAIN.read_text()
         form = extract_fun_body(main, "FormDialog", marker="private fun ")
         self.assertIn("actions: @Composable FlowRowScope.() -> Unit", form)
-        self.assertIn("StaticCard(modifier = Modifier.padding(vertical = 12.dp).heightIn(max = dialogMaxHeight()).popIn())", form)
+        self.assertIn("StaticCard(\n            modifier = Modifier.heightIn(max = metrics.maxHeight)", form)
+        self.assertIn(".popIn()", form)
         self.assertIn("Modifier.weight(1f, fill = false)", form)
         self.assertIn(".verticalScroll(rememberScrollState(), overscrollEffect = null)", form)
         self.assertIn("content = content", form)
@@ -1842,21 +1844,20 @@ class UiDetailsTest(unittest.TestCase):
         """R84 (D/H): a list dialog must be bounded by the real window, not a hard 640dp.
 
         Element-margin budget borrowed from GitHub Primer Dialog.module.css:139
-        `max-height: calc(100dvh - 64px)` plus its short-window step at 242-244
+        `max-height: calc(100dvh - 64px)` plus its short-window step at 242-245
         (`@media (max-height: 280px)` -> `calc(100dvh - 12px)`); the 640dp content
         ceiling stays, so a taller window does not stretch the card further.
         """
         main = MAIN.read_text()
-        cap = extract_fun_body(main, "dialogMaxHeight", marker="private fun ")
+        metrics = extract_fun_body(main, "dialogMetricsOf", marker="private fun ")
 
-        # 1) The cap is derived from the window and clamped both ways.
-        self.assertIn("val windowHeight = LocalConfiguration.current.screenHeightDp.dp", cap)
-        self.assertIn("val margin = if (windowHeight < 280.dp) 12.dp else 64.dp", cap)
+        # 1) The cap is derived from the real window and clamped both ways.
+        self.assertIn("val margin = if (windowHeight < 280.dp) 12.dp else 64.dp", metrics)
         self.assertIn(
-            "return (windowHeight - margin).coerceAtLeast(1.dp).coerceAtMost(640.dp)", cap)
-        self.assertEqual(cap.count("640.dp"), 1)
-        self.assertNotIn("FontScale", cap)
+            "val maxHeight = (windowHeight - margin).coerceAtLeast(1.dp).coerceAtMost(640.dp)", metrics)
+        self.assertEqual(metrics.count("640.dp"), 1)
         self.assertNotIn("coerceAtLeast(120.dp)", main)
+        self.assertNotIn("dialogMaxHeight", main)
         # Same arithmetic the modifier performs, for the screens we care about. Tiny
         # free-form windows matter: a fixed 120dp floor would put a 120dp card inside a
         # 96dp window, which is exactly the overflow this cap exists to prevent.
@@ -1866,13 +1867,24 @@ class UiDetailsTest(unittest.TestCase):
             self.assertEqual(max(1, min(640, window - margin)), expected)
 
         # 2) Both dialog shells use the cap and keep their pop-in motion.
+        frame = extract_fun_body(main, "DialogFrame", marker="private fun ")
         form = extract_fun_body(main, "FormDialog", marker="private fun ")
-        self.assertIn("heightIn(max = dialogMaxHeight()).popIn()", form)
         listing = extract_fun_body(main, "StaticListDialog", marker="private fun ")
-        self.assertIn("Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())", listing)
+        self.assertIn("DialogFrame(onDismissRequest) { measured ->", form)
+        self.assertIn("DialogFrame(onDismissRequest) { measured ->", listing)
+        self.assertIn("val metrics = dialogMetrics(measured)", form)
+        self.assertIn("val metrics = dialogMetrics(measured)", listing)
+        self.assertIn("Modifier.heightIn(max = metrics.maxHeight)", form)
+        self.assertIn("Modifier.fillMaxWidth().heightIn(max = metrics.maxHeight)", listing)
+        self.assertIn(".popIn()", form)
         self.assertIn(".popIn()", listing)
         self.assertNotIn(".height(640.dp)", listing)
         self.assertNotIn(".height(640.dp)", main)
+        # DialogFrame must not fill the whole window: touch-outside dismissal relies on
+        # the system seeing a touch outside the dialog window.
+        self.assertIn("BoxWithConstraints(Modifier.fillMaxWidth()", frame)
+        self.assertNotIn("fillMaxSize", frame)
+        self.assertIn("Dialog(onDismissRequest = onDismissRequest)", frame)
 
         # 3) Scrollable bodies stop claiming the full remaining space, so a short list
         #    produces a short card instead of a 640dp card with empty space.
@@ -1888,6 +1900,61 @@ class UiDetailsTest(unittest.TestCase):
         # Fixed-height free-scrolling regions elsewhere are untouched.
         self.assertIn("Modifier.height(logHeight)", main)
         self.assertIn("modifier.fillMaxWidth().height(4.dp)", main)
+
+    def test_round85_dialog_metrics_gradate_header_and_actions_on_tiny_windows(self):
+        """R85 (D/H): chrome budget follows fontScale so tiny windows keep the actions.
+
+        Primer Dialog.tsx:283 `MIN_BODY_HEIGHT = 48` is the floor below which it stops
+        giving the body space; header/footer are flex-shrink:0. Local equivalents:
+        compact under 160dp of body budget and dropping the visual title under 48dp
+        while keeping it as paneTitle.
+        """
+        main = MAIN.read_text()
+        metrics = extract_fun_body(main, "dialogMetricsOf", marker="private fun ")
+        self.assertIn("private class DialogMetrics(val maxHeight: Dp, val compact: Boolean, val hideTitle: Boolean)",
+                      main)
+        self.assertIn("val bodyBudget = maxHeight - 132.dp * fontScale", metrics)
+        self.assertIn("compact = bodyBudget < 160.dp", metrics)
+        self.assertIn("hideTitle = bodyBudget < 48.dp", metrics)
+
+        # Same formula as the composable for a table of windows and font scales.
+        def expected(window, scale):
+            margin = 12 if window < 280 else 64
+            cap = max(1, min(640, window - margin))
+            budget = cap - 132 * scale
+            return cap, budget < 160, budget < 48
+
+        self.assertEqual(expected(420, 1.0), (356, False, False))
+        self.assertEqual(expected(360, 1.0), (296, False, False))
+        self.assertEqual(expected(280, 1.0), (216, True, False))
+        self.assertEqual(expected(240, 2.0), (228, True, True))
+        self.assertEqual(expected(132, 1.0), (120, True, True))
+        self.assertEqual(expected(96, 1.0), (84, True, True))
+
+        # Measured height wins over the configured one, but a non-positive measurement
+        # falls back to the configuration instead of collapsing the card.
+        measured = extract_fun_body(main, "dialogMetrics", marker="private fun ")
+        self.assertIn("val configured = LocalConfiguration.current.screenHeightDp.dp", measured)
+        self.assertIn("if (measuredHeight > 0.dp) minOf(configured, measuredHeight) else configured",
+                      measured)
+        self.assertIn("dialogMetricsOf(windowHeight, LocalDensity.current.fontScale)", measured)
+
+        # Title hides only in the extreme tier; paneTitle stays on the card in both shells.
+        form = extract_fun_body(main, "FormDialog", marker="private fun ")
+        listing = extract_fun_body(main, "StaticListDialog", marker="private fun ")
+        for shell in (form, listing):
+            self.assertIn("if (!metrics.hideTitle) {", shell)
+            self.assertIn("paneTitle = title", shell)
+            self.assertIn("maxLines = if (metrics.compact) 1 else Int.MAX_VALUE", shell)
+            self.assertIn("overflow = if (metrics.compact) TextOverflow.Ellipsis else TextOverflow.Clip", shell)
+        # Compact tier pulls action columns together instead of wrapping into a tall stack.
+        self.assertIn("val twoColumnAt = if (metrics.compact) 200.dp else 260.dp", form)
+        self.assertIn("maxItemsInEachRow = if (maxWidth >= twoColumnAt * formFontScale) 2 else 1", form)
+        self.assertNotIn("260.dp * formFontScale", form)
+        # Compact shells also reduce outer vertical padding.
+        self.assertIn(".padding(vertical = if (metrics.compact) 6.dp else 12.dp)", form)
+        self.assertIn(".padding(if (metrics.compact) 10.dp else 18.dp)", form)
+        self.assertIn(".padding(if (metrics.compact) 8.dp else 12.dp)", listing)
 
     def test_round82_hero_counter_and_unit_share_one_wrapping_text_layout(self):
         hero = extract_fun_body(MAIN.read_text(), "Hero", marker="private fun ")
@@ -2203,7 +2270,8 @@ class UiDetailsTest(unittest.TestCase):
         footer = extract_kotlin_block(form, "BoxWithConstraints(")
         actions = footer[footer.index("FlowRow("):]
         self.assertIn("val formFontScale = LocalDensity.current.fontScale", form)
-        self.assertIn("maxItemsInEachRow = if (maxWidth >= 260.dp * formFontScale) 2 else 1", actions)
+        self.assertIn("val twoColumnAt = if (metrics.compact) 200.dp else 260.dp", form)
+        self.assertIn("maxItemsInEachRow = if (maxWidth >= twoColumnAt * formFontScale) 2 else 1", actions)
         self.assertIn("verticalArrangement = Arrangement.spacedBy(8.dp)", actions)
         self.assertEqual(actions.count("content = actions"), 1)
         self.assertGreater(form.index(footer), form.index("content = content"))

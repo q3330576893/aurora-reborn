@@ -105,6 +105,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -116,6 +119,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -1372,7 +1376,10 @@ private fun DialogNote(text: String, modifier: Modifier = Modifier, semanticText
 @Composable
 private fun ListEmptyState(icon: String, title: String, message: String) {
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp)
+            // 空态/加载态是异步到达的：不给 liveRegion 时 TalkBack 停在打开时的焦点上，
+            // 不会知道“正在扫描”已经变成“没有匹配”或“读取失败”。
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1384,17 +1391,56 @@ private fun ListEmptyState(icon: String, title: String, message: String) {
     }
 }
 
-// 弹窗高度上限取自真实窗口，而不是写死的 640dp：横屏、分屏、大字体矮窗口里
+// 弹窗尺寸指标：上限取自真实窗口，而不是写死的 640dp。横屏、分屏、大字体矮窗口里，
 // 固定 640dp 的卡片会越过 Dialog 可视区，标题和底部动作被裁掉。
 // 参数对照 GitHub Primer Dialog.module.css:139 `max-height: calc(100dvh - 64px)`，
 // 以及同文件 242-244 的短窗口档 `@media (max-height: 280px)` → `calc(100dvh - 12px)`；
 // 内容上限仍沿用本地的 640dp，不因窗口更大就无限制拉长。
 // 下限只兜底非正数：自由窗口/分屏能压到 120dp 以下，固定 120dp 下限反而会越过窗口。
-@Composable
-private fun dialogMaxHeight(): Dp {
-    val windowHeight = LocalConfiguration.current.screenHeightDp.dp
+// 光有上限还不够：Primer 的 header/footer 是 flex-shrink:0，正文独占滚动区，所以
+// 「标题 + 动作条」的预算必须显式从上限里扣掉；dp 不随 fontScale 缩放，大字号下
+// 同样的 dp 能装下的行数更少，因此按 fontScale 折算 chrome 预算，扣掉后不足 160dp
+// 进入紧凑档（标题单行省略、内边距收窄、动作条更早两列并排）。
+// 正文预算不足 48dp 时标题让位：Primer Dialog.tsx:283 的 MIN_BODY_HEIGHT 就是 48，
+// 正文被挤到 48 以下时它降级动作条而不是留空正文；本地对应做法是保住正文与动作，
+// 标题只保留 paneTitle 朗读，视觉上不再占行。
+private class DialogMetrics(val maxHeight: Dp, val compact: Boolean, val hideTitle: Boolean)
+
+// 纯函数：窗口高 + 字号 → 卡片上限与两档降级，便于用数值表核对。
+private fun dialogMetricsOf(windowHeight: Dp, fontScale: Float): DialogMetrics {
     val margin = if (windowHeight < 280.dp) 12.dp else 64.dp
-    return (windowHeight - margin).coerceAtLeast(1.dp).coerceAtMost(640.dp)
+    val maxHeight = (windowHeight - margin).coerceAtLeast(1.dp).coerceAtMost(640.dp)
+    // 标题一行 + 动作条一行 + 内外间距在 1x 下约 132dp，随字号等比放大。
+    val bodyBudget = maxHeight - 132.dp * fontScale
+    return DialogMetrics(
+        maxHeight = maxHeight,
+        compact = bodyBudget < 160.dp,
+        hideTitle = bodyBudget < 48.dp,
+    )
+}
+
+// 实测约束与配置值取小：分屏/自由窗口下 screenHeightDp 可能滞后，软键盘弹起时
+// 配置也不含 IME；Dialog 窗口当帧的 maxHeight 才是真正能用的高度。
+// 实测值非正时退回配置值，避免测量异常把卡片压成 1dp。
+@Composable
+private fun dialogMetrics(measuredHeight: Dp): DialogMetrics {
+    val configured = LocalConfiguration.current.screenHeightDp.dp
+    val windowHeight = if (measuredHeight > 0.dp) minOf(configured, measuredHeight) else configured
+    return dialogMetricsOf(windowHeight, LocalDensity.current.fontScale)
+}
+
+// Dialog 自带窗口；这里只读取当帧可用高度，不铺满窗口。铺满会让整屏都落在
+// 对话框窗口内，系统就再也判定不出「点在窗外」，点遮罩关闭会失效。
+@Composable
+private fun DialogFrame(
+    onDismissRequest: () -> Unit,
+    content: @Composable (Dp) -> Unit,
+) {
+    Dialog(onDismissRequest = onDismissRequest) {
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            content(maxHeight)
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1405,11 +1451,22 @@ private fun FormDialog(
     actions: @Composable FlowRowScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismissRequest) {
-        StaticCard(modifier = Modifier.padding(vertical = 12.dp).heightIn(max = dialogMaxHeight()).popIn()) {
-            Text(title, style = MochiTheme.textStyles.titleMedium, color = GoldLight,
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
-                    .semantics { heading() })
+    DialogFrame(onDismissRequest) { measured ->
+        val metrics = dialogMetrics(measured)
+        StaticCard(
+            modifier = Modifier.heightIn(max = metrics.maxHeight)
+                .padding(vertical = if (metrics.compact) 6.dp else 12.dp)
+                .popIn()
+                .semantics { paneTitle = title },
+        ) {
+            if (!metrics.hideTitle) {
+                Text(title, style = MochiTheme.textStyles.titleMedium, color = GoldLight,
+                    maxLines = if (metrics.compact) 1 else Int.MAX_VALUE,
+                    overflow = if (metrics.compact) TextOverflow.Ellipsis else TextOverflow.Clip,
+                    modifier = Modifier.padding(horizontal = 18.dp,
+                        vertical = if (metrics.compact) 8.dp else 14.dp)
+                        .semantics { heading() })
+            }
             Column(
                 Modifier.weight(1f, fill = false)
                     .verticalScroll(rememberScrollState(), overscrollEffect = null)
@@ -1418,10 +1475,14 @@ private fun FormDialog(
                 content = content,
             )
             val formFontScale = LocalDensity.current.fontScale
-            BoxWithConstraints(Modifier.fillMaxWidth().padding(18.dp)) {
+            // 紧凑档把两列阈值一起下调：按钮本身不会缩小，矮窗口里更需要它们并排。
+            val twoColumnAt = if (metrics.compact) 200.dp else 260.dp
+            BoxWithConstraints(
+                Modifier.fillMaxWidth().padding(if (metrics.compact) 10.dp else 18.dp),
+            ) {
                 FlowRow(
                     Modifier.fillMaxWidth(),
-                    maxItemsInEachRow = if (maxWidth >= 260.dp * formFontScale) 2 else 1,
+                    maxItemsInEachRow = if (maxWidth >= twoColumnAt * formFontScale) 2 else 1,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     content = actions,
@@ -2644,19 +2705,26 @@ private fun StaticListDialog(
     onDismissRequest: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismissRequest) {
+    DialogFrame(onDismissRequest) { measured ->
+        val metrics = dialogMetrics(measured)
         MochiMaterialsScope(MochiMaterials(scrollEdge = null)) {
             val shape = RoundedCornerShape(22.dp)
             Column(
-                Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
+                Modifier.fillMaxWidth().heightIn(max = metrics.maxHeight)
                     .popIn()
                     .background(MochiTheme.colorScheme.surfaceContainer, shape)
                     .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
-                    .padding(12.dp),
+                    .padding(if (metrics.compact) 8.dp else 12.dp)
+                    .semantics { paneTitle = title },
             ) {
-                Text(title, style = MochiTheme.textStyles.titleMedium, color = GoldLight,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                        .semantics { heading() })
+                if (!metrics.hideTitle) {
+                    Text(title, style = MochiTheme.textStyles.titleMedium, color = GoldLight,
+                        maxLines = if (metrics.compact) 1 else Int.MAX_VALUE,
+                        overflow = if (metrics.compact) TextOverflow.Ellipsis else TextOverflow.Clip,
+                        modifier = Modifier.padding(horizontal = 8.dp,
+                            vertical = if (metrics.compact) 2.dp else 6.dp)
+                            .semantics { heading() })
+                }
                 content()
             }
         }

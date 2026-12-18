@@ -2568,3 +2568,32 @@
 ### 后续
 
 - 对话框标题与底部动作在超矮窗口里仍会与正文争夺高度，需确认标题是否也该在极矮档让位或改为吸顶滚动。
+
+## 第 85 轮（2026-12-18）— 主题 D/H：弹窗按字号分级让位，动作条永不被挤掉
+
+### 接续核对与调研
+
+- 接单时工作区有第 85 轮半成品（`MainActivity.kt` 未提交）：`dialogMaxHeight()` 被改成 `dialogMetricsOf()` + `DialogFrame()`，但 `hideTitle` 已算出却从未使用、`DialogFrame` 用 `fillMaxSize` 铺满窗口、四条旧断言仍指向 `dialogMaxHeight`，测试红。
+- 并行子代理（max 推理）：primer-dialog / mochi-dialog / sdmaid-dialog 三路返回，leibox-motion 因服务 503 未成，参数由主代理复核代码补足。
+- Primer `Dialog.module.css:137-139` 上限公式、`242-245` 矮窗 12px 边距；`Dialog.tsx:283` `MIN_BODY_HEIGHT = 48`，`374-397` 实测正文高度不足 48 就降级动作条为单行横向滚动；Header `flex-shrink:0`(`330`) 且 `max-height:35vh` 自滚(`325-327`)，Footer `flex-shrink:0`(`372`)，只有 `.DialogOverflowWrapper`(`298-300`) 滚动。核心机制是「头尾不可压缩 + 正文唯一滚动区 + 正文过矮时降级动作条」。
+- mochi 0.3.0：`basic/MochiDialog.kt:400-402` 卡片 `widthIn(max=320.dp)` 且无 `heightIn`，正文 `weight(1f, fill=false)` + `verticalScroll`(`:490`)，`DialogButtons` 挂在滚动体外(`:518`)；全库不发 `paneTitle`/`heading`/`liveRegion`，所以本地自绘壳补 `paneTitle` 是有意义的；开合是 `MochiMotionTokens.Pop`（response 0.36s / damping 0.78）。结论：应用不该再自写遮罩、缩放开合与按钮条布局，但高度上限和语义仍需自己做。
+- SD Maid SE：`SdmConfirmDialog.kt:49-61` 正文与按钮槽分离；`SdmDialogButtonBar.kt:80-119` 放不下就纵向堆叠、`:130-134` 标签单行省略；`ComposeErrorDialog.kt:103-112` 失败留在框内 error 色文本而非 toast；全仓无 `liveRegion`。借鉴「按钮条常驻 + 窄屏堆叠」，不照搬代码（GPL-3.0 仅阅读）。
+
+### 改动
+
+- `DialogFrame` 不再 `fillMaxSize()`，改成 `BoxWithConstraints(Modifier.fillMaxWidth())`：铺满窗口会让整屏落进对话框窗口，系统判定不出「点在窗外」，点遮罩关闭会失效；现在仍能读到当帧 `maxHeight` 给指标用。
+- `dialogMetricsOf()` 的标题让位阈值从 96dp 改为 48dp，对齐 Primer `MIN_BODY_HEIGHT`；`hideTitle` 真正接线：正文预算不足 48dp 时 `FormDialog` 与 `StaticListDialog` 都不再画标题行，`paneTitle` 仍在卡片上，读屏仍能听到标题。
+- 实测高度非正时退回配置值，避免异常测量把卡片压成 1dp；仍取 `min(配置, 实测)`，分屏/IME 弹起时用当帧真实高度。
+- 紧凑档动作条两列阈值从 `260.dp` 降到 `200.dp`（`val twoColumnAt`）：按钮尺寸不缩小，矮窗口里更需要并排而不是竖排堆高。
+- 同步把 R84 契约改写到新函数名与 `DialogFrame`，新增 R85 契约（数值表覆盖 6 组窗口×字号、`hideTitle` 接线、`fillMaxSize` 禁止、两列阈值），并更新 R15/R26/R67 三条仍指向 `dialogMaxHeight()` 的旧断言。
+
+### 验证
+
+- 新契约先失败再实现：在 HEAD 源码副本上跑 R84/R85 均因 `dialogMetricsOf` 不存在而失败，实现后通过。
+- 串行全部 12 个 `tools/*.py` 均 rc=0：169 项 unittest（UI 76），glass ALL PASS、installer `--check` 通过；`git diff --check` 通过。
+- 无 Android/Kotlin 编译与真机/分屏/横屏/点遮罩关闭验收：本轮仍是源码合同，不能证明 Compose 实际测量与触摸窗外判定。未改版本、不发包、不 push。
+
+### 后续
+
+- `ListEmptyState` 已加 `liveRegion`，但「正在扫描」到「没有匹配」之间若同一节点直接换文案，部分 TalkBack 版本只在内容真正变化时才播报；需确认空态在列表中间被移除/重建时的播报行为。
+- 回收站与确认框的破坏性动作仍只有金色/文字区分，SD Maid 的做法是错误色 + 默认焦点落取消，可作下一轮候选。
