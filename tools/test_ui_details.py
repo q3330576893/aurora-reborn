@@ -1776,6 +1776,34 @@ class UiDetailsTest(unittest.TestCase):
         for forbidden in ("state.saveConfig()", "RootShell", "RootEnv", "File(", "maxLines =", "TextOverflow", "Modifier.weight"):
             self.assertNotIn(forbidden, rule)
 
+    def test_round77_trash_load_shows_local_wait_and_recovers_thread_start_failure(self):
+        main = MAIN.read_text()
+        for declaration in ('var trashLoading by mutableStateOf(false)',
+                            'var trashLoadError by mutableStateOf<String?>(null)'):
+            self.assertIn(declaration + '\n        private set', main)
+        opened = extract_fun_body(main, "openTrash")
+        self.assertLess(opened.index("if (running || !requireRoot()) return"), opened.index("trashLoading = true"))
+        self.assertLess(opened.index("trashLoadError = null"), opened.index("Thread"))
+        self.assertIn('}, "adgod-trash-list").start()', opened)
+        failure = extract_kotlin_block(opened, 'catch (_: RuntimeException)')
+        self.assertIn("running = false", failure)
+        self.assertIn("trashLoading = false", failure)
+        self.assertIn('trashLoadError = "无法启动回收站读取，点此重试"', failure)
+        self.assertIn('trashLoadError = "回收站清单读取失败或不完整，点此重试"', opened)
+        callback = extract_kotlin_block(opened, "activity.runOnUiThread")
+        self.assertIn("trashLoading = false", callback)
+        self.assertLess(callback.index("invalidProtocol"), callback.index("trashItems.clear()"))
+        self.assertEqual(opened.count("showTrash = true"), 1)
+        settings = extract_fun_body(main, "SettingsPage", marker="private fun ")
+        start = settings.index('MochiListRow(title = "查看回收站内容"')
+        row = settings[start:settings.index('MochiListRow(title = "恢复回收站全部"', start)]
+        self.assertIn('if (state.trashLoading) "正在读取回收站，请稍候…"', row)
+        self.assertIn("state.trashLoadError", row)
+        self.assertIn("enabled = !state.running", row)
+        self.assertIn("ProgressBarRangeInfo.Indeterminate", row)
+        self.assertEqual(row.count("state.openTrash()"), 1)
+        self.assertNotIn("loading = true", row)
+
     def test_round76_log_path_filter_is_literal_and_rejects_closed_snapshot_callbacks(self):
         picker = extract_fun_body(MAIN.read_text(), "LogPathsDialog", marker="private fun ")
         self.assertIn('var filter by remember(paths) { mutableStateOf("") }', picker)

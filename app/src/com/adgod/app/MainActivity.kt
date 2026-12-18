@@ -293,6 +293,10 @@ class AppState(private val activity: ComponentActivity) {
     internal val logAnnotationCache = LogAnnotationCache()
     var ruleDocOpen by mutableStateOf<String?>(null)
     var showTrash by mutableStateOf(false)
+    var trashLoading by mutableStateOf(false)
+        private set
+    var trashLoadError by mutableStateOf<String?>(null)
+        private set
     val trashItems = mutableStateListOf<Triple<Long, String, String>>()
     val trashChecked = mutableStateListOf<Boolean>()
 
@@ -853,43 +857,56 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     fun openTrash() {
-        if (!requireRoot() || running) return
+        if (running || !requireRoot()) return
         running = true
-        Thread {
-            try {
-                val r = RootShell.run(Cleaner.trashListScript(), 60000L)
-                val items = mutableListOf<Triple<Long, String, String>>()
-                var invalidProtocol = false
-                if (r.ok() && !r.truncated) {
-                    r.out.lineSequence().filter { it.startsWith("ADGOD_ITEM_B64") }.forEach { line ->
-                        val p = line.split('\t', limit = 5)
-                        val size = p.getOrNull(1)?.toLongOrNull()?.takeIf { it >= 0L }
-                        val dest = p.getOrNull(2)?.let(::decodeProtocolPath)
-                        val orig = p.getOrNull(3)?.let(::decodeProtocolPath)
-                        if (p.size != 4 || p[0] != "ADGOD_ITEM_B64" || size == null || dest == null || orig == null) {
-                            invalidProtocol = true
-                        } else {
-                            items.add(Triple(size, dest, orig))
+        trashLoading = true
+        trashLoadError = null
+        try {
+            Thread({
+                try {
+                    val r = RootShell.run(Cleaner.trashListScript(), 60000L)
+                    val items = mutableListOf<Triple<Long, String, String>>()
+                    var invalidProtocol = false
+                    if (r.ok() && !r.truncated) {
+                        r.out.lineSequence().filter { it.startsWith("ADGOD_ITEM_B64") }.forEach { line ->
+                            val p = line.split('\t', limit = 5)
+                            val size = p.getOrNull(1)?.toLongOrNull()?.takeIf { it >= 0L }
+                            val dest = p.getOrNull(2)?.let(::decodeProtocolPath)
+                            val orig = p.getOrNull(3)?.let(::decodeProtocolPath)
+                            if (p.size != 4 || p[0] != "ADGOD_ITEM_B64" || size == null || dest == null || orig == null) {
+                                invalidProtocol = true
+                            } else {
+                                items.add(Triple(size, dest, orig))
+                            }
                         }
                     }
-                }
-                activity.runOnUiThread {
-                    running = false
-                    if (!r.ok() || r.truncated || invalidProtocol) {
-                        toast("回收站清单读取失败或不完整，请重试")
-                        return@runOnUiThread
+                    activity.runOnUiThread {
+                        running = false
+                        trashLoading = false
+                        if (!r.ok() || r.truncated || invalidProtocol) {
+                            trashLoadError = "回收站清单读取失败或不完整，点此重试"
+                            toast("回收站清单读取失败或不完整，请重试")
+                            return@runOnUiThread
+                        }
+                        trashItems.clear(); trashItems.addAll(items)
+                        trashChecked.clear(); repeat(items.size) { trashChecked.add(false) }
+                        showTrash = true
                     }
-                    trashItems.clear(); trashItems.addAll(items)
-                    trashChecked.clear(); repeat(items.size) { trashChecked.add(false) }
-                    showTrash = true
+                } catch (t: Throwable) {
+                    activity.runOnUiThread {
+                        running = false
+                        trashLoading = false
+                        trashLoadError = "回收站清单读取失败，点此重试"
+                        toast("回收站清单读取失败：${t.message ?: "未知错误"}")
+                    }
                 }
-            } catch (t: Throwable) {
-                activity.runOnUiThread {
-                    running = false
-                    toast("回收站清单读取失败：${t.message ?: "未知错误"}")
-                }
-            }
-        }.start()
+            }, "adgod-trash-list").start()
+        } catch (_: RuntimeException) {
+            running = false
+            trashLoading = false
+            trashLoadError = "无法启动回收站读取，点此重试"
+            toast("无法启动回收站读取，请重试")
+        }
     }
 
     fun trashSelected(restore: Boolean) {
@@ -2081,8 +2098,14 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
         item(key = "trash") {
             val intro = remember { state.claimIntro("settings.trash") }
             MochiListSection(modifier = Modifier.enterRise(3, intro), header = "回收站") {
-                MochiListRow(title = "查看回收站内容", subtitle = "查看文件清单，勾选恢复或永久删除",
+                MochiListRow(title = "查看回收站内容",
+                    subtitle = if (state.trashLoading) "正在读取回收站，请稍候…"
+                        else state.trashLoadError ?: "查看文件清单，勾选恢复或永久删除",
                     leading = { GoldIcon("archive") }, chevron = true,
+                    enabled = !state.running,
+                    modifier = Modifier.semantics {
+                        if (state.trashLoading) progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+                    },
                     onClick = { state.openTrash() })
                 MochiListRow(title = "恢复回收站全部", subtitle = "按索引把文件移回原位置",
                     leading = { GoldIcon("recycle") }, chevron = true,
