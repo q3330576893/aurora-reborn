@@ -785,6 +785,32 @@ class CleanupPerfTest(CleanerSandboxTest):
         # static find + outer discovery find + one batched inner find.
         self.assertEqual(len(self.find_calls(log)), 3, self.find_calls(log))
 
+    def test_storage_scan_parses_du_encodes_without_tr_and_builds_bar_in_shell(self):
+        big = self.sd / "big"
+        big.mkdir()
+        (big / "f.bin").write_bytes(b"x" * (3 * 1024 * 1024))
+        mid = self.sd / "mid"
+        mid.mkdir()
+        (mid / "f.bin").write_bytes(b"y" * (1024 * 1024))
+        tiny = self.sd / "tiny"
+        tiny.mkdir()
+        (tiny / "f.bin").write_bytes(b"z" * 10)
+        bindir, log = self.wrappers("tr", "awk")
+        result = self.run_script(self.export("script", "storage"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("一级项目 3/3", result.stdout)
+        self.assertIn("已测量总量 4194314 字节", result.stdout)
+        self.assertIn("3.0 MB " + "\u2588" * 20 + " [\u5f52\u5c5e\u672a\u77e5] " + str(big), result.stdout)
+        self.assertIn("1.0 MB " + "\u2588" * 6 + " [\u5f52\u5c5e\u672a\u77e5] " + str(mid), result.stdout)
+        self.assertIn("0.0 MB  [\u5f52\u5c5e\u672a\u77e5] " + str(tiny), result.stdout)
+        self.assertIn("STAT=0|0", result.stdout)
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse(any(l.startswith("tr ") for l in calls), calls)
+        # Per item: one awk for MB and one for display escaping; bar and du
+        # parsing no longer fork awk. Old code used 3 awk per item.
+        awks = [l for l in calls if l.startswith("awk ")]
+        self.assertLessEqual(len(awks), 2 * 3, awks)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

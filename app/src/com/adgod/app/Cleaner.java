@@ -1249,6 +1249,7 @@ public final class Cleaner {
     /** 只读存储分析：可枚举一级项目覆盖率、失败原因和总时间预算，路径编码后排名。 */
     private static String storageScan() {
         return head("存储空间分析（只报告）")
+            + base64Functions()
             + "adgod_storage_root='" + SD
             + "'\n"
             + "umask 077\n"
@@ -1299,10 +1300,10 @@ public final class Cleaner {
             + "        if [ \"$adgod_rc\" = 124 ] || [ \"$adgod_rc\" = 137 ] || [ \"$adgod_rc\" = 143 ]; then adgod_reason='超时：本项未完成';\n"
             + "        elif [ \"$adgod_rc\" != 0 ]; then adgod_reason=\"不可读或测量失败（du退出码 $adgod_rc）\";\n"
             + "        else\n"
-            + "            sz=$(awk 'NR==1{print $1; exit}' \"$T/du\")\n"
+            + "            sz=''; read -r sz adgod_du_rest < \"$T/du\"\n"
             + "            case \"$sz\" in ''|*[!0-9]*) adgod_reason='无效大小：未取得有效字节数';;\n"
             + "            *)\n"
-            + "                adgod_encoded=$(printf '%s' \"$d\" | base64 | tr -d '\\r\\n')\n"
+            + "                adgod_encoded=$(adgod_b64 \"$d\") || adgod_encoded=''\n"
             + "                if [ -z \"$adgod_encoded\" ]; then adgod_reason='路径编码失败'; else\n"
             + "                    if printf '%s\\t%s\\n' \"$sz\" \"$adgod_encoded\" >> \"$T/sizes\"; then\n"
             + "                        adgod_done=$((adgod_done+1))\n"
@@ -1325,7 +1326,8 @@ public final class Cleaner {
             + "    adgod_path=$(printf '%s' \"$adgod_encoded\" | base64 -d && printf '.') || { echo '排名路径解码失败：结果不完整'; adgod_failed=$((adgod_failed+1)); continue; }\n"
             + "    adgod_path=${adgod_path%.}\n"
             + "    [ \"$adgod_max\" != 0 ] || adgod_max=$sz\n"
-            + "    adgod_bar=$(awk -v size=\"$sz\" -v max=\"$adgod_max\" 'BEGIN{k=(max>0?int(size/max*20):0); for(i=0;i<k;i++) printf \"█\"}')\n"
+            + "    adgod_k=0; [ \"$adgod_max\" = 0 ] || adgod_k=$((sz*20/adgod_max)); adgod_bar='';\n"
+            + "    while [ \"$adgod_k\" -gt 0 ]; do adgod_bar=\"${adgod_bar}█\"; adgod_k=$((adgod_k-1)); done\n"
             + "    adgod_mb=$(awk -v size=\"$sz\" 'BEGIN{printf \"%.1f\", size/1048576}')\n"
             + "    case \"$adgod_path\" in\n"
             + "        \"$adgod_storage_root\"/Android) adgod_tag='应用共享数据（按目录位置，未逐包核验）';;\n"

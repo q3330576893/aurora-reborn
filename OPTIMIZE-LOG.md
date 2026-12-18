@@ -2849,3 +2849,26 @@
 ### 后续
 
 - 清理引擎各脚本仍可继续合并子进程与重复扫描；回收站每条记录仍 1 次 `du -sb`，可评估批量统计。
+
+## 第 96 轮（2026-12-18）— 主题 A：存储空间分析去除逐项 awk/tr 并改 shell 生成条形
+
+### 改动
+
+1. **`storageScan` 解析与编码优化**
+   - `du -sb` 首行大小改用 shell `read` 解析，去掉每个一级项目一次 `awk`；无效大小校验不变。
+   - 路径 Base64 编码复用 `base64Functions()` 的 `adgod_b64`（探测一次，按需回退 tr），去掉每项一次 `tr` 子进程。
+2. **TOP30 条形改 shell 计算**
+   - 相对最大项的 20 格条形改用整数算术与字符串拼接生成，去掉每行一次 `awk`；MB 保留一位小数格式不变。
+3. **回归测试**
+   - 新增：3 个一级目录分析输出大小、条形格数与总量正确，无 `tr` 调用，`awk` 调用不超过每项 2 次（MB + 显示转义，旧为 3 次）。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**35 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 35、`test_ui_details` 76、`test_core_logic` 31、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 9、`test_code_quality` 7、`test_size_startup` 3，`test_glass_render` ALL PASS，`test_module_installer` 校验通过。
+- `git diff --check` 通过。未做真机 Android toybox `du -sb` 输出格式与 mksh 算术验证。
+
+### 后续
+
+- `storageScan` TOP30 每行仍有一次 `awk` 格式化 MB 与一次 `awk` 显示转义；可评估合并。
+- 回收站每条记录仍 1 次 `du -sb`，可评估批量统计。
