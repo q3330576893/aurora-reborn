@@ -460,6 +460,27 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 1 probe + 4 per record (2 decode + 2 canonical re-encode); no key encode.
         self.assertLessEqual(len(calls), 1 + 4 * 5, calls)
 
+    def test_empty_script_dir_pass_merged_and_keeps_android_data_guard(self):
+        common = self.sd / "tmp" / "e1" / "e2"
+        common.mkdir(parents=True)
+        cache_empty = self.sd / "Android" / "data" / "com.app" / "cache" / "c1"
+        cache_empty.mkdir(parents=True)
+        protected = self.sd / "Android" / "data" / "com.app" / "files"
+        protected.mkdir(parents=True)
+        bindir, log = self.wrappers("find")
+        est = self.run_script(self.export("estimate", "empty"), bindir)
+        self.assertEqual(est.returncode, 0, est.stderr)
+        # common e1/e2 + cache/c1; protected files dir stays out.
+        self.assertIn("STAT=2|", est.stdout)
+        # file phase (common + Android/data) + one merged empty-dir find.
+        self.assertEqual(len(self.find_calls(log)), 3, self.find_calls(log))
+        bindir, log = self.wrappers("find")
+        res = self.run_script(self.export("script", "empty"), bindir)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse(common.exists())
+        self.assertFalse(cache_empty.exists())
+        self.assertTrue(protected.exists())
+
     # ------------------------------------------------ round 10 merged find passes
 
     def find_calls(self, log):

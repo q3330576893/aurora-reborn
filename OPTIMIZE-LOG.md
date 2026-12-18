@@ -2788,3 +2788,23 @@
 ### 后续
 
 - 空目录清理仍是两次全量 find（公共目录 + Android/data 缓存），可评估合并为单次查找。
+
+## 第 93 轮（2026-12-18）— 主题 A：空文件任务目录阶段合并为单次 find
+
+### 改动
+
+1. **`emptyScript` 空目录阶段合并两次 `find`**
+   - 原来先对 `COMMON_SCAN_DIRS` 做 `find -depth -mindepth 1 -type d -empty`，再对 `Android/data` 做带 `-path '*/cache/*'` 的第二次 `find`，各自 `adgod_rmdir_list`。
+   - 改为一次 `find` 覆盖公共根与 `Android/data`，谓词 `\( ! -path '*/Android/data/*' -o -path '*/cache/*' \)`：公共根不在 Android/data 下，任意空目录照收；Android/data 下仍只收 `*/cache/*` 子树。删除/预估计数与保护语义不变。
+2. **回归测试**
+   - 新增：`empty` 预估计数正确且真实 `find` 次数为 3（文件阶段 2 次 + 目录阶段 1 次，原为 4 次）；实际删除公共空目录与缓存空目录，保留 `Android/data/com.app/files`。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**32 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 32、`test_ui_details` 76、`test_core_logic` 31、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 9、`test_code_quality` 7、`test_size_startup` 3，`test_glass_render` ALL PASS，`test_module_installer --check` 通过。
+- `git diff --check` 通过。未做真机 Android toybox `find -path` 组合语义验证。
+
+### 后续
+
+- `corpseScan` 与勾选 `corpse` 仍对每个包目录 `printf | LC_ALL=C grep -Eq` 校验包名正则（每目录 2 次 fork），可用 shell case 模式等价替代。

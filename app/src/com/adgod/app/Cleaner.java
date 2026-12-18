@@ -733,13 +733,13 @@ public final class Cleaner {
           .append(" -maxdepth 5 -type f -empty ! -name '.nomedia' ! -path '*/.adgod.*' -path '*/cache/*' >> \"$L\"; ");
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
 
-        // 空目录阶段：公共目录合并为一次 find + 一次 rmdir_list（原为每目录各一次）。
+        // 空目录阶段：公共目录与 Android/data 缓存合并为一次 find + 一次 rmdir_list。
+        // 谓词：不在 Android/data 下的空目录全收；Android/data 下仅收 */cache/* 子树。
+        // 公共扫描根不含 Android/data，因此单个 -path 判断不会误伤公共根候选。
         sb.append(": > \"$L2\"; find ");
         for (String d : COMMON_SCAN_DIRS) sb.append(q(d)).append(" ");
-        sb.append("-depth -mindepth 1 -type d -empty -print0 > \"$L2\" 2>/dev/null; ");
-        sb.append("c=$(adgod_rmdir_list \"$L2\"); d2=$((d2+c)); ");
-        sb.append(": > \"$L2\"; [ -d ").append(q(SD + "/Android/data")).append(" ] && find ").append(q(SD + "/Android/data"))
-          .append(" -depth -type d -empty -path '*/cache/*' -print0 > \"$L2\" 2>/dev/null; ");
+        sb.append(q(SD + "/Android/data"));
+        sb.append(" -depth -mindepth 1 -type d -empty \\( ! -path '*/Android/data/*' -o -path '*/cache/*' \\) -print0 > \"$L2\" 2>/dev/null; ");
         sb.append("c=$(adgod_rmdir_list \"$L2\"); d2=$((d2+c)); ");
         sb.append("set -- $(adgod_sum \"$R\"); n=$1; b=$2; rm -rf \"$T\"; ");
         sb.append("echo \"删除空文件 $((n)) 个, 空目录 $d2 个\"; echo \"STAT=$((n+d2))|$b\"");
