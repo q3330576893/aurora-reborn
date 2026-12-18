@@ -905,6 +905,25 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("awk", script)
         self.assertIn("MemAvailable:", script)
 
+    def test_trash_moves_append_index_without_full_rewrite(self):
+        self.write_cfg("config.md", "回收站=1\n")
+        self.index_dir.mkdir(parents=True)
+        (self.index_dir / "index.tsv").write_text("")
+        (self.sd / ".thumbnails" / "bulk").mkdir(parents=True)
+        for i in range(5):
+            (self.sd / ".thumbnails" / "bulk" / f"f{i}.tmp").write_bytes(b"z")
+        bindir, log = self.wrappers("mktemp", "cat")
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=6|0", result.stdout)
+        index = self.index_dir / "index.tsv"
+        records = [l for l in index.read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 5, records)
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertEqual([l for l in calls if l.startswith("mktemp ")], [], calls)
+        self.assertEqual([l for l in calls if l.startswith("cat ")], [], calls)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -2957,3 +2957,13 @@
 ### 后续
 
 - 回到清理引擎性能（回收站列表/消费的 `du -sb` 与索引批写），并继续按需轮换玻璃 GPU/UI/安全/体积启动/电池后台。
+
+## 第 101 轮（2026-12-18）— 主题 A：回收站写入索引改为锁内原地追加
+
+### 改动
+
+1. **`adgod_index_append_locked` 去掉全量复制重写**
+   - 原实现每条回收站写入都 `mktemp` 新文件、`cat` 整份 `index.tsv`、追加记录后再 `mv -f` 原子替换，索引随条目数线性增长时每次写入代价为 O(索引大小)。
+   - 改为在已持有内部 `flock` 排他锁的前提下直接 `adgod_write_record >> "$ADGOD_INDEX_FILE"` 原地追加；索引锁串行化所有写入者，解析器会跳过格式异常的半行，失败的移动仍由 `adgod_index_drop_record_locked` 重写掉刚追加的匹配记录。
+2. **回归测试**
+   - 新增 `test_trash_moves_append_index_without_full_rewrite`：5 个候选文件清理后 `STAT=6|0`、索引 5 条 V2 记录，全程无 `mktemp` / `cat` 调用（旧实现每文件各 1 次）。
