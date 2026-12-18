@@ -3353,3 +3353,28 @@
 
 - 存储分析 `/proc/uptime` 每项一次 `adgod_storage_now` 读取，可评估按需减少（需保留每项前预算判定语义）。
 - 主题 E（协议解析 helper 去重）/主题 H（补测试覆盖）仍待轮换。
+
+## 第 118 轮（2026-12-19）— 主题 C/A：回收站索引复用已校验 Base64，勾选键按需生成
+
+### 调研
+
+- `adgod_consume_index` 对每条索引记录都无条件执行 `adgod_key="$(adgod_b64 "$dest")$ADGOD_TAB$(adgod_b64 "$orig")"`：即使 `全部恢复/清空`（`adgod_all=1`）根本不使用键，也仍为每条记录多跑两次 `adgod_b64`（每次 printf|base64 两个子进程）；选择模式则重复编码刚刚在 `adgod_parse_index_line` 中校验过的 V2 字段。
+- `adgod_parse_index_line` 已把 V2 的 Base64 字段解码并用重编码做规范校验，但未把已校验 token 暴露出来，导致 `adgod_consume_index` 和 `trashListScript` 再次命令替换编码。
+- 同文件 `trashListScript` 每条输出也用 `$(adgod_b64 "$dest")`/`$(adgod_b64 "$orig")` 重新编码。
+
+### 改动
+
+- `Cleaner.java` 的 `trashShellFunctions`：`adgod_parse_index_line` 继续校验后保存 `ADGOD_PARSED_DEST_B64`/`ADGOD_PARSED_ORIG_B64`；新增 `adgod_index_key`（优先复用 token，仅旧式明文记录才编码回退）。
+- `adgod_consume_index`：`adgod_all=1` 时跳过键生成直接处理；选择模式用 `adgod_index_key` 生成键后再查 `adgod_selected`。
+- `trashListScript`：优先使用已校验 token，仅无 token 的旧记录才调用 `adgod_b64`。
+- `test_core_logic.py` 新增 1 项契约/计数回归：8 条 V2 记录下恢复全部与列表输出的 `base64 -d` 均为 16 次、`base64 -w 0` 均为 17 次（2×N 校验编码 + 1 次探测）；旧实现额外多出 2×N 次键编码。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）rc=0：core_logic 33、cleanup_perf 61、ui_details 76 等，glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；旧式明文索引与特殊文件名（TAB/换行/中文）路径沿用既有回收站用例并通过；未改版本、不发包、不 push。
+
+### 后续
+
+- `adgod_decode_path` 每条 V2 字段仍做 1 次 `base64 -d` + 1 次重编码校验（4 次/记录），可评估在不降低规范校验强度的前提下合并/缓存；`adgod_consume_index` 永久删除仍逐项 `du -sb`。
+- 主题 E（协议解析/转义 helper 去重）与 B/D/F/G 轮换仍待推进。

@@ -881,6 +881,64 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("没有已授权的勾选项目", result.stderr)
 
+    def test_trash_index_reads_reuse_canonical_base64_without_key_subshells(self):
+        import shutil
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        count = 8
+        records = []
+        targets = []
+        for i in range(count):
+            dest = trash / f"obj{i}"
+            orig = self.sd / f"restore{i}.txt"
+            dest.write_text("payload", encoding="utf-8")
+            records.append(record(dest, orig))
+            targets.append((dest, orig))
+        index.write_text("".join(records), encoding="utf-8")
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        log = self.root / "base64.log"
+        real = shutil.which("base64")
+        wrapper = bindir / "base64"
+        wrapper.write_text("#!/bin/sh\n"
+                           f"printf 'base64 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+                           f"exec {shlex.quote(real)} \"$@\"\n")
+        wrapper.chmod(0o755)
+
+        restore_script = self.sandbox(self.java("trashrestore"))
+        self.assertIn("adgod_index_key", restore_script)
+        self.assertIn("ADGOD_PARSED_DEST_B64", restore_script)
+        result = self.run_script(restore_script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT={count}|0", result.stdout)
+        for dest, orig in targets:
+            self.assertEqual(orig.read_text(encoding="utf-8"), "payload")
+            self.assertFalse(dest.exists())
+        restore_calls = [l for l in log.read_text().splitlines() if l.startswith("base64 ")]
+        # Parse canonical checks are 2 decode + 2 encode calls per V2 row (plus 1 probe);
+        # consume-all skips the old extra 2 encode calls used only for selective keys.
+        self.assertEqual(sum(l.startswith("base64 -d") for l in restore_calls), 2 * count, restore_calls)
+        self.assertEqual(sum(l.startswith("base64 -w 0") for l in restore_calls), 2 * count + 1, restore_calls)
+
+        # Trash listing must reuse the validated tokens instead of re-encoding.
+        log.unlink()
+        for i in range(count):
+            dest, orig = targets[i]
+            dest.write_text("again", encoding="utf-8")
+            orig.unlink()
+        index.write_text("".join(records), encoding="utf-8")
+        list_script = self.sandbox(self.java("trashlist"))
+        self.assertIn("adgod_d64=$ADGOD_PARSED_DEST_B64", list_script)
+        result = self.run_script(list_script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(items), count, result.stdout)
+        list_calls = [l for l in log.read_text().splitlines() if l.startswith("base64 ")]
+        self.assertEqual(sum(l.startswith("base64 -d") for l in list_calls), 2 * count, list_calls)
+        self.assertEqual(sum(l.startswith("base64 -w 0") for l in list_calls), 2 * count + 1, list_calls)
+
     def test_trash_selected_generated_script_and_index_guards(self):
         trash = self.sd / ".adgod-trash"
         trash.mkdir(parents=True)
