@@ -1384,6 +1384,19 @@ private fun ListEmptyState(icon: String, title: String, message: String) {
     }
 }
 
+// 弹窗高度上限取自真实窗口，而不是写死的 640dp：横屏、分屏、大字体矮窗口里
+// 固定 640dp 的卡片会越过 Dialog 可视区，标题和底部动作被裁掉。
+// 参数对照 GitHub Primer Dialog.module.css:139 `max-height: calc(100dvh - 64px)`，
+// 以及同文件 242-244 的短窗口档 `@media (max-height: 280px)` → `calc(100dvh - 12px)`；
+// 内容上限仍沿用本地的 640dp，不因窗口更大就无限制拉长。
+// 下限只兜底非正数：自由窗口/分屏能压到 120dp 以下，固定 120dp 下限反而会越过窗口。
+@Composable
+private fun dialogMaxHeight(): Dp {
+    val windowHeight = LocalConfiguration.current.screenHeightDp.dp
+    val margin = if (windowHeight < 280.dp) 12.dp else 64.dp
+    return (windowHeight - margin).coerceAtLeast(1.dp).coerceAtMost(640.dp)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FormDialog(
@@ -1393,7 +1406,7 @@ private fun FormDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(onDismissRequest = onDismissRequest) {
-        StaticCard(modifier = Modifier.padding(vertical = 12.dp).heightIn(max = 640.dp).popIn()) {
+        StaticCard(modifier = Modifier.padding(vertical = 12.dp).heightIn(max = dialogMaxHeight()).popIn()) {
             Text(title, style = MochiTheme.textStyles.titleMedium, color = GoldLight,
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
                     .semantics { heading() })
@@ -2286,7 +2299,7 @@ private fun SelectionDialog(state: AppState, batch: ScanSelection) {
         SelectionSummary(batch, rows)
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             overscrollEffect = null,
         ) {
@@ -2550,7 +2563,7 @@ private fun FolderDialog(target: File, close: () -> Unit) {
                     .padding(horizontal = 8.dp))
             DialogNote(page?.notice ?: if (page == null) "正在读取…" else "共 ${page.entries.size} 项")
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f), state = listState,
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false), state = listState,
                 verticalArrangement = Arrangement.spacedBy(8.dp), overscrollEffect = null,
             ) {
                 if (page == null) {
@@ -2635,7 +2648,7 @@ private fun StaticListDialog(
         MochiMaterialsScope(MochiMaterials(scrollEdge = null)) {
             val shape = RoundedCornerShape(22.dp)
             Column(
-                Modifier.fillMaxWidth().height(640.dp)
+                Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())
                     .popIn()
                     .background(MochiTheme.colorScheme.surfaceContainer, shape)
                     .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
@@ -2755,7 +2768,7 @@ private fun Dialogs(state: AppState) {
     if (state.confirmTitle != null && state.confirmItems.isNotEmpty()) {
         StaticListDialog(state.confirmTitle.orEmpty(), onDismissRequest = { state.dismissConfirm(confirmRevision) }) {
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f),
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 overscrollEffect = null,
             ) {
@@ -2813,7 +2826,7 @@ private fun Dialogs(state: AppState) {
         StaticListDialog(RULE_DOC_TITLE, onDismissRequest = { state.textDialogTitle = null }) {
             DialogNote("7 份本地规则文件驱动全部清理行为，保存后下一次执行立即生效；保存配置文件会自动重排定时任务。")
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f),
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 overscrollEffect = null,
             ) {
@@ -2858,7 +2871,7 @@ private fun Dialogs(state: AppState) {
     state.textDialogTitle?.takeUnless { it == RULE_DOC_TITLE }?.let { title ->
         StaticListDialog(title, onDismissRequest = { state.textDialogTitle = null }) {
             if (state.fullLogLoading) {
-                Column(Modifier.fillMaxWidth().weight(1f),
+                Column(Modifier.fillMaxWidth().weight(1f, fill = false),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center) {
                     Box(Modifier.size(12.dp).semantics {
@@ -2869,7 +2882,7 @@ private fun Dialogs(state: AppState) {
                         "只读取日志与帧时间记录，不会修改或清空日志。")
                 }
             } else {
-                LogText(state, state.textDialogAnnotated, Modifier.weight(1f).padding(horizontal = 8.dp))
+                LogText(state, state.textDialogAnnotated, Modifier.weight(1f, fill = false).padding(horizontal = 8.dp))
             }
             FlatButton("浏览路径", Modifier.fillMaxWidth(), enabled = !state.fullLogLoading) {
                 state.openLogPaths(state.textDialogAnnotated)
@@ -2894,7 +2907,7 @@ private fun Dialogs(state: AppState) {
         StaticListDialog("编辑配置文件", onDismissRequest = { state.showConfigMenu = false }) {
             val names = remember { RootEnv.displayNames().toList() }
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f),
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 overscrollEffect = null,
             ) {
@@ -2944,13 +2957,13 @@ private fun Dialogs(state: AppState) {
                     onValueChange = { state.configText = it },
                     singleLine = false,
                     maxLines = 18,
-                    modifier = Modifier.fillMaxWidth().weight(1f)
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
                         .padding(horizontal = 10.dp),
                 )
             } else {
                 val visibleLines = state.configLines.filterNot { it.kind == "raw" }
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     overscrollEffect = null,
                 ) {
@@ -3116,7 +3129,7 @@ private fun LogPathsDialog(state: AppState, paths: List<String>) {
     }
     StaticListDialog("日志路径 · 只读", onDismissRequest = { dismiss() }) {
         LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f), state = listState,
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false), state = listState,
             verticalArrangement = Arrangement.spacedBy(8.dp),
             overscrollEffect = null,
         ) {
@@ -3207,7 +3220,7 @@ private fun TrashDialog(state: AppState) {
     StaticListDialog("回收站内容", onDismissRequest = { state.showTrash = false }) {
         TrashSummary(state)
         LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             overscrollEffect = null,
         ) {

@@ -2543,3 +2543,28 @@
 ### 后续
 
 - 开关行已无重复名称，但「性能记录」被切换后没有任何就地确认或错误路径提示；应复核关闭记录时是否丢弃已采集数据、以及大字体下副标题两行截断是否会让用户看不到实际状态变化。
+
+## 第 84 轮（2026-12-18）— 主题 D/H：弹窗高度跟随真实窗口而非固定 640dp
+
+### 调研
+
+- 实读 GitHub Primer `Dialog.module.css:139`（MIT，5870e7f）：`max-height: calc(100dvh - 64px)`，正文 `height: auto`；同文件 243 的 `@media (max-height: 280px)` 把上下边距压到 12px，251 的窄屏底贴变体仍保留 64px。核心机制是「上限由视口算、内容按自然高度、边距随窗口档位收放」，不照搬 px 数值。
+- 复核 mochi 0.3.0 的 `MochiConfirmationDialog` 仍由库自己测量，本地只有 `FormDialog` / `StaticListDialog` 两个自绘壳需要接管上限。
+- 沿用 LeiBox 稳定后停帧原则：本次只改尺寸上限与 `weight` 填充语义，不新增动画、不引入额外帧。
+
+### 改动
+
+- 新增 `dialogMaxHeight()`：从 `LocalConfiguration.current.screenHeightDp` 取真实窗口，`< 280dp` 走 12dp 边距、否则 64dp，上限 640dp；下限只兜底到 1dp，不再固定 120dp——自由窗口/分屏能压到 120dp 以下，固定下限会把卡片重新顶出窗口。
+- `FormDialog` 与 `StaticListDialog` 都改用该上限；`StaticListDialog` 由 `height(640.dp)` 改为 `heightIn(max = ...)`，短清单不再撑出 640dp 空白。
+- 对话框内 12 处滚动正文由 `weight(1f)` 改为 `weight(1f, fill = false)`：正文按内容测高，剩余空间交给底部动作条，矮窗口里标题与按钮不被裁掉。
+- 未改任何清理、ROOT、文件操作与持久化路径。
+
+### 验证
+
+- 串行全部 12 个 tools/*.py 均 rc=0：168 项 unittest（UI 75），glass ALL PASS、installer --check 通过；图标在硬盘沙盒，`git diff --check` 通过。
+- 新契约先失败再实现：断言 96/120/132dp 极小窗口下上限分别为 84/108/120dp，并断言全文件不再出现 `coerceAtLeast(120.dp)` 与 `.height(640.dp)`。
+- 无 Android/Kotlin 编译与真机/分屏/横屏设备验收：本轮是源码合同，不能证明 Compose 实际测量结果。
+
+### 后续
+
+- 对话框标题与底部动作在超矮窗口里仍会与正文争夺高度，需确认标题是否也该在极矮档让位或改为吸顶滚动。

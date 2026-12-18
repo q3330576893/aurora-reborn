@@ -464,7 +464,7 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("progress.animateTo(1f, EntrySpring)", pop)
         self.assertIn("val scale = 0.94f + 0.06f * p", pop)
         form = extract_fun_body(main, "FormDialog", marker="private fun ")
-        self.assertIn(".heightIn(max = 640.dp).popIn()", form)
+        self.assertIn(".heightIn(max = dialogMaxHeight()).popIn()", form)
         self.assertIn("Modifier.weight(1f, fill = false)", form)
         self.assertIn("content = actions", form)
         list_dialog = extract_fun_body(main, "StaticListDialog", marker="private fun ")
@@ -881,7 +881,7 @@ class UiDetailsTest(unittest.TestCase):
         main = MAIN.read_text()
         form = extract_fun_body(main, "FormDialog", marker="private fun ")
         self.assertIn("actions: @Composable FlowRowScope.() -> Unit", form)
-        self.assertIn("StaticCard(modifier = Modifier.padding(vertical = 12.dp).heightIn(max = 640.dp).popIn())", form)
+        self.assertIn("StaticCard(modifier = Modifier.padding(vertical = 12.dp).heightIn(max = dialogMaxHeight()).popIn())", form)
         self.assertIn("Modifier.weight(1f, fill = false)", form)
         self.assertIn(".verticalScroll(rememberScrollState(), overscrollEffect = null)", form)
         self.assertIn("content = content", form)
@@ -1837,6 +1837,57 @@ class UiDetailsTest(unittest.TestCase):
         # The performance row still describes what the switch does.
         self.assertIn('"已启用：记录帧时间、掉帧位置和玻璃表面类型，并纳入日志导出"', perf)
         self.assertIn('"已关闭：暂停性能记录，并从日志导出中排除"', perf)
+
+    def test_round84_dialog_height_follows_real_window_not_a_fixed_640dp(self):
+        """R84 (D/H): a list dialog must be bounded by the real window, not a hard 640dp.
+
+        Element-margin budget borrowed from GitHub Primer Dialog.module.css:139
+        `max-height: calc(100dvh - 64px)` plus its short-window step at 242-244
+        (`@media (max-height: 280px)` -> `calc(100dvh - 12px)`); the 640dp content
+        ceiling stays, so a taller window does not stretch the card further.
+        """
+        main = MAIN.read_text()
+        cap = extract_fun_body(main, "dialogMaxHeight", marker="private fun ")
+
+        # 1) The cap is derived from the window and clamped both ways.
+        self.assertIn("val windowHeight = LocalConfiguration.current.screenHeightDp.dp", cap)
+        self.assertIn("val margin = if (windowHeight < 280.dp) 12.dp else 64.dp", cap)
+        self.assertIn(
+            "return (windowHeight - margin).coerceAtLeast(1.dp).coerceAtMost(640.dp)", cap)
+        self.assertEqual(cap.count("640.dp"), 1)
+        self.assertNotIn("FontScale", cap)
+        self.assertNotIn("coerceAtLeast(120.dp)", main)
+        # Same arithmetic the modifier performs, for the screens we care about. Tiny
+        # free-form windows matter: a fixed 120dp floor would put a 120dp card inside a
+        # 96dp window, which is exactly the overflow this cap exists to prevent.
+        for window, expected in ((96, 84), (120, 108), (132, 120), (240, 228), (280, 216),
+                                 (360, 296), (420, 356), (640, 576), (800, 640), (1200, 640)):
+            margin = 12 if window < 280 else 64
+            self.assertEqual(max(1, min(640, window - margin)), expected)
+
+        # 2) Both dialog shells use the cap and keep their pop-in motion.
+        form = extract_fun_body(main, "FormDialog", marker="private fun ")
+        self.assertIn("heightIn(max = dialogMaxHeight()).popIn()", form)
+        listing = extract_fun_body(main, "StaticListDialog", marker="private fun ")
+        self.assertIn("Modifier.fillMaxWidth().heightIn(max = dialogMaxHeight())", listing)
+        self.assertIn(".popIn()", listing)
+        self.assertNotIn(".height(640.dp)", listing)
+        self.assertNotIn(".height(640.dp)", main)
+
+        # 3) Scrollable bodies stop claiming the full remaining space, so a short list
+        #    produces a short card instead of a 640dp card with empty space.
+        dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
+        bounded = dialogs.count("weight(1f, fill = false)")
+        self.assertGreaterEqual(bounded, 7, dialogs.count("weight(1f, fill = false)"))
+        self.assertNotIn("Modifier.fillMaxWidth().weight(1f),", dialogs)
+        self.assertIn("Modifier.fillMaxWidth().weight(1f, fill = false)", dialogs)
+        # Action bars still take their own measured height after the body.
+        self.assertIn("FlatButton(state.confirmLabel, Modifier.weight(1f)", dialogs)
+        self.assertIn("TrashActionButton(state, restore = true, modifier = Modifier.weight(1f))",
+                      extract_fun_body(main, "TrashDialog", marker="private fun "))
+        # Fixed-height free-scrolling regions elsewhere are untouched.
+        self.assertIn("Modifier.height(logHeight)", main)
+        self.assertIn("modifier.fillMaxWidth().height(4.dp)", main)
 
     def test_round82_hero_counter_and_unit_share_one_wrapping_text_layout(self):
         hero = extract_fun_body(MAIN.read_text(), "Hero", marker="private fun ")
