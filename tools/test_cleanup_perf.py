@@ -776,6 +776,30 @@ class CleanupPerfTest(CleanerSandboxTest):
         du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
         self.assertGreaterEqual(len(du_calls), 3, du_calls)
 
+    # ------------------------------------------------ round 99 batched db optimize shell
+
+    def test_db_script_batches_shell_and_optimizes_each_db(self):
+        dbdir = self.user0 / "com.example.app" / "files" / "databases"
+        dbdir.mkdir(parents=True)
+        for i in range(18):
+            (dbdir / f"db{i}.db").write_bytes(b"SQLite format 3\x00" + b"x" * 10)
+        bindir, log = self.wrappers("sh", "stat")
+        sqlite = bindir / "sqlite3"
+        sqlite.write_text(
+            "#!/bin/sh\n"
+            f"printf 'sqlite3 %s\\n' \"$*\" >> '{log}'\n"
+            "exit 0\n")
+        sqlite.chmod(0o755)
+        script = self.export("script", "sjk")
+        self.assertIn("xargs -0 -n 16", script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("扫描 18 个库, 优化成功 18 个", result.stdout)
+        self.assertIn("STAT=18|0", result.stdout)
+        calls = log.read_text().splitlines()
+        self.assertEqual(len([l for l in calls if l.startswith("sqlite3 ")]), 18, calls)
+        self.assertLessEqual(len([l for l in calls if l.startswith("sh ")]), 2, calls)
+
     # ------------------------------------------------ round 93 empty dir single find pass
 
     def test_emptydir_single_find_clears_chain_and_keeps_protected(self):

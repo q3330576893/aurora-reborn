@@ -2913,3 +2913,26 @@
 
 - `dbScript` 的 `xargs -0 -n 1 sh -c` 为每个数据库启动一次 shell，可改为按批（如 -n 16）循环处理，sqlite3 仍逐库调用。
 - `corpseScan` 勾选列表仍逐目录 `du -sk`，可接入批量 du + 行数对齐回退（报告端带 `timeout 10`，需另评估）。
+
+## 第 99 轮（2026-12-19）— 主题 A/H：数据库优化按批复用 shell 进程
+
+### 调研
+
+- 接续第 98 轮后续项：`dbScript` 用 `xargs -0 -n 1 sh -c '... sqlite3 ...'`，每个数据库都要启动一次 `sh`，再各启动 `stat` 与 `sqlite3`；库多时 shell 进程数线性增长。
+- 改为 `xargs -0 -n 16 sh -c 'sq=$1; shift; for db in "$@"; do ...; done' sh "$SQLITE"`：每 16 个库共用一个 shell，`[ -f ]` 保护、`stat` 记录属主、`sqlite3` 执行、失败保留属主、成功 `echo 1` 的逐库语义保持不变，成功数以原有 `wc -l | tr -d ' '` 统计。
+
+### 改动
+
+- `Cleaner.java` 的 `dbScript` xargs 批次由 `-n 1` 改为 `-n 16`，worker 内循环处理 `"$@"`；预估分支与 SQL 文本不变。
+- `test_cleanup_perf.py` 新增 1 项契约：18 个 `.db` 文件下每个库各调用一次 `sqlite3`、`STAT=18|0`，且 `sh` 调用不超过 2 次（ceil(18/16)）。
+
+### 验证
+
+- HEAD（第 98 轮）副本上旧实现脚本为 `xargs -0 -n 1`，契约失败；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：203 项 unittest（cleanup_perf 49、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- `corpseScan` 勾选列表仍逐目录 `du -sk`，可接入批量 du + 行数对齐回退（报告端带 `timeout 10`，需保留单目录超时语义）。
+- `corpseScan` 报告每个疑似残留目录仍各 fork 一次 `du` 与 `stat`，可评估在保留单目录超时的前提下减少 `stat` 或合并展示 awk。
