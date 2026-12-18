@@ -388,11 +388,15 @@ public final class Cleaner {
             + uniqueMvFunction()
             + findPrintfProbeFunction()
             + tabVar()
-            + "adgod_sum() { adgod_n=0; adgod_b=0; while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; case \"$adgod_y\" in ''|*[!0-9]*) adgod_y=0;; esac; adgod_n=$((adgod_n+adgod_x)); adgod_b=$((adgod_b+adgod_y)); done < \"$1\" 2>/dev/null; echo \"$adgod_n $adgod_b\"; }; "
-            + "adgod_count() { [ -s \"$1\" ] || { echo 0; return 0; }; adgod_cc=$(tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c); echo \"${adgod_cc##* }\"; }; "
+            + "adgod_sumv() { adgod_n=0; adgod_b=0; while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; case \"$adgod_y\" in ''|*[!0-9]*) adgod_y=0;; esac; adgod_n=$((adgod_n+adgod_x)); adgod_b=$((adgod_b+adgod_y)); done < \"$1\" 2>/dev/null; ADGOD_SUM_N=$adgod_n; ADGOD_SUM_B=$adgod_b; }; "
+            + "adgod_sum() { adgod_sumv \"$1\"; echo \"$ADGOD_SUM_N $ADGOD_SUM_B\"; }; "
+            + "adgod_countv() { if [ -s \"$1\" ]; then adgod_cc=$(tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c); ADGOD_COUNT=${adgod_cc##* }; else ADGOD_COUNT=0; fi; }; "
+            + "adgod_count() { adgod_countv \"$1\"; echo \"$ADGOD_COUNT\"; }; "
             + "adgod_sum_count() { adgod_sc=0; if [ -r \"$1\" ]; then while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; adgod_sc=$((adgod_sc+adgod_x)); done < \"$1\"; fi; ADGOD_COUNT_SUM=$adgod_sc; }; "
             + "adgod_rm_list() { adgod_l=$1; adgod_r=$2; [ -s \"$adgod_l\" ] || return 0; "
-            +   "adgod_p=''; if [ \"$ADGOD_TRASH\" != 1 ] && printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then adgod_p='-P 4'; fi; "
+            +   "adgod_p=''; if [ \"$ADGOD_TRASH\" != 1 ]; then "
+            +       "if [ -z \"${ADGOD_XARGS_P:-}\" ]; then if printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then ADGOD_XARGS_P=1; else ADGOD_XARGS_P=0; fi; fi; "
+            +       "[ \"$ADGOD_XARGS_P\" = 1 ] && adgod_p='-P 4'; fi; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then "
             +     "ADGOD_RM_TMP=\"$T\" xargs -0 -n 64 $adgod_p sh -c " + q(rmListBatchBody(true))
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; return 0; "
@@ -723,7 +727,7 @@ public final class Cleaner {
     }
 
     private static String tailFiles() {
-        return "set -- $(adgod_sum \"$R\"); n=$1; b=$2; rm -rf \"$T\"; "
+        return "adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; rm -rf \"$T\"; "
              + "echo \"清理 $n 个文件, $b 字节\"; echo \"STAT=$n|$b\"";
     }
 
@@ -865,7 +869,7 @@ public final class Cleaner {
               .append(" sh < \"$L2\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; fi; fi; ");
             sb.append("d2=$((d2+c)); ");
         }
-        sb.append("set -- $(adgod_sum \"$R\"); n=$1; b=$2; n=$((n+d2)); rm -rf \"$T\"; ");
+        sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; n=$((n+d2)); rm -rf \"$T\"; ");
         sb.append("echo \"清理 $n 项, $b 字节\"; echo \"STAT=$n|$b\"");
         return sb.toString();
     }
@@ -913,7 +917,7 @@ public final class Cleaner {
         sb.append("[ -d ").append(q(SD + "/Android/data")).append(" ] && find ").append(q(SD + "/Android/data"))
           .append(" -depth -type d -empty -path '*/cache/*' -print0 >> \"$L2\" 2>/dev/null; ");
         sb.append("c=$(adgod_rmdir_list \"$L2\"); d2=$((d2+c)); ");
-        sb.append("set -- $(adgod_sum \"$R\"); n=$1; b=$2; rm -rf \"$T\"; ");
+        sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; rm -rf \"$T\"; ");
         sb.append("echo \"删除空文件 $((n)) 个, 空目录 $d2 个\"; echo \"STAT=$((n+d2))|$b\"");
         return sb.toString();
     }
@@ -933,7 +937,7 @@ public final class Cleaner {
         sb.append("bn=0; if [ \"$ADGOD_EST\" != 1 ]; then ");
         sb.append("for lb in main system radio events kernel crash default; do logcat -c -b \"$lb\" >/dev/null 2>&1 && bn=$((bn+1)); done; ");
         sb.append("logcat -c >/dev/null 2>&1 && bn=$((bn+1)); fi; ");
-        sb.append("set -- $(adgod_sum \"$R\"); n=$1; b=$2; n=$((n+bn)); rm -rf \"$T\"; ");
+        sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; n=$((n+bn)); rm -rf \"$T\"; ");
         sb.append("echo \"清理日志文件 $((n-bn)) 个, 清空缓冲区 $bn 个, $b 字节\"; echo \"STAT=$n|$b\"");
         return sb.toString();
     }
@@ -1039,7 +1043,7 @@ public final class Cleaner {
               .append(" -maxdepth 5 -type f \\( -path '*/cache/*' -o -path '*/emoji/*' -o -path '*/emojis/*' -o -path '*/temp/*' \\) -print0 >> \"$L\" 2>/dev/null; ");
         }
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
-        sb.append("set -- $(adgod_sum \"$R\"); n=$1; b=$2; rm -rf \"$T\"; ");
+        sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; rm -rf \"$T\"; ");
         sb.append("echo \"清理 ").append(label).append(" 缓存 $n 个文件, $b 字节（聊天库未动）\"; echo \"STAT=$n|$b\"");
         return sb.toString();
     }
@@ -1123,7 +1127,7 @@ public final class Cleaner {
         sb.append("T=/data/local/tmp/.adgod.$$; mkdir -p \"$T\" 2>/dev/null || T=/tmp/.adgod.$$; L=\"$T/db\"; : > \"$L\"; ");
         sb.append(APP_DATA_BASES);
         sb.append("for base in $bases; do [ -d \"$base\" ] || continue; find \"$base\" -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 >> \"$L\" 2>/dev/null; done; ");
-        sb.append("total=$(adgod_count \"$L\"); ");
+        sb.append("adgod_countv \"$L\"; total=$ADGOD_COUNT; ");
         sb.append("if [ \"$ADGOD_EST\" = 1 ]; then rm -rf \"$T\"; echo \"预估可优化数据库 $total 个\"; echo \"STAT=$total|0\"; else ");
         sb.append("xargs -0 -n 16 sh -c 'adgod_dok=0; sq=$1; shift; for db in \"$@\"; do [ -f \"$db\" ] || continue; own=$(stat -c %u:%g \"$db\" 2>/dev/null); ");
         sb.append("if \"$sq\" \"$db\" \"").append(sql).append("\" >/dev/null 2>&1; then ");
@@ -1534,8 +1538,8 @@ public final class Cleaner {
             + collectSizes(downloadArgs, "$T/sized", true)
             + collectSizes(shotArgs, "$T/sized", true)
             + "awk -F'\\t' -v out=\"$R\" '{printf \"%s 字节  %s\\n\", $1, $2; printf \"1 %s\\n\", $1 >> out}' \"$T/sized\" || exit 1; "
-            + "set -- $(adgod_sum \"$R\"); echo \"旧文件 $1 个，共 $2 字节（只报告，点「处理」可勾选删除）\"; "
-            + "echo \"STAT=$1|$2\"; rm -rf \"$T\"";
+            + "adgod_sumv \"$R\"; echo \"旧文件 $ADGOD_SUM_N 个，共 $ADGOD_SUM_B 字节（只报告，点「处理」可勾选删除）\"; "
+            + "echo \"STAT=$ADGOD_SUM_N|$ADGOD_SUM_B\"; rm -rf \"$T\"";
     }
 
     /** 数据库瘦身：integrity_check 通过才 VACUUM，失败跳过，绝不删库文件。 */

@@ -1160,6 +1160,18 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines() if log.exists() else []
         self.assertFalse(any(l.startswith("wc -l") for l in calls), calls)
 
+    def test_prelude_sum_and_count_helpers_avoid_command_substitution(self):
+        trash = self.export("script", "trash1")
+        self.assertIn('adgod_sumv "$R"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B', trash)
+        self.assertNotIn("$(adgod_sum", trash)
+        old = self.export("script", "oldfile")
+        self.assertIn('adgod_sumv "$R"; echo "旧文件 $ADGOD_SUM_N 个，共 $ADGOD_SUM_B 字节', old)
+        self.assertIn('echo "STAT=$ADGOD_SUM_N|$ADGOD_SUM_B"', old)
+        self.assertNotIn("$(adgod_sum", old)
+        sjk = self.export("script", "sjk")
+        self.assertIn('adgod_countv "$L"; total=$ADGOD_COUNT', sjk)
+        self.assertNotIn("$(adgod_count", sjk)
+
     # ------------------------------------------------ round 101 wc trim and empty dir pass merge
 
     def test_empty_script_merges_dir_lists_and_trims_counts_without_tr(self):
@@ -1298,7 +1310,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         (fileapp / "code_cache").write_bytes(b"not a dir" )
         (self.user_de / "com.good.app" / "cache").mkdir(parents=True)
         (self.user_de / "com.good.app" / "cache" / "f4").write_bytes(b"4" * 16)
-        bindir, log = self.wrappers("find")
+        bindir, log = self.wrappers("find", "xargs")
         result = self.run_script(self.export("script", "app"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=4|34", result.stdout)
@@ -1308,6 +1320,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse((self.user_de / "com.good.app" / "cache" / "f4").exists())
         self.assertTrue((self_pkg / "cache" / "self").exists())
         self.assertTrue((bad / "cache" / "x").exists())
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertEqual(len([l for l in calls if l.startswith("xargs -P 1 true")]), 1, calls)
         self.assertTrue((fileapp / "code_cache").exists())
         # One batched find per base (user0 + user_de), no per-package finds.
         self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))

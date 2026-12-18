@@ -3878,3 +3878,28 @@
 
 - 巡查其余主线程/高频协议解析路径，寻找 similar 每次调用分配（如 `displayCandidatePath` 之外的列表构建、扫描脚本拼接）。
 - `adgod_rm_list` 的 `xargs -P 1` 能力探测可在同一 shell 内缓存，减少同一任务多次调用的外部进程。
+
+## 第 139 轮（2026-12-19）— 主题 A：前奏汇总去命令替换，xargs 并行能力缓存
+
+### 调研
+
+- 多个任务收尾使用 `set -- $(adgod_sum "$R")`、数据库任务使用 `total=$(adgod_count "$L")`，每次汇总都起一个命令替换子壳并回显变量；汇总函数本身只需在当前 shell 写变量。
+- `adgod_rm_list` 每次调用都执行一次 `printf 'x\n' | xargs -P 1 true` 探测并行能力；`appCacheScript` 按 base 循环调用 `adgod_rm_list`（典型 2 个 base）时重复探测。
+
+### 改动
+
+- `Cleaner.java` 前奏：
+  - 拆出 `adgod_sumv`（写 `ADGOD_SUM_N/ADGOD_SUM_B`），`adgod_sum` 改为包装调用；拆出 `adgod_countv`（写 `ADGOD_COUNT`），`adgod_count` 改为包装调用。
+  - 所有收尾汇总（tailFiles、empty、logcat、im、oldFile 等 6 处）改用 `adgod_sumv "$R"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B`；`dbScript` 改用 `adgod_countv "$L"; total=$ADGOD_COUNT`，取消对应命令替换子壳。
+  - `adgod_rm_list` 将 `xargs -P 1` 探测结果缓存到 shell 变量 `ADGOD_XARGS_P`，同一任务多次调用只探测一次。
+- `tools/test_cleanup_perf.py`：新增 `test_prelude_sum_and_count_helpers_avoid_command_substitution` 断言生成脚本改用变量汇总且不再含 `$(adgod_sum`/`$(adgod_count`；app 缓存测试加 `xargs` wrapper 断言两次 `adgod_rm_list` 只探测一次。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）通过；`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；旧文件报告、sjk、empty、trash、app 缓存等统计均通过回归；未改版本、不发包、不 push。
+
+### 后续
+
+- 巡查其余每脚本重复探测/固定外部命令（如 `date`、`base64` 能力探测）能否按 shell 缓存。
+- `deleteSelectedScript` 仍对勾选项逐项 `stat/du/rm`，可评估在保持逐项安全校验下批量 stat。
