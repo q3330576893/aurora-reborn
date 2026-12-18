@@ -354,6 +354,38 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines() if log.exists() else []
         self.assertFalse(any(l.startswith(("cut ", "tr ")) for l in calls), calls)
 
+    def test_cachetop_scanlist_batches_du_per_chunk(self):
+        expected = {}
+        for i in range(8):
+            cache = self.data / "data" / f"com.app{i}" / "cache"
+            cache.mkdir(parents=True)
+            (cache / "blob").write_bytes(b"x" * (1100 * 1024))
+            expected[str(cache)] = int(
+                __import__("subprocess").check_output(["du", "-sk", str(cache)]).split()[0]) * 1024
+        ext = self.sd / "Android" / "data" / "com.ext.app" / "cache"
+        ext.mkdir(parents=True)
+        (ext / "blob").write_bytes(b"y" * (1200 * 1024))
+        expected[str(ext)] = int(
+            __import__("subprocess").check_output(["du", "-sk", str(ext)]).split()[0]) * 1024
+        small = self.data / "data" / "com.small.app" / "cache"
+        small.mkdir(parents=True)
+        (small / "tiny").write_bytes(b"z" * 100)
+        bindir, log = self.wrappers("du", "cut", "tr")
+        result = self.run_script(self.export("scanlist", "cachetop"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        items = {}
+        for line in result.stdout.splitlines():
+            if line.startswith("ADGOD_ITEM_B64\t"):
+                _, sz, enc = line.split("\t")
+                items[base64.b64decode(enc).decode()] = int(sz)
+        self.assertEqual(items, expected)
+        calls = log.read_text().splitlines() if log.exists() else []
+        du_calls = [l for l in calls if l.startswith("du ")]
+        # Both bases stream into one xargs batch (10 dirs < 256): one du, not per dir.
+        self.assertEqual(len(du_calls), 1, du_calls)
+        self.assertFalse(any(l.startswith(("cut ", "tr ")) for l in calls), calls)
+
     def test_corpse_report_du_and_date_parsed_in_shell(self):
         leftover = self.data / "data" / "com.old.app"
         leftover.mkdir(parents=True)

@@ -3098,3 +3098,24 @@
 ### 后续
 
 - 可继续轮换玻璃 GPU/UI/安全/电池后台，或回收站列表/永久删除的逐条 `du -sb` 批量化。
+
+## 第 110 轮（2026-12-18）— 主题 A：缓存排行勾选扫描批量 `du`
+
+### 改动
+
+1. **`cachetop` 勾选候选扫描去掉每目录一次 `du -sk`**
+   - 原实现对每个包目录的 `cache`/`code_cache` 逐个执行 `du -sk` 与 `base64`，候选多时 `du` 进程数随目录数线性增长。
+   - 改为两个根一次 `find -print0` 流式输出缓存目录，经 `xargs -0 -n 256` 分批批量执行 `du -sk "$@"`；含 TAB/换行/CR 的异常路径整批退回逐项测量以保证解析正确；`>1024 KB` 过滤与 base64 协议输出不变。
+   - 输出直接为 `ADGOD_ITEM_B64` 协议行，末尾用 `sort -k2,2nr | head -30` 取前 30，省掉原先的中间表与末尾 `awk` 二次格式化。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_cachetop_scanlist_batches_du_per_chunk`：9 个内部缓存目录 + 1 个外部缓存目录 + 1 个小目录，仅 11 项中的 10 项输出且大小与 `du -sk` 一致，全程 `du` 仅 1 次（旧 10 次），无 `cut`/`tr`。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**46 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 46、`test_ui_details` 76、`test_core_logic` 32、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 10、`test_code_quality` 7、`test_size_startup` 3、`test_module_installer` 7，`test_glass_render` ALL PASS。
+- `git diff --check` 通过。未做真机 Android toybox `sort -k2,2nr` 与 `du -sk` 多参数 TAB 分隔输出验证。
+
+### 后续
+
+- 可继续评估回收站列表/永久删除的逐条 `du -sb` 批量化，或轮换玻璃 GPU/UI/安全/电池后台。

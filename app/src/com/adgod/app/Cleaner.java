@@ -1663,12 +1663,19 @@ public final class Cleaner {
             body = selectionFind(SD + "/Download", predicate, false)
                     + selectionFind(SD + "/Android/data", predicate, true) + selectionWorker(regular);
         } else if ("cachetop".equals(id)) {
+            String worker = displayShFunction() + selectionProtocolFunctions()
+                    // 批量 du：每 256 个目录一次 du -sk；含 TAB/换行/CR 的异常路径退回逐项测。
+                    + "adgod_safe=1; for f in \"$@\"; do case \"$f\" in *\"$ADGOD_TAB\"*|*\"$ADGOD_LF\"*|*\"$ADGOD_CR\"*) adgod_safe=0;; esac; done; "
+                    + "if [ \"$adgod_safe\" = 1 ]; then du -sk \"$@\" 2>/dev/null | { while IFS=\"$ADGOD_TAB\" read -r adgod_sz f; do "
+                    + "adgod_sz=${adgod_sz%%[!0-9]*}; case \"$adgod_sz\" in ''|*[!0-9]*) continue;; esac; "
+                    + "[ \"$adgod_sz\" -gt 1024 ] || continue; adgod_emit_item \"$((adgod_sz*1024))\" \"$f\" || exit 1; done; }; "
+                    + "else for f in \"$@\"; do adgod_du=$(du -sk \"$f\" 2>/dev/null) || adgod_du=''; adgod_sz=${adgod_du%%[!0-9]*}; "
+                    + "case \"$adgod_sz\" in ''|*[!0-9]*) continue;; esac; [ \"$adgod_sz\" -gt 1024 ] || continue; "
+                    + "adgod_emit_item \"$((adgod_sz*1024))\" \"$f\" || exit 1; done; fi";
             body = "for base in /data/data '" + SD + "/Android/data'; do [ -d \"$base\" ] || continue; "
-                    + "for f in \"$base\"/*/cache \"$base\"/*/code_cache; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "
-                    + "adgod_du=$(du -sk \"$f\" 2>/dev/null) || adgod_du=''; sz=${adgod_du%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) continue;; esac; "
-                    + "[ \"$sz\" -gt 1024 ] || continue; e=$(adgod_b64 \"$f\") || exit 1; [ -n \"$e\" ] || exit 1; "
-                    + "printf '%s\\t%s\\n' \"$((sz*1024))\" \"$e\"; done; done > \"$T/top\"; "
-                    + "sort -rn \"$T/top\" | head -30 | awk -F'\\t' '{printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $1, $2}'; ";
+                    + "find \"$base\" -mindepth 2 -maxdepth 2 -type d \\( -name cache -o -name code_cache \\) -print0 2>/dev/null; done "
+                    + "| xargs -0 -n 256 sh -c " + q(worker) + " sh > \"$T/top\"; "
+                    + "sort -k2,2nr \"$T/top\" | head -30; ";
         } else {
             body = "if [ -d '" + SD + "' ]; then find '" + SD + "' -type l ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 > \"$L\" 2>/dev/null || exit 1; "
                     + "xargs -0 -n 64 sh -c " + q(selectionProtocolFunctions()
