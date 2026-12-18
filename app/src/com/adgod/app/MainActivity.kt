@@ -32,6 +32,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -1740,29 +1741,47 @@ private fun FlatButton(
 ) {
     val source = remember { MutableInteractionSource() }
     val press = pressProgress(source)
+    val focused by source.collectIsFocusedAsState()
     val backgroundColor = if (destructive) MochiTheme.colorScheme.error else Gold
     val contentColor = if (destructive) MochiTheme.colorScheme.error else GoldLight
     Box(
         modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .graphicsLayer {
-                val scale = 1f - 0.06f * press.value
-                scaleX = scale
-                scaleY = scale
-            }
             .clickable(interactionSource = source, indication = null, enabled = enabled,
                 role = Role.Button, onClick = onClick)
-            .padding(vertical = 5.dp)
             .drawBehind {
+                if (enabled && focused) {
+                    val inset = 1.dp.toPx()
+                    drawRoundRect(
+                        color = contentColor,
+                        topLeft = Offset(inset, inset),
+                        size = Size((size.width - 2 * inset).coerceAtLeast(0f),
+                            (size.height - 2 * inset).coerceAtLeast(0f)),
+                        cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
+                        style = Stroke(width = 2.dp.toPx()),
+                    )
+                }
+            }
+            .padding(vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+        propagateMinConstraints = true,
+    ) {
+        Box(
+            Modifier.graphicsLayer {
+                val scale = if (enabled) 1f - 0.06f * press.value else 1f
+                scaleX = scale
+                scaleY = scale
+            }.drawBehind {
+                val amount = if (enabled) press.value else 0f
                 drawRoundRect(
-                    color = backgroundColor.copy(alpha = 0.14f + 0.18f * press.value),
+                    color = backgroundColor.copy(alpha = 0.14f + 0.18f * amount),
                     cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
                 )
-            }
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, style = MochiTheme.textStyles.footnote,
-            color = if (enabled) contentColor else contentColor.copy(alpha = 0.45f))
+            }.padding(horizontal = 8.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text, style = MochiTheme.textStyles.footnote,
+                color = if (enabled) contentColor else contentColor.copy(alpha = 0.45f))
+        }
     }
 }
 

@@ -2313,3 +2313,26 @@
 ### 后续
 
 - 通用 FlatButton 的按压会缩整个触摸区域且禁用状态未取消未完成的按压视觉；审查状态切换时的交互反馈，不要让繁忙切换留下按住外观。
+
+## 第 74 轮（2026-12-18）— 主题 D/H：按压只缩视觉，点击区与焦点稳定
+
+### 调研
+
+- 实读 GitHub Primer ButtonBase.module.css:36-38（MIT，5870e7f）：键盘 focus-visible 提供独立轮廓，不能只保留鼠标按压样式。
+- 实读 Compose samples Jetcaster Seekbar.kt:48-79（Apache-2.0，本地 cs15）：从交互源收集 focused 并在 draw 阶段绘制提示；本地 clickable 已有原生焦点，不重复添加 focusable 或按键监听。
+- 继续使用 LeiBox 对应的现有 90ms/欠阻尼按压手法，只移动视觉边界，不修改其弹簧参数或引入常驻帧循环。
+
+### 改动
+
+- FlatButton 外层保留最小 48dp、原生 Button 点击与稳定布局；按压缩放移到内部唯一视觉 Box，文字与底色仍一起回弹，触摸边缘不会跟着收缩。
+- 显式 propagateMinConstraints 让已有权重/全宽按钮的内部底板继续铺满，未加 fillMaxWidth 导致自然宽度按钮错误占满行；内外 padding 总量保持。
+- 同一交互源提供静态 2dp 焦点描边，无额外焦点节点；禁用立即回到未按住视觉，保留禁用文案颜色和点击抑制，底色和缩放只在 draw/layer 阶段读动画。
+
+### 验证
+
+- 新稳定命中范围契约先失败再实现；串行全部 12 个 tools/*.py 均 rc=0：158 项 unittest（UI 65），glass ALL PASS、installer --check 通过；图标硬盘沙盒，git diff --check 通过。
+- 未 Android/Kotlin 编译及真机边缘触摸/键盘导航/实际焦点验收；布局合同不代表已测命中区域。未改版本、不发包、不 push。
+
+### 后续
+
+- 用户可点日志路径仅实现 pointerInput，读屏/键盘无法发现和激活路径。应保留文本单节点显示/性能，同时给非触摸方式明确的只读浏览入口。
