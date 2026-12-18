@@ -481,6 +481,30 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(cache_empty.exists())
         self.assertTrue(protected.exists())
 
+    def test_emptydir_single_bottom_up_find_pass(self):
+        chain = self.sd / "Download" / "a" / "b" / "c" / "d" / "e"
+        chain.mkdir(parents=True)
+        protected = self.sd / "Android" / "data" / "com.app" / "cache" / "deep"
+        protected.mkdir(parents=True)
+        marker = self.sd / "Documents" / ".stfolder" / "nested"
+        marker.mkdir(parents=True)
+        bindir, log = self.wrappers("find")
+        est = self.run_script(self.export("estimate", "emptydir"), bindir)
+        self.assertEqual(est.returncode, 0, est.stderr)
+        # Estimate keeps the old single-pass empty count (leaf only).
+        self.assertIn("STAT=1|0", est.stdout)
+        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
+        bindir, log = self.wrappers("find")
+        log.write_text("")
+        res = self.run_script(self.export("script", "emptydir"), bindir)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        # Nested chain collapses in one traversal: children removed before parents.
+        self.assertIn("STAT=5|0", res.stdout)
+        self.assertFalse((self.sd / "Download" / "a").exists())
+        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
+        self.assertTrue(protected.exists())
+        self.assertTrue(marker.exists())
+
     def test_corpse_package_validation_uses_shell_without_grep_regex(self):
         base = self.data / "data"
         for name in ("com.new.app", "com.foo.bar", "com..bad", ".hidden", "nodot",

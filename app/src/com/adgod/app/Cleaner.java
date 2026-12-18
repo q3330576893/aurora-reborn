@@ -1428,15 +1428,18 @@ public final class Cleaner {
             + "echo 'STAT=0|0'; fi";
     }
 
-    /** 全存储空文件夹深度清理：多轮 rmdir 处理嵌套空目录，保护相册类目录、Android 子树与回收站。 */
+    /** 全存储空文件夹深度清理：单次自底向上遍历 + rmdir（删除失败即非空），嵌套空目录一轮清完；保护相册类目录、Android 子树与回收站。 */
     private static String emptyDirScript() {
-        return head("空文件夹深度清理") + tmpInit() + "d2=0; "
-            + "pass=0; while [ \"$pass\" -lt 3 ]; do pass=$((pass+1)); : > \"$L2\"; "
-            + "find '" + SD + "' -depth -mindepth 2 -type d -empty "
+        String args = "'" + SD + "' -depth -mindepth 2 -type d "
             + "! -path '*/.adgod-trash*' ! -path " + q(SD + "/Android") + " ! -path " + q(SD + "/Android/*") + " "
             + "! -path '*/DCIM*' ! -path '*/Pictures*' "
-            + "! -path '*/Movies*' ! -path '*/Music*' -print0 2>/dev/null > \"$L2\"; "
-            + "c=$(adgod_rmdir_list \"$L2\"); d2=$((d2+c)); if [ \"$ADGOD_EST\" = 1 ] || [ \"$c\" = 0 ]; then break; fi; done; "
+            + "! -path '*/Movies*' ! -path '*/Music*'";
+        return head("空文件夹深度清理") + tmpInit() + "d2=0; : > \"$L2\"; "
+            // 预估只统计当前已为空的目录（口径与旧首轮一致）；执行列出全部目录，
+            // find -depth 先子后父，rmdir 对非空目录直接失败，父目录轮到时可一次删掉。
+            + "if [ \"$ADGOD_EST\" = 1 ]; then find " + args + " -empty -print0 2>/dev/null > \"$L2\"; "
+            + "else find " + args + " -print0 2>/dev/null > \"$L2\"; fi; "
+            + "c=$(adgod_rmdir_list \"$L2\"); d2=$((d2+c)); "
             + "rm -rf \"$T\"; echo \"删除空文件夹 $d2 个\"; echo \"STAT=$d2|0\"";
     }
 

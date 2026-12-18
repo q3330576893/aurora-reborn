@@ -3006,3 +3006,23 @@
 - `python3 tools/test_core_logic.py`：**32 项通过**。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 41、`test_ui_details` 76、`test_core_logic` 32、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 10、`test_code_quality` 7、`test_size_startup` 3，`test_glass_render` ALL PASS，`test_module_installer` 校验通过。
 - `git diff --check` 通过。未做真机 Android 并发 su 授权弹窗与锁等待验证。
+
+## 第 105 轮（2026-12-18）— 主题 A：空文件夹深度清理单轮自底向上遍历
+
+### 改动
+
+1. **`emptyDirScript` 多轮全盘 `find` 合并为单次遍历**
+   - 原实现执行阶段最多跑 3 次全存储 `find -depth -empty`，每轮只删除当前已空目录，嵌套空目录链需多轮重复遍历整棵存储树。
+   - 改为执行模式单次 `find -depth -mindepth 2 -type d`（不加 `-empty`，保留全部保护路径排除），按 `find -depth` 先子后父输出顺序交给 `adgod_rmdir_list` 逐项 `rmdir`（非空失败即跳过），嵌套空目录在一轮内全部删除；预估模式仍只列当前空目录，统计口径与旧首轮一致。Android 子树、相册目录、回收站、`.stfolder` 与白名单保护不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_emptydir_single_bottom_up_find_pass`：5 层嵌套空目录执行后全部删除、`STAT=5|0`、`find` 仅 1 次；预估仍 `STAT=1|0` 且 1 次 `find`；Android 缓存与 `.stfolder` 保留。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**42 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 42、`test_ui_details` 76、`test_core_logic` 32、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 10、`test_code_quality` 7、`test_size_startup` 3、`test_module_installer` 7，`test_glass_render` ALL PASS。
+- `git diff --check` 通过。未做真机 Android toybox `find -depth` 输出顺序与大量非空目录 `rmdir` 失败开销验证。
+
+### 后续
+
+- 可继续评估回收站列表/永久删除的逐条 `du -sb` 批量化、`storageScan` TOP30 两次 awk 合并，或轮换玻璃 GPU/UI/安全/电池后台。
