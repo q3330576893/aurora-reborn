@@ -1826,12 +1826,13 @@ public final class Cleaner {
             sb.append(link ? "if [ -L \"$f\" ] && [ ! -e \"$f\" ]; then "
                     : dirs ? "if [ -d \"$f\" ] && [ ! -L \"$f\" ]; then "
                     : "if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then ");
-            sb.append(dirs ? "usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
-                    : "sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
             if (trash) {
+                // 回收站模式 STAT 字节数不计入（只计项数），省掉逐项 stat/du。
                 sb.append("i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; ");
                 sb.append("if adgod_trash_move \"$f\" \"$dest\"; then n=$((n+1)); printf '已移入回收站 %s\\n' \"$adgod_name\"; else adgod_selection_failed=1; printf '移入回收站失败 %s\\n' \"$adgod_name\" >&2; fi; ");
             } else {
+                sb.append(dirs ? "usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
+                        : "sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
                 sb.append(dirs ? "if rm -rf \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then "
                         : "if rm -f \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then ");
                 sb.append("n=$((n+1)); b=$((b+sz)); printf '已删除 %s\\n' \"$adgod_name\"; else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$adgod_name\" >&2; fi; ");

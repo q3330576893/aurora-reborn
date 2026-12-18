@@ -1164,6 +1164,35 @@ class CoreLogicTest(unittest.TestCase):
         self.assertTrue(any(l.startswith("已恢复 ") and l.endswith("evil2.log") for l in restore_lines), restore_lines)
         self.assertEqual(self.java("parsestats", b64(restore.stdout)), "1|0")
 
+    def test_trash_mode_selection_delete_skips_size_probe(self):
+        import shlex
+        import shutil
+        self.write_cfg("config.md", "回收站=1\nSQLite额外优化=0\n")
+        download = self.sd / "Download"
+        download.mkdir(parents=True)
+        pkg = download / "pkg.apk"
+        pkg.write_bytes(b"12345")
+        device = "/storage/emulated/0/Download/pkg.apk"
+        script = self.java("delete", "apkclean", b64(device))
+        script = self.sandbox(script).replace(b64(device), b64(str(pkg)))
+        self.assertNotIn('sz=$(stat -c %s "$f")', script)
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        log = self.root / "calls.log"
+        for tool in ("stat", "du"):
+            real = shutil.which(tool)
+            p = bindir / tool
+            p.write_text("#!/bin/sh\n"
+                         f"printf '{tool} %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+                         f"exec {shlex.quote(real)} \"$@\"\n")
+            p.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+        self.assertFalse(pkg.exists())
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse([l for l in calls if l.startswith(("stat ", "du "))], calls)
+
     # ------------------------------------------------ round 9 empty/estimate safety
 
     def tool_dir(self, tools: dict[str, str]) -> Path:
