@@ -805,16 +805,42 @@ class CleanupPerfTest(CleanerSandboxTest):
         p = download / (("长" * 80) + ".apk")
         p.write_bytes(b"apk")
         real_base64 = shutil.which("base64")
-        bindir, log = self.wrappers("base64", "tr")
+        bindir, log = self.wrappers("tr")
         wrapper = bindir / "base64"
-        wrapper.write_text("#!/bin/sh\nfor a do [ \"$a\" != \"-w\" ] || exit 1; done\n"
-                           f"exec {shlex.quote(real_base64)} \"$@\"\n")
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'base64 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "for a do [ \"$a\" != \"-w\" ] || exit 1; done\n"
+            f"exec {shlex.quote(real_base64)} \"$@\"\n")
         wrapper.chmod(0o755)
         result = self.run_script(self.export("scanlist", "apkclean"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.parse_scan_items(result.stdout), {str(p)})
         calls = log.read_text().splitlines()
-        self.assertTrue(any(l.startswith("tr ") for l in calls), calls)
+        self.assertFalse(any(l.startswith("tr ") for l in calls), calls)
+        self.assertEqual(calls.count("base64 -w 0"), 1, calls)  # probe rejects -w
+        self.assertIn("base64 ", calls, calls)  # file-backed wrap fallback
+        self.assertEqual(len([l for l in calls if l.startswith("base64 ")]), 2, calls)
+
+    def test_selection_base64_file_backed_uses_private_tmp_and_cleans_up(self):
+        download = self.sd / "Download"
+        download.mkdir()
+        p = download / (("长" * 40) + "\t换行\n.apk")
+        p.write_bytes(b"apk" * 4)
+        script = self.export("scanlist", "apkclean")
+        self.assertIn('ADGOD_SEL_TMP="$T"; export ADGOD_SEL_TMP;', script)
+        self.assertIn('base64 -w 0 < "$adgod_sbin"', script)
+        self.assertIn('base64 -d < "$adgod_sdin"', script)
+        self.assertIn('ADGOD_SEL_WORK=$k; export ADGOD_SEL_WORK;',
+                      self.export("scanlist", "dupscan"))
+        bindir, log = self.wrappers("base64", "tr")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(p)})
+        calls = log.read_text().splitlines()
+        self.assertFalse(any(l.startswith("tr ") for l in calls), calls)
+        self.assertEqual(calls.count("base64 -w 0"), 2, calls)  # probe + one encode
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod-selection.*")], [])
 
     def test_trash_mode_base64_nowrap_keeps_long_path_index(self):
         self.write_cfg("config.md", "回收站=1\n")

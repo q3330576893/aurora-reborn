@@ -3470,3 +3470,32 @@
 
 - `adgod_trash_move` 每个文件仍单独 lock/index 重写一次（批量回收站清理 N 文件为 N 次整索引复制），可评估批内一次解锁或批量追加事务。
 - `adgod_consume_index` 永久删除仍逐项 `du -sb`，可在保持失败保留索引语义下批量统计。
+
+## 第 123 轮（2026-12-19）— 主题 A/E：勾选协议 Base64 编解码改私有临时文件入参
+
+### 调研
+
+- 接续第 122 轮回收站索引去管道改造：勾选链路 `selectionProtocolFunctions()` 的 `adgod_b64_enc`、`adgod_decode_item` 仍是 `printf '%s' "$1" | base64 …`（部分还经 `tr -d '\r\n'`）的管道子壳；`dupscan` 勾选对每个候选先编码、哈希阶段再解码并重编码校验，每条记录多次 fork 管道子进程。
+- `scanListScript` 已在每个选择脚本私有 `mktemp -d` 目录 `$T` 内运行，并在 EXIT trap 清理；可直接把待编码/待解码内容写入该目录的 `.b64.*`/`.dec.*` 工作文件，用 `base64 < in > out` 与 shell 内建 `read` 循环合并输出，避免管道/tr 子壳，同时保持 Base64 调用次数与规范重编码校验口径。
+- `hashShards` 的 4 个后台 worker 是同一 shell 的后台子壳（`$$` 相同），若共用 `$$` 工作文件名会并发互相覆盖；需为分片 worker 导出独立 `ADGOD_SEL_WORK=$k`。
+
+### 改动
+
+- `Cleaner.java`：
+  - `selectionTmpInit` 创建私有临时目录后导出 `ADGOD_SEL_TMP="$T"`，随现有 EXIT trap 一并清理。
+  - `selectionProtocolFunctions`：`adgod_b64_enc` 优先写入 `$ADGOD_SEL_TMP/.b64.$work.in` 并用 `base64 -w 0 < … > …`（无 `-w` 时 `base64 < … > …`）后由内建 `read` 循环去掉 `ADGOD_CR` 并拼接；写入失败才回退原管道实现。`adgod_decode_item` 优先写 `.dec.$work.in` 并用 `base64 -d < …`；工作标识取 `ADGOD_SEL_WORK` 或 `$$`。补 `ADGOD_CR='\r'` 初始化。
+  - `hashShards` 每个后台分片子壳启动时设置并导出 `ADGOD_SEL_WORK=$k`，避免 4 路并行哈希复用同一工作文件。
+- `tools/test_cleanup_perf.py`：
+  - 更新 `test_selection_base64_wrap_fallback_still_works`：改为带日志的 base64 wrapper 拒绝 `-w`，断言探测后文件入参回退可用、无 `tr` 子进程。
+  - 新增 `test_selection_base64_file_backed_uses_private_tmp_and_cleans_up`：断言导出私有临时目录、文件入参编解码契约、并行分片工作标识、特殊文件名编码无 `tr` 且运行后 `.adgod-selection.*` 无残留。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）rc=0：cleanup_perf 62、core_logic 34、ui_details 76 等，glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；特殊文件名（空格/TAB/换行/中文）与 `dupscan` 多分片哈希回归通过；未改版本、不发包、不 push。
+
+### 后续
+
+- 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
+- `adgod_consume_index` 永久删除仍逐项 `du -sb`，可评估在失败保留索引语义下批量统计。
+- `FlatButton`/`StaticRow` 焦点描边 `drawBehind` 仍每帧创建 `Offset/Size/CornerRadius/Stroke`，可评估继续复用 `drawWithCache`。

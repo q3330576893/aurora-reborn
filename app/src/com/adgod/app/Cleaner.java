@@ -325,7 +325,7 @@ public final class Cleaner {
             + "if [ ! -s \"" + candFile + "\" ]; then : > \"$T/hashed\" || { " + onFail + "; }; : > \"$T/hsorted\" || { " + onFail + "; }; "
             + "else for k in 0 1 2 3; do : > \"$T/hashed.$k\" || { " + onFail + "; }; done; adgod_pids=''; "
             + "trap 'kill $adgod_pids 2>/dev/null; wait; " + onFail + ";' HUP INT TERM; "
-            + "for k in 0 1 2 3; do ( trap 'exit 1' HUP INT TERM; i=0; while IFS=\"$ADGOD_TAB\" read -r " + readVars
+            + "for k in 0 1 2 3; do ( trap 'exit 1' HUP INT TERM; ADGOD_SEL_WORK=$k; export ADGOD_SEL_WORK; i=0; while IFS=\"$ADGOD_TAB\" read -r " + readVars
             + "; do i=$((i+1)); [ $((i%4)) -eq \"$k\" ] || continue; " + workerBody
             + "done < \"" + candFile + "\"; exit 0 ) & adgod_pids=\"$adgod_pids $!\"; done; "
             + "adgod_hash_failed=0; for adgod_pid in $adgod_pids; do wait \"$adgod_pid\" || adgod_hash_failed=1; done; "
@@ -1625,15 +1625,28 @@ public final class Cleaner {
     }
 
     private static String selectionProtocolFunctions() {
-        return "adgod_b64_enc() { if [ \"${ADGOD_B64W:-0}\" = 1 ]; then printf '%s' \"$1\" | base64 -w 0 2>/dev/null; else printf '%s' \"$1\" | base64 2>/dev/null | tr -d '\\r\\n'; fi; }; "
+        return "ADGOD_CR='\r'; adgod_b64_enc() { adgod_sw=${ADGOD_SEL_WORK:-$$}; "
+            + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && printf '%s' \"$1\" > \"$ADGOD_SEL_TMP/.b64.$adgod_sw.in\" 2>/dev/null; then "
+            + "adgod_sbin=\"$ADGOD_SEL_TMP/.b64.$adgod_sw.in\"; adgod_sbout=\"$ADGOD_SEL_TMP/.b64.$adgod_sw.out\"; "
+            + "if [ \"${ADGOD_B64W:-0}\" = 1 ]; then base64 -w 0 < \"$adgod_sbin\" > \"$adgod_sbout\" 2>/dev/null || return 1; "
+            + "else base64 < \"$adgod_sbin\" > \"$adgod_sbout\" 2>/dev/null || return 1; fi; "
+            + "adgod_encoded=''; while IFS= read -r adgod_sln || [ -n \"$adgod_sln\" ]; do adgod_sln=${adgod_sln%\"$ADGOD_CR\"}; adgod_encoded=\"$adgod_encoded$adgod_sln\"; done < \"$adgod_sbout\"; "
+            + "else if [ \"${ADGOD_B64W:-0}\" = 1 ]; then adgod_encoded=$(printf '%s' \"$1\" | base64 -w 0 2>/dev/null) || return 1; "
+            + "else adgod_encoded=$(printf '%s' \"$1\" | base64 2>/dev/null) || return 1; adgod_encoded=$(printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'); fi; fi; "
+            + "printf '%s' \"$adgod_encoded\"; }; "
             + "adgod_emit_item() { adgod_encoded=$(adgod_b64_enc \"$2\"); [ -n \"$adgod_encoded\" ] || return 1; printf 'ADGOD_ITEM_B64\\t%s\\t%s\\n' \"$1\" \"$adgod_encoded\"; }; "
-            + "adgod_decode_item() { [ -n \"$1\" ] || return 1; ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null && printf '.') || return 1; ADGOD_DECODED=${ADGOD_DECODED%.}; [ -n \"$ADGOD_DECODED\" ] && [ \"$(adgod_b64_enc \"$ADGOD_DECODED\")\" = \"$1\" ]; }; ";
+            + "adgod_decode_item() { [ -n \"$1\" ] || return 1; adgod_sw=${ADGOD_SEL_WORK:-$$}; "
+            + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && printf '%s' \"$1\" > \"$ADGOD_SEL_TMP/.dec.$adgod_sw.in\" 2>/dev/null; then "
+            + "adgod_sdin=\"$ADGOD_SEL_TMP/.dec.$adgod_sw.in\"; ADGOD_DECODED=$(base64 -d < \"$adgod_sdin\" 2>/dev/null; printf '.'); "
+            + "else ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null; printf '.'); fi; "
+            + "ADGOD_DECODED=${ADGOD_DECODED%.}; [ -n \"$ADGOD_DECODED\" ] && [ \"$(adgod_b64_enc \"$ADGOD_DECODED\")\" = \"$1\" ]; }; ";
     }
 
     private static String selectionTmpInit() {
         return "command -v base64 >/dev/null 2>&1 && command -v readlink >/dev/null 2>&1 || exit 1; "
             + base64Probe()
-            + "T=$(mktemp -d /data/local/tmp/.adgod-selection.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-selection.XXXXXX) || exit 1; trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; L=\"$T/lst\"; R=\"$T/res\"; : > \"$L\" || exit 1; : > \"$R\" || exit 1; ";
+            + "T=$(mktemp -d /data/local/tmp/.adgod-selection.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-selection.XXXXXX) || exit 1; "
+            + "ADGOD_SEL_TMP=\"$T\"; export ADGOD_SEL_TMP; trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; L=\"$T/lst\"; R=\"$T/res\"; : > \"$L\" || exit 1; : > \"$R\" || exit 1; ";
     }
 
     /** 拆分一条候选记录：`S大小<TAB>路径`（find -printf）或裸路径（回退）：得到 $sz 与 $f。 */
