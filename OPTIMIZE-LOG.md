@@ -2967,3 +2967,14 @@
    - 改为在已持有内部 `flock` 排他锁的前提下直接 `adgod_write_record >> "$ADGOD_INDEX_FILE"` 原地追加；索引锁串行化所有写入者，解析器会跳过格式异常的半行，失败的移动仍由 `adgod_index_drop_record_locked` 重写掉刚追加的匹配记录。
 2. **回归测试**
    - 新增 `test_trash_moves_append_index_without_full_rewrite`：5 个候选文件清理后 `STAT=6|0`、索引 5 条 V2 记录，全程无 `mktemp` / `cat` 调用（旧实现每文件各 1 次）。
+
+## 第 102 轮（2026-12-18）— 主题 F：启动路径的统计清零配置读取移到后台线程
+
+### 改动
+
+1. **`AppState.init()` 不再在主线程读取/写回 `config.md`**
+   - 原先 `init()` 在主线程调用 `RootEnv.read(activity, "config.md")`，与 `RootEnv.ensureAllAsync` 的后台释放并行争用；首次启动时还可能触发主线程 assets 读取、正则编译与原子写。
+   - 把 `统计清零=1` 的判定、prefs/界面清零、配置写回移入 `initStartupLog()` 的后台线程，由 `resetStartupStatsIfRequested(statsRevisionAtStart)` 先执行，再做日志尾部读取与“就绪”日志。
+   - 新增 `statsRevision`（AtomicLong）：后台清零回调回到主线程时，若期间已有清理任务写入新统计（`runAsync` 统计更新时递增），则不覆盖新数值；prefs 清零与配置写回仍在锁定/原子写路径下完成。
+2. **回归测试**
+   - `tools/test_size_startup.py` 新增断言：`init` 不含 `RootEnv.read`/`RootEnv.write`/`统计清零`；启动后台线程先调用 `resetStartupStatsIfRequested` 再读日志；清零 helper 含配置读取、条件判定、revision 校验与原子写；主代码包含 `statsRevision.incrementAndGet()`。

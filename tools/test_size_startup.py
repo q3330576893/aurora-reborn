@@ -124,9 +124,25 @@ class SizeStartupTest(unittest.TestCase):
         self.assertNotIn("loadRecentLogLines()", init)
         self.assertNotIn("checkRoot()", init)
         self.assertNotIn("log(\"adgod 3.4.9 就绪", init)
+        # Stats reset reads/writes config.md off the main thread too.
+        self.assertNotIn("RootEnv.read", init)
+        self.assertNotIn("RootEnv.write", init)
+        self.assertNotIn("统计清零", init)
 
         startup_log = extract_fun_body(main, "initStartupLog")
         self.assertIn("Thread({", startup_log)
+        self.assertIn("val statsRevisionAtStart = statsRevision.get()", startup_log)
+        self.assertIn("resetStartupStatsIfRequested(statsRevisionAtStart)", startup_log)
+        self.assertLess(
+            startup_log.index("resetStartupStatsIfRequested(statsRevisionAtStart)"),
+            startup_log.index("val recent = loadRecentLogLines()"),
+        )
+        stats_reset = extract_fun_body(main, "resetStartupStatsIfRequested")
+        self.assertIn('RootEnv.read(activity, "config.md")', stats_reset)
+        self.assertIn('if ("1" != valueOf(cfg, "统计清零")) return', stats_reset)
+        self.assertIn("if (statsRevision.get() == revision)", stats_reset)
+        self.assertIn("if (updated != cfg) RootEnv.write(activity, \"config.md\", updated)", stats_reset)
+        self.assertIn("statsRevision.incrementAndGet()", main)
         self.assertIn("val recent = loadRecentLogLines()", startup_log)
         self.assertIn("if (generation == logGeneration) logLines = recent", startup_log)
         self.assertIn('log("adgod 3.4.9 就绪 · 28 项任务 · 全部本地执行")', startup_log)

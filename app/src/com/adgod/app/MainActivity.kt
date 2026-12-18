@@ -271,6 +271,7 @@ class AppState(private val activity: ComponentActivity) {
         private set
     private val exportBusy = AtomicBoolean(false)
     private val rootCheckBusy = AtomicBoolean(false)
+    private val statsRevision = AtomicLong(0)
     // 入场动效每个页面只播一次：切回已看过的 Tab 不重放，避免每次切换都重启弹簧。
     private val introSeen = HashSet<String>()
 
@@ -371,22 +372,16 @@ class AppState(private val activity: ComponentActivity) {
         totalBytes = prefs.getLong("total_bytes", 0).coerceAtLeast(0L)
         performanceRecordingEnabled = prefs.getBoolean("performance_recording_enabled", false)
         frameMetricsRecorder.setEnabled(performanceRecordingEnabled)
-        val cfg = RootEnv.read(activity, "config.md")
-        if ("1" == valueOf(cfg, "统计清零")) {
-            totalItems = 0; totalBytes = 0
-            prefs.edit().putLong("total_items", 0).putLong("total_bytes", 0).apply()
-            val updated = Regex("(?m)^([ \\t]*统计清零[ \\t]*[=＝][ \\t]*)1([ \\t]*)$")
-                .replace(cfg) { it.groupValues[1] + "0" + it.groupValues[2] }
-            if (updated != cfg) RootEnv.write(activity, "config.md", updated)
-        }
         initStartupLog()
     }
 
-    // 读取历史日志和追加“就绪”日志都在后台线程，避免启动路径上打开/写入日志文件。
+    // 读取历史日志、统计清零配置检查与追加“就绪”日志都在后台线程，避免启动路径上做磁盘 IO。
     private fun initStartupLog() {
         val generation = logGeneration
+        val statsRevisionAtStart = statsRevision.get()
         Thread({
             try {
+                resetStartupStatsIfRequested(statsRevisionAtStart)
                 val recent = loadRecentLogLines()
                 activity.runOnUiThread {
                     if (generation == logGeneration) logLines = recent
@@ -395,6 +390,21 @@ class AppState(private val activity: ComponentActivity) {
             } catch (_: Throwable) {
             }
         }, "adgod-startup-log").apply { isDaemon = true }.start()
+    }
+
+    /** 统计清零配置在后台读取/改写；若期间已有新统计写入，则不改写界面数值。 */
+    private fun resetStartupStatsIfRequested(revision: Long) {
+        val cfg = RootEnv.read(activity, "config.md")
+        if ("1" != valueOf(cfg, "统计清零")) return
+        prefs.edit().putLong("total_items", 0).putLong("total_bytes", 0).apply()
+        activity.runOnUiThread {
+            if (statsRevision.get() == revision) {
+                totalItems = 0; totalBytes = 0
+            }
+        }
+        val updated = Regex("(?m)^([ \\t]*统计清零[ \\t]*[=＝][ \\t]*)1([ \\t]*)$")
+            .replace(cfg) { it.groupValues[1] + "0" + it.groupValues[2] }
+        if (updated != cfg) RootEnv.write(activity, "config.md", updated)
     }
 
     /** 首次组合提交后再检测 root，避免与首帧组合/绘制争抢启动资源。 */
@@ -707,6 +717,7 @@ class AppState(private val activity: ComponentActivity) {
             activity.runOnUiThread {
                 Snapshot.withMutableSnapshot {
                     if (stats != null) {
+                        statsRevision.incrementAndGet()
                         totalItems = Cleaner.saturatingAdd(totalItems, stats[0])
                         totalBytes = Cleaner.saturatingAdd(totalBytes, stats[1])
                     }
