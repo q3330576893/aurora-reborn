@@ -714,6 +714,49 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines()
         self.assertTrue(any(l.startswith("tr ") for l in calls), calls)
 
+    # ------------------------------------------------ round 96 cachetop batched du selection
+
+    def test_cachetop_selection_batches_du_across_dirs(self):
+        internal = self.data / "data"
+        big = []
+        for i in range(3):
+            d = internal / f"com.big{i}.app" / "cache"
+            d.mkdir(parents=True)
+            (d / "blob").write_bytes(b"B" * (1100 * 1024))
+            big.append(str(d))
+        small = internal / "com.small.app" / "cache"
+        small.mkdir(parents=True)
+        (small / "s").write_bytes(b"s" * 1024)
+        ext = self.sd / "Android" / "data" / "com.bigext.app" / "cache"
+        ext.mkdir(parents=True)
+        (ext / "blob").write_bytes(b"E" * (1200 * 1024))
+        big.append(str(ext))
+        ext_small = self.sd / "Android" / "data" / "com.small.ext" / "code_cache"
+        ext_small.mkdir(parents=True)
+        (ext_small / "s").write_bytes(b"s")
+        bindir, log = self.wrappers("du")
+        result = self.run_script(self.export("scanlist", "cachetop"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        self.assertEqual(self.parse_scan_items(result.stdout), set(big))
+        du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
+        self.assertEqual(len(du_calls), 1, du_calls)
+
+    def test_cachetop_selection_du_misaligned_output_falls_back_per_dir(self):
+        internal = self.data / "data"
+        normal = internal / "com.normal.app" / "cache"
+        normal.mkdir(parents=True)
+        (normal / "blob").write_bytes(b"N" * (1100 * 1024))
+        weird = self.sd / "Android" / "data" / "com.bad\nname" / "cache"
+        weird.mkdir(parents=True)
+        (weird / "blob").write_bytes(b"W" * (1150 * 1024))
+        bindir, log = self.wrappers("du")
+        result = self.run_script(self.export("scanlist", "cachetop"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(normal), str(weird)})
+        du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
+        self.assertGreaterEqual(len(du_calls), 3, du_calls)
+
     # ------------------------------------------------ round 93 empty dir single find pass
 
     def test_emptydir_single_find_clears_chain_and_keeps_protected(self):

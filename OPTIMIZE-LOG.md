@@ -2843,3 +2843,27 @@
 
 - `cachetop` 勾选列表与目录删除仍逐目录 `du -sk`（每个缓存目录一个 du 进程），可评估批量 du 或先按目录存在性剪枝。
 - `corpseScan`/`cachetop` 报告与勾选列表对同一批目录重复扫描，可评估复用扫描结果或减少 `du` 调用。
+
+## 第 96 轮（2026-12-18）— 主题 A/H：cachetop 勾选候选按批 du 统计
+
+### 调研
+
+- 接续第 91/95 轮后续项：`scanListScript("cachetop")` 仍对每个 `cache`/`code_cache` 目录单独 fork 一次 `du -sk`，目录多时进程数随候选线性增长；报告路径 `cacheTopScan` 已是按批 `du`，勾选路径却未改。
+- 复用第 87 轮批量对齐守卫思路：每批最多 32 个目录一次 `du -sk "$@"` 写入临时文件，用 `awk 'END{print NR}'` 校验输出行数等于参数个数，再按位置参数对齐消费；行数不符（目录消失、路径含换行导致输出拆行）则回退逐目录 `du -sk`，大小口径与过滤阈值（>1024KB）不变。
+- 候选枚举改用与报告一致的 `find <两基根> -mindepth 2 -maxdepth 2 -type d \( -name cache -o -name code_cache \) -print0`：一次 find 同时覆盖 /data/data 与 Android/data，保留 NUL 分隔处理特殊文件名；worker 通过 `xargs -0 -n 32 ... sh "$T"` 传入临时目录，并在 `sh -c` 内联 `selectionProtocolFunctions()` 以使用 `adgod_b64_enc`。
+
+### 改动
+
+- `Cleaner.java` 新增 `cacheTopBatchBody()`；`scanListScript("cachetop")` 改为一次 find 收集候选 + 批量 du + 逐目录回退，保持 `ADGOD_ITEM_B64` 协议与 `sort -rn | head -30 | awk` 输出。
+- `test_cleanup_perf.py` 新增 2 项契约：6 个候选目录（4 大 2 小）只调用 1 次 du 且仅输出大目录；含换行包名目录导致批量行数失配时回退逐目录 du（≥3 次调用）且两个大目录都正确输出。
+
+### 验证
+
+- HEAD（第 95 轮）副本上两条契约均失败：旧实现 6 次逐目录 du、换行路径仅 2 次调用无回退；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：201 项 unittest（cleanup_perf 47、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；批量 du 依赖 du 输出行对齐守卫与回退，含换行/消失目录已由沙盒覆盖；未改版本、不发包、不 push。
+
+### 后续
+
+- `cacheTopScan` 报告仍分两个 base 各跑一次 find + 一次 du，并串了 `awk | sort | head | awk`，可合并为一次 find/du 与单次 awk。
+- `corpseScan` 报告/勾选列表仍逐目录 `du -sk`（报告带 `timeout 10` 保护，需保留单目录超时语义）。

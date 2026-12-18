@@ -1648,6 +1648,25 @@ public final class Cleaner {
                 + " sh < \"$L\" 2>/dev/null || exit 1; ";
     }
 
+    /** cachetop 勾选候选：每批 32 个 cache 目录一次 du -sk，行数与参数数一致才按位置消费，否则逐目录回退。 */
+    private static String cacheTopBatchBody() {
+        return "adgod_tmp=$1; shift; adgod_n=$#; adgod_dup=\"$adgod_tmp/du.$$\"; adgod_ok=0; "
+            + "if [ \"$adgod_n\" -gt 0 ]; then du -sk \"$@\" > \"$adgod_dup\" 2>/dev/null; "
+            + "adgod_lines=$(awk 'END{print NR}' \"$adgod_dup\" 2>/dev/null); "
+            + "case \"$adgod_lines\" in ''|*[!0-9]*) adgod_lines=0;; esac; "
+            + "[ \"$adgod_lines\" = \"$adgod_n\" ] && adgod_ok=1; fi; "
+            + "if [ \"$adgod_ok\" = 1 ]; then "
+            + "while IFS= read -r adgod_line; do f=$1; shift; "
+            + "sz=${adgod_line%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
+            + "[ \"$sz\" -gt 1024 ] || continue; e=$(adgod_b64_enc \"$f\"); [ -n \"$e\" ] || exit 1; "
+            + "printf '%s\\t%s\\n' \"$((sz*1024))\" \"$e\"; done < \"$adgod_dup\"; "
+            + "else for f in \"$@\"; do usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; "
+            + "case \"$sz\" in ''|*[!0-9]*) continue;; esac; [ \"$sz\" -gt 1024 ] || continue; "
+            + "e=$(adgod_b64_enc \"$f\"); [ -n \"$e\" ] || exit 1; "
+            + "printf '%s\\t%s\\n' \"$((sz*1024))\" \"$e\"; done; fi; "
+            + "rm -f \"$adgod_dup\" 2>/dev/null; ";
+    }
+
     /** 返回完整、无歧义的当前候选；不做任何文件处理。 */
     public static String scanListScript(Context c, String id) {
         if (!isSelectable(id)) return "echo '该任务不支持勾选处理' >&2; exit 1";
@@ -1698,12 +1717,11 @@ public final class Cleaner {
             body = selectionFind(SD + "/Download", predicate, false)
                     + selectionFind(SD + "/Android/data", predicate, true) + selectionWorker(regular);
         } else if ("cachetop".equals(id)) {
-            body = "for base in /data/data '" + SD + "/Android/data'; do [ -d \"$base\" ] || continue; "
-                    + "for f in \"$base\"/*/cache \"$base\"/*/code_cache; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "
-                    + "usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) continue;; esac; "
-                    + "[ \"$sz\" -gt 1024 ] || continue; e=$(adgod_b64_enc \"$f\"); "
-                    + "printf '%s\\t%s\\n' \"$((sz*1024))\" \"$e\"; done; done > \"$T/top\"; "
-                    + "sort -rn \"$T/top\" | head -30 | awk -F'\\t' '{printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $1, $2}'; ";
+            body = "find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "
+                    + "\\( -name cache -o -name code_cache \\) -print0 2>/dev/null > \"$T/dirs\"; "
+                    + "if [ -s \"$T/dirs\" ]; then : > \"$T/top\" || exit 1; "
+                    + "xargs -0 -n 32 sh -c " + q(selectionProtocolFunctions() + cacheTopBatchBody()) + " sh \"$T\" < \"$T/dirs\" >> \"$T/top\" || exit 1; "
+                    + "sort -rn \"$T/top\" | head -30 | awk -F'\\t' '{printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $1, $2}'; fi; ";
         } else {
             body = selectionFind(SD, "-type l", false)
                     + selectionWorker("[ -L \"$f\" ] && [ ! -e \"$f\" ] || continue; adgod_emit_item 0 \"$f\" || exit 1; ");
