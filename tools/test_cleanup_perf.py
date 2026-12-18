@@ -126,6 +126,24 @@ class CleanupPerfTest(CleanerSandboxTest):
         # Only the uppercase candidate path needs tr; lowercase path/whitelist skip it entirely.
         self.assertEqual(len(tr_calls), 1, tr_calls)
 
+    def test_trash_whitelist_caches_parent_realpath_per_directory(self):
+        self.write_cfg("whitelist.md", "/storage/emulated/0/.thumbnails/keep\n")
+        keep = self.sd / ".thumbnails" / "keep"
+        keep.mkdir(parents=True)
+        (keep / "a.tmp").write_bytes(b"a")
+        bulk = self.sd / ".thumbnails" / "bulk"
+        bulk.mkdir(parents=True)
+        for i in range(40):
+            (bulk / f"f{i}.tmp").write_bytes(b"x")
+        bindir, log = self.wrappers("readlink")
+        result = self.run_script(self.export("estimate", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=40|40", result.stdout)
+        calls = log.read_text().splitlines() if log.exists() else []
+        readlinks = [l for l in calls if l.startswith("readlink ")]
+        # One whitelist entry realpath + one per distinct candidate parent directory.
+        self.assertLessEqual(len(readlinks), 5, readlinks)
+
     def test_trash_mode_batches_timestamp_and_skips_unused_stat(self):
         self.write_cfg("config.md", "回收站=1\n")
         (self.sd / ".thumbnails" / "bulk").mkdir(parents=True)

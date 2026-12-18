@@ -3784,3 +3784,26 @@
 - `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
 - 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
 - `WHITE_SKIP_CASE` 每候选仍执行一次 `readlink -f` 解析链接路径，可评估仅白名单存在链接风险时或按目录缓存。
+
+## 第 135 轮（2026-12-19）— 主题 A/H：白名单候选路径 realpath 按父目录缓存
+
+### 调研
+
+- 接续第 134 轮白名单路径优化：`WHITE_SKIP_CASE` 对每个候选仍执行一次 `readlink -f "$f"` 解析完整路径，规则垃圾/空目录 climb 在同目录批量文件上重复解析相同父目录。
+- 候选文件/目录本身非符号链接（find 默认 `-type f`/`-type d` 不跟随链接）时，`readlink -f "$f"` 等价于 `readlink -f "${f%/*}"` + `/` + 文件名；可按父目录缓存解析结果，目录变化时重算，符号链接候选仍走完整 `readlink -f "$f"` 回退。缓存变量位于 xargs worker/当前 shell 内，不跨进程共享。
+
+### 改动
+
+- `Cleaner.java` 的 `WHITE_SKIP_CASE`：新增 `adgod_fdir`、`ADGOD_WDIR`/`ADGOD_WDIR_REAL` 缓存；非符号链接候选先用缓存/新建的父目录 realpath 拼出自身真实路径，父目录解析失败或候选为链接时回退原 `readlink -f "$f"`；修正直接拼出的路径不参与 `%./?` 去尾处理。
+- `tools/test_cleanup_perf.py` 新增 `test_trash_whitelist_caches_parent_realpath_per_directory`：40 个同目录候选 + 1 个受保护目录，断言 readlink 调用不超过 5 次（一条白名单条目 + 各候选父目录）且预估统计与保护结果正确。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）rc=0：cleanup_perf 67、core_logic 35、ui_details 78 等，glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；空白名单/大小写/符号链接白名单/空目录 climb/嵌套白名单既有回归通过；未改版本、不发包、不 push。
+
+### 后续
+
+- `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
+- 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
+- 主题 B/D 可继续巡查 `LiquidButton` 阴影绘制与 `LiquidBottomTabs` 回退路径的每帧分配。
