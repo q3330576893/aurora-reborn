@@ -3378,3 +3378,25 @@
 
 - `adgod_decode_path` 每条 V2 字段仍做 1 次 `base64 -d` + 1 次重编码校验（4 次/记录），可评估在不降低规范校验强度的前提下合并/缓存；`adgod_consume_index` 永久删除仍逐项 `du -sb`。
 - 主题 E（协议解析/转义 helper 去重）与 B/D/F/G 轮换仍待推进。
+
+## 第 119 轮（2026-12-19）— 主题 A/H：回收站消费提示内联清洗显示名，去每项子壳
+
+### 调研
+
+- `adgod_consume_index` 在缺失对象、原位置冲突、恢复成功/失败、永久删除成功/失败的 6 条提示里都写 `$(adgod_disp "$orig")`；每条被处理（及跳过）的索引项都会为内建参数展开 fork 一次子壳。与第 113 轮 `deleteSelectedScript` 同类问题。
+- 显示清洗口径固定为截断到首个换行/回车之前；同一记录的多条分支只输出其中一条，可在进入处理分支后一次性内联计算 `$adgod_name`。
+
+### 改动
+
+- `Cleaner.java` 的 `adgod_consume_index`：在确认选中后内联计算 `adgod_name=$orig` 并依次截断 `ADGOD_LF`/`ADGOD_CR`，6 处提示全部改用 `$adgod_name`，移除 `$(adgod_disp "$orig")` 命令替换；真实移动/删除路径仍用原始 `$orig`。
+- `test_core_logic.py` 的回收站恢复伪造统计用例新增脚本契约：不含 `$(adgod_disp "$orig")`，包含两条内联截断语句（原有 `STAT=6|6` 防伪造断言保留）。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` rc=0：core_logic 33、cleanup_perf 61、ui_details 76 等，glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；含 `\r`/换行的回收站文件名恢复后内容与显示截断口径由既有用例覆盖并通过；未改版本、不发包、不 push。
+
+### 后续
+
+- `adgod_parse_index_line` 每条 V2 字段仍做 `base64 -d` + 重编码校验（4 次 base64/记录），可评估在锁内批量或在解析时复用解码结果。
+- 主题 E（协议解析/转义 helper 去重）与 B/D/F/G 轮换仍待推进。

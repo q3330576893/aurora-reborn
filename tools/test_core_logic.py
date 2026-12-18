@@ -1212,8 +1212,11 @@ class CoreLogicTest(unittest.TestCase):
         self.assertNotIn("STAT=6|6", lines, lines)
         self.assertTrue(any(l.startswith("已移入回收站 ") and l.endswith("evil2.log") for l in lines), lines)
         self.assertEqual(self.java("parsestats", b64(result.stdout)), "1|0")
-        # 恢复路径同样不得回显伪造统计行。
-        restore = self.run_script(self.sandbox(self.java("trashrestore")))
+        # 恢复路径同样不得回显伪造统计行，且显示名内联清洗不再每项起子壳。
+        restore_script = self.sandbox(self.java("trashrestore"))
+        self.assertNotIn('$(adgod_disp "$orig")', restore_script)
+        self.assertIn('adgod_name=$orig; adgod_name=${adgod_name%%"$ADGOD_LF"*}; adgod_name=${adgod_name%%"$ADGOD_CR"*}', restore_script)
+        restore = self.run_script(restore_script)
         self.assertEqual(restore.returncode, 0, restore.stderr)
         self.assertTrue(f.exists())
         self.assertEqual(f.read_bytes(), b"a" * 5)
