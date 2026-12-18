@@ -3683,3 +3683,31 @@
 - `adgod_trash_move` 每个文件仍做一次 flock 加锁与整索引原子重写（安全语义保留），可评估批内缓冲且不破坏中断可恢复性。
 - `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
 - 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
+
+## 第 131 轮（2026-12-19）— 主题 A/C：回收站批内单次加锁复用 locked 移入，并修复勾选删除工作文件清理
+
+### 调研
+
+- 接续第 130 轮回收站解锁优化：批量移入回收站时（规则垃圾 xargs 每批 64 个、勾选删除整批）仍对每个文件调用 `adgod_trash_move` 各加一次 flock，每批多 N-1 次加锁进程；锁内每个文件已同步完成，可在批内持锁复用。
+- 拆分 `adgod_trash_move_locked`（不自行加解锁，保留路径/父路径安全、锁内存在性复检、write-ahead 追加、失败回滚）与 `adgod_trash_move`（预检、加锁、调用 locked、解锁）。批处理路径在批前加锁、循环调用 locked、批尾解锁；同时修正第 130 轮 EXIT trap 在 `deleteSelectedScript` 被选择目录清理 trap 覆盖的问题，使回收站模式同时执行 `adgod_cleanup_work`。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `adgod_trash_move_locked`；`adgod_trash_move` 改为外层预检 + 加锁调用 locked + 解锁返回原状态码，保持直接调用与失败回滚语义。
+  - `prelude` 的回收站 xargs worker 改为每批 `adgod_lock_index || exit 1` → 循环 `adgod_trash_move_locked` → `adgod_unlock_index`。
+  - `deleteSelectedScript` 回收站分支在 entries 非空时整批加锁/解锁并调用 `adgod_trash_move_locked`；选择目录清理 EXIT trap 在回收站模式同时调用 `adgod_cleanup_work`，确保 `.work.*` 无残留。
+- `tools/test_cleanup_perf.py`：
+  - 70 文件回收站清理用例增加 flock 计数断言（外层 init 1 次 + 2 个 xargs 批各 1 次 = 3 次，不再逐文件加锁）。
+  - 勾选回收站删除用例增加 flock 计数（prelude init + 整批 1 次 = 2 次）与 `.work.*` 无残留断言。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）rc=0：cleanup_perf 63、core_logic 35、security_safety 10、ui_details 78 等，glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；`adgod_trash_move` 直接调用失败回滚、UNLOCK FD 释放、回收站索引迁移/恢复回归通过；未改版本、不发包、不 push。
+
+### 后续
+
+- 回收站索引 `adgod_index_append_locked` 仍每个文件一次 mktemp + cat 整索引 + mv（O(N²) 复制），可评估批内一次索引重写且保持 write-ahead/回滚语义。
+- `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
+- 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。

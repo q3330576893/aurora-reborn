@@ -387,9 +387,9 @@ public final class Cleaner {
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; return 0; "
             +   "fi; "
             +   "if [ \"$ADGOD_TRASH\" = 1 ]; then xargs -0 -n 64 $adgod_p sh -c "
-            +     q((trash ? trashShellFunctions() : "") + "i=0; adgod_stamp=''; for f in \"$@\"; do [ -f \"$f\" ] || continue; " + SKIP_CASE
+            +     q((trash ? trashShellFunctions() : "") + "adgod_lock_index || exit 1; i=0; adgod_stamp=''; for f in \"$@\"; do [ -f \"$f\" ] || continue; " + SKIP_CASE
             +       "[ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; "
-            +       "if adgod_trash_move \"$f\" \"$dest\"; then printf \"1 0\\n\"; fi; done")
+            +       "if adgod_trash_move_locked \"$f\" \"$dest\"; then printf \"1 0\\n\"; fi; done; adgod_unlock_index")
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; "
             +   "else ADGOD_RM_TMP=\"$T\" xargs -0 -n 64 $adgod_p sh -c " + q(rmListBatchBody(false))
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; fi; "
@@ -568,20 +568,25 @@ public final class Cleaner {
             + "    done < \"$ADGOD_INDEX_FILE\"\n"
             + "    mv -f \"$adgod_drop_tmp\" \"$ADGOD_INDEX_FILE\" || { rm -f \"$adgod_drop_tmp\"; return 1; }\n"
             + "}\n"
-            + "adgod_trash_move() {\n"
+            + "adgod_trash_move_locked() {\n"
             + "    adgod_src=$1; adgod_target=$2\n"
             + "    adgod_pair_safe \"$adgod_target\" \"$adgod_src\" || return 1\n"
             + "    if ! adgod_path_present \"$adgod_src\" || adgod_path_present \"$adgod_target\"; then return 1; fi\n"
             + "    adgod_parent_safe \"$adgod_src\" || return 1\n"
-            + "    adgod_lock_index || return 1\n"
-            + "    if ! adgod_path_present \"$adgod_src\" || adgod_path_present \"$adgod_target\"; then adgod_unlock_index; return 1; fi\n"
+            + "    if ! adgod_path_present \"$adgod_src\" || adgod_path_present \"$adgod_target\"; then return 1; fi\n"
             + "    # Write-ahead: an interrupted move never leaves an unindexed recycle object.\n"
-            + "    adgod_index_append_locked \"$adgod_target\" \"$adgod_src\" || { adgod_unlock_index; return 1; }\n"
-            + "    if mv -n \"$adgod_src\" \"$adgod_target\" 2>/dev/null && ! adgod_path_present \"$adgod_src\" && adgod_path_present \"$adgod_target\"; then\n"
-            + "        adgod_unlock_index; return 0\n"
-            + "    fi\n"
+            + "    adgod_index_append_locked \"$adgod_target\" \"$adgod_src\" || return 1\n"
+            + "    if mv -n \"$adgod_src\" \"$adgod_target\" 2>/dev/null && ! adgod_path_present \"$adgod_src\" && adgod_path_present \"$adgod_target\"; then return 0; fi\n"
             + "    if adgod_path_present \"$adgod_src\" && ! adgod_path_present \"$adgod_target\"; then adgod_index_drop_record_locked \"$adgod_target\" \"$adgod_src\" || true; fi\n"
-            + "    adgod_unlock_index; return 1\n"
+            + "    return 1\n"
+            + "}\n"
+            + "adgod_trash_move() {\n"
+            + "    adgod_src=$1; adgod_target=$2\n"
+            + "    adgod_pair_safe \"$adgod_target\" \"$adgod_src\" || return 1\n"
+            + "    if ! adgod_path_present \"$adgod_src\" || adgod_path_present \"$adgod_target\"; then return 1; fi\n"
+            + "    adgod_lock_index || return 1\n"
+            + "    adgod_trash_move_locked \"$adgod_src\" \"$adgod_target\"; adgod_mv_rc=$?\n"
+            + "    adgod_unlock_index; return $adgod_mv_rc\n"
             + "}\n"
             + "adgod_consume_index() {\n"
             + "    adgod_mode=$1; adgod_all=$2; n=0; b=0; adgod_failure=0\n"
@@ -1841,7 +1846,9 @@ public final class Cleaner {
         StringBuilder sb = new StringBuilder(prelude(trash));
         sb.append(selectionPathGuard());
         sb.append("ADGOD_SELECTION_DIR=$(mktemp -d /data/local/tmp/.adgod-delete.XXXXXX 2>/dev/null) || ADGOD_SELECTION_DIR=$(mktemp -d /tmp/.adgod-delete.XXXXXX) || exit 1; ");
-        sb.append("trap 'rm -rf \"$ADGOD_SELECTION_DIR\"' EXIT; trap 'exit 1' HUP INT TERM; ");
+        sb.append("trap 'rm -rf \"$ADGOD_SELECTION_DIR\"")
+                .append(trash ? "; adgod_cleanup_work" : "")
+                .append("' EXIT; trap 'exit 1' HUP INT TERM; ");
         sb.append("if ( ").append(scanListScript(c, id)).append(" ) > \"$ADGOD_SELECTION_DIR/current\"; then :; else echo '候选复验失败，未处理文件' >&2; exit 1; fi; ");
         sb.append("grep -Fxq 'ADGOD_SCAN_DONE' \"$ADGOD_SELECTION_DIR/current\" || { echo '候选复验不完整' >&2; exit 1; }; ");
         sb.append("awk -F'\\t' '$1==\"ADGOD_ITEM_B64\" && NF==3 {print $3}' \"$ADGOD_SELECTION_DIR/current\" > \"$ADGOD_SELECTION_DIR/allowed\" || exit 1; n=0; b=0; i=0; adgod_selection_failed=0; ");
@@ -1867,6 +1874,7 @@ public final class Cleaner {
                     .append(e.getValue()).append("=$ADGOD_REAL || ")
                     .append(e.getValue()).append("=''; ");
         }
+        if (trash && !entries.isEmpty()) sb.append("adgod_lock_index || exit 1; ");
         for (String[] entry : entries) {
             String path = entry[0], root = entry[1];
             String encoded = android.util.Base64.encodeToString(path.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
@@ -1886,7 +1894,7 @@ public final class Cleaner {
             if (trash) {
                 // 回收站模式 STAT 字节数不计入（只计项数），省掉逐项 stat/du。
                 sb.append("i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; ");
-                sb.append("if adgod_trash_move \"$f\" \"$dest\"; then n=$((n+1)); printf '已移入回收站 %s\\n' \"$adgod_name\"; else adgod_selection_failed=1; printf '移入回收站失败 %s\\n' \"$adgod_name\" >&2; fi; ");
+                sb.append("if adgod_trash_move_locked \"$f\" \"$dest\"; then n=$((n+1)); printf '已移入回收站 %s\\n' \"$adgod_name\"; else adgod_selection_failed=1; printf '移入回收站失败 %s\\n' \"$adgod_name\" >&2; fi; ");
             } else {
                 sb.append(dirs ? "usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
                         : "sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
@@ -1896,6 +1904,7 @@ public final class Cleaner {
             }
             sb.append("fi; else printf '跳过不再匹配或越界的候选 %s\\n' \"$adgod_name\" >&2; fi; ");
         }
+        if (trash && !entries.isEmpty()) sb.append("adgod_unlock_index; ");
         sb.append("echo \"处理 $n 项, $b 字节\"; echo \"STAT=$n|$b\"; [ \"$adgod_selection_failed\" = 0 ]");
         return sb.toString();
     }

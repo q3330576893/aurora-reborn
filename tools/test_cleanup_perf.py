@@ -110,7 +110,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         (self.sd / ".thumbnails" / "bulk").mkdir(parents=True)
         for i in range(70):
             (self.sd / ".thumbnails" / "bulk" / f"f{i}.tmp").write_bytes(b"z")
-        bindir, log = self.wrappers("date", "stat")
+        bindir, log = self.wrappers("date", "stat", "flock")
         result = self.run_script(self.export("script", "trash1"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=71|0", result.stdout)
@@ -124,9 +124,12 @@ class CleanupPerfTest(CleanerSandboxTest):
         lines = log.read_text().splitlines()
         dates = [l for l in lines if l.startswith("date ")]
         stats = [l for l in lines if l.startswith("stat ")]
+        flocks = [l for l in lines if l.startswith("flock ")]
         # Two xargs workers of 64 files each; each worker computes one stamp.
         self.assertEqual(len(dates), 2, dates)
         self.assertEqual(len(stats), 0, stats)
+        # One outer index init lock + one lock per xargs batch, not one flock per file.
+        self.assertEqual(len(flocks), 3, flocks)
 
     def test_delete_selected_trash_reuses_one_timestamp(self):
         self.write_cfg("config.md", "回收站=1\n")
@@ -137,7 +140,7 @@ class CleanupPerfTest(CleanerSandboxTest):
             p = download / f"pkg{i}.apk"
             p.write_bytes(b"apk" * (i + 1))
             device_paths.append(f"/storage/emulated/0/Download/pkg{i}.apk")
-        bindir, log = self.wrappers("date")
+        bindir, log = self.wrappers("date", "flock")
         script = self.export("delete", "apkclean", *device_paths)
         script = self.sandbox(script)
         # The Java-generated selection key is base64 of the device path; mirror
@@ -153,8 +156,12 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len([p for p in trash.iterdir() if p.is_file()]), 3)
         for dev in device_paths:
             self.assertFalse((self.sd / "Download" / Path(dev).name).exists())
-        dates = [l for l in log.read_text().splitlines() if l.startswith("date ")]
+        calls = log.read_text().splitlines()
+        dates = [l for l in calls if l.startswith("date ")]
         self.assertEqual(len(dates), 1, dates)
+        flocks = [l for l in calls if l.startswith("flock ")]
+        self.assertEqual(len(flocks), 2, flocks)  # prelude init + one lock for selected batch
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
     # ------------------------------------------------ round 86 inline metadata / bounded hashing
 
