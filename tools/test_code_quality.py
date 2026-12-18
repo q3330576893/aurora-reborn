@@ -53,6 +53,7 @@ import android.content.res.AssetManager;
 public class Context {
   public static final String NOTIFICATION_SERVICE = "notification";
   public static final String ALARM_SERVICE = "alarm";
+  public static final String POWER_SERVICE = "power";
   public java.io.File getFilesDir() {
     return new java.io.File(System.getProperty("adgod.cfg.dir", "/tmp"));
   }
@@ -92,6 +93,18 @@ public abstract class BroadcastReceiver {
 """,
     "android/content/pm/PackageManager.java": """package android.content.pm;
 public class PackageManager { public static final int PERMISSION_GRANTED = 0; }
+""",
+    "android/os/PowerManager.java": """package android.os;
+public class PowerManager {
+  public static final int PARTIAL_WAKE_LOCK = 1;
+  public WakeLock newWakeLock(int levelAndFlags, String tag) { return new WakeLock(); }
+  public class WakeLock {
+    public void setReferenceCounted(boolean value) {}
+    public void acquire(long timeout) {}
+    public boolean isHeld() { return false; }
+    public void release() {}
+  }
+}
 """,
     "android/os/Build.java": """package android.os;
 public class Build {

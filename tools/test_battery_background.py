@@ -47,15 +47,18 @@ import android.content.res.AssetManager;
 public class Context {
   public static final String NOTIFICATION_SERVICE = "notification";
   public static final String ALARM_SERVICE = "alarm";
+  public static final String POWER_SERVICE = "power";
   public final java.io.File filesDir;
   public android.app.AlarmManager alarmManager;
   public android.app.NotificationManager notificationManager;
+  public android.os.PowerManager powerManager;
   public Context(java.io.File filesDir) { this.filesDir = filesDir; }
   public java.io.File getFilesDir() { return filesDir; }
   public AssetManager getAssets() { return new AssetManager(); }
   public Object getSystemService(String name) {
     if (ALARM_SERVICE.equals(name)) return alarmManager;
     if (NOTIFICATION_SERVICE.equals(name)) return notificationManager;
+    if (POWER_SERVICE.equals(name)) return powerManager;
     return null;
   }
   public int checkSelfPermission(String permission) { return 0; }
@@ -118,6 +121,34 @@ public abstract class BroadcastReceiver {
 """,
     "android/content/pm/PackageManager.java": """package android.content.pm;
 public class PackageManager { public static final int PERMISSION_GRANTED = 0; }
+""",
+    "android/os/PowerManager.java": """package android.os;
+public class PowerManager {
+  public static final int PARTIAL_WAKE_LOCK = 1;
+  public int wakeLocksCreated = 0;
+  public int acquireCount = 0;
+  public int releaseCount = 0;
+  public boolean lastHeld = false;
+  public long lastTimeoutMs = -1L;
+  public String lastTag = "";
+  public WakeLock newWakeLock(int levelAndFlags, String tag) {
+    wakeLocksCreated++;
+    return new WakeLock(tag);
+  }
+  public class WakeLock {
+    private boolean held = false;
+    public WakeLock(String tag) { lastTag = tag; }
+    public void setReferenceCounted(boolean value) {}
+    public void acquire(long timeout) {
+      held = true; lastHeld = true; lastTimeoutMs = timeout; acquireCount++;
+    }
+    public boolean isHeld() { return held; }
+    public void release() {
+      if (!held) throw new IllegalStateException("not held");
+      held = false; lastHeld = false; releaseCount++;
+    }
+  }
+}
 """,
     "android/os/Build.java": """package android.os;
 public class Build {
@@ -269,6 +300,7 @@ public class BatteryHarness {
     Context c = new Context(base);
     c.alarmManager = new AlarmManager();
     c.notificationManager = new android.app.NotificationManager();
+    c.powerManager = new android.os.PowerManager();
     return c;
   }
   static Intent alarmIntent(String id, int retry) {
@@ -450,6 +482,26 @@ public class BatteryHarness {
       System.out.println("runs=" + Cleaner.RunControl.runs);
       System.out.println("title=" + n.title);
       System.out.println("text=" + n.text);
+    } else if ("receiver_wakelock".equals(mode)) {
+      writeCfg(base, "定时任务=1\\n清理垃圾=1\\n垃圾时间=03:15\\n通知=1\\n");
+      Context c = ctx(base);
+      Cleaner.RunControl.runs = 0;
+      Cleaner.RunControl.ok = true;
+      Cleaner.RunControl.timeout = false;
+      Cleaner.RunControl.truncated = false;
+      Cleaner.RunControl.out = "1|2048";
+      Cleaner.RunControl.throwOnRun = false;
+      ScheduleReceiver sr = new ScheduleReceiver();
+      sr.onReceive(c, alarmIntent("trash1", 0));
+      boolean done = sr.lastPending.await(3000);
+      System.out.println("done=" + done);
+      System.out.println("runs=" + Cleaner.RunControl.runs);
+      System.out.println("wake_locks=" + c.powerManager.wakeLocksCreated);
+      System.out.println("acquired=" + c.powerManager.acquireCount);
+      System.out.println("released=" + c.powerManager.releaseCount);
+      System.out.println("held_after=" + c.powerManager.lastHeld);
+      System.out.println("timeout_ms=" + c.powerManager.lastTimeoutMs);
+      System.out.println("tag=" + c.powerManager.lastTag);
     } else if ("notifier_channel_once".equals(mode)) {
       writeCfg(base, "通知=1\\n");
       Context c = ctx(base);
@@ -588,6 +640,17 @@ class BatteryBackgroundTest(unittest.TestCase):
         self.assertEqual(v["title"], "adgod 定时清理完成")
         self.assertIn("下次排程失败", v["text"])
 
+    def test_receiver_holds_partial_wake_lock_and_releases_it(self):
+        v = self.run_harness("receiver_wakelock")
+        self.assertEqual(v["done"], "true")
+        self.assertEqual(v["runs"], "1")
+        self.assertEqual(v["wake_locks"], "1")
+        self.assertEqual(v["acquired"], "1")
+        self.assertEqual(v["released"], "1")
+        self.assertEqual(v["held_after"], "false")
+        self.assertGreaterEqual(int(v["timeout_ms"]), 240000)
+        self.assertEqual(v["tag"], "adgod:schedule-trash1")
+
     def test_notification_channel_created_once_per_process(self):
         v = self.run_harness("notifier_channel_once")
         self.assertEqual(v["channels"], "1")
@@ -631,6 +694,14 @@ class BatteryBackgroundTest(unittest.TestCase):
             self.assertIn(token, recv)
         self.assertIn("pending.finish()", recv)
         self.assertIn("adgod 定时任务已暂停", recv)
+        self.assertIn("PowerManager.PARTIAL_WAKE_LOCK", recv)
+        self.assertIn("lock.acquire(WAKE_LOCK_TIMEOUT_MS)", recv)
+        self.assertIn("if (wakeLock.isHeld()) wakeLock.release()", recv)
+        permissions = {
+            el.attrib.get(android_ns + "name")
+            for el in manifest.findall("uses-permission")
+        }
+        self.assertIn("android.permission.WAKE_LOCK", permissions)
 
         notifier = NOTIFIER.read_text()
         self.assertIn("channelReady", notifier)

@@ -2978,3 +2978,15 @@
    - 新增 `statsRevision`（AtomicLong）：后台清零回调回到主线程时，若期间已有清理任务写入新统计（`runAsync` 统计更新时递增），则不覆盖新数值；prefs 清零与配置写回仍在锁定/原子写路径下完成。
 2. **回归测试**
    - `tools/test_size_startup.py` 新增断言：`init` 不含 `RootEnv.read`/`RootEnv.write`/`统计清零`；启动后台线程先调用 `resetStartupStatsIfRequested` 再读日志；清零 helper 含配置读取、条件判定、revision 校验与原子写；主代码包含 `statsRevision.incrementAndGet()`。
+
+## 第 103 轮（2026-12-18）— 主题 G：定时清理执行期间持有部分唤醒锁
+
+### 改动
+
+1. **`ScheduleReceiver` 在 Doze 下保持 CPU 唤醒直到清理完成**
+   - `goAsync()` 只延长广播接收生命周期，不持有 CPU 唤醒锁；RTC_WAKEUP 闹钟到点后设备可立即重新休眠，90–240 秒的 root 清理可能被挂起或中途丢失，进而触发多次闹钟唤醒与通知。
+   - 后台执行线程先通过 `PowerManager.PARTIAL_WAKE_LOCK` 获取非引用计数唤醒锁（tag `adgod:schedule-<id>`，15 分钟超时兜底），无论成功、失败、异常都在 `finally` 中检查 `isHeld()` 后释放；获取失败只记录日志并继续执行，不阻断任务。
+   - `AndroidManifest.xml` 增加 `android.permission.WAKE_LOCK`（无网络权限保持不变）。
+2. **回归测试**
+   - `tools/test_battery_background.py` 新增 `receiver_wakelock` 场景与 `test_receiver_holds_partial_wake_lock_and_releases_it`：验证定时执行创建 1 个锁、acquire/release 各 1 次、结束后不再持有、超时 ≥ 240s、tag 正确；静态断言权限与释放逻辑存在。
+   - 更新 `test_code_quality.py` 的最小编译 stub（Context.POWER_SERVICE / PowerManager）。
