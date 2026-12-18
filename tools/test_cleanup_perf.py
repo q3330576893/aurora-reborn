@@ -696,6 +696,25 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(any(l.startswith("tr ") for l in calls), calls)
         self.assertTrue(any(l.startswith("base64 -w 0") for l in calls), calls)
 
+    def test_storage_scan_single_awk_per_ranked_item(self):
+        dirs = []
+        for name, size in (("Alpha", 10), ("Beta", 30), ("Gamma", 20)):
+            d = self.sd / name
+            d.mkdir()
+            (d / "f.bin").write_bytes(b"x" * size)
+            dirs.append(d)
+        bindir, log = self.wrappers("awk")
+        result = self.run_script(self.export("script", "storage"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ranked = [l for l in result.stdout.splitlines() if " MB " in l]
+        self.assertEqual(len(ranked), 3, result.stdout)
+        for d in dirs:
+            self.assertTrue(any(str(d) in l for l in ranked), (str(d), ranked))
+        self.assertRegex(ranked[0], r"^[0-9]+\.[0-9] MB ")
+        awk_calls = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
+        # One formatted-size/bar awk plus one display-escaping awk per ranked item.
+        self.assertLessEqual(len(awk_calls), 6, awk_calls)
+
     def test_storage_scan_base64_wrap_fallback_still_works(self):
         import shlex
         import shutil

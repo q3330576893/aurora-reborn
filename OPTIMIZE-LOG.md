@@ -2890,3 +2890,26 @@
 
 - `storageScan` 每项大小提取用 `awk 'NR==1{print $1}'`，展示 TOP30 每项还各 fork 两次 `awk` 计算条与 MB，可用 shell `read` 与一次 awk 合并。
 - `corpseScan` 报告/勾选列表仍逐目录 `du -sk`（报告带 `timeout 10` 保护，需保留单目录超时语义）。
+
+## 第 98 轮（2026-12-18）— 主题 A/H：存储分析去逐项 awk 进程
+
+### 调研
+
+- 接续第 97 轮后续项：`storageScan` 每个一级项目的 `du -sb` 输出大小用 `awk 'NR==1{print $1; exit}'` 读取；TOP30 展示循环里每项还各 fork 两次 `awk`（条形与 MB）。一级项目通常有限但 TOP30 固定上限，每项 3 次 awk 启动仍是可观常数开销。
+- 大小提取改为 shell 内建 `read -r sz adgod_du_rest < "$T/du"`（默认 IFS 同时按 TAB/空格切分首行，与 awk NR==1 取第一字段一致）；条形与 MB 合并到一次 `awk` 输出 `"%.1f %s"`，用 `set --` 读入两个变量，展示格式与条长公式不变。
+
+### 改动
+
+- `Cleaner.java` 的 `storageScan` 去掉每项大小 awk 与两次展示 awk，合计每项 awk 从 4 次降为 2 次（1 次格式 + 1 次路径清洗）。
+- `test_cleanup_perf.py` 新增 1 项契约：3 个一级目录的 TOP 列表仍是 3 行、路径与 `%8.1f MB` 格式不变，awk 调用不超过 6 次（旧实现为 12 次）。
+
+### 验证
+
+- HEAD（第 97 轮）副本上旧实现 awk 调用 12 次，契约失败；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：202 项 unittest（cleanup_perf 48、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- `dbScript` 的 `xargs -0 -n 1 sh -c` 为每个数据库启动一次 shell，可改为按批（如 -n 16）循环处理，sqlite3 仍逐库调用。
+- `corpseScan` 勾选列表仍逐目录 `du -sk`，可接入批量 du + 行数对齐回退（报告端带 `timeout 10`，需另评估）。
