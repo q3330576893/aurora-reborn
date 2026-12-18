@@ -2597,3 +2597,39 @@
 
 - `ListEmptyState` 已加 `liveRegion`，但「正在扫描」到「没有匹配」之间若同一节点直接换文案，部分 TalkBack 版本只在内容真正变化时才播报；需确认空态在列表中间被移除/重建时的播报行为。
 - 回收站与确认框的破坏性动作仍只有金色/文字区分，SD Maid 的做法是错误色 + 默认焦点落取消，可作下一轮候选。
+
+## 第 86 轮（2026-12-18）— 主题 A：清理引擎免逐文件 stat、重复哈希分片并行
+
+### 接续核对与改动
+
+接单时工作区已有半成品（`Cleaner.java`、`tools/test_cleanup_perf.py` 已改，`tools/bench_cleanup.py` 未跟踪）。审查后确认方向正确，补了一处小回归（失效链接勾选扫描丢失存储根 `[ -d ]` 保护）并补齐基准与记录。
+
+1. **`find -printf` 能力探测（每个脚本最多一次 fork，结果缓存进 `ADGOD_PF`）**
+   - 新增 `adgod_pf()`，只在真正需要内联大小/路径时探测；不支持 `-printf` 时所有路径都有 `stat` 回退，口径与原实现一致。
+2. **分析扫描免逐文件 stat**
+   - `dupScan` 与 `bigFiles` 改用 `collectSizes()`：支持 `-printf` 时一次 `find -printf '%s\t%p\n'` 直接产出 `大小<TAB>路径`，删掉逐文件 `stat` 子进程与 `xargs` 外壳。
+3. **勾选扫描内联大小（NUL 记录，保持特殊文件名）**
+   - `selectionFind` 在支持时输出 `S大小<TAB>路径\0`，`selectionWorker` 用 `adgod_rec` 解析出 `$sz`/`$f`；不支持时退回裸路径 + 逐文件 `stat`。换行/TAB/反斜杠路径回归一致。
+   - `brokenlink` 勾选不走 `stat`（链接固定报 0），保留存储根存在性保护。
+4. **同大小候选 4 路分片并行哈希**
+   - 新增 `hashShards()`：4 个后台 worker 各读一遍候选表，只处理行号 `% 4 == k` 的行，`wait` 后按原顺序合并再 `sort`，输出分组顺序与串行版一致；逐 PID 检查退出码，解码/哈希/写入失败直接中止且不输出 `ADGOD_SCAN_DONE`。
+   - 用 `ADGOD_TAB` 变量替代 `IFS=$(printf '\t')`，去掉每文件一次命令替换 fork；`sha256sum < "$f"` 省掉 `cut`。
+5. **基准工具**
+   - 新增 `tools/bench_cleanup.py`，用 `--baseline-ref HEAD` 对比提交版与工作区版的真实生成脚本；同一合成树、工具包装器计数、校验输出摘要一致。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**21 项通过**（新增 6 项覆盖内联大小、无 `-printf` 回退、哈希/分片写入失败、大文件回退一致）。
+- 串行全部 `tools/test_*.py` 均 rc=0：168 项 unittest（UI 76），`test_glass_render.py` ALL PASS，`test_module_installer.py --check` 通过。
+- `tools/bench_cleanup.py --baseline-ref HEAD --files 48 --repeat 5`（合成树 56 个 >1MB 文件）：
+  - `dupscan:script`：median 920.6ms → 464.4ms，`stat` 56→0、`cut` 56→0，输出摘要一致。
+  - `dupscan:scanlist`：median 1986.0ms → 1371.9ms，`stat` 56→0、`cut` 56→0，输出摘要一致。
+  - `bigfiles:script`：median 259.5ms → 38.2ms，`stat` 56→0，输出摘要一致。
+  - `brokenlink:scanlist`：median 322.7ms → 298.7ms，工具计数与输出一致。
+  - 宿主 wall time 波动明显（同一无关任务两次运行可差数倍），`emptydir:estimate` 本轮无代码路径变化但两次分别出现快/慢两个方向，因此耗时只作参考；`stat`/`cut`/`xargs` 计数与输出摘要为确定性证据。
+- `git diff --check` 通过。未做真机 Android toybox `find -printf '\0'` 兼容性验证。
+
+### 后续
+
+- 真机确认 toybox `find -printf` 对 `\0`/`%s`/`%p` 的实际行为；若 `\0` 不支持需换记录分隔方案。
+- 可选继续：`hashShards` 分片数/并发度调参、回收站模式并行写索引的可行性。

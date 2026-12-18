@@ -156,6 +156,88 @@ class CleanupPerfTest(CleanerSandboxTest):
         dates = [l for l in log.read_text().splitlines() if l.startswith("date ")]
         self.assertEqual(len(dates), 1, dates)
 
+    # ------------------------------------------------ round 86 inline metadata / bounded hashing
+
+    def test_selection_inline_sizes_skip_stat_and_probe_once(self):
+        download = self.sd / "Download"
+        download.mkdir()
+        expected = set()
+        for i in range(70):
+            p = download / f"空格\t反\\斜\n{i}.apk"
+            p.write_bytes(b"apk" * (i + 1))
+            expected.add(str(p))
+        bindir, log = self.wrappers("find", "stat")
+        result = self.run_script(self.export("scanlist", "apkclean"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), expected)
+        self.assertEqual(len(self.find_calls(log)), 2)  # one capability probe
+        self.assertFalse(any(l.startswith("stat ") for l in log.read_text().splitlines()))
+        sizes = {base64.b64decode(line.split("\t")[2]).decode(): int(line.split("\t")[1])
+                 for line in result.stdout.splitlines() if line.startswith("ADGOD_ITEM_B64\t")}
+        self.assertEqual(sizes, {str(p): p.stat().st_size for p in download.iterdir()})
+
+    def test_selection_without_find_printf_falls_back_to_stat(self):
+        import shlex
+        import shutil
+        download = self.sd / "Download"
+        download.mkdir()
+        paths = [download / "换行\n.apk", download / "tab\t.apk"]
+        for p in paths:
+            p.write_bytes(b"apk")
+        bindir, log = self.wrappers("stat")
+        wrapper = bindir / "find"
+        wrapper.write_text("#!/bin/sh\nfor a do [ \"$a\" != -printf ] || exit 1; done\nexec "
+                           + shlex.quote(shutil.which("find")) + ' "$@"\n')
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("scanlist", "apkclean"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), set(map(str, paths)))
+        self.assertEqual(sum(l.startswith("stat ") for l in log.read_text().splitlines()), 2)
+
+    def test_dupscan_inline_metadata_and_fallback_agree(self):
+        self.make_duplicate_tree(include_newline=True)
+        bindir, log = self.wrappers("stat", "cut", "sha256sum")
+        script = self.export("scanlist", "dupscan")
+        fast = self.run_script(script, bindir)
+        self.assertEqual(fast.returncode, 0, fast.stderr)
+        calls = log.read_text().splitlines()
+        self.assertFalse(any(l.startswith(("stat ", "cut ")) for l in calls), calls)
+        self.assertEqual(sum(l.startswith("sha256sum ") for l in calls), 11)
+        fallback = self.run_script("ADGOD_PF=0; " + script)
+        self.assertEqual(fallback.returncode, 0, fallback.stderr)
+        self.assertEqual(fast.stdout, fallback.stdout)
+
+    def test_dupscan_hash_failure_never_reports_complete_scan(self):
+        self.make_duplicate_tree()
+        bindir, _ = self.wrappers("sha256sum")
+        (bindir / "sha256sum").write_text("#!/bin/sh\nexit 7\n")
+        result = self.run_script(self.export("scanlist", "dupscan"), bindir)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("ADGOD_SCAN_DONE", result.stdout)
+        self.assertEqual(self.parse_scan_items(result.stdout), set())
+
+    def test_dupscan_shard_write_failure_never_reports_complete_scan(self):
+        self.make_duplicate_tree()
+        script = self.export("scanlist", "dupscan")
+        self.assertIn('>> "$T/hashed.$k"', script)
+        script = script.replace('>> "$T/hashed.$k"', '>> "$T/missing/hashed.$k"')
+        result = self.run_script(script)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("ADGOD_SCAN_DONE", result.stdout)
+
+    def test_bigfiles_inline_metadata_matches_fallback(self):
+        self.write_cfg("scan.md", "大文件阈值MB=1\n")
+        p = self.sd / "large.bin"
+        p.write_bytes(b"b" * 1200000)
+        bindir, log = self.wrappers("stat")
+        script = self.export("script", "bigfiles")
+        fast = self.run_script(script, bindir)
+        self.assertEqual(fast.returncode, 0, fast.stderr)
+        self.assertIn(str(p), fast.stdout)
+        self.assertFalse(log.exists(), "inline find metadata must not spawn stat")
+        fallback = self.run_script("ADGOD_PF=0; " + script)
+        self.assertEqual(fast.stdout, fallback.stdout)
+
     # ------------------------------------------------ round 10 merged find passes
 
     def find_calls(self, log):
