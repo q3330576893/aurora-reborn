@@ -2627,3 +2627,28 @@
 
 - `adgod_rm_list` 预估与删除仍逐文件 fork `stat`（文件清理主路径），可评估用 `find -printf` 内联大小或批量 `stat` 降到每批一次。
 - `trashScript` 的 `Android/data/*/cache` 广扫与 blacklist 显式 cache 根重叠，预估模式会重复计数，真实删除第二次因文件已不存在而跳过；下一步应统一去重候选或跳过被广扫覆盖的显式根。
+
+## 第 87 轮（2026-12-18）— 主题 A/H：清理清单按批统计大小，消除逐文件 stat
+
+### 调研
+
+- 接续第 86 轮对 fclones/MIT `group.rs`、SD Maid SE `ChecksumSleuth.kt` 的阅读，以及 toybox `toys/other/stat.c:179-192`（多文件参数逐行输出）与 `xargs.c` 的 `-0 -n 64 -P 4` 语义：清理主路径 `adgod_rm_list` 仍对每个候选 fork 一次 `stat`；toybox `stat -c %s -- FILE...` 支持一批文件输出逐个大小行，可用输出行数等于参数数做对齐守卫，失配时回退旧逐文件口径。
+- 并行子代理（max 推理） `r87-review/r87-trash-dedupe/r87-next` 已启动，用于审查本轮批量 stat 与下一轮候选去重/空目录扫描；本轮实现与断言先由主代理根据既有沙盒工具完成。
+
+### 改动
+
+- `Cleaner.java` 新增 `rmListBatchBody(boolean estimate)`：每批 xargs 64 个文件先用一次 `stat -c %s -- "$@"` 写入临时文件 `$T/sz.$$`，用 `awk END{print NR}` 校验行数严格等于参数个数；对齐时逐行读取大小并与位置参数 `shift` 消费，失配（文件在扫描后消失、`stat` 不支持批量或选项、无输出）时回退原逐文件 `stat`/`wc -c` 口径。
+- `adgod_rm_list` 预估分支与永久删除分支改用 `ADGOD_RM_TMP="$T" xargs ... rmListBatchBody(...)`；回收站分支保持原样（不调用 stat、每批一次 `date`、串行/现有的锁与索引写入路径不变），`SKIP_CASE`/白名单继续在大小输出/删除前执行，统计字节口径不变。
+- 批量路径临时文件按 worker PID 隔离并在批结束时删除；`SKIP_CASE` 中 `continue` 仍位于 while/for 循环内，未引入函数内 continue 语义差异。
+- `test_cleanup_perf.py` 新增 3 项契约：130 个文件预估只需 3 次 `stat`（ceil(130/64)）且 `STAT` 字节准确、130 个文件删除同样 3 次且结果与预估一致、批量 stat 失败时回退逐文件 1 次批量失败 + 3 次逐文件且统计仍正确。
+
+### 验证
+
+- 新契约先在 HEAD（第 86 轮）复现失败：旧实现 130 文件分别调用 130 次 `stat`，回退测试仅 3 次无批量尝试；实现后通过。
+- `test_cleanup_perf.py`：25 项全部通过；待本轮结束前串行执行全部 12 个 `tools/*.py` 回归。
+- 未做 Android/toybox 真机验收；批量 `stat` 的 `--` 支持与 `awk` 依赖与仓内现有脚本一致。未改版本、不发包、不 push。
+
+### 后续
+
+- `trashScript` 的广扫与显式黑名单/内置根重叠导致预估重复计数；下一轮做候选去重或覆盖根剪枝。
+- `emptyDirScript` 最多 3 次全存储 `find`，可评估一次 `-depth -empty` 收集后循环删除或利用删除后目录状态减少遍历。

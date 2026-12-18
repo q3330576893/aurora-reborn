@@ -291,6 +291,70 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertEqual(fast.stdout, fallback.stdout)
 
+    # ------------------------------------------------ round 87 batched stat for cleanup lists
+
+    def test_rm_list_estimate_batches_stat_per_chunk(self):
+        thumb = self.sd / ".thumbnails"
+        thumb.mkdir()
+        total = 0
+        for i in range(130):
+            size = i + 1
+            (thumb / f"f{i}.tmp").write_bytes(b"x" * size)
+            total += size
+        bindir, log = self.wrappers("stat")
+        result = self.run_script(self.export("estimate", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=130|{total}", result.stdout)
+        stats = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
+        self.assertEqual(len(stats), 3, stats[:5])
+
+    def test_rm_list_delete_batches_stat_and_matches_estimate(self):
+        self.write_cfg("config.md", "回收站=0\n")
+        thumb = self.sd / ".thumbnails"
+        thumb.mkdir()
+        total = 0
+        for i in range(130):
+            size = i + 1
+            (thumb / f"f{i}.tmp").write_bytes(b"x" * size)
+            total += size
+        estimate = self.run_script(self.export("estimate", "trash1"))
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn(f"STAT=130|{total}", estimate.stdout)
+        bindir, log = self.wrappers("stat")
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=130|{total}", result.stdout)
+        self.assertEqual(list(thumb.iterdir()), [])
+        stats = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
+        self.assertEqual(len(stats), 3, stats[:5])
+
+    def test_rm_list_batch_stat_failure_falls_back_to_per_file(self):
+        import shlex
+        import shutil
+        thumb = self.sd / ".thumbnails"
+        thumb.mkdir()
+        total = 0
+        for i in range(3):
+            size = i + 1
+            (thumb / f"f{i}.tmp").write_bytes(b"x" * size)
+            total += size
+        real_stat = shutil.which("stat")
+        bindir, log = self.wrappers("stat")
+        wrapper = bindir / "stat"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'stat %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "for a do [ \"$a\" != \"--\" ] || exit 1; done\n"
+            f"exec {shlex.quote(real_stat)} \"$@\"\n"
+        )
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("estimate", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=3|{total}", result.stdout)
+        stats = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
+        self.assertEqual(len(stats), 4, stats)
+        self.assertIn(" -- ", stats[0])
+
     # ------------------------------------------------ round 10 merged find passes
 
     def find_calls(self, log):

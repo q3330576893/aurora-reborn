@@ -310,6 +310,31 @@ public final class Cleaner {
     }
 
     /**
+     * adgod_rm_list 的按批大小统计脚本：每批 64 个文件先一次 `stat -c %s -- "$@"`
+     * 读取全部大小；输出行数等于参数个数时与位置参数对齐消费；有文件消失或 stat
+     * 不支持批量/选项时回退旧逐文件口径，保证字节统计与删除结果不变。
+     */
+    private static String rmListBatchBody(boolean estimate) {
+        String fallbackSize = estimate
+            ? "adgod_sz=$(stat -c %s \"$f\" 2>/dev/null) || adgod_sz=$(wc -c < \"$f\" 2>/dev/null) || adgod_sz=0; "
+            : "adgod_sz=$(stat -c %s \"$f\" 2>/dev/null) || adgod_sz=0; ";
+        String emit = estimate
+            ? "printf \"1 %s\\n\" \"$adgod_sz\""
+            : "if rm -f \"$f\" 2>/dev/null; then printf \"1 %s\\n\" \"$adgod_sz\"; fi";
+        return "adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_n=$#; adgod_bok=0; "
+            + "stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "
+            + "adgod_sn=$(awk 'END{print NR}' \"$adgod_sf\" 2>/dev/null); "
+            + "case \"$adgod_sn\" in ''|*[!0-9]*) adgod_sn=0;; esac; "
+            + "if [ \"$adgod_n\" -gt 0 ] && [ \"$adgod_sn\" = \"$adgod_n\" ]; then adgod_bok=1; fi; "
+            + "if [ \"$adgod_bok\" = 1 ]; then "
+            +   "while IFS= read -r adgod_sz; do f=$1; shift; [ -f \"$f\" ] || continue; " + SKIP_CASE
+            +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; " + emit + "; done < \"$adgod_sf\"; "
+            + "else for f in \"$@\"; do [ -f \"$f\" ] || continue; " + SKIP_CASE + fallbackSize
+            +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; " + emit + "; done; fi; "
+            + "rm -f \"$adgod_sf\" 2>/dev/null; ";
+    }
+
+    /**
      * 公共 shell 前奏。trash=true 时删除改为移入 /storage/emulated/0/.adgod-trash，
      * 并在应用私有目录记录 Base64 路径索引，设置页可恢复/清空。
      * 回收站模式串行执行，避免并行写索引互相覆盖。
@@ -331,17 +356,16 @@ public final class Cleaner {
             + "adgod_rm_list() { adgod_l=$1; adgod_r=$2; [ -s \"$adgod_l\" ] || return 0; "
             +   "adgod_p=''; if [ \"$ADGOD_TRASH\" != 1 ] && printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then adgod_p='-P 4'; fi; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then "
-            +     "xargs -0 -n 64 $adgod_p sh -c 'for f in \"$@\"; do [ -f \"$f\" ] || continue; "
-            +       SKIP_CASE
-            +       "sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=$(wc -c < \"$f\" 2>/dev/null) || sz=0; case \"$sz\" in *[!0-9]*|\"\") sz=0;; esac; printf \"1 %s\\n\" \"$sz\"; done' sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; return 0; "
+            +     "ADGOD_RM_TMP=\"$T\" xargs -0 -n 64 $adgod_p sh -c " + q(rmListBatchBody(true))
+            +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; return 0; "
             +   "fi; "
-            +   "xargs -0 -n 64 $adgod_p sh -c " + q((trash ? trashShellFunctions() : "")
-            +     "i=0; adgod_stamp=''; for f in \"$@\"; do [ -f \"$f\" ] || continue; " + SKIP_CASE
-            +     "if [ \"$ADGOD_TRASH\" = 1 ]; then [ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; "
-            +       "if adgod_trash_move \"$f\" \"$dest\"; then printf \"1 0\\n\"; fi; "
-            +     "else sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=0; case \"$sz\" in *[!0-9]*|\"\") sz=0;; esac; "
-            +       "if rm -f \"$f\" 2>/dev/null; then printf \"1 %s\\n\" \"$sz\"; fi; fi; done")
+            +   "if [ \"$ADGOD_TRASH\" = 1 ]; then xargs -0 -n 64 $adgod_p sh -c "
+            +     q((trash ? trashShellFunctions() : "") + "i=0; adgod_stamp=''; for f in \"$@\"; do [ -f \"$f\" ] || continue; " + SKIP_CASE
+            +       "[ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; "
+            +       "if adgod_trash_move \"$f\" \"$dest\"; then printf \"1 0\\n\"; fi; done")
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; "
+            +   "else ADGOD_RM_TMP=\"$T\" xargs -0 -n 64 $adgod_p sh -c " + q(rmListBatchBody(false))
+            +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; fi; "
             + "}; "
             + "adgod_rmdir_list() { adgod_l=$1; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then xargs -0 -n 64 sh -c 'for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
