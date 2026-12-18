@@ -1722,9 +1722,17 @@ private fun Modifier.glassRim(live: Boolean): Modifier {
 
 // 按下 90ms 回弹到 0.94（弹簧松手），底色插值只发生在绘制阶段，避免整页重组。
 @Composable
-private fun FlatButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+private fun FlatButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    destructive: Boolean = false,
+    onClick: () -> Unit,
+) {
     val source = remember { MutableInteractionSource() }
     val press = pressProgress(source)
+    val backgroundColor = if (destructive) MochiTheme.colorScheme.error else Gold
+    val contentColor = if (destructive) MochiTheme.colorScheme.error else GoldLight
     Box(
         modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .graphicsLayer {
@@ -1737,7 +1745,7 @@ private fun FlatButton(text: String, modifier: Modifier = Modifier, enabled: Boo
             .padding(vertical = 5.dp)
             .drawBehind {
                 drawRoundRect(
-                    color = Gold.copy(alpha = 0.14f + 0.18f * press.value),
+                    color = backgroundColor.copy(alpha = 0.14f + 0.18f * press.value),
                     cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
                 )
             }
@@ -1745,7 +1753,7 @@ private fun FlatButton(text: String, modifier: Modifier = Modifier, enabled: Boo
         contentAlignment = Alignment.Center,
     ) {
         Text(text, style = MochiTheme.textStyles.footnote,
-            color = if (enabled) GoldLight else GoldLight.copy(alpha = 0.45f))
+            color = if (enabled) contentColor else contentColor.copy(alpha = 0.45f))
     }
 }
 
@@ -1874,7 +1882,7 @@ private fun LogCard(state: AppState, header: String = "执行日志") {
             ) {
                 FlatButton("复制最近") { state.copyLog() }
                 FlatButton("日志预览") { state.openFullLog() }
-                FlatButton("清空全部") { state.confirmClearLog() }
+                FlatButton("清空全部", destructive = true) { state.confirmClearLog() }
             }
         }
     }
@@ -2397,7 +2405,7 @@ private fun SelectionDeleteButton(
     visibleRows: List<ScanItem>,
     modifier: Modifier = Modifier,
 ) {
-    FlatButton("删除勾选项", modifier, enabled = batch.checked.isNotEmpty() && !state.running) {
+    FlatButton("删除勾选项", modifier, enabled = batch.checked.isNotEmpty() && !state.running, destructive = true) {
         state.deleteSelected(batch, visibleRows)
     }
 }
@@ -3092,7 +3100,7 @@ private fun TrashSelectionToggle(state: AppState) {
 private fun TrashActionButton(state: AppState, restore: Boolean, modifier: Modifier = Modifier) {
     val hasSelection by remember(state) { derivedStateOf { state.trashChecked.any { it } } }
     FlatButton(if (restore) "恢复勾选" else "永久删除", modifier,
-        enabled = hasSelection && !state.running) { state.trashSelected(restore) }
+        enabled = hasSelection && !state.running, destructive = !restore) { state.trashSelected(restore) }
 }
 
 @Composable

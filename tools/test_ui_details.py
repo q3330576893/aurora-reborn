@@ -384,7 +384,7 @@ class UiDetailsTest(unittest.TestCase):
         self.assertLess(layer, clickable)
         self.assertLess(clickable, fill)
         self.assertIn("val scale = 1f - 0.06f * press.value", button)
-        self.assertIn("Gold.copy(alpha = 0.14f + 0.18f * press.value)", button)
+        self.assertIn("backgroundColor.copy(alpha = 0.14f + 0.18f * press.value)", button)
         self.assertEqual(button.count("pressProgress(source)"), 1)
         self.assertNotIn("background(", button)
         self.assertNotIn("Modifier.size", button)
@@ -1774,6 +1774,29 @@ class UiDetailsTest(unittest.TestCase):
         self.assertEqual(actions.count("minHeight = 48.dp"), 2)
         for forbidden in ("state.saveConfig()", "RootShell", "RootEnv", "File(", "maxLines =", "TextOverflow", "Modifier.weight"):
             self.assertNotIn(forbidden, rule)
+
+    def test_round72_destructive_entry_points_have_explicit_tone_and_keep_confirmation(self):
+        main = MAIN.read_text()
+        button = extract_fun_body(main, "FlatButton", marker="private fun ")
+        self.assertIn("destructive: Boolean = false", button)
+        self.assertIn("val backgroundColor = if (destructive) MochiTheme.colorScheme.error else Gold", button)
+        self.assertIn("val contentColor = if (destructive) MochiTheme.colorScheme.error else GoldLight", button)
+        self.assertIn("backgroundColor.copy(alpha = 0.14f + 0.18f * press.value)", button)
+        self.assertIn("if (enabled) contentColor else contentColor.copy(alpha = 0.45f)", button)
+        self.assertIn("enabled = enabled", button)
+        self.assertIn("role = Role.Button, onClick = onClick", button)
+        delete = extract_fun_body(main, "SelectionDeleteButton", marker="private fun ")
+        self.assertIn("destructive = true", delete)
+        self.assertIn("state.deleteSelected(batch, visibleRows)", delete)
+        trash = extract_fun_body(main, "TrashActionButton", marker="private fun ")
+        self.assertIn("destructive = !restore", trash)
+        self.assertIn("state.trashSelected(restore)", trash)
+        card = extract_fun_body(main, "LogCard", marker="private fun ")
+        self.assertIn('FlatButton("清空全部", destructive = true) { state.confirmClearLog() }', card)
+        self.assertNotIn("state.clearLog()", card)
+        for action in (delete, trash, card):
+            self.assertNotIn("RootShell.run", action)
+        self.assertNotIn("rememberInfiniteTransition", button)
 
     def test_round70_directory_navigation_reflows_separately_from_close(self):
         folder = extract_fun_body(MAIN.read_text(), "FolderDialog", marker="private fun ")
