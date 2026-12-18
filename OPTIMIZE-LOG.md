@@ -3831,3 +3831,27 @@
 - `adgod_consume_index` 永久删除与 `trashListScript` 仍逐项 `du -sb`，可评估保持失败/顺序语义的批量统计。
 - 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
 - `LiquidBottomTabs` 回退路径仍每帧计算 `Offset/Size/CornerRadius`（值类无堆分配）与 `pillHeight.toPx()`，可评估按 density 预计算高度/圆角。
+
+## 第 137 轮（2026-12-19）— 主题 A：xargs 工作批聚合计数，移除输出行放大与 wc -l
+
+### 调研
+
+- `adgod_rm_list` 的 stat/删除批次 worker 每删一个文件输出一行 `1 <size>`，再由父进程 `adgod_sum` 逐行累加；大目录会放大 xargs 管道写入与 shell read 循环。
+- `adgod_rmdir_list`、空目录清理、`trashScript` 空目录爬升、`adgod_mv_list` 与 `dbScript` 的 worker 均逐个输出 `echo 1` 后接 `| wc -l`，每个任务多起一个 `wc` 进程并让输出行数随条目线性放大。
+
+### 改动
+
+- `Cleaner.java` 前奏新增 `adgod_sum_count`（读取 `"<count> <ignored>"` 行并写入 `ADGOD_COUNT_SUM`，无命令替换子壳）。
+- `rmListBatchBody` 与回收站移动批次 worker：在单个 xargs 批次内累加成功数量/字节，批次结束只输出一行 `"<count> <bytes>"`；`adgod_sum` 汇总口径不变。
+- `adgod_rmdir_list`（预估/删除）、`adgod_mv_list`、`trashScript` 空目录爬升、`emptyScript` 空目录清理、`dbScript` 优化批次：worker 批次内累加，批次结束输出一行计数；父 shell 重定向到 `$T/cnt.$$` 后用 `adgod_sum_count` 直接求和，移除全部 `| wc -l`。
+- `tools/test_cleanup_perf.py`：新增 `test_batch_workers_aggregate_counts_and_skip_wc` 覆盖回收站预估与文件整理移动；扩展 sjk/empty 测试用 `wc` wrapper 断言不再调用 `wc -l`。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）通过；`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；rm/rmdir/mv/db 计数由现有统计断言和新聚合测试共同覆盖；未改版本、不发包、不 push。
+
+### 后续
+
+- `adgod_rm_list` 的并行探测仍每次调用跑一次 `xargs -P 1 true`，可在 prelude 内缓存能力结果。
+- `dex2Script` 结束仍创建/清理临时目录；`deleteSelectedScript` 复验扫描仍整体重跑 `scanListScript`。

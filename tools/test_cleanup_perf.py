@@ -1113,7 +1113,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         dbdir.mkdir(parents=True)
         for i in range(18):
             (dbdir / f"db{i}.db").write_bytes(b"SQLite format 3\x00" + b"x" * 10)
-        bindir, log = self.wrappers("sh", "stat", "tr")
+        bindir, log = self.wrappers("sh", "stat", "tr", "wc")
         sqlite = bindir / "sqlite3"
         sqlite.write_text(
             "#!/bin/sh\n"
@@ -1130,6 +1130,35 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len([l for l in calls if l.startswith("sqlite3 ")]), 18, calls)
         self.assertLessEqual(len([l for l in calls if l.startswith("sh ")]), 2, calls)
         self.assertFalse(any(l.startswith("tr -d") for l in calls), calls)
+        self.assertFalse(any(l.startswith("wc -l") for l in calls), calls)
+
+    # ------------------------------------------------ round 137 aggregate batch counts
+
+    def test_batch_workers_aggregate_counts_and_skip_wc(self):
+        thumb = self.sd / ".thumbnails"
+        thumb.mkdir()
+        for i in range(3):
+            (thumb / f"f{i}.tmp").write_bytes(b"x" * (i + 1))
+        src = self.sd / "Download" / "src"
+        dst = self.sd / "Download" / "dst"
+        src.mkdir(parents=True)
+        dst.mkdir(parents=True)
+        (src / "a.txt").write_text("a")
+        (src / "b.txt").write_text("b")
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/src|/storage/emulated/0/Download/dst\n")
+        bindir, log = self.wrappers("wc")
+        estimate = self.run_script(self.export("estimate", "trash1"), bindir)
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=3|6", estimate.stdout)
+        moved = self.run_script(self.export("script", "guilei"), bindir)
+        self.assertEqual(moved.returncode, 0, moved.stderr)
+        self.assertIn("STAT=2|0", moved.stdout)
+        self.assertTrue((dst / "a.txt").exists())
+        self.assertTrue((dst / "b.txt").exists())
+        self.assertFalse((src / "a.txt").exists())
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse(any(l.startswith("wc -l") for l in calls), calls)
 
     # ------------------------------------------------ round 101 wc trim and empty dir pass merge
 
@@ -1138,7 +1167,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         (cache / "sub").mkdir(parents=True)
         common = self.sd / ".cache"
         (common / "empty_sub").mkdir(parents=True)
-        bindir, log = self.wrappers("tr", "xargs")
+        bindir, log = self.wrappers("tr", "xargs", "wc")
         estimate = self.run_script(self.export("estimate", "empty"), bindir)
         self.assertEqual(estimate.returncode, 0, estimate.stderr)
         self.assertIn("STAT=2|0", estimate.stdout)
@@ -1149,6 +1178,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse((common / "empty_sub").exists())
         calls = log.read_text().splitlines()
         self.assertFalse(any(l.startswith("tr ") for l in calls), calls)
+        self.assertFalse(any(l.startswith("wc -l") for l in calls), calls)
         self.assertEqual(len([l for l in calls if l.startswith("xargs ")]), 2, calls)
 
     # ------------------------------------------------ round 93 empty dir single find pass

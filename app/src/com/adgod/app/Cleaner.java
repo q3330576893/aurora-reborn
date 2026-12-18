@@ -355,9 +355,9 @@ public final class Cleaner {
             ? "adgod_sz=$(stat -c %s \"$f\" 2>/dev/null) || adgod_sz=$(wc -c < \"$f\" 2>/dev/null) || adgod_sz=0; "
             : "adgod_sz=$(stat -c %s \"$f\" 2>/dev/null) || adgod_sz=0; ";
         String emit = estimate
-            ? "printf \"1 %s\\n\" \"$adgod_sz\""
-            : "if rm -f \"$f\" 2>/dev/null; then printf \"1 %s\\n\" \"$adgod_sz\"; fi";
-        return "adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_n=$#; adgod_bok=0; "
+            ? "adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz))"
+            : "if rm -f \"$f\" 2>/dev/null; then adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); fi";
+        return "adgod_on=0; adgod_ob=0; adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_n=$#; adgod_bok=0; "
             + "stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "
             + "adgod_sn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_sn=$((adgod_sn+1)); done < \"$adgod_sf\"; "
             + "case \"$adgod_sn\" in ''|*[!0-9]*) adgod_sn=0;; esac; "
@@ -367,6 +367,7 @@ public final class Cleaner {
             +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; " + emit + "; done < \"$adgod_sf\"; "
             + "else for f in \"$@\"; do [ -f \"$f\" ] || continue; " + SKIP_CASE + fallbackSize
             +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; " + emit + "; done; fi; "
+            + "if [ \"$adgod_on\" -gt 0 ]; then printf \"%s %s\\n\" \"$adgod_on\" \"$adgod_ob\"; fi; "
             + "rm -f \"$adgod_sf\" 2>/dev/null; ";
     }
 
@@ -389,6 +390,7 @@ public final class Cleaner {
             + tabVar()
             + "adgod_sum() { adgod_n=0; adgod_b=0; while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; case \"$adgod_y\" in ''|*[!0-9]*) adgod_y=0;; esac; adgod_n=$((adgod_n+adgod_x)); adgod_b=$((adgod_b+adgod_y)); done < \"$1\" 2>/dev/null; echo \"$adgod_n $adgod_b\"; }; "
             + "adgod_count() { [ -s \"$1\" ] || { echo 0; return 0; }; adgod_cc=$(tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c); echo \"${adgod_cc##* }\"; }; "
+            + "adgod_sum_count() { adgod_sc=0; if [ -r \"$1\" ]; then while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; adgod_sc=$((adgod_sc+adgod_x)); done < \"$1\"; fi; ADGOD_COUNT_SUM=$adgod_sc; }; "
             + "adgod_rm_list() { adgod_l=$1; adgod_r=$2; [ -s \"$adgod_l\" ] || return 0; "
             +   "adgod_p=''; if [ \"$ADGOD_TRASH\" != 1 ] && printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then adgod_p='-P 4'; fi; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then "
@@ -396,27 +398,31 @@ public final class Cleaner {
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; return 0; "
             +   "fi; "
             +   "if [ \"$ADGOD_TRASH\" = 1 ]; then xargs -0 -n 64 $adgod_p sh -c "
-            +     q((trash ? trashShellFunctions() : "") + "adgod_lock_index || exit 1; i=0; adgod_stamp=''; for f in \"$@\"; do [ -f \"$f\" ] || continue; " + SKIP_CASE
+            +     q((trash ? trashShellFunctions() : "") + "adgod_lock_index || exit 1; adgod_on=0; i=0; adgod_stamp=''; for f in \"$@\"; do [ -f \"$f\" ] || continue; " + SKIP_CASE
             +       "[ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; "
-            +       "if adgod_trash_move_locked \"$f\" \"$dest\"; then printf \"1 0\\n\"; fi; done; adgod_unlock_index")
+            +       "if adgod_trash_move_locked \"$f\" \"$dest\"; then adgod_on=$((adgod_on+1)); fi; done; if [ \"$adgod_on\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_on\"; fi; adgod_unlock_index")
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; "
             +   "else ADGOD_RM_TMP=\"$T\" xargs -0 -n 64 $adgod_p sh -c " + q(rmListBatchBody(false))
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; fi; "
             + "}; "
             + "adgod_rmdir_list() { adgod_l=$1; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
-            +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_c=$(xargs -0 -n 64 sh -c 'for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
-            +     "echo 1; done' sh < \"$adgod_l\" 2>/dev/null | wc -l); adgod_c=${adgod_c##* }; echo \"$adgod_c\"; return 0; fi; "
-            +   "adgod_c=$(xargs -0 -n 64 sh -c 'for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
-            +     "rmdir \"$d\" 2>/dev/null && echo 1; done' sh < \"$adgod_l\" 2>/dev/null | wc -l); adgod_c=${adgod_c##* }; echo \"$adgod_c\"; "
+            +   "if [ \"$ADGOD_EST\" = 1 ]; then xargs -0 -n 64 sh -c 'adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
+            +     "adgod_rcn=$((adgod_rcn+1)); done; if [ \"$adgod_rcn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_rcn\"; fi' sh < \"$adgod_l\" > \"$T/cnt.$$\" 2>/dev/null; "
+            +     "adgod_sum_count \"$T/cnt.$$\"; adgod_c=$ADGOD_COUNT_SUM; echo \"$adgod_c\"; return 0; fi; "
+            +   "xargs -0 -n 64 sh -c 'adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
+            +     "rmdir \"$d\" 2>/dev/null && adgod_rcn=$((adgod_rcn+1)); done; if [ \"$adgod_rcn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_rcn\"; fi' sh < \"$adgod_l\" > \"$T/cnt.$$\" 2>/dev/null; "
+            +     "adgod_sum_count \"$T/cnt.$$\"; adgod_c=$ADGOD_COUNT_SUM; echo \"$adgod_c\"; "
             + "}; "
             + "adgod_mv_list() { adgod_l=$1; adgod_d=$2; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_count \"$adgod_l\"; return 0; fi; "
-            +   "adgod_c=$(xargs -0 -n 32 sh -c " + q(uniqueMvFunction()
-            +     "dst=$1; shift; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
+            +   "xargs -0 -n 32 sh -c " + q(uniqueMvFunction()
+            +     "adgod_mc=0; dst=$1; shift; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
             +     "adgod_unique_dest \"$dst\" \"$f\"; [ -n \"$ADGOD_MV_DEST\" ] || continue; "
             +     "if mv -n \"$f\" \"$ADGOD_MV_DEST\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ] "
-            +     "&& { [ -e \"$ADGOD_MV_DEST\" ] || [ -L \"$ADGOD_MV_DEST\" ]; }; then echo 1; fi; done")
-            +     " sh \"$adgod_d\" < \"$adgod_l\" 2>/dev/null | wc -l); adgod_c=${adgod_c##* }; echo \"$adgod_c\"; "
+            +     "&& { [ -e \"$ADGOD_MV_DEST\" ] || [ -L \"$ADGOD_MV_DEST\" ]; }; then adgod_mc=$((adgod_mc+1)); fi; done; "
+            +     "if [ \"$adgod_mc\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_mc\"; fi")
+            +     " sh \"$adgod_d\" < \"$adgod_l\" > \"$T/cnt.$$\" 2>/dev/null; "
+            +     "adgod_sum_count \"$T/cnt.$$\"; adgod_c=$ADGOD_COUNT_SUM; echo \"$adgod_c\"; "
             + "}; ";
     }
 
@@ -691,7 +697,7 @@ public final class Cleaner {
             if (i > 0) rootCase.append('|');
             rootCase.append(q(roots.get(i)));
         }
-        return "for adgod_td in \"$@\"; do adgod_cur=$adgod_td; "
+        return "adgod_tdn=0; for adgod_td in \"$@\"; do adgod_cur=$adgod_td; "
             + "while :; do "
             + "adgod_protected=1; "
             + "for adgod_once in 1; do "
@@ -701,10 +707,10 @@ public final class Cleaner {
             + "adgod_protected=0; "
             + "done; "
             + "[ \"$adgod_protected\" = 0 ] || break; "
-            + "rmdir \"$adgod_cur\" 2>/dev/null || break; echo 1; "
+            + "rmdir \"$adgod_cur\" 2>/dev/null || break; adgod_tdn=$((adgod_tdn+1)); "
             + "adgod_cur=${adgod_cur%/*}; "
             + "case \"$adgod_cur\" in " + rootCase + ") break;; esac; "
-            + "done; done";
+            + "done; done; if [ \"$adgod_tdn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_tdn\"; fi";
     }
 
     private static String head(String label) {
@@ -855,8 +861,8 @@ public final class Cleaner {
             }
             sb.append("c=0; if [ -s \"$L2\" ]; then ")
               .append("if [ \"$ADGOD_EST\" = 1 ]; then c=$(adgod_rmdir_list \"$L2\"); ")
-              .append("else adgod_wc=$(xargs -0 -n 64 sh -c ").append(q(trashDirClimbWorker(roots)))
-              .append(" sh < \"$L2\" 2>/dev/null | wc -l); c=${adgod_wc##* }; fi; fi; ");
+              .append("else xargs -0 -n 64 sh -c ").append(q(trashDirClimbWorker(roots)))
+              .append(" sh < \"$L2\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; fi; fi; ");
             sb.append("d2=$((d2+c)); ");
         }
         sb.append("set -- $(adgod_sum \"$R\"); n=$1; b=$2; n=$((n+d2)); rm -rf \"$T\"; ");
@@ -1119,9 +1125,9 @@ public final class Cleaner {
         sb.append("for base in $bases; do [ -d \"$base\" ] || continue; find \"$base\" -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 >> \"$L\" 2>/dev/null; done; ");
         sb.append("total=$(adgod_count \"$L\"); ");
         sb.append("if [ \"$ADGOD_EST\" = 1 ]; then rm -rf \"$T\"; echo \"预估可优化数据库 $total 个\"; echo \"STAT=$total|0\"; else ");
-        sb.append("ok=$(xargs -0 -n 16 sh -c 'sq=$1; shift; for db in \"$@\"; do [ -f \"$db\" ] || continue; own=$(stat -c %u:%g \"$db\" 2>/dev/null); ");
+        sb.append("xargs -0 -n 16 sh -c 'adgod_dok=0; sq=$1; shift; for db in \"$@\"; do [ -f \"$db\" ] || continue; own=$(stat -c %u:%g \"$db\" 2>/dev/null); ");
         sb.append("if \"$sq\" \"$db\" \"").append(sql).append("\" >/dev/null 2>&1; then ");
-        sb.append("case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; echo 1; fi; done' sh \"$SQLITE\" < \"$L\" 2>/dev/null | wc -l); ok=${ok##* }; ");
+        sb.append("case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; adgod_dok=$((adgod_dok+1)); fi; done; if [ \"$adgod_dok\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_dok\"; fi' sh \"$SQLITE\" < \"$L\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; ok=$ADGOD_COUNT_SUM; ");
         sb.append("rm -rf \"$T\"; echo \"扫描 $total 个库, 优化成功 $ok 个\"; echo \"STAT=$ok|0\"; fi; fi");
         return sb.toString();
     }
@@ -1577,7 +1583,7 @@ public final class Cleaner {
     private static String emptyDirScript() {
         // 一次 find 收集初始空目录，删除时在子壳里逐级 rmdir 父目录：
         // 同级兄弟删除完后最后一个成功上爬，等价于旧多轮 rmdir，但不再重扫全存储。
-        String worker = "for adgod_ed in \"$@\"; do adgod_cur=$adgod_ed; "
+        String worker = "adgod_edn=0; for adgod_ed in \"$@\"; do adgod_cur=$adgod_ed; "
             + "while :; do "
             + "case \"$adgod_cur\" in \"$ADGOD_EMPTY_ROOT\"/*/*) ;; *) break;; esac; "
             + "adgod_protected=1; "
@@ -1589,8 +1595,8 @@ public final class Cleaner {
             + "adgod_protected=0; "
             + "done; "
             + "[ \"$adgod_protected\" = 0 ] || break; "
-            + "rmdir \"$adgod_cur\" 2>/dev/null || break; echo 1; adgod_cur=${adgod_cur%/*}; "
-            + "done; done";
+            + "rmdir \"$adgod_cur\" 2>/dev/null || break; adgod_edn=$((adgod_edn+1)); adgod_cur=${adgod_cur%/*}; "
+            + "done; done; if [ \"$adgod_edn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_edn\"; fi";
         return head("空文件夹深度清理") + tmpInit() + "d2=0; "
             + "ADGOD_EMPTY_ROOT=" + q(SD) + "; export ADGOD_EMPTY_ROOT; "
             + "find '" + SD + "' -depth -mindepth 2 -type d -empty "
@@ -1598,7 +1604,7 @@ public final class Cleaner {
             + "! -path '*/DCIM*' ! -path '*/Pictures*' "
             + "! -path '*/Movies*' ! -path '*/Music*' -print0 2>/dev/null > \"$L2\"; "
             + "if [ \"$ADGOD_EST\" = 1 ]; then c=$(adgod_rmdir_list \"$L2\"); "
-            + "else adgod_wc=$(xargs -0 -n 64 sh -c " + q(worker) + " sh < \"$L2\" 2>/dev/null | wc -l); c=${adgod_wc##* }; fi; "
+            + "else xargs -0 -n 64 sh -c " + q(worker) + " sh < \"$L2\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; fi; "
             + "d2=$((d2+c)); "
             + "rm -rf \"$T\"; echo \"删除空文件夹 $d2 个\"; echo \"STAT=$d2|0\"";
     }
