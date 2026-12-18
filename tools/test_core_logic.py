@@ -145,6 +145,8 @@ public class LogicHarness {
     String mode = args[0];
     if ("saturatingadd".equals(mode)) {
       System.out.print(Cleaner.saturatingAdd(Long.parseLong(args[1]), Long.parseLong(args[2])));
+    } else if ("logtail".equals(mode)) {
+      System.out.print(b64(LogTail.read(new java.io.File(args[1]))));
     } else if ("parsestats".equals(mode)) {
       long[] r = Cleaner.parseStats(unb64(args[1]));
       System.out.print(r[0] + "|" + r[1]);
@@ -294,7 +296,8 @@ class CoreLogicTest(unittest.TestCase):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content)
             stub_paths.append(str(p))
-        real_java = [str(CLEANER), str(ROOT_ENV), str(ROOT_SHELL), str(SCHEDULER)]
+        real_java = [str(CLEANER), str(ROOT_ENV), str(ROOT_SHELL), str(SCHEDULER),
+                     str(APP_SRC / "LogTail.java")]
         cls.classes = root / "classes"
         cls.classes.mkdir()
         result = subprocess.run(
@@ -334,6 +337,41 @@ class CoreLogicTest(unittest.TestCase):
                        "编译模式=speed-profile\n编译应用=app\n强制重新编译=1\n加速编译=1\n")
         for name in ("whitelist.md", "blacklist.md", "file_sort.md", "mounter_mover.md"):
             self.write_cfg(name, "")
+
+    def test_log_tail_executes_production_reader_on_unicode_boundaries(self):
+        cases = (
+            ("", ""), ("one\n两行", "one\n两行"), (" \t\n\u2003", " \t\n\u2003"),
+            ("x" * 1000000, "x" * 200000),
+            ("中" * 300000, "中" * 200000),
+            ("𐐀" * 250000, "𐐀" * 100000),
+            ("𐐀" * 250000 + "z", "𐐀" * 99999 + "z"),
+            ("prefix" * 200000 + "末尾\n", ("prefix" * 200000 + "末尾\n")[-200000:]),
+        )
+        path = self.root / "preview.log"
+        for text, expected in cases:
+            with self.subTest(chars=len(text), ending=text[-6:]):
+                path.write_text(text, encoding="utf-8")
+                actual = unb64(self.java("logtail", str(path)))
+                self.assertEqual(actual, expected)
+                self.assertLessEqual(len(actual.encode("utf-16-le")) // 2, 200000)
+                self.assertNotIn("\ufffd", actual)
+
+    def test_log_tail_large_sparse_file_fits_a_small_heap(self):
+        path = self.root / "sparse.log"
+        with path.open("wb") as stream:
+            stream.seek(3 * 1024 * 1024 * 1024)
+            stream.write(b"z" * 200000)
+        result = subprocess.run(
+            ["java", "-Xmx32m", "-cp", str(self.classes),
+             "com.adgod.app.LogicHarness", "logtail", str(path)],
+            check=True, capture_output=True, text=True,
+        )
+        self.assertEqual(unb64(result.stdout), "z" * 200000)
+
+    def test_log_tail_propagates_real_read_failures(self):
+        for path in (self.root / "missing.log", self.root):
+            with self.subTest(path=path), self.assertRaises(subprocess.CalledProcessError):
+                self.java("logtail", str(path))
 
     def write_cfg(self, name: str, text: str):
         (self.admin / name).write_text(text, encoding="utf-8")
@@ -1533,7 +1571,7 @@ class CoreLogicTest(unittest.TestCase):
             "logLines = (logLines + visible).takeLast(400)",
             "logFile.length() > 2_000_000L",
             "logFile.readText().takeLast(1_000_000)",
-            ".takeLast(200000).ifBlank { \"暂无日志\" }",
+            'LogTail.read(logFile).ifBlank { "暂无日志" }',
             "val complete = result.out.lineSequence().any { it == \"ADGOD_SCAN_DONE\" }",
             "val fields = line.split('\\t', limit = 4)",
             "if (fields.size != 3 || fields[0] != \"ADGOD_ITEM_B64\")",

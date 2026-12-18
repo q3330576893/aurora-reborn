@@ -72,7 +72,7 @@ class UiDetailsTest(unittest.TestCase):
         self.assertNotIn("substringAfter('\\n', \"\")", main)
         self.assertIn("val visible = lines.filter { it.isNotBlank() }", main)
         self.assertIn("loadRecentLogLines", main)
-        self.assertIn(".takeLast(200000).ifBlank { \"暂无日志\" }", main)
+        self.assertIn('LogTail.read(logFile).ifBlank { "暂无日志" }', main)
         self.assertIn("File.createTempFile(\"adgod-export-\", \".log\", activity.cacheDir)", main)
         self.assertIn("exportBusy.compareAndSet(false, true)", main)
         self.assertIn("exportBusy.set(false)", main)
@@ -1612,7 +1612,7 @@ class UiDetailsTest(unittest.TestCase):
     def test_round57_log_preview_declares_its_limit_without_limiting_export(self):
         main = MAIN.read_text()
         preview = extract_fun_body(main, "fullLogText")
-        self.assertIn("takeLast(200000)", preview)
+        self.assertIn("LogTail.read(logFile)", preview)
         self.assertIn("本窗口仅预览最近 20 万字符", preview)
         self.assertIn("导出日志到 Download", preview)
         self.assertIn("全部本地记录", preview)
@@ -1632,14 +1632,14 @@ class UiDetailsTest(unittest.TestCase):
     def test_round58_log_preview_reads_a_bounded_utf8_tail_without_splitting_surrogates(self):
         main = MAIN.read_text()
         preview = extract_fun_body(main, "fullLogText")
-        for token in ('synchronized(this)', 'RandomAccessFile(logFile, "r").use { raf ->',
-                      'val maxBytes = 200000L * 4 + 4', 'val length = raf.length()',
-                      'val offset = (length - maxBytes).coerceAtLeast(0L)',
-                      'raf.seek(offset)', 'raf.readFully(bytes)',
-                      '(bytes[from].toInt() and 0xC0) == 0x80',
-                      'String(bytes, from, bytes.size - from, Charsets.UTF_8).takeLast(200000)',
-                      'tail.firstOrNull()?.isLowSurrogate() == true', 'tail.drop(1)'):
-            self.assertIn(token, preview)
+        locked = extract_kotlin_block(preview, 'synchronized(this)')
+        self.assertIn('LogTail.read(logFile).ifBlank { "暂无日志" }', locked)
+        reader = (REPO / 'app/src/com/adgod/app/LogTail.java').read_text()
+        for token in ('MAX_CHARS = 200000', 'MAX_BYTES = MAX_CHARS * 4 + 4',
+                      'new RandomAccessFile(file, "r")', 'input.seek(offset)',
+                      'input.readFully(bytes)', '(bytes[from] & 0xC0) == 0x80',
+                      'Character.isLowSurrogate(text.charAt(start))'):
+            self.assertIn(token, reader)
         self.assertNotIn('logFile.readText()', preview)
         self.assertNotIn('readBytes()', preview)
         self.assertIn('else "暂无日志"', preview)
@@ -1648,32 +1648,8 @@ class UiDetailsTest(unittest.TestCase):
         export = extract_fun_body(main, "exportLog")
         self.assertIn('logFile.readText()', export)
         self.assertNotIn('maxBytes', export)
-        # Independent UTF-8/UTF-16 budget model, not production Kotlin execution.
-        def bounded_tail(text):
-            raw = text.encode('utf-8')
-            data = raw[max(len(raw) - 800004, 0):]
-            start = 0
-            while start < len(data) and data[start] & 0xC0 == 0x80:
-                start += 1
-            utf16 = data[start:].decode('utf-8').encode('utf-16-le')[-400000:]
-            if utf16 and 0xDC00 <= int.from_bytes(utf16[:2], 'little') <= 0xDFFF:
-                utf16 = utf16[2:]
-            return utf16.decode('utf-16-le'), len(data)
-        cases = (
-            ('', ''), ('one\n两行', 'one\n两行'),
-            ('x' * 1000000, 'x' * 200000),
-            ('中' * 300000, '中' * 200000),
-            ('𐐀' * 250000, '𐐀' * 100000),
-            ('𐐀' * 250000 + 'z', '𐐀' * 99999 + 'z'),
-            ('prefix' * 200000 + '末尾\n', ('prefix' * 200000 + '末尾\n')[-200000:]),
-        )
-        for text, expected in cases:
-            with self.subTest(chars=len(text), ending=text[-6:]):
-                actual, read_bytes = bounded_tail(text)
-                self.assertEqual(actual, expected)
-                self.assertLessEqual(read_bytes, 800004)
-                self.assertLessEqual(len(actual.encode('utf-16-le')) // 2, 200000)
-                self.assertNotIn('\ufffd', actual)
+        # Unicode, long-line, read-failure and small-heap behavior now execute
+        # this exact production Java reader in test_core_logic.py.
 
     def test_round59_clear_log_invalidates_preview_only_after_successful_disk_clear(self):
         main = MAIN.read_text()
