@@ -1069,11 +1069,11 @@ class UiDetailsTest(unittest.TestCase):
         self.assertNotIn("KeyboardType.Number", options)
         self.assertNotIn("imeAction", options)
         fields = main.split("MochiTextField(")[1:]
-        self.assertEqual(len(fields), 5)
+        self.assertEqual(len(fields), 6)
         for field in fields:
             arguments_before_value = field.split("value =", 1)[0]
             self.assertIn("keyboardOptions = LiteralInputOptions", arguments_before_value)
-        self.assertEqual(main.count("keyboardOptions = LiteralInputOptions"), 5)
+        self.assertEqual(main.count("keyboardOptions = LiteralInputOptions"), len(fields))
         dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
         command = extract_kotlin_block(dialogs, "if (state.showCmd)")
         self.assertIn("singleLine = false", command)
@@ -1776,6 +1776,32 @@ class UiDetailsTest(unittest.TestCase):
         for forbidden in ("state.saveConfig()", "RootShell", "RootEnv", "File(", "maxLines =", "TextOverflow", "Modifier.weight"):
             self.assertNotIn(forbidden, rule)
 
+    def test_round76_log_path_filter_is_literal_and_rejects_closed_snapshot_callbacks(self):
+        picker = extract_fun_body(MAIN.read_text(), "LogPathsDialog", marker="private fun ")
+        self.assertIn('var filter by remember(paths) { mutableStateOf("") }', picker)
+        self.assertIn("val visiblePaths = remember(paths, filter)", picker)
+        self.assertIn("paths.filter { it.contains(filter, ignoreCase = true) }", picker)
+        change = extract_kotlin_block(picker, "fun changeFilter(value: String)")
+        self.assertIn("if (value != filter) listState.requestScrollToItem(0)", change)
+        self.assertIn("filter = value", change)
+        lazy = extract_kotlin_block(picker, "LazyColumn(")
+        controls = extract_kotlin_block(lazy, 'item(key = "filter", contentType = "controls")')
+        self.assertIn('DialogNote("筛选日志路径")', controls)
+        self.assertIn("keyboardOptions = LiteralInputOptions", controls)
+        self.assertIn("onValueChange = { changeFilter(it) }", controls)
+        self.assertIn('FlatButton("清除筛选") { changeFilter("") }', controls)
+        self.assertIn("显示 ${visiblePaths.size} / ${paths.size} 条路径", controls)
+        self.assertIn("没有匹配的日志路径", lazy)
+        self.assertIn('items(visiblePaths, key = { it }, contentType = { "log-path" })', lazy)
+        self.assertIn("if (state.logBrowsePaths === paths) state.browse(path)", lazy)
+        dismiss = extract_kotlin_block(picker, "fun dismiss()")
+        self.assertIn("if (state.logBrowsePaths === paths) state.logBrowsePaths = null", dismiss)
+        self.assertEqual(picker.count("LazyColumn("), 1)
+        self.assertNotIn(".verticalScroll(", picker)
+        self.assertNotIn(".trim()", picker)
+        self.assertNotIn("LaunchedEffect", picker)
+        self.assertGreater(picker.index('FlatButton("关闭"'), picker.index(lazy) + len(lazy))
+
     def test_round75_log_paths_have_an_explicit_lazy_readonly_browser(self):
         main = MAIN.read_text()
         opened = extract_fun_body(main, "openLogPaths", marker="internal fun ")
@@ -1791,9 +1817,9 @@ class UiDetailsTest(unittest.TestCase):
         self.assertLess(dialogs.index("LogPathsDialog(state, paths)"), dialogs.index("FolderDialog(target)"))
         picker = extract_fun_body(main, "LogPathsDialog", marker="private fun ")
         lazy = extract_kotlin_block(picker, "LazyColumn(")
-        self.assertIn('items(paths, key = { it }, contentType = { "log-path" })', lazy)
+        self.assertIn('items(visiblePaths, key = { it }, contentType = { "log-path" })', lazy)
         self.assertIn("title = displayCandidatePath(path)", lazy)
-        self.assertIn("onClick = { state.browse(path) }", lazy)
+        self.assertIn("if (state.logBrowsePaths === paths) state.browse(path)", lazy)
         self.assertIn("当前预览没有可浏览路径", lazy)
         self.assertIn("state.logBrowsePaths = null", picker)
         for forbidden in ("RootShell", "deleteSelected", "runAsync", "running", ".targetText("):

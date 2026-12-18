@@ -3029,25 +3029,61 @@ private fun Dialogs(state: AppState) {
 
 @Composable
 private fun LogPathsDialog(state: AppState, paths: List<String>) {
-    StaticListDialog("日志路径 · 只读", onDismissRequest = { state.logBrowsePaths = null }) {
-        DialogNote("打开时的预览识别到 ${paths.size} 条不同路径。选择后只读浏览，不修改文件。")
+    var filter by remember(paths) { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    val visiblePaths = remember(paths, filter) {
+        if (filter.isEmpty()) paths else paths.filter { it.contains(filter, ignoreCase = true) }
+    }
+    fun changeFilter(value: String) {
+        if (value != filter) listState.requestScrollToItem(0)
+        filter = value
+    }
+    fun dismiss() {
+        if (state.logBrowsePaths === paths) state.logBrowsePaths = null
+    }
+    StaticListDialog("日志路径 · 只读", onDismissRequest = { dismiss() }) {
         LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            modifier = Modifier.fillMaxWidth().weight(1f), state = listState,
             verticalArrangement = Arrangement.spacedBy(8.dp),
             overscrollEffect = null,
         ) {
+            item(key = "filter", contentType = "controls") {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    DialogNote("打开时的预览快照；选择后只读浏览，不修改文件。")
+                    if (paths.isNotEmpty()) {
+                        DialogNote("筛选日志路径")
+                        MochiTextField(
+                            keyboardOptions = LiteralInputOptions,
+                            value = filter,
+                            onValueChange = { changeFilter(it) },
+                            placeholder = "按完整路径或片段筛选",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        DialogNote("显示 ${visiblePaths.size} / ${paths.size} 条路径")
+                        if (filter.isNotEmpty()) {
+                            FlatButton("清除筛选") { changeFilter("") }
+                        }
+                    }
+                }
+            }
             if (paths.isEmpty()) {
                 item(key = "empty", contentType = "empty") {
                     ListEmptyState("folder-open", "当前预览没有可浏览路径",
                         "仅列出当前显示日志中识别的路径；未扫描其他文件。")
                 }
+            } else if (visiblePaths.isEmpty()) {
+                item(key = "no_matches", contentType = "empty") {
+                    ListEmptyState("search", "没有匹配的日志路径", "试试更短的片段，或清除筛选。")
+                }
             }
-            items(paths, key = { it }, contentType = { "log-path" }) { path ->
+            items(visiblePaths, key = { it }, contentType = { "log-path" }) { path ->
                 StaticRow(title = displayCandidatePath(path), subtitle = "只读浏览路径或所在目录",
-                    leading = { GoldIcon("folder-open") }, onClick = { state.browse(path) })
+                    leading = { GoldIcon("folder-open") }, onClick = {
+                        if (state.logBrowsePaths === paths) state.browse(path)
+                    })
             }
         }
-        FlatButton("关闭", Modifier.fillMaxWidth()) { state.logBrowsePaths = null }
+        FlatButton("关闭", Modifier.fillMaxWidth()) { dismiss() }
     }
 }
 
