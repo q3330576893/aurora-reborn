@@ -173,21 +173,25 @@ def compile_cleaner(workdir: Path) -> Path:
 
 
 def trash_shell_helper() -> str:
-    """Compile the production trash shell helper (trashShellFunctions + displayShFunction)."""
+    """Compile the production trash shell helper (trashShellFunctions + its Java helpers)."""
     source = CLEANER.read_text()
     method = re.search(
         r"    private static String trashShellFunctions\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
-    # trashShellFunctions() 复用 displayShFunction()（显示路径清洗），提取时一并编译。
+    # trashShellFunctions() 复用 displayShFunction()（显示路径清洗）与 base64Probe()（编码能力探测）。
     display = re.search(
         r"    private static String displayShFunction\(\) \{\n.*?^    \}",
+        source, re.M | re.S,
+    ).group()
+    probe = re.search(
+        r"    private static String base64Probe\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
     with tempfile.TemporaryDirectory(prefix="adgod-trash-java-") as tmp:
         java = Path(tmp) / "TrashShell.java"
         java.write_text(
-            "public class TrashShell {\n" + display + "\n" + method
+            "public class TrashShell {\n" + display + "\n" + probe + "\n" + method
             + "\npublic static void main(String[] args) {"
             + "System.out.print(trashShellFunctions());}\n}\n"
         )

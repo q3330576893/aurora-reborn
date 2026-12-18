@@ -577,6 +577,94 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(any(l.startswith("cut ") for l in calls), calls)
         self.assertFalse(internal.exists())
 
+    # ------------------------------------------------ round 92 base64 -w 0 fast path
+
+    def test_selection_base64_nowrap_skips_tr_and_handles_long_names(self):
+        download = self.sd / "Download"
+        download.mkdir()
+        p = download / (("长" * 80) + "\t换行\n.apk")
+        p.write_bytes(b"apk" * 9)
+        bindir, log = self.wrappers("find", "base64", "tr")
+        script = self.export("scanlist", "apkclean")
+        self.assertIn("base64 -w 0", script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(p)})
+        calls = log.read_text().splitlines()
+        self.assertFalse(any(l.startswith("tr ") for l in calls), calls)
+        self.assertTrue(any(l.startswith("base64 -w 0") for l in calls), calls)
+
+    def test_selection_base64_wrap_fallback_still_works(self):
+        import shlex
+        import shutil
+        download = self.sd / "Download"
+        download.mkdir()
+        p = download / (("长" * 80) + ".apk")
+        p.write_bytes(b"apk")
+        real_base64 = shutil.which("base64")
+        bindir, log = self.wrappers("base64", "tr")
+        wrapper = bindir / "base64"
+        wrapper.write_text("#!/bin/sh\nfor a do [ \"$a\" != \"-w\" ] || exit 1; done\n"
+                           f"exec {shlex.quote(real_base64)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("scanlist", "apkclean"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(p)})
+        calls = log.read_text().splitlines()
+        self.assertTrue(any(l.startswith("tr ") for l in calls), calls)
+
+    def test_trash_mode_base64_nowrap_keeps_long_path_index(self):
+        self.write_cfg("config.md", "回收站=1\n")
+        thumb = self.sd / ".thumbnails"
+        thumb.mkdir()
+        long_name = "p" * 120
+        src = thumb / long_name
+        src.write_bytes(b"12345")
+        bindir, log = self.wrappers("tr")
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+        self.assertFalse(src.exists())
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 1, records)
+        fields = records[0].split("\t")
+        self.assertEqual(base64.b64decode(fields[2]).decode(), str(src))
+        self.assertEqual(base64.b64decode(fields[1]).decode().rsplit("/", 1)[0], str(self.sd / ".adgod-trash"))
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse(any(l.startswith("tr ") for l in calls), calls)
+
+    def test_storage_scan_base64_nowrap_skips_tr_and_handles_long_paths(self):
+        long_dir = self.sd / ("d" * 100)
+        long_dir.mkdir()
+        (long_dir / "f.bin").write_bytes(b"x" * 10)
+        bindir, log = self.wrappers("base64", "tr")
+        result = self.run_script(self.export("script", "storage"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(str(long_dir), result.stdout)
+        self.assertIn("STAT=0|0", result.stdout)
+        calls = log.read_text().splitlines()
+        self.assertFalse(any(l.startswith("tr ") for l in calls), calls)
+        self.assertTrue(any(l.startswith("base64 -w 0") for l in calls), calls)
+
+    def test_storage_scan_base64_wrap_fallback_still_works(self):
+        import shlex
+        import shutil
+        long_dir = self.sd / ("d" * 100)
+        long_dir.mkdir()
+        (long_dir / "f.bin").write_bytes(b"x")
+        real_base64 = shutil.which("base64")
+        bindir, log = self.wrappers("base64", "tr")
+        wrapper = bindir / "base64"
+        wrapper.write_text("#!/bin/sh\nfor a do [ \"$a\" != \"-w\" ] || exit 1; done\n"
+                           f"exec {shlex.quote(real_base64)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("script", "storage"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(str(long_dir), result.stdout)
+        calls = log.read_text().splitlines()
+        self.assertTrue(any(l.startswith("tr ") for l in calls), calls)
+
     # ------------------------------------------------ round 10 merged find passes
 
     def find_calls(self, log):

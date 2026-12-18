@@ -273,6 +273,12 @@ public final class Cleaner {
     }
 
     /** 制表符变量只求值一次，避免 while read 每行都执行 IFS=$(printf '\t') 子进程。 */
+    /** toybox/GNU base64 支持 -w 0 时缓存能力位（导出给子壳），避免每条路径再管道 tr 去换行。 */
+    private static String base64Probe() {
+        return "if [ -z \"${ADGOD_B64W:-}\" ]; then adgod_b64p=$(printf '%080d' 0 | base64 -w 0 2>/dev/null); "
+             + "if [ \"${#adgod_b64p}\" -eq 108 ]; then ADGOD_B64W=1; else ADGOD_B64W=0; fi; export ADGOD_B64W; fi; ";
+    }
+
     private static String tabVar() {
         return "ADGOD_TAB=${ADGOD_TAB-}; [ -n \"$ADGOD_TAB\" ] || ADGOD_TAB=$(printf '\\t'); export ADGOD_TAB; ";
     }
@@ -400,7 +406,8 @@ public final class Cleaner {
             + "ADGOD_INDEX_DIR='/data/data/com.adgod.app/files/.adgod-recycle'\n"
             + "ADGOD_SD='/storage/emulated/0'\n"
             + "ADGOD_TAB=$(printf '\\t')\n"
-            + "adgod_b64() { adgod_encoded=$(printf '%s' \"$1\" | base64 2>/dev/null) || return 1; printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'; }\n"
+            + base64Probe() + "\n"
+            + "adgod_b64() { if [ \"$ADGOD_B64W\" = 1 ]; then adgod_encoded=$(printf '%s' \"$1\" | base64 -w 0 2>/dev/null) || return 1; else adgod_encoded=$(printf '%s' \"$1\" | base64 2>/dev/null) || return 1; adgod_encoded=$(printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'); fi; printf '%s' \"$adgod_encoded\"; }\n"
             + "adgod_path_present() { [ -e \"$1\" ] || [ -L \"$1\" ]; }\n"
             + "adgod_decode_path() {\n"
             + "    ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null; printf '.')\n"
@@ -697,17 +704,22 @@ public final class Cleaner {
         boolean needsDedupe = trashNeedsDedupe(junk);
 
         StringBuilder sb = new StringBuilder();
-        sb.append(head("规则垃圾清理")).append(tmpInit()).append("d2=0; : > \"$T/white\"; ");
-        for (String w : white) {
-            if (w.startsWith("/") && w.indexOf('\0') < 0) {
-                sb.append("printf '%s\\n' ").append(q(w)).append(" >> \"$T/white\"; ");
+        sb.append(head("规则垃圾清理")).append(tmpInit()).append("d2=0; ");
+        if (white.isEmpty()) {
+            sb.append("ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; ");
+        } else {
+            sb.append(": > \"$T/white\"; ");
+            for (String w : white) {
+                if (w.startsWith("/") && w.indexOf('\0') < 0) {
+                    sb.append("printf '%s\\n' ").append(q(w)).append(" >> \"$T/white\"; ");
+                }
             }
+            sb.append(": > \"$T/white.lc\"; while IFS= read -r adgod_w; do [ -n \"$adgod_w\" ] || continue; ");
+            sb.append("adgod_wl=$(printf \"%s.\" \"$adgod_w\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wl=${adgod_wl%.}; printf \"%s\\n\" \"$adgod_wl\" >> \"$T/white.lc\"; ");
+            sb.append("adgod_wc=$(readlink -f \"$adgod_w\" 2>/dev/null && printf \".\"); if [ -n \"$adgod_wc\" ]; then adgod_wc=${adgod_wc%.}; adgod_wc=${adgod_wc%?}; else adgod_wc=$adgod_w; fi; ");
+            sb.append("adgod_wc=$(printf \"%s.\" \"$adgod_wc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wc=${adgod_wc%.}; [ \"$adgod_wc\" = \"$adgod_wl\" ] || printf \"%s\\n\" \"$adgod_wc\" >> \"$T/white.lc\"; done < \"$T/white\"; ");
+            sb.append("ADGOD_WHITE_LIST=\"$T/white\"; ADGOD_WHITE_NORM=\"$T/white.lc\"; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; ");
         }
-        sb.append(": > \"$T/white.lc\"; while IFS= read -r adgod_w; do [ -n \"$adgod_w\" ] || continue; ");
-        sb.append("adgod_wl=$(printf \"%s.\" \"$adgod_w\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wl=${adgod_wl%.}; printf \"%s\\n\" \"$adgod_wl\" >> \"$T/white.lc\"; ");
-        sb.append("adgod_wc=$(readlink -f \"$adgod_w\" 2>/dev/null && printf \".\"); if [ -n \"$adgod_wc\" ]; then adgod_wc=${adgod_wc%.}; adgod_wc=${adgod_wc%?}; else adgod_wc=$adgod_w; fi; ");
-        sb.append("adgod_wc=$(printf \"%s.\" \"$adgod_wc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wc=${adgod_wc%.}; [ \"$adgod_wc\" = \"$adgod_wl\" ] || printf \"%s\\n\" \"$adgod_wc\" >> \"$T/white.lc\"; done < \"$T/white\"; ");
-        sb.append("ADGOD_WHITE_LIST=\"$T/white\"; ADGOD_WHITE_NORM=\"$T/white.lc\"; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; ");
         // 全部根合并为一次 find 的多个路径参数（SD Maid SystemCrawler：共享区域只走一遍）：
         // 目录根被遍历；文件根自身匹配 -type f（与旧 -maxdepth 0 回退一致）；缺失根只打印
         // stderr（已丢弃）并继续其余路径——toybox find 对每个路径独立 dirtree_flagread。
@@ -1282,6 +1294,8 @@ public final class Cleaner {
             + "for adgod_tool in timeout du base64 sort head awk; do\n"
             + "    command -v \"$adgod_tool\" >/dev/null 2>&1 || { printf '分析工具不可用：%s；未完成扫描\\n' \"$adgod_tool\"; echo 'STAT=0|0'; exit 1; }\n"
             + "done\n"
+            + base64Probe() + "\n"
+            + "adgod_storage_b64() { if [ \"$ADGOD_B64W\" = 1 ]; then printf '%s' \"$1\" | base64 -w 0 2>/dev/null; else printf '%s' \"$1\" | base64 2>/dev/null | tr -d '\\r\\n'; fi; }\n"
             + "printf '范围：%s 的一级项目（含隐藏项，排除 .adgod-trash）；不跟随链接。\\n' \"$adgod_storage_root\"\n"
             + "echo '只报告占用，不判断是否可删除。单项最多10秒，扫描总预算210秒。'\n"
             + "[ -d \"$adgod_storage_root\" ] && [ -r \"$adgod_storage_root\" ] && [ -x \"$adgod_storage_root\" ] || { echo '共享存储根不可读取：未完成扫描'; echo 'STAT=0|0'; exit 1; }\n"
@@ -1318,7 +1332,7 @@ public final class Cleaner {
             + "            sz=$(awk 'NR==1{print $1; exit}' \"$T/du\")\n"
             + "            case \"$sz\" in ''|*[!0-9]*) adgod_reason='无效大小：未取得有效字节数';;\n"
             + "            *)\n"
-            + "                adgod_encoded=$(printf '%s' \"$d\" | base64 | tr -d '\\r\\n')\n"
+            + "                adgod_encoded=$(adgod_storage_b64 \"$d\")\n"
             + "                if [ -z \"$adgod_encoded\" ]; then adgod_reason='路径编码失败'; else\n"
             + "                    if printf '%s\\t%s\\n' \"$sz\" \"$adgod_encoded\" >> \"$T/sizes\"; then\n"
             + "                        adgod_done=$((adgod_done+1))\n"
@@ -1513,11 +1527,15 @@ public final class Cleaner {
     }
 
     private static String selectionProtocolFunctions() {
-        return "adgod_emit_item() { adgod_encoded=$(printf '%s' \"$2\" | base64 2>/dev/null | tr -d '\\r\\n'); [ -n \"$adgod_encoded\" ] || return 1; printf 'ADGOD_ITEM_B64\\t%s\\t%s\\n' \"$1\" \"$adgod_encoded\"; }; adgod_decode_item() { [ -n \"$1\" ] || return 1; ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null && printf '.') || return 1; ADGOD_DECODED=${ADGOD_DECODED%.}; [ -n \"$ADGOD_DECODED\" ] && [ \"$(printf '%s' \"$ADGOD_DECODED\" | base64 | tr -d '\\r\\n')\" = \"$1\" ]; }; ";
+        return "adgod_b64_enc() { if [ \"${ADGOD_B64W:-0}\" = 1 ]; then printf '%s' \"$1\" | base64 -w 0 2>/dev/null; else printf '%s' \"$1\" | base64 2>/dev/null | tr -d '\\r\\n'; fi; }; "
+            + "adgod_emit_item() { adgod_encoded=$(adgod_b64_enc \"$2\"); [ -n \"$adgod_encoded\" ] || return 1; printf 'ADGOD_ITEM_B64\\t%s\\t%s\\n' \"$1\" \"$adgod_encoded\"; }; "
+            + "adgod_decode_item() { [ -n \"$1\" ] || return 1; ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null && printf '.') || return 1; ADGOD_DECODED=${ADGOD_DECODED%.}; [ -n \"$ADGOD_DECODED\" ] && [ \"$(adgod_b64_enc \"$ADGOD_DECODED\")\" = \"$1\" ]; }; ";
     }
 
     private static String selectionTmpInit() {
-        return "command -v base64 >/dev/null 2>&1 && command -v readlink >/dev/null 2>&1 || exit 1; T=$(mktemp -d /data/local/tmp/.adgod-selection.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-selection.XXXXXX) || exit 1; trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; L=\"$T/lst\"; R=\"$T/res\"; : > \"$L\" || exit 1; : > \"$R\" || exit 1; ";
+        return "command -v base64 >/dev/null 2>&1 && command -v readlink >/dev/null 2>&1 || exit 1; "
+            + base64Probe()
+            + "T=$(mktemp -d /data/local/tmp/.adgod-selection.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-selection.XXXXXX) || exit 1; trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; L=\"$T/lst\"; R=\"$T/res\"; : > \"$L\" || exit 1; : > \"$R\" || exit 1; ";
     }
 
     /** 拆分一条候选记录：`S大小<TAB>路径`（find -printf）或裸路径（回退）：得到 $sz 与 $f。 */
@@ -1613,7 +1631,7 @@ public final class Cleaner {
             int minMb = valInt(cfg(c, "scan.md"), "重复最小MB", 1);
             body = selectionFind(SD, "-type f -size +" + minMb + "M", false)
                     + "{ " + selectionWorker("[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
-                        + "e=$(printf '%s' \"$f\" | base64 2>/dev/null | tr -d '\\r\\n'); [ -n \"$e\" ] || exit 1; "
+                        + "e=$(adgod_b64_enc \"$f\"); [ -n \"$e\" ] || exit 1; "
                         + "printf '%s\\t%s\\n' \"$sz\" \"$e\" || exit 1; ")
                     + "} > \"$T/sized.raw\" || exit 1; "
                     + "sort -n \"$T/sized.raw\" > \"$T/sized\" || exit 1; "
@@ -1634,7 +1652,7 @@ public final class Cleaner {
             body = "for base in /data/data '" + SD + "/Android/data'; do [ -d \"$base\" ] || continue; "
                     + "for f in \"$base\"/*/cache \"$base\"/*/code_cache; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "
                     + "usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) continue;; esac; "
-                    + "[ \"$sz\" -gt 1024 ] || continue; e=$(printf '%s' \"$f\" | base64 | tr -d '\\r\\n'); "
+                    + "[ \"$sz\" -gt 1024 ] || continue; e=$(adgod_b64_enc \"$f\"); "
                     + "printf '%s\\t%s\\n' \"$((sz*1024))\" \"$e\"; done; done > \"$T/top\"; "
                     + "sort -rn \"$T/top\" | head -30 | awk -F'\\t' '{printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $1, $2}'; ";
         } else {

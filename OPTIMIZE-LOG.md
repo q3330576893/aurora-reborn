@@ -2745,3 +2745,29 @@
 
 - `adgod_b64`/`adgod_emit_item` 仍每次 `base64 | tr -d '\r\n'`；toybox 支持 `base64 -w 0`，可做能力探测后去掉 tr 子进程并回归换行长路径。
 - `emptyDirScript` 多轮全存储 `find` 与嵌套根 `$L2` 计数仍待处理。
+
+## 第 92 轮（2026-12-18）— 主题 A/H：base64 -w 0 快路径跳过 tr 子进程
+
+### 调研与恢复
+
+- 接手工作区未提交半成品（`Cleaner.java`、`tools/test_cleanup_perf.py`）：`ADGOD_B64W` 能力探测 + `adgod_b64`/`adgod_b64_enc` 改走 `base64 -w 0`，`tr` 仅在回退路径使用；`dupScan`/`cachetop` 已接入；`trashScript` 空白名单直接导出空变量、不再创建 `$T/white` 临时文件。先审查 diff 与既有 35 项契约，确认候选协议/索引格式/统计口径不变。
+- toybox `base64` 支持 `-w 0`（无换行）；GNU 宿主同样支持。探测命令 `printf '%080d' 0 | base64 -w 0` 期望 108 字符（81 字节的 Base64），长度不符即判定不支持并回退 `base64 | tr -d '\r\n'`；探测结果 `ADGOD_B64W` 导出给 xargs 子壳，每个脚本只探测一次。
+- 补完遗漏：`storageScan` 仍逐路径 `base64 | tr -d '\r\n'`；抽出 `base64Probe()` 让 `trashShellFunctions`、`selectionTmpInit`、`storageScan` 共用同一探测；`storageScan` 新增 `adgod_storage_b64()` 走快/回退路径。
+
+### 改动
+
+- `Cleaner.java` 新增 `base64Probe()`；`trashShellFunctions()`、`selectionTmpInit()` 改用它；`storageScan()` 加探针与 `adgod_storage_b64()`，顶层目录路径编码不再每项 fork `tr`。
+- `trashScript` 空白名单跳过临时文件构建（沿用 prelude 已导出的空变量）。
+- `tools/test_common.py` 的 `trash_shell_helper()` 同时抽取 `base64Probe()`（`trashShellFunctions` 现在引用它），保持共享夹具单源。
+- `test_cleanup_perf.py` 新增 storage 快/回退 2 项契约；本轮共 5 项：selection 长路径/特殊名无 tr、base64 无 -w 回退可用、trash 长路径索引、storage 无 tr、storage 回退。
+
+### 验证
+
+- 在 HEAD（第 91 轮）副本上先跑 3 项 round 92 契约（selection/trash/storage）全部失败：旧源码仍含 `tr -d '\r\n'` 且调用 tr；实现后全部通过。
+- 串行全部 12 个 `tools/*.py` rc=0：194 项 unittest（cleanup_perf 40、ui 76），glass ALL PASS、installer 通过；`git diff --check` 通过。
+- 无 Android/toybox 真机验收：快路径依赖 toybox `base64 -w 0`，回退路径已由伪装不支持 `-w` 的 wrapper 覆盖；未改版本、不发包、不 push。
+
+### 后续
+
+- `emptyDirScript` 最多 3 轮全存储 `find`、嵌套黑名单根 `$L2` 去重仍待处理。
+- `cachetop` 勾选列表仍逐目录 `du -sk`，可评估批量 `du` 或按大小门槛剪枝。
