@@ -277,6 +277,8 @@ class AppState(private val activity: ComponentActivity) {
         private set
     var confirmLabel by mutableStateOf("确认执行")
         private set
+    var confirmDestructive by mutableStateOf(false)
+        private set
     var confirmRevision by mutableLongStateOf(0L)
         private set
     internal var confirmItems by mutableStateOf<List<ScanItem>>(emptyList())
@@ -598,12 +600,19 @@ class AppState(private val activity: ComponentActivity) {
         return false
     }
 
-    fun confirm(title: String, msg: String, actionLabel: String = "确认执行", action: () -> Unit) {
+    fun confirm(
+        title: String,
+        msg: String,
+        actionLabel: String = "确认执行",
+        destructive: Boolean = false,
+        action: () -> Unit,
+    ) {
         if (!guardIdle()) return
         confirmRevision++
         confirmItems = emptyList()
         confirmMsg = msg
         confirmLabel = actionLabel
+        confirmDestructive = destructive
         confirmAction = action
         confirmTitle = title
     }
@@ -727,7 +736,7 @@ class AppState(private val activity: ComponentActivity) {
             confirm("最后确认开始一键清理",
                 "本次只直接执行以下 ${ids.size} 项：\n$candidateNames\n\n" +
                     "需要逐项勾选的任务仍会跳过：$skippedNames\n\n" +
-                    "删除类动作不可撤销（回收站开启时可恢复）。确认开始？", actionLabel = "开始清理") {
+                    "删除类动作不可撤销（回收站开启时可恢复）。确认开始？", actionLabel = "开始清理", destructive = true) {
                 val currentEnabled = runCatching { enabledIds() }.getOrNull()
                 if (selection != null || currentEnabled != enabled) {
                     toast("任务配置已变化，请重新确认一键清理")
@@ -754,7 +763,7 @@ class AppState(private val activity: ComponentActivity) {
             Cleaner.isAnalysisTask(id) -> runAsync("分析 $label（只报告，不删除）", countStats = false) {
                 Cleaner.run(activity, id)
             }
-            !Cleaner.isSelectable(id) -> confirm(label, "执行「$label」？删除类动作不可撤销（回收站开启时可恢复）。") {
+            !Cleaner.isSelectable(id) -> confirm(label, "执行「$label」？删除类动作不可撤销（回收站开启时可恢复）。", destructive = true) {
                 runAsync(label) { Cleaner.run(activity, id) }
             }
         }
@@ -822,7 +831,7 @@ class AppState(private val activity: ComponentActivity) {
             total.add(BigInteger.valueOf(item.bytes))
         }
         confirm("二次确认处理勾选项", "将处理 ${chosen.size} 项，扫描大小合计 $totalBytes 字节。\n" +
-            "筛选隐藏已勾选 $hiddenCount 项，全部列在下方。实际释放空间以处理结果为准。", actionLabel = "删除勾选项") {
+            "筛选隐藏已勾选 $hiddenCount 项，全部列在下方。实际释放空间以处理结果为准。", actionLabel = "删除勾选项", destructive = true) {
             val current = batch.items.filter { it.rowId in batch.checked }.map { it.path }
             if (selection !== batch || running || current != chosen) {
                 toast("候选清单已变化，请重新勾选确认")
@@ -889,7 +898,7 @@ class AppState(private val activity: ComponentActivity) {
                 "下方列出原路径。同名冲突或恢复失败的条目会保留，可之后重试。是否继续？"
             else "将永久删除 ${chosen.size} 项，共 $total 字节。\n" +
                 "下方列出原路径。永久删除不可恢复；失败项会保留在回收站索引中。是否继续？",
-            actionLabel = if (restore) "恢复勾选项" else "永久删除") {
+            actionLabel = if (restore) "恢复勾选项" else "永久删除", destructive = !restore) {
             val current = trashItems.filterIndexed { i, _ -> trashChecked.getOrElse(i) { false } }
             if (!showTrash || current != chosen) {
                 toast("回收站勾选已变化，请重新确认")
@@ -949,7 +958,7 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     fun confirmClearLog() {
-        confirm("清空执行日志", "删除全部记录（含本地日志文件）？", actionLabel = "清空日志") { clearLog() }
+        confirm("清空执行日志", "删除全部记录（含本地日志文件）？", actionLabel = "清空日志", destructive = true) { clearLog() }
     }
 
     fun openConfig(display: String) {
@@ -2060,7 +2069,7 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
                     leading = { GoldIcon("trash") }, chevron = true,
                     destructive = true,
                     onClick = {
-                        state.confirm("清空回收站", "永久删除已索引的回收站条目，不可恢复。\n失败项会保留；未索引或无法安全导入的旧文件会保留供手动检查。", actionLabel = "永久清空") {
+                        state.confirm("清空回收站", "永久删除已索引的回收站条目，不可恢复。\n失败项会保留；未索引或无法安全导入的旧文件会保留供手动检查。", actionLabel = "永久清空", destructive = true) {
                             state.runTrash(Cleaner.trashEmptyScript(), "清空回收站", countStats = true)
                         }
                     })
@@ -2073,7 +2082,7 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
                     leading = { GoldIcon("rotate-ccw") }, chevron = true,
                     destructive = true,
                     onClick = {
-                        state.confirm("恢复全部默认", "覆盖 7 份配置文件的全部修改，不可撤销。", actionLabel = "覆盖配置") {
+                        state.confirm("恢复全部默认", "覆盖 7 份配置文件的全部修改，不可撤销。", actionLabel = "覆盖配置", destructive = true) {
                             val n = RootEnv.resetAll(ctx)
                             AdgodScheduler.rescheduleAll(ctx)
                             state.toast("已恢复 $n 个配置文件")
@@ -2677,7 +2686,9 @@ private fun Dialogs(state: AppState) {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FlatButton("返回检查", Modifier.weight(1f)) { state.dismissConfirm(confirmRevision) }
-                    FlatButton(state.confirmLabel, Modifier.weight(1f)) { state.acceptConfirm(confirmRevision) }
+                    FlatButton(state.confirmLabel, Modifier.weight(1f), destructive = state.confirmDestructive) {
+                        state.acceptConfirm(confirmRevision)
+                    }
                 }
             }
         }
@@ -2691,7 +2702,8 @@ private fun Dialogs(state: AppState) {
             MochiDialogAction("取消", MochiDialogActionRole.Cancel) {
                 state.dismissConfirm(confirmRevision)
             },
-            MochiDialogAction(state.confirmLabel, MochiDialogActionRole.Primary) {
+            MochiDialogAction(state.confirmLabel,
+                if (state.confirmDestructive) MochiDialogActionRole.Destructive else MochiDialogActionRole.Primary) {
                 state.acceptConfirm(confirmRevision)
             },
         ),

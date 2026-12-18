@@ -1323,8 +1323,9 @@ class UiDetailsTest(unittest.TestCase):
         self.assertNotIn("title.contains", confirm)
         self.assertNotIn("title.startsWith", confirm)
         dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
-        self.assertIn("FlatButton(state.confirmLabel, Modifier.weight(1f))", dialogs)
-        self.assertIn("MochiDialogAction(state.confirmLabel, MochiDialogActionRole.Primary)", dialogs)
+        self.assertIn("FlatButton(state.confirmLabel, Modifier.weight(1f), destructive = state.confirmDestructive)", dialogs)
+        self.assertIn("MochiDialogAction(state.confirmLabel,", dialogs)
+        self.assertIn("if (state.confirmDestructive) MochiDialogActionRole.Destructive else MochiDialogActionRole.Primary", dialogs)
         self.assertIn('FlatButton("返回检查"', dialogs)
         self.assertIn('MochiDialogAction("取消", MochiDialogActionRole.Cancel)', dialogs)
         trash = extract_fun_body(main, "trashSelected")
@@ -1774,6 +1775,31 @@ class UiDetailsTest(unittest.TestCase):
         self.assertEqual(actions.count("minHeight = 48.dp"), 2)
         for forbidden in ("state.saveConfig()", "RootShell", "RootEnv", "File(", "maxLines =", "TextOverflow", "Modifier.weight"):
             self.assertNotIn(forbidden, rule)
+
+    def test_round73_confirmation_tone_is_explicit_and_does_not_change_authorization(self):
+        main = MAIN.read_text()
+        self.assertIn("var confirmDestructive by mutableStateOf(false)\n        private set", main)
+        confirm = extract_fun_body(main, "confirm")
+        self.assertIn("destructive: Boolean = false", confirm)
+        self.assertIn("confirmDestructive = destructive", confirm)
+        self.assertLess(confirm.index("confirmDestructive = destructive"), confirm.index("confirmTitle = title"))
+        self.assertNotIn("title.contains", confirm)
+        dialogs = extract_fun_body(main, "Dialogs", marker="private fun ")
+        self.assertIn("destructive = state.confirmDestructive", dialogs)
+        self.assertIn("if (state.confirmDestructive) MochiDialogActionRole.Destructive else MochiDialogActionRole.Primary", dialogs)
+        self.assertEqual(dialogs.count("state.acceptConfirm(confirmRevision)"), 2)
+        self.assertIn('MochiDialogAction("取消", MochiDialogActionRole.Cancel)', dialogs)
+        for name, marker in (("deleteSelected", "internal fun "), ("confirmClearLog", "fun ")):
+            self.assertIn("destructive = true", extract_fun_body(main, name, marker=marker))
+        trash = extract_fun_body(main, "trashSelected")
+        self.assertIn("destructive = !restore", trash)
+        all_tasks = extract_fun_body(main, "confirmAll")
+        self.assertIn('actionLabel = "继续检查")', all_tasks)
+        self.assertIn('actionLabel = "开始清理", destructive = true)', all_tasks)
+        accept = extract_fun_body(main, "acceptConfirm")
+        self.assertIn("revision != confirmRevision", accept)
+        self.assertLess(accept.index("dismissConfirm(revision)"), accept.index("action?.invoke()"))
+        self.assertNotIn("confirmDestructive", accept)
 
     def test_round72_destructive_entry_points_have_explicit_tone_and_keep_confirmation(self):
         main = MAIN.read_text()

@@ -2291,3 +2291,25 @@
 ### 后续
 
 - 确认页目前所有确认动作仍同样主色；需要显式危险角色从请求传递到最终确认，而不是通过标题包含“删除”来猜。
+
+## 第 73 轮（2026-12-18）— 主题 D/H：最终确认继承显式危险角色
+
+### 调研
+
+- 实读 GitHub Primer ConfirmationDialog.tsx:118-140（MIT，5870e7f）：危险类型由 confirmButtonType 传递，取消/确认回调独立，不从标题猜测；本轮不声称实现其键盘默认取消焦点策略。
+- 实读 mochi MochiDialog.kt:750-765（Apache-2.0，018fe69）：Destructive 映射对话框语义色且不走主色填充。沿用上一轮 FlatButton 显式危险色和 LeiBox 稳定不排帧原则，无上游代码复制。
+
+### 改动
+
+- confirm 请求增加默认 false 的 destructive，发布标题前同时设置只读 confirmDestructive；普通确认和第一阶段“继续检查”每次重置，不继承前次危险状态。
+- 扫描删除、永久删除/清空、覆盖配置、清空日志和最终清理请求显式传 true，恢复勾选传 !restore；列清单确认与 MochiConfirmationDialog 同时使用角色，取消保持原样。
+- 仅改变表现，不参与权限判定；acceptConfirm 仍先消费当前授权代次、再 guardIdle/执行原闭包，布局与独立回调不变。新增接线契约先失败再实现。
+
+### 验证
+
+- 串行全部 12 个 tools/*.py 均 rc=0：157 项 unittest（UI 64），glass ALL PASS、installer --check 通过；图标硬盘沙盒，git diff --check 通过。
+- 未 Android/Kotlin 编译或真实对话框焦点/读屏验收；危险角色本身不提供额外授权保证。未改版本、不发包、不 push。
+
+### 后续
+
+- 通用 FlatButton 的按压会缩整个触摸区域且禁用状态未取消未完成的按压视觉；审查状态切换时的交互反馈，不要让繁忙切换留下按住外观。
