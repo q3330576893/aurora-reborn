@@ -3041,3 +3041,25 @@
 
 - `python3 tools/test_cleanup_perf.py`：**42 项通过**。
 - `git diff --check` 通过。未做真机 Android mksh 64 位算术与超大容量验证。
+
+## 第 107 轮（2026-12-18）— 主题 A：回收站路径校验缓存与已存在目录跳过 `mkdir`
+
+### 改动
+
+1. **`adgod_parent_safe` 缓存根/父目录 `readlink -f` 结果**
+   - 批量移入回收站时同一批次大量文件共享根目录与父目录；原实现对每个文件执行 2 次 `readlink -f`（根 + 父），加上白名单检查每文件 1 次。
+   - 新增 shell 变量缓存 `ADGOD_SAFE_ROOT_KEY/REAL` 与 `ADGOD_SAFE_PARENT_KEY/REAL`：键为原始根/父路径，命中则复用已解析真实路径；`readlink` 失败或结果为空时不写缓存并返回失败，安全判定逻辑不变。
+2. **`adgod_lock_index` 已存在目录不再 fork `mkdir`**
+   - 原实现每次加索引锁都执行 `mkdir -p` 两个目录（每条回收站记录 1 次）；改为 `[ -d ... ] || mkdir -p ...`，预先创建后逐条移动不再 fork `mkdir`。
+3. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_trash_parent_safety_caches_realpaths_and_skips_mkdir`：70 个同目录文件回收站清理，`readlink` ≤ 78 次（旧约 210 次），`mkdir` ≤ 3 次（旧约 71+ 次）。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**43 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 43、`test_ui_details` 76、`test_core_logic` 32、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 10、`test_code_quality` 7、`test_size_startup` 3、`test_module_installer` 7，`test_glass_render` ALL PASS。
+- `git diff --check` 通过。未做真机 Android 并发/符号链接竞态验证。
+
+### 后续
+
+- 可继续评估回收站批量并行（需先验证设备 mksh 下 flock FD 9 跨外部命令互斥语义）、逐条 `du -sb` 批量化，或轮换玻璃 GPU/UI/安全/电池后台。

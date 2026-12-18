@@ -128,6 +128,23 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(dates), 2, dates)
         self.assertEqual(len(stats), 0, stats)
 
+    def test_trash_parent_safety_caches_realpaths_and_skips_mkdir(self):
+        self.write_cfg("config.md", "回收站=1\n")
+        (self.sd / ".thumbnails" / "bulk").mkdir(parents=True)
+        for i in range(70):
+            (self.sd / ".thumbnails" / "bulk" / f"f{i}.tmp").write_bytes(b"z")
+        bindir, log = self.wrappers("readlink", "mkdir")
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=71|0", result.stdout)
+        lines = log.read_text().splitlines()
+        readlinks = [l for l in lines if l.startswith("readlink ")]
+        mkdirs = [l for l in lines if l.startswith("mkdir ")]
+        # Per file: 1 whitelist realpath check + cached root/parent (old: 3).
+        self.assertLessEqual(len(readlinks), 70 + 8, len(readlinks))
+        # Trash/index/tmp dirs created once; per-move lock no longer forks mkdir.
+        self.assertLessEqual(len(mkdirs), 3, mkdirs)
+
     def test_delete_selected_trash_reuses_one_timestamp(self):
         self.write_cfg("config.md", "回收站=1\n")
         download = self.sd / "Download"
