@@ -2449,3 +2449,27 @@
 ### 后续
 
 - 优先实际 Android 编译和设备 UI 冒烟；现有主机测试不能证明 Compose 测量、焦点、多层对话框与主题对比度正确，不应继续以增加源码断言替代这部分验证。
+
+## 第 80 轮（2026-12-18）— 主题 D/H：可操作列表行独立键盘焦点轮廓
+
+### 接续核对与调研
+
+- 接单时工作区干净，HEAD 为第 79 轮 cac36a2，并无第 17 轮未提交改动；检查硬盘 freepi-round17-partial.patch，勾选底板、玻璃进度和错峰入场均已在后续代码中落地，不重复应用历史补丁。
+- 实读硬盘 GitHub Primer ButtonBase.module.css:36-38（MIT，5870e7f）：键盘焦点必须有独立可见轮廓；Compose samples Jetcaster TV Seekbar.kt:50-79（Apache-2.0）：从同一交互源观察焦点，在绘制阶段显示。只借鉴机制，不复制上游代码。
+- 重读 LeiBox elastic-panel-resize.html:127-130、153-159：焦点和键盘反馈不应依赖鼠标悬停；本轮不新增动画或常驻帧。
+
+### 改动
+
+- StaticRow 的真实 clickable 或调用方传入的 toggleable 共用交互源，增加静态青色 2dp 内描边，目录、规则说明、日志路径与候选勾选行在键盘导航时有独立于选中金边的反馈。
+- 普通只读文本行不收集焦点、不创建新 focusable 或按键拦截；保留原生 Button/Checkbox 语义、单一点击、减少动效和既有按压参数，不改业务与文件操作。
+- 本轮契约先失败再实现。它只验证源码接线，不替代键盘/读屏设备验收。
+
+### 验证与编译障碍
+
+- 串行全部 12 个 tools/*.py 均 rc=0：164 项 unittest（UI 71），glass ALL PASS、安装器检查通过；图标输出硬盘独立沙盒，git diff --check 通过。
+- 实际尝试 :app:compileDebugKotlin：系统 JDK 信任库为空；指定现有 JDK 证书库后 wrapper 下载超时。发现旧 Gradle zip 不完整，另行下载完整 9.5.0 到硬盘 tmp-tests 并 unzip -tq 通过，未改仓库 wrapper/依赖/版本。
+- 直接运行完整 Gradle 后 daemon 多次停在握手；一次关闭本机 instrumentation agent 推进至生成 Gradle API jar，随后调用超时退出。未进入 Kotlin 编译，不能声称 Android 编译通过；未真机/UI 冒烟、不发包、不 push。
+
+### 后续
+
+- 规则说明行已有可点展开动作但缺少展开/收起状态与动作名称，应直接来自 ruleDocOpen，不从箭头动画推断。继续排查工具链握手，避免无限重复相同编译命令。

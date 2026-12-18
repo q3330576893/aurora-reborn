@@ -1776,6 +1776,26 @@ class UiDetailsTest(unittest.TestCase):
         for forbidden in ("state.saveConfig()", "RootShell", "RootEnv", "File(", "maxLines =", "TextOverflow", "Modifier.weight"):
             self.assertNotIn(forbidden, rule)
 
+    def test_round80_interactive_rows_show_focus_without_extra_focus_nodes(self):
+        row = extract_fun_body(MAIN.read_text(), "StaticRow", marker="private fun ")
+        self.assertIn("val interactive = onClick != null || interactionSource != null", row)
+        self.assertIn("val focused = if (interactive) source.collectIsFocusedAsState().value else false", row)
+        self.assertIn(".rowSurface(highlighted)", row)
+        focus = extract_kotlin_block(row, ".drawBehind {")
+        self.assertIn("if (focused)", focus)
+        self.assertIn("color = Cyan", focus)
+        self.assertIn("val inset = 1.dp.toPx()", focus)
+        self.assertIn("CornerRadius(14.dp.toPx(), 14.dp.toPx())", focus)
+        self.assertIn("style = Stroke(width = 2.dp.toPx())", focus)
+        self.assertLess(row.index(".rowSurface(highlighted)"), row.index(focus))
+        self.assertLess(row.index(focus), row.index(".padding(horizontal = 12.dp"))
+        self.assertEqual(row.count("Modifier.clickable("), 1)
+        for forbidden in (".focusable(", "onKeyEvent", "clearAndSetSemantics", "rememberInfiniteTransition"):
+            self.assertNotIn(forbidden, row)
+        check = extract_fun_body(MAIN.read_text(), "CheckRow", marker="private fun ")
+        self.assertIn("interactionSource = source", check)
+        self.assertIn("role = Role.Checkbox, enabled = enabled", check)
+
     def test_round79_readonly_rows_keep_context_and_native_click_action_labels(self):
         main = MAIN.read_text()
         row = extract_fun_body(main, "StaticRow", marker="private fun ")

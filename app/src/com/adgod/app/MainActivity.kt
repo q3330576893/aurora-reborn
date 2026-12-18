@@ -2690,12 +2690,27 @@ private fun StaticRow(
 ) {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val indication = LocalIndication.current
+    val interactive = onClick != null || interactionSource != null
+    val focused = if (interactive) source.collectIsFocusedAsState().value else false
     Row(
         modifier.fillMaxWidth().heightIn(min = 56.dp)
             // 按下只缩 1.5%，保留行内文字清晰度，不回弹到相邻行。
             .then(if (onClick != null || interactionSource != null)
                 Modifier.pressRebound(source, depth = 0.015f) else Modifier)
             .rowSurface(highlighted)
+            .drawBehind {
+                if (focused) {
+                    val inset = 1.dp.toPx()
+                    drawRoundRect(
+                        color = Cyan,
+                        topLeft = Offset(inset, inset),
+                        size = Size((size.width - 2 * inset).coerceAtLeast(0f),
+                            (size.height - 2 * inset).coerceAtLeast(0f)),
+                        cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                        style = Stroke(width = 2.dp.toPx()),
+                    )
+                }
+            }
             .then(if (onClick == null) Modifier else Modifier.clickable(
                 interactionSource = source, indication = indication,
                 role = Role.Button, onClickLabel = onClickLabel, onClick = onClick))
