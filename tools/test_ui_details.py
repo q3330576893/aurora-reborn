@@ -534,12 +534,15 @@ class UiDetailsTest(unittest.TestCase):
         mark = extract_fun_body(main, "CheckMark", marker="private fun ")
         self.assertIn("animationSpec = if (reduceMotion) snap() else CheckSpring", mark)
         self.assertIn("val progress = animateFloatAsState(", mark)
-        self.assertIn(".drawBehind {", mark)
+        self.assertIn("val mark = remember(progress) {", mark)
+        self.assertIn("Modifier.drawWithCache {", mark)
+        self.assertIn("onDrawBehind {", mark)
+        self.assertIn("val stroke = Stroke(width = 1.dp.toPx())", mark)
+        self.assertIn("style = stroke", mark)
         self.assertIn("Gold.copy(alpha = 0.08f + 0.18f * p)", mark)
-        self.assertIn("style = Stroke(width = 1.dp.toPx())", mark)
         self.assertIn("val scale = 0.55f + 0.45f * p", mark)
         self.assertIn('"✓"', mark)
-        self.assertIn("modifier.size(24.dp).clearAndSetSemantics { }.drawBehind", mark)
+        self.assertIn("modifier.size(24.dp).clearAndSetSemantics { }.then(mark)", mark)
 
         # 4) 顶栏标题换页：key 变化时只写图层；首次组合不闪；减少动效直接终态。
         top = extract_fun_body(main, "TopBar", marker="private fun ")
@@ -852,7 +855,8 @@ class UiDetailsTest(unittest.TestCase):
             self.assertIn("GlassProgressBar(fraction", body)
 
         mark = extract_fun_body(main, "CheckMark", marker="private fun ")
-        self.assertIn(".clearAndSetSemantics { }.drawBehind", mark)
+        self.assertIn(".clearAndSetSemantics { }.then(mark)", mark)
+        self.assertIn("Modifier.drawWithCache {", mark)
         self.assertIn('"✓"', mark)
         row = extract_fun_body(main, "CheckRow", marker="private fun ")
         self.assertIn("Modifier.toggleable(value = checked, role = Role.Checkbox", row)

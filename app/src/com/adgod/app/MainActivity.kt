@@ -2324,17 +2324,24 @@ private fun CheckMark(checked: Boolean, modifier: Modifier = Modifier) {
         animationSpec = if (reduceMotion) snap() else CheckSpring,
         label = "checkMark",
     )
-    Box(
-        modifier.size(24.dp).clearAndSetSemantics { }.drawBehind {
-            val p = progress.value.coerceIn(0f, 1f)
+    // 勾选弹窗滚动/点击触发重组时复用绘制元素，圆角与描边只在重组或尺寸变化时重建。
+    val mark = remember(progress) {
+        Modifier.drawWithCache {
             val radius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-            drawRoundRect(color = Gold.copy(alpha = 0.08f + 0.18f * p), cornerRadius = radius)
-            drawRoundRect(
-                color = GoldLight.copy(alpha = (0.5f + 0.45f * p).coerceIn(0f, 1f)),
-                cornerRadius = radius,
-                style = Stroke(width = 1.dp.toPx()),
-            )
-        },
+            val stroke = Stroke(width = 1.dp.toPx())
+            onDrawBehind {
+                val p = progress.value.coerceIn(0f, 1f)
+                drawRoundRect(color = Gold.copy(alpha = 0.08f + 0.18f * p), cornerRadius = radius)
+                drawRoundRect(
+                    color = GoldLight.copy(alpha = (0.5f + 0.45f * p).coerceIn(0f, 1f)),
+                    cornerRadius = radius,
+                    style = stroke,
+                )
+            }
+        }
+    }
+    Box(
+        modifier.size(24.dp).clearAndSetSemantics { }.then(mark),
         contentAlignment = Alignment.Center,
     ) {
         Text(

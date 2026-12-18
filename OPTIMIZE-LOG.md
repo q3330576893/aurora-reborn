@@ -3400,3 +3400,25 @@
 
 - `adgod_parse_index_line` 每条 V2 字段仍做 `base64 -d` + 重编码校验（4 次 base64/记录），可评估在锁内批量或在解析时复用解码结果。
 - 主题 E（协议解析/转义 helper 去重）与 B/D/F/G 轮换仍待推进。
+
+## 第 120 轮（2026-12-19）— 主题 B/D：勾选标记复用 drawWithCache 元素
+
+### 调研
+
+- 接续第 110/111 轮玻璃绘制缓存模式，轮换回玻璃/UI 侧：勾选弹窗每行右侧 `CheckMark` 的 `.drawBehind {}` 在每次 CheckSpring 动画帧都新建 `CornerRadius(6.dp.toPx())` 与 `Stroke(width = 1.dp.toPx())`；勾选弹窗滚动、筛选或勾选状态变化触发重组时也会重建 draw 元素。
+- 勾选标记尺寸固定 24dp，圆角/描边半径只随 density（绘制环境）确定，可在 `drawWithCache` 中缓存，`onDrawBehind` 只读取 `progress.value` 插值颜色；不改变玻璃视觉、常开材质、LazyColumn+玻璃行结构。
+
+### 改动
+
+- `MainActivity.kt` 的 `CheckMark`：把 `.drawBehind` 改为 `val mark = remember(progress) { Modifier.drawWithCache { … } }`，在缓存块内创建 `radius` 与 `stroke`，`onDrawBehind` 只做颜色/alpha 插值；modifier 链改为 `.size(24.dp).clearAndSetSemantics { }.then(mark)`。
+- `test_ui_details.py` 更新并加强勾选标记契约：断言 `val mark = remember(progress) {`、`Modifier.drawWithCache {`、`onDrawBehind {`、`val stroke = Stroke(width = 1.dp.toPx())` 与 `style = stroke`，保留 `progress.value` 仅绘制/图层两处读取及既有动画断言。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` rc=0：ui_details 76、core_logic 33、cleanup_perf 61 等，glass ALL PASS；`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；未改版本、不发包、不 push。
+
+### 后续
+
+- `rowSurface` 高亮分支每帧仍在 draw 内创建 `CornerRadius`/`Stroke`，可评估同样缓存；`StaticCard` 的 `RoundedCornerShape(20.dp)` 重组时重复创建，可提升为文件级常量。
+- 主题 A 清理引擎后续：`adgod_decode_path` 每字段仍有 decode+重编码两次 base64，可评估文件入参减少管道子壳。
