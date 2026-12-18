@@ -3526,3 +3526,28 @@
 - 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。
 - `adgod_consume_index` 永久删除仍逐项 `du -sb`，可评估在失败保留索引语义下批量统计。
 - 其余零散 `drawBehind`（TopBar 状态点、其余图标/背景分支）可继续巡查是否每帧分配对象。
+
+## 第 125 轮（2026-12-19）— 主题 A/C：回收站父路径安全校验缓存根目录 realpath 并前置存在性检查
+
+### 调研
+
+- 接续第 118-123 轮回收站清理性能：`adgod_parent_safe` 每次恢复/移入回收站都为 `ADGOD_PATH_ROOT` 执行一次 `readlink -f`；恢复 N 项同一根（例如 `/storage/emulated/0`）会重复 N 次（恢复路径还会调用两次父路径安全校验，合计 4 次 `readlink`/项）。根目录在一轮脚本内固定，可按根路径缓存其解析结果，同时保留不同根切换时的重新解析。
+- `adgod_trash_move` 在加锁前先做 `adgod_parent_safe`（含 `readlink` 子进程），但若源已不存在或目标已存在最终也会失败；把纯路径存在性检查前置可省掉这些无效场景的 `readlink`/加锁，锁内原有复检与 write-ahead 语义不变。
+
+### 改动
+
+- `Cleaner.java`：
+  - `adgod_parent_safe` 增加 `ADGOD_REAL_ROOT_KEY`/`ADGOD_REAL_ROOT_VAL` 缓存：同一 `ADGOD_PATH_ROOT` 命中缓存不再 fork `readlink -f`，根路径变化（不同允许根）时重新解析并校验非空。
+  - `adgod_trash_move` 先做 `adgod_pair_safe` 与源存在/目标不存在预检，再做 `adgod_parent_safe` 与加锁；锁内仍重新检查源/目标存在性，保留竞态防护、索引 write-ahead 与失败回滚。
+- `tools/test_core_logic.py` 新增 `test_trash_parent_safe_caches_root_realpath_per_root`：混合 4 个 SD 路径与 2 个 `/data/data` 路径恢复，统计 `readlink` 调用，断言每个允许根只解析一次根 realpath（共 2 次）、总 `readlink` 调用不超过 `2N+2`，且全部恢复成功。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）rc=0：core_logic 35、security_safety 9、cleanup_perf 62、ui_details 77 等，glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；跨根缓存键切换、恢复冲突保留索引与 `adgod_trash_move` 失败回滚回归通过；未改版本、不发包、不 push。
+
+### 后续
+
+- `adgod_consume_index` 永久删除仍逐项 `du -sb`，可评估在失败保留索引语义下批量统计。
+- `trashListScript` 每项仍逐次 `du -sb`，可评估在不改变条目顺序/特殊文件名语义下批量统计。
+- 勾选 `deleteSelectedScript` 复验扫描仍整体重跑一次 `scanListScript`（含 dupscan 二次哈希），可评估在保持候选复验语义下缓存/缩小复验范围。

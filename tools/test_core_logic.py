@@ -982,6 +982,51 @@ class CoreLogicTest(unittest.TestCase):
         self.assertFalse(dest2.exists())
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
+    def test_trash_parent_safe_caches_root_realpath_per_root(self):
+        import shlex
+        import shutil
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        targets = []
+        for i in range(4):
+            dest = trash / f"obj{i}"
+            orig = self.sd / f"restore{i}" / "file.txt"
+            orig.parent.mkdir(parents=True)
+            dest.write_text("payload", encoding="utf-8")
+            targets.append((dest, orig))
+        data_root = self.data / "data"
+        for i in range(2):
+            dest = trash / f"data-obj{i}"
+            orig = data_root / "com.test" / f"d{i}" / "file.txt"
+            orig.parent.mkdir(parents=True)
+            dest.write_text("data-payload", encoding="utf-8")
+            targets.append((dest, orig))
+        index.write_text("".join(record(dest, orig) for dest, orig in targets),
+                         encoding="utf-8")
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        log = self.root / "readlink.log"
+        real = shutil.which("readlink")
+        wrapper = bindir / "readlink"
+        wrapper.write_text("#!/bin/sh\n"
+                           f"printf 'readlink %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+                           f"exec {shlex.quote(real)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.sandbox(self.java("trashrestore")), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT={len(targets)}|0", result.stdout)
+        for dest, orig in targets:
+            self.assertEqual(orig.read_text(encoding="utf-8"),
+                             "data-payload" if str(orig).startswith(str(data_root)) else "payload")
+            self.assertFalse(dest.exists())
+        calls = log.read_text().splitlines()
+        root_calls = [l for l in calls if l == f"readlink -f {self.sd}"
+                      or l == f"readlink -f {data_root}"]
+        self.assertEqual(len(root_calls), 2, calls)
+        self.assertLessEqual(len(calls), 2 * len(targets) + 2, calls)
+
     def test_trash_selected_generated_script_and_index_guards(self):
         trash = self.sd / ".adgod-trash"
         trash.mkdir(parents=True)
