@@ -3422,3 +3422,26 @@
 
 - `rowSurface` 高亮分支每帧仍在 draw 内创建 `CornerRadius`/`Stroke`，可评估同样缓存；`StaticCard` 的 `RoundedCornerShape(20.dp)` 重组时重复创建，可提升为文件级常量。
 - 主题 A 清理引擎后续：`adgod_decode_path` 每字段仍有 decode+重编码两次 base64，可评估文件入参减少管道子壳。
+
+## 第 121 轮（2026-12-19）— 主题 B/D：玻璃行底板与卡片形状缓存，去每帧/重组分配
+
+### 调研
+
+- 接续第 120 轮后续项：`Modifier.rowSurface` 的普通行 `drawBehind` 与高亮行动画分支每帧都新建 `CornerRadius(14.dp.toPx())` 与 `Stroke(width = 1.dp.toPx())`；普通行每次重组也会重新创建 draw 元素，LazyColumn+玻璃行滚动/勾选刷新时持续分配。高亮分支的 `progress` 是稳定 State，可像第 110/111 轮一样在 `remember` 内复用 `drawWithCache` 元素，绘制阶段只读 `progress.value`。
+- `StaticCard` 每次重组都新建 `RoundedCornerShape(20.dp)`；形状是静态常量，可提升为文件级 `CardShape` 复用，视觉与玻璃沿边高光不变。
+
+### 改动
+
+- `MainActivity.kt` 新增文件级 `CardShape = RoundedCornerShape(20.dp)`，`StaticCard` 的背景与描边改用它。
+- `rowSurface`：普通行改为 `remember(density) { Modifier.drawWithCache { … } }` 缓存圆角/描边；高亮行改为 `remember(progress, density) { Modifier.drawWithCache { … } }`，`onDrawBehind` 只读 `progress.value` 插值金底/描边；保持普通行无 `animateFloatAsState`。
+- `test_ui_details.py` 更新并加强行底板契约：断言 `return remember(density) {`、`val surface = remember(progress, density) {`、`Modifier.drawWithCache {`、两处 `onDrawBehind {`、`val stroke = Stroke(width = 1.dp.toPx())` 与两处 `style = stroke`，保留勾选渐变/弹簧断言。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` rc=0：ui_details 76、core_logic 33、cleanup_perf 61 等，glass ALL PASS；`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；未改版本、不发包、不 push。
+
+### 后续
+
+- `FlatButton`/`CheckMark` 焦点描边等 `drawBehind` 仍每帧创建 `Offset/Size/CornerRadius/Stroke`，可评估继续复用 `drawWithCache`。
+- 主题 A 清理引擎：`adgod_b64`/`adgod_decode_path` 仍用 `printf | base64` 管道，可评估锁内文件入参减少子进程。

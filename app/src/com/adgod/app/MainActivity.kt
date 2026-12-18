@@ -169,6 +169,7 @@ import java.util.concurrent.atomic.AtomicLong
 private val Gold = Color(0xFFC9A227)
 private val GoldLight = Color(0xFFE8C874)
 private val Cyan = Color(0xFF7EE8D8)
+private val CardShape = RoundedCornerShape(20.dp)
 private val BgTop = Color(0xFF0A0C16)
 private val BgBottom = Color(0xFF05060B)
 private const val RULE_DOC_TITLE = "规则说明与模板"
@@ -1529,11 +1530,10 @@ private fun StaticCard(
     rimLive: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape(20.dp)
     Column(
         modifier.fillMaxWidth()
-            .background(MochiTheme.colorScheme.surfaceContainer, shape)
-            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+            .background(MochiTheme.colorScheme.surfaceContainer, CardShape)
+            .border(1.dp, Color.White.copy(alpha = 0.10f), CardShape)
             .then(if (rim) Modifier.glassRim(rimLive) else Modifier),
         content = content,
     )
@@ -2758,19 +2758,25 @@ private fun StaticListDialog(
     }
 }
 
-// 行底板：普通行走静态 drawBehind（无动画状态）；勾选行用 CheckSpring 在金边/金底间过渡，
-// 只重绘不重组、不改尺寸。highlighted=null 时不创建 animateFloatAsState。
+// 行底板：普通行走静态缓存绘制（无动画状态）；勾选行用 CheckSpring 在金边/金底间过渡，
+// 只重绘不重组、不改尺寸。圆角与描边在 drawWithCache 内按 density 缓存。
 @Composable
 private fun Modifier.rowSurface(highlighted: Boolean?): Modifier {
+    val density = LocalDensity.current
     if (highlighted == null) {
-        return drawBehind {
-            val radius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
-            drawRoundRect(color = Color.White.copy(alpha = 0.07f), cornerRadius = radius)
-            drawRoundRect(
-                color = Color.White.copy(alpha = 0.13f),
-                cornerRadius = radius,
-                style = Stroke(width = 1.dp.toPx()),
-            )
+        return remember(density) {
+            Modifier.drawWithCache {
+                val radius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
+                val stroke = Stroke(width = 1.dp.toPx())
+                onDrawBehind {
+                    drawRoundRect(color = Color.White.copy(alpha = 0.07f), cornerRadius = radius)
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.13f),
+                        cornerRadius = radius,
+                        style = stroke,
+                    )
+                }
+            }
         }
     }
     val reduceMotion = mochiReduceMotion()
@@ -2779,19 +2785,25 @@ private fun Modifier.rowSurface(highlighted: Boolean?): Modifier {
         animationSpec = if (reduceMotion) snap() else CheckSpring,
         label = "rowSurface",
     )
-    return drawBehind {
-        val radius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
-        val p = progress.value.coerceIn(0f, 1f)
-        drawRoundRect(color = Color.White.copy(alpha = 0.07f), cornerRadius = radius)
-        if (p > 0.001f) {
-            drawRoundRect(color = Gold.copy(alpha = 0.11f * p), cornerRadius = radius)
+    val surface = remember(progress, density) {
+        Modifier.drawWithCache {
+            val radius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
+            val stroke = Stroke(width = 1.dp.toPx())
+            onDrawBehind {
+                val p = progress.value.coerceIn(0f, 1f)
+                drawRoundRect(color = Color.White.copy(alpha = 0.07f), cornerRadius = radius)
+                if (p > 0.001f) {
+                    drawRoundRect(color = Gold.copy(alpha = 0.11f * p), cornerRadius = radius)
+                }
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.13f + 0.09f * p),
+                    cornerRadius = radius,
+                    style = stroke,
+                )
+            }
         }
-        drawRoundRect(
-            color = Color.White.copy(alpha = 0.13f + 0.09f * p),
-            cornerRadius = radius,
-            style = Stroke(width = 1.dp.toPx()),
-        )
     }
+    return surface
 }
 
 @Composable
