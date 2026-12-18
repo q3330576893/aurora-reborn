@@ -3053,3 +3053,26 @@
 
 - `corpseScan` 报告阶段仍每目录一次 `timeout 10 du -sk`（需保留单目录超时语义），可评估在超时包装不变的前提下减少重复 fork。
 - `storageScan` 失败路径列表仍逐项调用 `adgod_storage_show`，可评估并入展示 awk 或复用同一转义展开。
+
+## 第 105 轮（2026-12-19）— 主题 A/H：无 find -printf 回退路径批量 stat
+
+### 调研
+
+- 接续第 104 轮后续项：`collectSizes` 在 `adgod_pf` 为 0（设备 find 不支持 `-printf`）时走回退分支，`xargs -0 -n 64 sh -c 'for f in "$@"; do s=$(stat -c %s "$f")...'` 对每个文件各 fork 一次 `stat` 且每次包在命令替换子壳里；大文件/重复扫描候选多时进程数线性增长。
+- 回退 worker 改为每批一次 `stat -c %s -- "$@"` 写入 `$T/sz.$$`，用 shell 内建 `read` 循环统计行数，行数等于参数个数时再按位置配对输出 `大小<TAB>路径`；行数失配（文件消失、批量 stat 不支持 `--`/多参数）回退原逐文件 `stat -c %s "$f"`，输出口径（非数字/取不到大小即跳过）与快速路径逐字节一致。
+
+### 改动
+
+- `Cleaner.java` 新增 `collectSizesBatchBody()`，`collectSizes` 回退分支改为批量 stat worker（传 `"$T"` 临时目录参数，逐批 `rm -f` 临时大小文件）。
+- `test_cleanup_perf.py` 新增 2 项契约：3 个大文件在 `ADGOD_PF=0` 下只调用 1 次 `stat` 且 `STAT=3|3300000`、路径完整；伪造 `stat` 拒绝 `--` 批量调用时回退逐文件（≥4 次调用）且输出仍完整。
+
+### 验证
+
+- HEAD（第 104 轮）副本上旧回退实现为 3 次逐文件 stat，两条契约均失败；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：212 项 unittest（cleanup_perf 58、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- `corpseScan` 报告阶段仍每目录一次 `timeout 10 du -sk`（需保留单目录超时语义），可评估在超时包装不变的前提下减少重复 fork。
+- `storageScan` 失败路径列表仍逐项调用 `adgod_storage_show`，可评估并入展示 awk 或复用同一转义展开。

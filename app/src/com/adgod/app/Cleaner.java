@@ -297,8 +297,21 @@ public final class Cleaner {
         String pre = append ? "" : ": > \"" + outFile + "\"; ";
         return "if adgod_pf; then find " + findArgs + " -printf '%s\\t%p\\n' " + op + " \"" + outFile + "\" 2>/dev/null; "
             + "else " + pre + "find " + findArgs + " -print0 2>/dev/null > \"$T/psz\"; "
-            + "xargs -0 -n 64 sh -c 'for f in \"$@\"; do s=$(stat -c %s \"$f\" 2>/dev/null); "
-            + "case \"$s\" in \"\"|*[!0-9]*) continue;; esac; printf \"%s\\t%s\\n\" \"$s\" \"$f\"; done' sh < \"$T/psz\" 2>/dev/null " + op + " \"" + outFile + "\"; fi; ";
+            + "xargs -0 -n 64 sh -c " + q(collectSizesBatchBody()) + " sh \"$T\" < \"$T/psz\" 2>/dev/null " + op + " \"" + outFile + "\"; fi; ";
+    }
+
+    /** find -printf 不可用时的回退：每批一次 `stat -c %s --` 批量取大小，行数对齐失败则逐文件 stat。 */
+    private static String collectSizesBatchBody() {
+        return "adgod_tmp=$1; shift; adgod_n=$#; [ \"$adgod_n\" -gt 0 ] || exit 0; "
+            + "adgod_szf=\"$adgod_tmp/sz.$$\"; adgod_ok=0; "
+            + "stat -c %s -- \"$@\" > \"$adgod_szf\" 2>/dev/null; "
+            + "adgod_lines=0; while IFS= read -r adgod_line; do adgod_lines=$((adgod_lines+1)); done < \"$adgod_szf\"; "
+            + "[ \"$adgod_lines\" = \"$adgod_n\" ] && adgod_ok=1; "
+            + "if [ \"$adgod_ok\" = 1 ]; then while IFS= read -r s; do f=$1; shift; "
+            + "case \"$s\" in ''|*[!0-9]*) continue;; esac; printf '%s\\t%s\\n' \"$s\" \"$f\"; done < \"$adgod_szf\"; "
+            + "else for f in \"$@\"; do s=$(stat -c %s \"$f\" 2>/dev/null); "
+            + "case \"$s\" in ''|*[!0-9]*) continue;; esac; printf '%s\\t%s\\n' \"$s\" \"$f\"; done; fi; "
+            + "rm -f \"$adgod_szf\" 2>/dev/null; ";
     }
 
     /**

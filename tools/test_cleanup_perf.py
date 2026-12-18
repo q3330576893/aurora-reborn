@@ -291,6 +291,41 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertEqual(fast.stdout, fallback.stdout)
 
+    def test_bigfiles_fallback_batches_stat_across_files(self):
+        self.write_cfg("scan.md", "大文件阈值MB=1\n")
+        for name in ("a.bin", "b.bin", "c.bin"):
+            (self.sd / name).write_bytes(b"x" * 1100000)
+        bindir, log = self.wrappers("stat", "find")
+        result = self.run_script("ADGOD_PF=0; " + self.export("script", "bigfiles"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=3|3300000", result.stdout)
+        for name in ("a.bin", "b.bin", "c.bin"):
+            self.assertIn(str(self.sd / name), result.stdout)
+        stat_calls = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
+        self.assertEqual(len(stat_calls), 1, stat_calls)
+
+    def test_bigfiles_fallback_stat_misaligned_falls_back_per_file(self):
+        import shlex
+        import shutil
+        self.write_cfg("scan.md", "大文件阈值MB=1\n")
+        for name in ("a.bin", "b.bin", "c.bin"):
+            (self.sd / name).write_bytes(b"x" * 1100000)
+        real_stat = shutil.which("stat")
+        bindir, log = self.wrappers("stat")
+        wrapper = bindir / "stat"
+        wrapper.write_text("#!/bin/sh\n"
+                           f"printf 'stat %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+                           "for a in \"$@\"; do [ \"$a\" = \"--\" ] && exit 1; done\n"
+                           f"exec {shlex.quote(real_stat)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script("ADGOD_PF=0; " + self.export("script", "bigfiles"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=3|3300000", result.stdout)
+        for name in ("a.bin", "b.bin", "c.bin"):
+            self.assertIn(str(self.sd / name), result.stdout)
+        stat_calls = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
+        self.assertGreaterEqual(len(stat_calls), 4, stat_calls)
+
     # ------------------------------------------------ round 87 batched stat for cleanup lists
 
     def test_rm_list_estimate_batches_stat_per_chunk(self):
