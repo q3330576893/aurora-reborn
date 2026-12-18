@@ -647,8 +647,16 @@ def test_button_transform_memo():
     assert button.count("computeButtonTransform(") == 2, button.count("computeButtonTransform(")
     assert "size != this.size || pressProgress != this.pressProgress ||" in button
     assert "offset != this.offset" in button
-    # Both per-frame consumers still go through the shared transform.
-    assert button.count("buttonTransform(size, 4f.dp.toPx())") == 2
+    # Both per-frame consumers still go through the shared transform and reuse the
+    # precomputed 4.dp pixel scale instead of converting dp on every frame.
+    assert button.count("buttonTransform(size, maxDragScalePx)") == 2
+    assert "val maxDragScalePx = with(density) { 4f.dp.toPx() }" in button
+    assert "buttonTransform(size, 4f.dp.toPx())" not in button
+
+    highlight = (ROOT / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/InteractiveHighlight.kt").read_text()
+    assert "private val shaderBrush: ShaderBrush? = shader?.let" in highlight
+    assert "override fun createShader(size: Size): Shader = runtimeShader.asComposeShader()" in highlight
+    assert "ShaderBrush(shader.asComposeShader())" not in highlight
 
     # Guard contract: same (size, press, offset) reuses the value; any change recomputes.
     calls = []

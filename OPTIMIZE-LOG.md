@@ -3946,3 +3946,25 @@
 ### 后续
 
 - `adgod_index_drop_record_locked` 仅失败回滚时仍整文件重写，可接受；继续巡查其他按条目重复复制/重写临时文件的路径。
+
+## 第 142 轮（2026-12-19）— 主题 D：按钮按压高亮缓存 ShaderBrush，预计算拖动缩放像素
+
+### 调研
+
+- `InteractiveHighlight` 的 `drawWithContent` 在每个按压动画帧执行 `ShaderBrush(shader.asComposeShader())`，重复构造 Compose ShaderBrush 与 shader 包装对象；底层 `RuntimeShader` 实例本身不变、只更新 uniform。
+- `LiquidButton` 的 `layerBlock` 与 `drawBehind` 两个每帧路径都重复执行 `4f.dp.toPx()`，该值只依赖 `LocalDensity`。
+
+### 改动
+
+- `InteractiveHighlight.kt` 新增 `shaderBrush: ShaderBrush?`（实现 `createShader` 返回 `runtimeShader.asComposeShader()`），绘制时复用同一 brush，只在 uniform 更新后 `drawRect(brush, ...)`。
+- `LiquidButton.kt` 在组合层读取 `LocalDensity` 并预计算 `maxDragScalePx = with(density) { 4f.dp.toPx() }`；`layerBlock` 与 `drawBehind` 共用该值。
+- `tools/test_code_quality.py` 与 `tools/test_glass_render.py` 更新按钮变换契约，并新增断言：两个每帧消费点都使用 `maxDragScalePx`、不再出现 `buttonTransform(size, 4f.dp.toPx())`；`InteractiveHighlight` 缓存 `shaderBrush`、不再每帧 `ShaderBrush(shader.asComposeShader())`。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）通过；`test_glass_render.py` ALL PASS、`test_code_quality.py` 7 项全过；`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；未改版本、不发包、不 push。
+
+### 后续
+
+- 继续巡查 Compose 绘制路径中每帧构造的临时对象（如 shader wrapper、Brush、Path）与重复密度换算。

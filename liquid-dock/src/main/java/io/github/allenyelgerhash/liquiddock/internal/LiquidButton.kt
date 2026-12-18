@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceAtMost
@@ -120,6 +121,8 @@ internal fun LiquidButton(
     surfaceColor: Color = Color.Unspecified,
     content: @Composable RowScope.() -> Unit
 ) {
+    val density = LocalDensity.current
+    val maxDragScalePx = with(density) { 4f.dp.toPx() }
     val animationScope = rememberCoroutineScope()
     val rim = remember { dockRimHighlight() }
     val shadowCache = remember { DockFloatingShadowCache() }
@@ -146,7 +149,7 @@ internal fun LiquidButton(
 
     val layerBlock: GraphicsLayerScope.() -> Unit = {
         if (size.width > 0f && size.height > 0f) {
-            val t = buttonTransform(size, 4f.dp.toPx())
+            val t = buttonTransform(size, maxDragScalePx)
             translationX = t.translationX
             translationY = t.translationY
             scaleX = t.scaleX
@@ -158,7 +161,7 @@ internal fun LiquidButton(
         modifier
             .drawBehind {
                 if (size.width <= 0f || size.height <= 0f) return@drawBehind
-                val t = buttonTransform(size, 4f.dp.toPx())
+                val t = buttonTransform(size, maxDragScalePx)
                 shadowCache.draw(
                     scope = this,
                     cx = size.width * 0.5f + t.translationX,

@@ -26,6 +26,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.util.fastCoerceIn
@@ -75,11 +76,18 @@ half4 main(float2 coord) {
             null
         }
 
+    private val shaderBrush: ShaderBrush? = shader?.let { runtimeShader ->
+        object : ShaderBrush() {
+            override fun createShader(size: Size): Shader = runtimeShader.asComposeShader()
+        }
+    }
+
     val modifier: Modifier =
         Modifier.drawWithContent {
             val progress = pressProgressAnimation.value
             if (progress > 0f) {
-                if (shader != null) {
+                val brush = shaderBrush
+                if (shader != null && brush != null) {
                     drawRect(
                         Color.White.copy(0.08f * progress),
                         blendMode = BlendMode.Plus
@@ -95,7 +103,7 @@ half4 main(float2 coord) {
                         )
                     }
                     drawRect(
-                        ShaderBrush(shader.asComposeShader()),
+                        brush,
                         blendMode = BlendMode.Plus
                     )
                 } else {
