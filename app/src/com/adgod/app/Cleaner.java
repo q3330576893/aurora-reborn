@@ -1191,7 +1191,8 @@ public final class Cleaner {
             + "printf '范围未完成：%s（不存在或不可读）\\n' \"$base\"; bases=$((bases+1)); continue; fi; "
             + "for d in \"$base\"/*; do [ -d \"$d\" ] && [ ! -L \"$d\" ] || continue; "
             + "pkg=${d##*/}; case \"$pkg\" in *[!A-Za-z0-9_.]*) skipped=$((skipped+1)); continue;; esac; "
-            + "if ! printf '%s\\n' \"$pkg\" | LC_ALL=C grep -Eq '^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$'; then skipped=$((skipped+1)); continue; fi; "
+            + "case \"$pkg\" in *.*) ;; *) skipped=$((skipped+1)); continue;; esac; "
+            + "case \"$pkg\" in .*|*.|*..*) skipped=$((skipped+1)); continue;; esac; "
             + "if grep -Fxq \"$pkg\" \"$T/installed\"; then matched=$((matched+1)); continue; fi; "
             + "case \"$pkg\" in android|com.android.*|com.google.android.*) system=$((system+1)); continue;; esac; "
             + "size_label='大小未知（不可读、命令失败或超时）'; "
@@ -1576,7 +1577,7 @@ public final class Cleaner {
                     + "[ -d \"$base\" ] || continue; for f in \"$base\"/*; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "
                     + "pkg=${f##*/}; case \"$pkg\" in *.*) ;; *) continue;; esac; "
                     + "case \"$pkg\" in *[!A-Za-z0-9_.]*|android|com.android.*|com.google.android.*) continue;; esac; "
-                    + "printf '%s\\n' \"$pkg\" | LC_ALL=C grep -Eq '^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$' || continue; "
+                    + "case \"$pkg\" in .*|*.|*..*) continue;; esac; "
                     + "grep -Fxq \"$pkg\" \"$T/installed\" && continue; "
                     + "adgod_du=$(du -sk \"$f\" 2>/dev/null) || adgod_du=''; sz=${adgod_du%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
                     + item + "done; done; ";

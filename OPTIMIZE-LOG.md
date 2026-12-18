@@ -2808,3 +2808,23 @@
 ### 后续
 
 - `corpseScan` 与勾选 `corpse` 仍对每个包目录 `printf | LC_ALL=C grep -Eq` 校验包名正则（每目录 2 次 fork），可用 shell case 模式等价替代。
+
+## 第 94 轮（2026-12-18）— 主题 A：包名校验改 shell case，去除每目录 grep 正则进程
+
+### 改动
+
+1. **`corpseScan` 与勾选 `corpse` 的包名正则改为 shell `case`**
+   - 原对每个一级目录执行 `printf '%s\n' "$pkg" | LC_ALL=C grep -Eq '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$'`（每目录 2 次 fork）。
+   - 复用已有字符集过滤，再用 `case` 检查至少一个点且无首/尾/连续点：`*.*) ;; *) skip;; esac` 与 `.*|*.|*..*) skip`；等价于原正则（仅允许 `[A-Za-z0-9_.]`、点分隔且各段非空）。`android`/`com.android.*`/`com.google.android.*` 系统目录与已安装匹配逻辑及顺序不变。
+2. **回归测试**
+   - 新增：mock `pm` 下创建已安装、候选、非法（`com..bad`、`nodot`、`com.good-app`）及系统目录，`corpse` 报告计数与候选体积正确；`corpse` 勾选扫描只返回 `com.foo.bar`；全程无 `grep -E` 调用。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**33 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 33、`test_ui_details` 76、`test_core_logic` 31、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 9、`test_code_quality` 7、`test_size_startup` 3，`test_glass_render` ALL PASS，`test_module_installer --check` 通过。
+- `git diff --check` 通过。未做真机 Android mksh `case` 字符区间 locale 行为验证（代码沿用既有字符集过滤模式）。
+
+### 后续
+
+- 规则垃圾的显式黑名单根与 `Android/data/*/cache` 广扫范围重叠，预估模式可能重复计数同一文件；可在生成/扫描阶段去重。

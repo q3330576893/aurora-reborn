@@ -481,6 +481,34 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(cache_empty.exists())
         self.assertTrue(protected.exists())
 
+    def test_corpse_package_validation_uses_shell_without_grep_regex(self):
+        base = self.data / "data"
+        for name in ("com.new.app", "com.foo.bar", "com..bad", ".hidden", "nodot",
+                     "com.good-app", "com.android.foo", "com.google.android.gms"):
+            (base / name).mkdir(parents=True)
+        (base / "com.foo.bar" / "f.bin").write_bytes(b"f" * 4096)
+        bindir, log = self.wrappers("grep")
+        bindir.mkdir(exist_ok=True)
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\necho package:com.new.app\n")
+        pm.chmod(0o755)
+        report = self.run_script(self.export("script", "corpse"), bindir)
+        self.assertEqual(report.returncode, 0, report.stderr)
+        self.assertIn("疑似残留 com.foo.bar", report.stdout)
+        self.assertIn("已匹配安装包 1 处；跳过系统目录 2 处、非标准包名目录 3 处。", report.stdout)
+        self.assertIn("STAT=1|", report.stdout)
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse(any(l.startswith("grep -E") for l in calls), calls)
+        bindir, log = self.wrappers("grep")
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\necho package:com.new.app\n")
+        pm.chmod(0o755)
+        scanned = self.run_script(self.export("scanlist", "corpse"), bindir)
+        self.assertEqual(scanned.returncode, 0, scanned.stderr)
+        self.assertEqual(self.parse_scan_items(scanned.stdout), {str(base / "com.foo.bar")})
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse(any(l.startswith("grep -E") for l in calls), calls)
+
     # ------------------------------------------------ round 10 merged find passes
 
     def find_calls(self, log):
