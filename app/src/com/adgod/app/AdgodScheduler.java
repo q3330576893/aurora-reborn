@@ -6,6 +6,9 @@ import android.content.Context;
 import android.content.Intent;
 
 import java.util.Calendar;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * 定时清理排程：读 config.md 的「定时任务」总开关 + 每项开关 + 时间键，
@@ -60,9 +63,10 @@ public final class AdgodScheduler {
             android.util.Log.w("adgod", "读取配置失败，保留现有定时排程", e);
             return -1;
         }
+        Map<String, String> values = configValues(cfg);
         int n = 0;
         for (int i = 0; i < SCHEDULE.length; i++) {
-            long at = trigger(cfg, i);
+            long at = trigger(values, i);
             if (at > 0) {
                 if (schedule(c, i, at)) n++;
             } else {
@@ -95,7 +99,7 @@ public final class AdgodScheduler {
                 }
                 return RESULT_CONFIG_STOPPED;
             }
-            long at = trigger(cfg, i);
+            long at = trigger(configValues(cfg), i);
             if (at <= 0) {
                 schedule(c, i, at); // 取消已关闭/时间非法的任务闹钟
                 return RESULT_SKIP;
@@ -110,10 +114,10 @@ public final class AdgodScheduler {
         return RESULT_SKIP;
     }
 
-    private static long trigger(String cfg, int index) {
+    private static long trigger(Map<String, String> cfg, int index) {
         String[] task = SCHEDULE[index];
-        if (!"1".equals(configValue(cfg, "定时任务")) || !"1".equals(configValue(cfg, task[1]))) return -1;
-        return nextTrigger(configValue(cfg, task[2]));
+        if (!"1".equals(cfg.get("定时任务")) || !"1".equals(cfg.get(task[1]))) return -1;
+        return nextTrigger(cfg.get(task[2]));
     }
 
     private static boolean schedule(Context c, int index, long at) {
@@ -157,10 +161,14 @@ public final class AdgodScheduler {
         return PendingIntent.getBroadcast(c, 1000 + code, it, flags);
     }
 
+    private static final Pattern HHMM = Pattern.compile("[0-9]{1,2}:[0-9]{2}");
+
     /** "H:mm" → 下一次触发的毫秒时间戳；格式非法返回 -1。 */
     static long nextTrigger(String hhmm) {
-        if (hhmm == null || !hhmm.trim().matches("[0-9]{1,2}:[0-9]{2}")) return -1;
-        String[] p = hhmm.trim().split(":");
+        if (hhmm == null) return -1;
+        String trimmed = hhmm.trim();
+        if (!HHMM.matcher(trimmed).matches()) return -1;
+        String[] p = trimmed.split(":");
         int h = Integer.parseInt(p[0]);
         int m = Integer.parseInt(p[1]);
         if (h > 23 || m > 59) return -1;
@@ -173,6 +181,22 @@ public final class AdgodScheduler {
             cal.add(Calendar.DAY_OF_YEAR, 1);
         }
         return cal.getTimeInMillis();
+    }
+
+    /** 一次遍历解析整份配置；同名键保留首次出现，与 configValue 的逐键扫描口径一致。 */
+    static Map<String, String> configValues(String text) {
+        Map<String, String> values = new HashMap<>();
+        if (text == null) return values;
+        for (String raw : text.split("\n")) {
+            String line = raw.trim();
+            if (line.startsWith("#")) continue;
+            int eq = line.indexOf('=');
+            if (eq < 0) eq = line.indexOf('＝');
+            if (eq < 0) continue;
+            String key = line.substring(0, eq).trim();
+            if (!values.containsKey(key)) values.put(key, line.substring(eq + 1).trim());
+        }
+        return values;
     }
 
     static String configValue(String text, String key) {

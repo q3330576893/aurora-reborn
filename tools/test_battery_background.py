@@ -301,6 +301,19 @@ public class BatteryHarness {
       System.out.println("reschedule_n=" + n);
       System.out.println("total_sets=" + c.alarmManager.setCalls.size());
       System.out.println("total_cancels=" + c.alarmManager.cancelCodes.size());
+    } else if ("config_parity".equals(mode)) {
+      String text = "# 注释=1\\n定时任务 = 1 \\n清理垃圾＝1\\n垃圾时间=03:15\\n垃圾时间=23:59\\n"
+          + "扫描清理=0\\n扫描时间=bad\\n空文件清理=1\\n\\n无等号\\n";
+      java.util.Map<String, String> values = AdgodScheduler.configValues(text);
+      String[] keys = {"定时任务", "清理垃圾", "垃圾时间", "扫描清理", "空文件清理", "缺失", "# 注释"};
+      for (String k : keys) {
+        String single = AdgodScheduler.configValue(text, k);
+        String parsed = values.get(k) == null ? "" : values.get(k);
+        System.out.println("parity_" + k + "=" + single.equals(parsed));
+      }
+      System.out.println("v_time=" + values.get("垃圾时间"));
+      System.out.println("v_tz=" + values.get("定时任务"));
+      System.out.println("v_empty=" + AdgodScheduler.configValues(null).isEmpty());
     } else if ("config_failure_retry".equals(mode)) {
       Context c = ctx(base);
       int s0 = AdgodScheduler.onAlarm(c, "trash1", 0);
@@ -513,6 +526,21 @@ class BatteryBackgroundTest(unittest.TestCase):
         self.assertEqual(v["reschedule_n"], "1")
         self.assertEqual(v["total_sets"], "2")
         self.assertEqual(v["total_cancels"], "11")
+
+    def test_scheduler_parses_config_once_per_reschedule(self):
+        v = self.run_harness("config_parity")
+        for key in ("定时任务", "清理垃圾", "垃圾时间", "扫描清理", "空文件清理", "缺失", "# 注释"):
+            self.assertEqual(v["parity_" + key], "true", key)
+        self.assertEqual(v["v_time"], "03:15")
+        self.assertEqual(v["v_tz"], "1")
+        self.assertEqual(v["v_empty"], "true")
+        source = SCHEDULER.read_text()
+        reschedule = extract_fun_body(source, "rescheduleAll", marker="int ")
+        self.assertIn("configValues(cfg)", reschedule)
+        self.assertNotIn("configValue(cfg,", reschedule)
+        self.assertEqual(reschedule.count("configValues("), 1)
+        self.assertEqual(source.count("configValues(cfg)"), 2, source.count("configValues(cfg)"))
+        self.assertEqual(source.count("configValue("), 1, source.count("configValue("))
 
     def test_config_failure_bounded_retry_and_strict_reschedule(self):
         v = self.run_harness("config_failure_retry")

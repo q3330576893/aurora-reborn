@@ -3076,3 +3076,27 @@
 
 - `corpseScan` 报告阶段仍每目录一次 `timeout 10 du -sk`（需保留单目录超时语义），可评估在超时包装不变的前提下减少重复 fork。
 - `storageScan` 失败路径列表仍逐项调用 `adgod_storage_show`，可评估并入展示 awk 或复用同一转义展开。
+
+## 第 106 轮（2026-12-19）— 主题 G/A：定时排程一次解析配置并复用 HH:mm 正则
+
+### 调研
+
+- 从第 105 轮后进入轮换（上一轮 B/F/G 已隔多轮未触）：`AdgodScheduler.rescheduleAll` 对 12 个任务各调 `trigger(cfg, i)`，而 `trigger` 每次对整份 `config.md` 文本做 3 次 `configValue` 扫描（`定时任务` + 任务开关 + 任务时间），一次重排共 37 次 `text.split("\n")` 全量遍历；保存配置、开机、时区/时间变更、应用更新、每次触发续排都走这条路径（后台唤醒/电量相关）。
+- `nextTrigger` 每次 `hhmm.trim().matches(...)` 都临时编译正则，`Calendar.getInstance()` 后还再取一次 `currentTimeMillis()`。
+- 新增 `configValues(text)` 单次遍历成 `HashMap`，同名键保留首次出现（与 `configValue` 逐键扫描口径一致，含 `#` 注释跳过、`=`/全角 `＝`、trim）；`rescheduleAll` 与 `onAlarm` 改为一次解析后按 map 取值；`HHMM` 提为静态 `Pattern`，`nextTrigger` 只 trim 一次。
+
+### 改动
+
+- `AdgodScheduler.java` 新增 `configValues`，`trigger` 改收 `Map<String,String>`，`rescheduleAll`/`onAlarm` 各只解析一次配置，`nextTrigger` 复用静态 `HHMM` 且 `compare` 仍用 `currentTimeMillis()`（单次读取语义不变）。
+- `test_battery_background.py` 新增 harness 模式 `config_parity` 与 1 项契约：7 个键（含缺失键、全角等号、重复键、注释键）单键与整表解析结果一致、重复键取首个 `03:15`、空文本返回空表；源码级断言 `rescheduleAll` 内仅 1 次 `configValues(cfg)` 且无逐键 `configValue(cfg,`，全文件 `configValue(` 仅剩方法定义 1 处。
+
+### 验证
+
+- HEAD（第 105 轮）副本上 harness 因无 `configValues` 编译失败，契约报错；实现后通过。
+- 串行全部 12 个 `tools/*.py` rc=0：213 项 unittest（battery 10、cleanup_perf 58、ui 76），glass ALL PASS；`git diff --check` 通过。
+- 无真机验收；`configValue` 单键语义保留（core_logic 断言通过）；未改版本、不发包、不 push。
+
+### 后续
+
+- `BootReceiver`/`ScheduleReceiver` 收到广播后的 `goAsync` 与通知路径可再审查唤醒次数与重复通知。
+- 主题 B（玻璃 GPU）与主题 F（体积启动）自早期轮次后未再触，可安排轮换。
