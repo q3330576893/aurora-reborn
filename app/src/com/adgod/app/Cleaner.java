@@ -2343,7 +2343,27 @@ public final class Cleaner {
                     .append(e.getValue()).append("=$ADGOD_REAL || ")
                     .append(e.getValue()).append("=''; ");
         }
-        if (trash && !entries.isEmpty()) sb.append("adgod_lock_index || exit 1; ");
+        if (trash && !entries.isEmpty()) {
+            sb.append("adgod_lock_index || exit 1; ");
+            // 勾选回收站批量编码目标路径：一次 base64 -w 4 生成整批 dest 的 Base64，
+            // 逐项只做纯 shell 分组/补位，避免每个文件再起一次 base64 子进程。
+            sb.append("adgod_dbatch=0; adgod_dfd=0; ");
+            sb.append("if [ \"${ADGOD_B64W:-0}\" = 1 ]; then ");
+            sb.append("adgod_din=\"$ADGOD_SELECTION_DIR/dest.in\"; adgod_draw=\"$ADGOD_SELECTION_DIR/dest.raw\"; ");
+            sb.append("adgod_di=0; adgod_dgroups=0; adgod_dprep=1; ");
+            sb.append("if : > \"$adgod_din\" 2>/dev/null; then ");
+            sb.append("while [ \"$adgod_di\" -lt ").append(entries.size()).append(" ]; do ");
+            sb.append("adgod_di=$((adgod_di+1)); adgod_tbd=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${adgod_di}\"; ");
+            sb.append("adgod_tbl=${#adgod_tbd}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); ");
+            sb.append("adgod_dgroups=$((adgod_dgroups + (adgod_tbl + adgod_tbpad) / 3)); ");
+            sb.append("printf '%s' \"$adgod_tbd\" >> \"$adgod_din\" 2>/dev/null || { adgod_dprep=0; break; }; ");
+            sb.append("if [ \"$adgod_tbpad\" -gt 0 ]; then printf '%*s' \"$adgod_tbpad\" '' >> \"$adgod_din\" 2>/dev/null || { adgod_dprep=0; break; }; fi; ");
+            sb.append("done; ");
+            sb.append("if [ \"$adgod_dprep\" = 1 ] && base64 -w 4 < \"$adgod_din\" > \"$adgod_draw\" 2>/dev/null; then ");
+            sb.append("adgod_ln=0; while IFS= read -r adgod_x || [ -n \"$adgod_x\" ]; do adgod_ln=$((adgod_ln+1)); done < \"$adgod_draw\"; ");
+            sb.append("if [ \"$adgod_ln\" = \"$adgod_dgroups\" ]; then exec 5< \"$adgod_draw\"; adgod_dfd=1; adgod_dbatch=1; fi; ");
+            sb.append("fi; fi; fi; ");
+        }
         for (String[] entry : entries) {
             String path = entry[0], root = entry[1];
             String encoded = android.util.Base64.encodeToString(path.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
@@ -2362,8 +2382,16 @@ public final class Cleaner {
                     : "if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then ");
             if (trash) {
                 // 回收站模式 STAT 字节数不计入（只计项数），省掉逐项 stat/du。
-                sb.append("i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; ");
-                sb.append("if adgod_trash_move_locked \"$f\" \"$dest\"; then n=$((n+1)); printf '已移入回收站 %s\\n' \"$adgod_name\"; else adgod_selection_failed=1; printf '移入回收站失败 %s\\n' \"$adgod_name\" >&2; fi; ");
+                sb.append("i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; adgod_db64=''; ");
+                sb.append("if [ \"$adgod_dbatch\" = 1 ]; then adgod_dl=${#dest}; adgod_dg=$(( (adgod_dl + 2) / 3 )); adgod_de=''; adgod_dok=1; ");
+                sb.append("while [ \"$adgod_dg\" -gt 0 ]; do IFS= read -r adgod_bg <&5 || { adgod_dok=0; break; }; [ \"${#adgod_bg}\" = 4 ] || { adgod_dok=0; break; }; adgod_de=\"$adgod_de$adgod_bg\"; adgod_dg=$((adgod_dg-1)); done; ");
+                sb.append("if [ \"$adgod_dok\" = 1 ] && [ \"$adgod_dl\" -gt 0 ]; then adgod_drem=$((adgod_dl % 3)); ");
+                sb.append("if [ \"$adgod_drem\" = 1 ]; then adgod_b64_pad1 \"$adgod_de\"; adgod_db64=$ADGOD_B64_PAD; ");
+                sb.append("elif [ \"$adgod_drem\" = 2 ]; then adgod_b64_pad2 \"$adgod_de\"; adgod_db64=$ADGOD_B64_PAD; ");
+                sb.append("else adgod_db64=$adgod_de; fi; else adgod_dbatch=0; fi; fi; ");
+                sb.append("adgod_moved=0; if [ -n \"$adgod_db64\" ]; then if adgod_trash_move_locked_b64 \"$f\" \"$dest\" \"$adgod_db64\" \"$e\"; then adgod_moved=1; fi; ");
+                sb.append("else if adgod_trash_move_locked \"$f\" \"$dest\"; then adgod_moved=1; fi; fi; ");
+                sb.append("if [ \"$adgod_moved\" = 1 ]; then n=$((n+1)); printf '已移入回收站 %s\\n' \"$adgod_name\"; else adgod_selection_failed=1; printf '移入回收站失败 %s\\n' \"$adgod_name\" >&2; fi; ");
             } else {
                 sb.append(dirs ? "usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
                         : "sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
@@ -2373,7 +2401,10 @@ public final class Cleaner {
             }
             sb.append("fi; else printf '跳过不再匹配或越界的候选 %s\\n' \"$adgod_name\" >&2; fi; ");
         }
-        if (trash && !entries.isEmpty()) sb.append("adgod_unlock_index; ");
+        if (trash && !entries.isEmpty()) {
+            sb.append("if [ \"$adgod_dfd\" = 1 ]; then exec 5<&-; fi; ");
+            sb.append("adgod_unlock_index; ");
+        }
         sb.append("echo \"处理 $n 项, $b 字节\"; echo \"STAT=$n|$b\"; [ \"$adgod_selection_failed\" = 0 ]");
         return sb.toString();
     }

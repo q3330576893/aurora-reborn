@@ -5236,3 +5236,27 @@
 ### 后续
 
 - 第 194 轮候选：`deleteSelectedScript` 回收站模式复用 Java 预编码路径/减少索引编码子进程、`adgod_consume_index` 删除分支批量化，或 `MainActivity` 其他高频文本格式化。
+
+## 第 194 轮（2026-12-19）— 主题 Cleaner：勾选回收站批量编码目标路径并复用 Java 预编码原路径
+
+### 调研
+
+- 子代理并行探测 4 路（`subagents/round194/launch.sh`）：openminds/jarvisai/jarvisai2 当日配额仍不可用、omniai 超时；子代理不可用，主代理完成。
+- `deleteSelectedScript` 回收站模式逐项调用 `adgod_trash_move_locked` → `adgod_index_append_locked` → `adgod_pair_b64`，每个勾选项都要重新起 base64 子进程编码 dest+orig；而原路径 Base64 已在 Java 端生成并写入 `e=$encoded`，只用它做了 allowed 匹配。目标路径 `ADGOD_TRASH_DIR/时间戳_$$_序号` 依赖运行期 PID，但整批序号固定为 1..N，可一次批量编码。
+
+### 改动
+
+- `Cleaner.java` `deleteSelectedScript`：
+  - 回收站模式加锁后，用一次 `base64 -w 4` 把最多 N（Java 端去重后 entries 数）个目标路径编码结果写入 `ADGOD_SELECTION_DIR/dest.raw`，行数按 `(len+pad)/3` 校验对齐后才启用 `adgod_dbatch=1` 并打开 FD 5；长度/行数不符自动回退旧逐项路径。
+  - 逐项处理时纯 shell 按分组读取并补位得到 `adgod_db64`，调用既有 `adgod_trash_move_locked_b64 "$f" "$dest" "$adgod_db64" "$e"` 直接写索引（复用 Java 预编码 orig）；解码失败或 `ADGOD_B64W != 1` 时自动回退原 `adgod_trash_move_locked`。
+  - 循环结束关闭 FD 5，临时文件由既有 `trap rm -rf "$ADGOD_SELECTION_DIR"` 清理。
+- 测试 `tools/test_cleanup_perf.py` 新增 round194：勾选 5 个含中文/空格/TAB 的 APK 回收站删除，断言生成脚本启用批量编码、只出现 2 次 `base64 -w 4`（扫描路径批 + 目标路径批）、总 base64 调用 ≤4、5 项全部入回收站且索引解码原路径一致、无 `.work.*` 泄漏。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 108、core_logic 49、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 195 轮候选：`adgod_consume_index` 删除分支批量化/减少逐项进程、`trashListScript` 批量解码 V2 索引、或 `MainActivity` 高频格式化路径。

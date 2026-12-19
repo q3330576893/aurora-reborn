@@ -2578,6 +2578,50 @@ class CleanupPerfTest(CleanerSandboxTest):
                        "编译模式=speed-profile\n编译应用=com.example;rm\n强制重新编译=1\n加速编译=1\n")
         self.assertIn("已跳过", self.export("script", "dex2"))
 
+    def test_round194_delete_selected_trash_batches_dest_base64(self):
+        import shlex
+        import shutil
+        self.write_cfg("config.md", "回收站=1\n")
+        download = self.sd / "Download"
+        download.mkdir()
+        names = ["pkg0.apk", "中文 名.apk", "a\tb.apk", "n3.apk", "n4.apk"]
+        device_paths = []
+        for name in names:
+            (download / name).write_bytes(b"apk")
+            device_paths.append("/storage/emulated/0/Download/" + name)
+        bindir, log = self.wrappers("base64", "date", "flock")
+        real_base64 = shutil.which("base64")
+        wrapper = bindir / "base64"
+        wrapper.write_text(
+            "#!/bin/sh" + chr(10) +
+            f"printf 'base64 %s\n' \"$*\" >> {shlex.quote(str(log))}" + chr(10) +
+            f"exec {shlex.quote(real_base64)} \"$@\"" + chr(10))
+        wrapper.chmod(0o755)
+        script = self.export("delete", "apkclean", *device_paths)
+        script = self.sandbox(script)
+        for name, dev in zip(names, device_paths):
+            old = base64.b64encode(dev.encode()).decode()
+            new = base64.b64encode(str(download / name).encode()).decode()
+            script = script.replace(old, new)
+        self.assertIn("adgod_trash_move_locked_b64", script)
+        self.assertIn("adgod_dbatch=1", script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=5|0", result.stdout)
+        trash = self.sd / ".adgod-trash"
+        self.assertEqual(len([p for p in trash.iterdir() if p.is_file()]), 5)
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 5)
+        decoded = {base64.b64decode(l.split("\t")[2]).decode() for l in records}
+        self.assertEqual(decoded, {str(download / n) for n in names})
+        calls = log.read_text().splitlines()
+        w4 = [l for l in calls if l == "base64 -w 4"]
+        # One batch for scanList path encoding + one batch for the five dest paths.
+        self.assertEqual(len(w4), 2, calls)
+        self.assertLessEqual(len([l for l in calls if l.startswith("base64 ")]), 4, calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
