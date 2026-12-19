@@ -147,14 +147,21 @@ internal fun LiquidButton(
         }
     }
 
-    val layerBlock: GraphicsLayerScope.() -> Unit = {
-        if (size.width > 0f && size.height > 0f) {
-            val t = buttonTransform(size, maxDragScalePx)
-            translationX = t.translationX
-            translationY = t.translationY
-            scaleX = t.scaleX
-            scaleY = t.scaleY
+    // Layer block is remembered so dock/ribbon recomposition keeps the same
+    // graphicsLayer/drawBackdrop lambda element instead of reallocating it.
+    val layerBlock: GraphicsLayerScope.() -> Unit = remember(
+        maxDragScalePx, interactiveHighlight, transformCache,
+    ) {
+        val block: GraphicsLayerScope.() -> Unit = {
+            if (size.width > 0f && size.height > 0f) {
+                val t = buttonTransform(size, maxDragScalePx)
+                translationX = t.translationX
+                translationY = t.translationY
+                scaleX = t.scaleX
+                scaleY = t.scaleY
+            }
         }
+        block
     }
 
     Row(

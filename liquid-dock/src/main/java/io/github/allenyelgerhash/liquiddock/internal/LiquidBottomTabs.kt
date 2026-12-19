@@ -197,6 +197,12 @@ internal class DockFloatingShadowCache {
 
 private val DockLensShape = Capsule()
 
+/** Caches the per-frame lens glass mix so base/label/shadow draws share one computation. */
+private class LensMixCache {
+    var frame: DockMotionFrame? = null
+    var value: Float = 0f
+}
+
 /** Caches the raised G2 [Capsule] outline path for zero-allocation shadow and label cutouts. */
 private class DockLensOutlineCache {
     private var left: Float = Float.NaN
@@ -316,19 +322,32 @@ internal fun LiquidBottomTabs(
     fun lensWidthPx() = minOf(animation.frame.width.position.fastRoundToInt(), dimensions.maxWidth.toInt()).coerceAtLeast(1)
     fun lensHeightPx() = minOf(animation.frame.height.position.fastRoundToInt(), dimensions.maxHeight.toInt()).coerceAtLeast(1)
     fun lensLeftPx() = (centerX() - lensWidthPx() * 0.5f).fastRoundToInt()
+    val mixCache = remember(animation, geometry, bodyWidth, baseHeightPx, dimensions, isLtr) {
+        LensMixCache()
+    }
     fun mix(): Float {
         val frame = animation.frame
-        if (frame.isSettled) return 0f
-        // For two coaxial stadiums, the radius and the outermost cap bound containment.
-        // Leave one pixel for the rounding of the lens frame and base.
-        val dx = abs(centerX() - bodyWidth / 2f - panelX())
-        val overhang = maxOf((lensHeightPx() - baseHeightPx * sy()) * 0.5f,
-            dx + (lensWidthPx() - bodyWidth * sx()) * 0.5f)
-        val resized = abs(lensWidthPx() - dimensions.restWidth.fastRoundToInt()) > 1 ||
-            abs(lensHeightPx() - dimensions.restHeight.fastRoundToInt()) > 1
-        if (frame.glassMix <= 0f && overhang <= -1f && !resized) return 0f
-        return maxOf(frame.glassMix, (overhang / (0.18f * baseHeightPx)).coerceIn(0f, 1f) * 0.35f,
-            if (overhang > -1f || resized) 0.002f else 0f)
+        if (frame === mixCache.frame) return mixCache.value
+        val value = if (frame.isSettled) {
+            0f
+        } else {
+            // For two coaxial stadiums, the radius and the outermost cap bound containment.
+            // Leave one pixel for the rounding of the lens frame and base.
+            val dx = abs(centerX() - bodyWidth / 2f - panelX())
+            val overhang = maxOf((lensHeightPx() - baseHeightPx * sy()) * 0.5f,
+                dx + (lensWidthPx() - bodyWidth * sx()) * 0.5f)
+            val resized = abs(lensWidthPx() - dimensions.restWidth.fastRoundToInt()) > 1 ||
+                abs(lensHeightPx() - dimensions.restHeight.fastRoundToInt()) > 1
+            if (frame.glassMix <= 0f && overhang <= -1f && !resized) {
+                0f
+            } else {
+                maxOf(frame.glassMix, (overhang / (0.18f * baseHeightPx)).coerceIn(0f, 1f) * 0.35f,
+                    if (overhang > -1f || resized) 0.002f else 0f)
+            }
+        }
+        mixCache.frame = frame
+        mixCache.value = value
+        return value
     }
     val lensVisible by remember(animation, geometry, backdrop, isLtr) {
         derivedStateOf { backdrop != null && Build.VERSION.SDK_INT >= 33 && mix() > 0.001f }

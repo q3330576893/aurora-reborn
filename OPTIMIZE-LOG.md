@@ -4422,3 +4422,28 @@
 ### 后续
 
 - 第 161 轮主题 B/D：UI/玻璃每帧与重组路径复查。
+
+## 第 161 轮（2026-12-19）— 主题 B/D：透镜 mix 每帧缓存、按钮图层闭包常驻、Hero 样式缓存
+
+### 调研
+
+- 子代理探测（`subagents/round161/probe.log`）：openminds gpt-6.1-sol 仍 403 配额用尽，子代理不可用，主代理完成。
+- `LiquidBottomTabs`：同一动画帧内 `mix()` 被语义/基础玻璃/阴影/折射/标签折射最多 5 处调用，每次都重复做 `fastRoundToInt`、中心/宽度/高度换算（值均为当前 `DockMotionFrame` 的纯函数）。
+- `LiquidButton`：`layerBlock` 图形层 lambda 每次 dock/功能区重组都新建，传给 `graphicsLayer`/`drawBackdrop`，导致修饰节点拿到新 lambda 元素。
+- `Hero`：累计数字滚动动画每帧重组时都会 `.copy` 生成 `displayMedium` TextStyle 与 `body.toSpanStyle()` SpanStyle。
+
+### 改动
+
+- `LiquidBottomTabs.kt`：新增 `private class LensMixCache { var frame: DockMotionFrame?; var value: Float }`，`mixCache = remember(animation, geometry, bodyWidth, baseHeightPx, dimensions, isLtr)`；`mix()` 以 `animation.frame` 引用为键，命中同帧直接返回值，动画帧变化才重算并写回，仍读取 `animation.frame` 状态保持原有失效链路。
+- `LiquidButton.kt`：`layerBlock` 用 `remember(maxDragScalePx, interactiveHighlight, transformCache)` 缓存（内部仍调用 `buttonTransform(size, maxDragScalePx)` 共享 `ButtonTransformCache`），重组不再重建图形层 lambda。
+- `MainActivity.kt` `Hero`：读取 `onSurfaceVariant`/`onSurface` 后用 `remember(onSurfaceVariant)`/`remember(onSurface)` 缓存 `unitStyle` 与 `countStyle`，滚动计数每帧重组不再复制 TextStyle/SpanStyle。
+- 测试：`tools/test_ui_details.py` 新增 round161 断言并同步 Hero 旧断言（仍校验样式来源与 `style = countStyle,`）。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（ui_details 86、code_quality 7、glass_render ALL PASS、cleanup_perf 89、battery 11 等），`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 162 轮主题 C：安全/正确性复查（第 155 单次编码边界、批量统计与协议）。

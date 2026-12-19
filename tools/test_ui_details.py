@@ -1979,7 +1979,8 @@ class UiDetailsTest(unittest.TestCase):
 
     def test_round82_hero_counter_and_unit_share_one_wrapping_text_layout(self):
         hero = extract_fun_body(MAIN.read_text(), "Hero", marker="private fun ")
-        self.assertIn("val unitStyle = MochiTheme.textStyles.body.toSpanStyle()", hero)
+        self.assertIn("val unitStyle = remember(onSurfaceVariant) {", hero)
+        self.assertIn("MochiTheme.textStyles.body.toSpanStyle().copy(color = onSurfaceVariant)", hero)
         counter = extract_kotlin_block(hero, "val countText = buildAnnotatedString")
         self.assertIn("append(items.toString())", counter)
         self.assertIn("pushStyle(unitStyle)", counter)
@@ -1987,7 +1988,9 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("pop()", counter)
         self.assertLess(counter.index("append(items.toString())"), counter.index("pushStyle(unitStyle)"))
         self.assertIn("BasicText(countText,", hero)
-        self.assertIn("MochiTheme.textStyles.displayMedium.copy(color = MochiTheme.colorScheme.onSurface)", hero)
+        self.assertIn("val countStyle = remember(onSurface) {", hero)
+        self.assertIn("MochiTheme.textStyles.displayMedium.copy(color = onSurface)", hero)
+        self.assertIn("style = countStyle,", hero)
         self.assertNotIn("\n            Text(countText,", hero)
         self.assertIn('Modifier.targetText("${state.totalItems} 项")', hero)
         self.assertNotIn('Text(" 项"', hero)
@@ -2520,6 +2523,22 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("positionAnimation.snapTo(from)", highlight)
         self.assertIn("dragPosition.value = null", highlight)
         self.assertIn("positionAnimation.animateTo(startPosition, positionAnimationSpec)", highlight)
+
+
+    def test_round161_lens_mix_cache_button_layer_block_and_hero_styles(self):
+        tabs = (REPO / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/LiquidBottomTabs.kt").read_text()
+        self.assertIn("private class LensMixCache", tabs)
+        self.assertIn("var frame: DockMotionFrame? = null", tabs)
+        self.assertIn("val mixCache = remember(animation, geometry, bodyWidth, baseHeightPx, dimensions, isLtr) {", tabs)
+        self.assertIn("if (frame === mixCache.frame) return mixCache.value", tabs)
+        self.assertIn("mixCache.frame = frame", tabs)
+        self.assertIn("mixCache.value = value", tabs)
+        self.assertEqual(tabs.count("fun mix(): Float"), 1)
+        button = (REPO / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/LiquidButton.kt").read_text()
+        self.assertIn("val layerBlock: GraphicsLayerScope.() -> Unit = remember(", button)
+        self.assertIn("maxDragScalePx, interactiveHighlight, transformCache,", button)
+        self.assertIn("val block: GraphicsLayerScope.() -> Unit = {", button)
+        self.assertEqual(button.count("val layerBlock"), 1)
 
 
 if __name__ == "__main__":

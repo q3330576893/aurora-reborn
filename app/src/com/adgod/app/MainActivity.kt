@@ -1561,8 +1561,14 @@ private fun Hero(state: AppState) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("累计处理", style = MochiTheme.textStyles.footnote,
                 color = MochiTheme.colorScheme.onSurfaceVariant)
-            val unitStyle = MochiTheme.textStyles.body.toSpanStyle()
-                .copy(color = MochiTheme.colorScheme.onSurfaceVariant)
+            val onSurfaceVariant = MochiTheme.colorScheme.onSurfaceVariant
+            val onSurface = MochiTheme.colorScheme.onSurface
+            val unitStyle = remember(onSurfaceVariant) {
+                MochiTheme.textStyles.body.toSpanStyle().copy(color = onSurfaceVariant)
+            }
+            val countStyle = remember(onSurface) {
+                MochiTheme.textStyles.displayMedium.copy(color = onSurface)
+            }
             val countText = buildAnnotatedString {
                 append(items.toString())
                 pushStyle(unitStyle)
@@ -1570,7 +1576,7 @@ private fun Hero(state: AppState) {
                 pop()
             }
             BasicText(countText,
-                style = MochiTheme.textStyles.displayMedium.copy(color = MochiTheme.colorScheme.onSurface),
+                style = countStyle,
                 modifier = Modifier.targetText("${state.totalItems} 项"))
             Text("释放 ${AppState.human(released)}",
                 modifier = Modifier.targetText("释放 ${AppState.human(state.totalBytes)}"),
