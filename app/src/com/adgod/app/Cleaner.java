@@ -517,10 +517,10 @@ public final class Cleaner {
             +     "adgod_rcn=$((adgod_rcn+1)); done; if [ \"$adgod_rcn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_rcn\"; fi' sh < \"$adgod_l\" > \"$T/cnt.$$\" 2>/dev/null; "
             +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; return 0; fi; "
             +   "xargs -0 -n 64 sh -c " + q("adgod_rdn=0; adgod_tmp=$1; shift; adgod_rd=\"$adgod_tmp/rd.$$\"; adgod_rm=\"$adgod_tmp/rdm.$$\"; adgod_idx=0; "
-            +     "if : > \"$adgod_rd\" 2>/dev/null && : > \"$adgod_rm\" 2>/dev/null; then "
+            +     "if : > \"$adgod_rd\" 2>/dev/null && : > \"$adgod_rm\" 2>/dev/null; then exec 6>> \"$adgod_rd\"; exec 7>> \"$adgod_rm\"; "
             +       "for d in \"$@\"; do adgod_idx=$((adgod_idx+1)); [ -d \"$d\" ] || continue; f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
-            +       "if printf '%s\\0' \"$d\" >> \"$adgod_rd\" 2>/dev/null && printf '%s\\n' \"$adgod_idx\" >> \"$adgod_rm\" 2>/dev/null; then :; "
-            +       "else rmdir \"$d\" 2>/dev/null && adgod_rdn=$((adgod_rdn+1)); fi; done; "
+            +       "if printf '%s\\0' \"$d\" >&6 2>/dev/null && printf '%s\\n' \"$adgod_idx\" >&7 2>/dev/null; then :; "
+            +       "else rmdir \"$d\" 2>/dev/null && adgod_rdn=$((adgod_rdn+1)); fi; done; exec 6>&- 7>&-; "
             +       "if [ -s \"$adgod_rd\" ]; then xargs -0 -n 64 rmdir -- < \"$adgod_rd\" >/dev/null 2>&1; fi; "
             +       "if [ -s \"$adgod_rm\" ]; then exec 3< \"$adgod_rm\"; adgod_next=''; IFS= read -r adgod_next <&3 || adgod_next=''; "
             +       "adgod_nl=$(printf '\\nx'); adgod_nl=${adgod_nl%x}; adgod_seen=\"$adgod_nl\"; adgod_idx=0; "

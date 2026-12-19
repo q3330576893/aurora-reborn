@@ -5855,3 +5855,25 @@
 ### 后续
 
 - 第 221 轮候选：`adgod_rmdir_list` 的 `$adgod_rd`/`$adgod_rm` 逐项追加（可复用 FD）、回收站 purge 批次 `$adgod_pw.d`/`.r`/`.m` 逐项写入、或 `adgod_mv_list` 的 `$adgod_fast` 追加。
+
+## 第 221 轮（2026-12-19）— 主题 Cleaner：批量 rmdir worker 复用追加 FD 写清单
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `adgod_rmdir_list` 批量 worker 对每个合格目录执行 `printf '%s\0' > "$adgod_rd"` 与 `printf '%s\n' > "$adgod_rm"` 两条追加重定向，64 项目录批次最多 128 次 open/close。该阶段 3 号 FD 仅在后续读 `$adgod_rm` 时使用，6/7 号空闲，可预开持久追加 FD。
+
+### 改动
+
+- `Cleaner.java` `adgod_rmdir_list` 批量 worker：
+  - 创建 `$adgod_rd`/`$adgod_rm` 成功后 `exec 6>> "$adgod_rd"; exec 7>> "$adgod_rm"`；循环内两条写入改 `>&6`/`>&7`；循环后 `exec 6>&- 7>&-`（在 xargs rmdir 与读 `$adgod_rm` 前关闭）。
+- 测试 `tools/test_cleanup_perf.py` 新增 round221：静态断言 FD 6/7 打开/写入/关闭与旧 `>>` 写法移除；20 个空目录回归全部删除且 `STAT=20|0`。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 129、core_logic 54、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 222 轮候选：回收站清空/purge 批次 `$adgod_pw.d`/`.r`/`.m` 逐项写入、`adgod_mv_list` 的 `$adgod_fast` 追加、或 `adgod_consume_index` 的 purge 临时清单。

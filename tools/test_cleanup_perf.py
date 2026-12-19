@@ -3135,5 +3135,26 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(list(thumb.iterdir()), [])
 
 
+    def test_round221_rmdir_list_worker_reuses_append_fds_for_lists(self):
+        script = self.export("script", "empty")
+        self.assertIn('then exec 6>> "$adgod_rd"; exec 7>> "$adgod_rm"; ', script)
+        self.assertIn('"$d" >&6 2>/dev/null && printf', script)
+        self.assertIn('"$adgod_idx" >&7 2>/dev/null; then :;', script)
+        self.assertIn("fi; done; exec 6>&- 7>&-; if [ -s \"$adgod_rd\" ];", script)
+        self.assertNotIn('>> "$adgod_rd" 2>/dev/null', script)
+        self.assertNotIn('>> "$adgod_rm" 2>/dev/null', script)
+        parent = self.sd / ".cache"
+        dirs = []
+        for i in range(20):
+            d = parent / f"sub{i}"
+            d.mkdir(parents=True)
+            dirs.append(d)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=20|0", result.stdout)
+        for d in dirs:
+            self.assertFalse(d.exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
