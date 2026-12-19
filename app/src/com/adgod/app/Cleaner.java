@@ -2663,11 +2663,23 @@ public final class Cleaner {
             + "else adgod_sel_timeout 10" + tail + bareTail + "fi; fi; fi; ";
     }
 
+    /**
+     * 勾选协议函数库入口：协议函数体只内嵌一份，写入本次临时目录的 .selib 文件，
+     * 顶层 shell 与各个 xargs worker 都 source 该文件，不再为每个 worker 重复内嵌（约 7KB）。
+     */
+    private static String selectionLibPrelude() {
+        return "adgod_sel_src=" + q(selectionProtocolFunctions()) + "; "
+            + "ADGOD_SEL_LIB=\"$T/.selib\"; "
+            + "printf '%s\\n' \"$adgod_sel_src\" > \"$ADGOD_SEL_LIB\" 2>/dev/null || { echo '勾选函数库写入失败' >&2; exit 1; }; "
+            + "unset adgod_sel_src; export ADGOD_SEL_LIB; "
+            + ". \"$ADGOD_SEL_LIB\" 2>/dev/null || { echo '勾选函数库加载失败' >&2; exit 1; }; ";
+    }
+
     /** 逐记录处理候选（NUL 分隔，路径中的 TAB/换行不拆记录）；body 里可用 $f 与 $sz。 */
     private static String selectionWorker(String body) {
         // 不支持 find -printf 的设备走裸路径兜底：先对整批裸记录做一次 xargs stat -c %s --，
         // 行数与裸记录数对齐时按顺序消费，否则回退逐记录 stat（与原口径一致）。
-        return "xargs -0 -n 256 sh -c " + q(selectionProtocolFunctions() + selectionRecordSplit()
+        return "xargs -0 -n 256 sh -c " + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + selectionRecordSplit()
                 + "adgod_rec_open=0; adgod_rec_n=0; adgod_rec_szf=\"${ADGOD_SEL_TMP:-}/.rsz.$$\"; adgod_pre_enc=''; adgod_enc_on=0; adgod_enc_fd=0; adgod_enc_wfd=0; "
                 + "adgod_enc_in=\"$adgod_rec_szf.b64in\"; adgod_enc_raw=\"$adgod_rec_szf.b64raw\"; "
                 + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && [ \"$#\" -gt 1 ] && [ \"${ADGOD_B64W:-0}\" = 1 ] && [ \"${ADGOD_BYTELEN:-0}\" = 1 ] "
@@ -2783,7 +2795,7 @@ public final class Cleaner {
                     + "case \"$installed\" in *\"|$pkg|\"*) continue;; esac; "
                     + "printf '%s\\n' \"$f\" >&6 || exit 1; done; done; exec 6>&-; "
                     + "if [ -s \"$T/dirs\" ]; then xargs -n 256 sh -c "
-                    + q(selectionProtocolFunctions() + corpseBatchBody()) + " sh \"$T\" < \"$T/dirs\" || exit 1; fi; ";
+                    + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + corpseBatchBody()) + " sh \"$T\" < \"$T/dirs\" || exit 1; fi; ";
         } else if ("dupscan".equals(id)) {
             int minMb = valInt(cfg(c, "scan.md", cfgCache), "重复最小MB", 1);
             body = selectionFind(SD, "-type f -size +" + minMb + "M", false)
@@ -2809,13 +2821,13 @@ public final class Cleaner {
             body = "adgod_sel_timeout 20 find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "
                     + "\\( -name cache -o -name code_cache \\) -print0 2>/dev/null > \"$T/dirs\"; "
                     + "if [ -s \"$T/dirs\" ]; then : > \"$T/top\" || exit 1; "
-                    + "xargs -0 -n 256 sh -c " + q(selectionProtocolFunctions() + cacheTopBatchBody()) + " sh \"$T\" < \"$T/dirs\" >> \"$T/top\" || exit 1; "
+                    + "xargs -0 -n 256 sh -c " + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + cacheTopBatchBody()) + " sh \"$T\" < \"$T/dirs\" >> \"$T/top\" || exit 1; "
                     + "sort -rn \"$T/top\" | head -30 | awk -F'\\t' '{printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $1, $2}'; fi; ";
         } else {
             body = selectionFind(SD, "-type l", false)
                     + selectionWorker("[ -L \"$f\" ] && [ ! -e \"$f\" ] || continue; adgod_emit_item 0 \"$f\" || exit 1; ");
         }
-        return selectionTmpInit() + ensureSizeProbe() + tabVar() + selectionProtocolFunctions() + body + "printf 'ADGOD_SCAN_DONE\\n'; ";
+        return selectionTmpInit() + ensureSizeProbe() + tabVar() + selectionLibPrelude() + body + "printf 'ADGOD_SCAN_DONE\\n'; ";
     }
 
     /** 仅处理本任务当前候选中的勾选路径；不接受旧的 dirs 布尔授权。 */

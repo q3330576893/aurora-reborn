@@ -3636,7 +3636,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn('IFS= read -r adgod_encoded < "$adgod_bout" || [ -n "$adgod_encoded" ] || adgod_encoded=\'\'', tview)
         self.assertIn('if [ "$ADGOD_B64W" = 1 ]; then IFS= read -r adgod_ps < "$adgod_pout" || [ -n "$adgod_ps" ] || adgod_ps=\'\'; else while', tview)
         scan_script = self.export("scanlist", "apkclean")
-        self.assertIn('IFS= read -r adgod_encoded < "$adgod_sbout" || [ -n "$adgod_encoded" ] || adgod_encoded=\'\'', scan_script)
+        # 第 282 轮起勾选协议函数写入单引号库串，静态断言前还原。
+        sview = scan_script.replace("'\\''", "'")
+        self.assertIn('IFS= read -r adgod_encoded < "$adgod_sbout" || [ -n "$adgod_encoded" ] || adgod_encoded=\'\'', sview)
         download = self.sd / "Download"
         download.mkdir()
         names = set()
@@ -6086,6 +6088,57 @@ class CleanupPerfTest(CleanerSandboxTest):
                    if l.startswith("ADGOD_TRASH_V2\t")]
         self.assertGreaterEqual(len(records), 3, records)
         self.assertEqual(list(self.restricted.glob(".adgod-tl.*")), [])
+
+
+    def test_round282_selection_protocol_shared_via_lib_file(self):
+        # 第 282 轮：勾选协议函数只内嵌一份，写入 $T/.selib 后由顶层与 xargs worker source。
+        self.write_cfg("config.md", "回收站=0\n")
+        src_marker = '. "$ADGOD_SEL_LIB" 2>/dev/null || exit 1;'
+        for task in ("apkclean", "dupscan", "oldfile", "cachetop", "brokenlink", "logfiles", "corpse"):
+            sl = self.export("scanlist", task)
+            self.assertEqual(sl.count("adgod_b64_canon() {"), 1, task)
+            self.assertEqual(sl.count("adgod_emit_item() {"), 1, task)
+            # cachetop/corpse 不使用 selectionRecordSplit，adgod_rec 至多一份。
+            self.assertLessEqual(sl.count("adgod_rec() {"), 1, task)
+            self.assertIn("ADGOD_SEL_LIB", sl, task)
+            self.assertIn(src_marker, sl, task)
+        for trash in ("0", "1"):
+            self.write_cfg("config.md", f"回收站={trash}\n")
+            for task in ("apkclean", "dupscan", "cachetop"):
+                d = self.export("delete", task, "/storage/emulated/0/Download/x.apk")
+                # 回收站模式下 trashCoreFunctions 自带一份 canon，加上勾选库共 2 份。
+                self.assertEqual(d.count("adgod_b64_canon() {"), 2 if trash == "1" else 1, f"{task}:{trash}")
+                self.assertEqual(d.count("adgod_emit_item() {"), 1, f"{task}:{trash}")
+                self.assertIn("ADGOD_SEL_LIB", d, f"{task}:{trash}")
+        self.write_cfg("config.md", "回收站=0\n")
+        self.assertLess(len(self.export("scanlist", "apkclean")), 12500)
+        self.assertLess(len(self.export("scanlist", "dupscan")), 14000)
+        self.assertLess(len(self.export("scanlist", "cachetop")), 10000)
+        self.assertLess(len(self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")), 27500)
+        self.assertLess(len(self.export("delete", "dupscan", "/storage/emulated/0/Download/x.apk")), 29000)
+
+        # 动态：带空格与换行的文件名仍正确列出并删除（worker source 库文件路径）。
+        download = self.sd / "Download"
+        download.mkdir(parents=True, exist_ok=True)
+        odd = download / "sp ace\n名.apk"
+        odd.write_bytes(b"x" * 9)
+        normal = download / "n.apk"
+        normal.write_bytes(b"y" * 4)
+        sl = self.run_script(self.export("scanlist", "apkclean"))
+        self.assertEqual(sl.returncode, 0, sl.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", sl.stdout)
+        self.assertEqual(self.parse_scan_items(sl.stdout), {str(odd), str(normal)})
+        device_paths = [f"/storage/emulated/0/Download/{normal.name}"]
+        script = self.export("delete", "apkclean", *device_paths)
+        script = self.sandbox(script)
+        for dev in device_paths:
+            script = script.replace(base64.b64encode(dev.encode()).decode(),
+                                    base64.b64encode(str(download / normal.name).encode()).decode())
+        r = self.run_script(script)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(normal.exists())
+        self.assertTrue(odd.exists())
+        self.assertIn("STAT=1|4", r.stdout)
 
 
 if __name__ == "__main__":

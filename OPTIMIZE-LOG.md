@@ -7391,3 +7391,31 @@
 ### 后续
 
 - 第 282 轮候选：回收站核心库里只被恢复/清空入口使用的函数（`adgod_consume`、restore 相关）仍全在 `trashCoreFunctions`，可拆分为移动必需子集给 prelude、完整集给恢复/清空脚本；执行脚本前奏里 `adgod_countv`/`adgod_sum_count`/`findPrintfProbeFunction` 等定义按任务裁剪；勾选删除/扫描脚本（`selectionProtocolFunctions`）也有大量重复定义可按任务裁剪；也可转向玻璃渲染/定时后台/UI 主题轮换。
+
+## 第 282 轮（2026-12-19）— 主题 Cleaner：勾选协议函数库文件共享（scanlist/delete 每份 -6.4KB）
+
+### 调研
+
+- `scanListScript`（分析/勾选任务的候选复验脚本）在 `回收站=0` 时约 16~20KB，其中 `selectionProtocolFunctions()`（约 6.4KB：Base64 编解码、`adgod_emit_item`/`adgod_decode_item`、batch 优化等）重复出现两次：顶层一次，`selectionWorker()` 的 `xargs sh -c`（以及 `corpseBatchBody`、`cacheTopBatchBody` 两个 worker）又各自内嵌一份。`deleteSelectedScript` 又内嵌整份 `scanListScript`，同一份重复再次带入。
+- 第 281 轮的库文件方案（写入临时文件后 source）同样适用：`selectionTmpInit()` 已创建 `$T` 并 `trap 'rm -rf "$T"' EXIT`，把协议函数写入 `$T/.selib` 后顶层与 worker 都 source 即可，退出自动清理。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `selectionLibPrelude()`：把 `selectionProtocolFunctions()` 写入 `$T/.selib`，`export ADGOD_SEL_LIB` 后 source；写入/加载失败 fail-closed 退出。
+  - `scanListScript` 改用 `selectionLibPrelude()` 替代顶层内嵌 `selectionProtocolFunctions()`。
+  - `selectionWorker()`、`corpseBatchBody` worker、`cacheTopBatchBody` worker 开头改为 `. "$ADGOD_SEL_LIB" 2>/dev/null || exit 1;`，不再各自内嵌协议函数。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round282_selection_protocol_shared_via_lib_file`：7 个勾选/分析任务的 scanlist 与两种回收站配置下的 delete 脚本中 `adgod_b64_canon() {`/`adgod_emit_item() {` 只 1 份（回收站=1 delete 因 trashCoreFunctions 自带 canon 为 2）、含 `ADGOD_SEL_LIB` 与 worker source 语句；体积上限 scanlist apkclean < 12.5KB、dupscan < 14KB、cachetop < 10KB、delete apkclean < 27.5KB、delete dupscan < 29KB；动态验证带空格/换行文件名仍能正确列出并只删勾选项。
+  - 更新 `test_round240_b64_output_single_read_when_nowrap` 的 scanlist 静态断言（还原单引号库串后再断言，不改执行脚本）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 192、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 281 轮后 → 本轮）：scanlist apkclean 18,515→12,126、dupscan 20,053→13,664、oldfile 19,269→12,880、cachetop 16,173→9,784、brokenlink 18,366→11,977；delete apkclean 33,440→27,051（`回收站=0`）/ 51,607→45,218（`回收站=1`）；delete dupscan 34,960→28,571。
+- 所有任务 script/estimate/scanlist/delete 导出脚本经 `sh -n` 语法检查通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 283 轮候选：`trashCoreFunctions` 拆分移动必需子集（prelude 只带移动/索引追加函数，恢复/清空脚本单独带完整集）可再省数 KB；`deleteSelectedScript` 非回收站 batchSize 分支的 `base64DecodeFunction`/`adgod_read_var` 与勾选协议库重名可评估复用（需保证父 shell 可用）；执行前奏按任务的 `adgod_countv`/`adgod_sum_count` 等裁剪；也可转向玻璃渲染/定时后台/UI 主题轮换。
