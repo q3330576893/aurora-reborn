@@ -7005,3 +7005,28 @@
 ### 后续
 
 - 第 268 轮候选：`scanListScript`（分析/勾选扫描）大目录超时前部分结果与分片（dupscan/bigfiles/brokenlink/oldfile）；或给 `app`/`system`/`corpse`/`cachetop` 等剩余任务补 `deadlineInit` 与批前守卫；亦可审计 `adgod_mv_list` 估算分支与 `adgod_rmdir_list` 在预估模式下的预算行为。
+
+## 第 268 轮（2026-12-19）— 主题 Cleaner：logfiles 勾选扫描消除 Android/data 全树 find + 扫描 find 超时
+
+### 调研
+
+- 本轮未引入外部代码，审计所有 `find ... Android/data` 剩余使用点：`scanListScript("logfiles")` 仍对整棵 `/storage/emulated/0/Android/data` 做 `selectionFind(..., "-maxdepth 6 ... -iname '*.log' ...")`，`-maxdepth`/`-name` 只过滤结果不阻止遍历，与 round261（scan/dy）和 round263（logfiles 通用入口）属于同一类实机 90s+ 慢路径；且 `deleteSelectedScript` 删除前会在子壳中重跑同一 `scanListScript` 复验候选，拖慢勾选删除。
+- `selectionFind` 与 `cachetop` 勾选扫描的 `find` 没有任何超时保护；`selectionTmpInit` 的 CLI 前奏没有 `timeout` 包装器（普通任务 prelude 才有 `adgod_timeout`）。勾选扫描要求候选完整（`finishScan` 在缺少 `ADGOD_SCAN_DONE` 时拒绝整批），因此不能像普通清理那样输出部分候选，正确做法是缩小扫描面并给 find 加硬超时。
+
+### 改动
+
+- `Cleaner.java`：
+  - `selectionTmpInit` 新增 `adgod_sel_timeout`（有 `timeout` 用 `timeout`，否则直跑），勾选扫描/复验共用。
+  - 新增 `selectionAndroidDataCacheScan(predicate)`：复用 androidDataCacheBatches 的缓存根枚举思路，只枚举一级应用目录下 `cache`/`code_cache`/`files/cache`，每 16 根一批 `adgod_sel_timeout 10 find`，按 `adgod_pf` 结果选择 `-printf 'S%s\t%p\0'` 或 `-print0` 输出到 `$L`，保留 `.adgod-trash` 排除与 `|| exit 1` 失败语义。
+  - `scanListScript("logfiles")` 的 Android/data 从 `selectionFind(SD + "/Android/data", predicate, true)` 改为 `selectionAndroidDataCacheScan(predicate)`；Download 仍用 `selectionFind`。
+  - `scanListScript("cachetop")` 的缓存目录枚举 find 包上 `adgod_sel_timeout 20 find`。
+- `tools/test_cleanup_perf.py` 新增 round268：断言 logfiles scanlist 脚本不含以 Android/data 为根的 find、包含缓存根枚举与 `adgod_sel_timeout 10 find`、cachetop 含 `adgod_sel_timeout 20 find`；构造 Download 旧日志、cache 旧 tmp、非 cache 子树旧日志与新日志，断言扫描返回恰好 2 个候选、`ADGOD_SCAN_DONE` 正常、find 调用为 Download 与具体 `Android/data/com.app/cache` 各一次且没有以 Android/data 为根的整树 find。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 176、core_logic 60、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 269 轮候选：给 `app`/`system`/`corpse`/`cachetop`/`apptop`/`bigfiles`/`oldfile` 等尚未接入 `deadlineInit` 的任务补预算与批前守卫；或审计 `dupscan` 勾选扫描的 4 分片 SHA-256 与整盘 find 的预算/超时；也可给 `scanListScript("corpse")` 的 `pm list packages`/`du` 加超时。

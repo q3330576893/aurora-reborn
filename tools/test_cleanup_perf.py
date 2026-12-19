@@ -5017,6 +5017,45 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(any(c.startswith(f"find {self.sd}/Android/data ") for c in calls), calls)
 
 
+    def test_round268_logfiles_selection_scan_avoids_whole_android_data(self):
+        script = self.export("scanlist", "logfiles")
+        self.assertNotIn("find '/storage/emulated/0/Android/data'", script)
+        self.assertIn('for adgod_ac in "$adgod_ad/cache" "$adgod_ad/code_cache" "$adgod_ad/files/cache"', script)
+        self.assertIn("adgod_sel_timeout 10 find", script)
+        self.assertIn("ADGOD_SCAN_DONE", script)
+        self.assertNotIn("selectionFind", script)
+        self.assertIn("adgod_sel_timeout 20 find /data/data", self.export("scanlist", "cachetop"))
+
+        download = self.sd / "Download"
+        download.mkdir(parents=True)
+        old_dl = download / "old.log"
+        old_dl.write_bytes(b"d" * 10)
+        self.age_file(old_dl, 9)
+        new_dl = download / "new.log"
+        new_dl.write_bytes(b"n" * 5)
+        cache = self.sd / "Android" / "data" / "com.app" / "cache"
+        cache.mkdir(parents=True)
+        old_cache = cache / "old.tmp"
+        old_cache.write_bytes(b"c" * 20)
+        self.age_file(old_cache, 9)
+        files = self.sd / "Android" / "data" / "com.app" / "files"
+        files.mkdir(parents=True)
+        outside = files / "outside.log"
+        outside.write_bytes(b"o" * 30)
+        self.age_file(outside, 9)
+        bindir, log = self.wrappers("find")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        items = self.parse_scan_items(result.stdout)
+        self.assertEqual(items, {str(old_dl), str(old_cache)})
+        calls = [c for c in self.find_calls(log) if "-maxdepth 0 -printf" not in c]
+        self.assertEqual(len(calls), 2, calls)
+        self.assertTrue(all("-maxdepth" in c for c in calls), calls)
+        self.assertTrue(any("Android/data/com.app/cache" in c for c in calls), calls)
+        self.assertFalse(any(c.startswith(f"find {self.sd}/Android/data ") for c in calls), calls)
+
+
     def test_round264_trash1_bounds_finds_and_deadline_returns_partial(self):
         script = self.export("script", "trash1")
         self.assertIn("ADGOD_DEADLINE", script)

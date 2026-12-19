@@ -2347,6 +2347,7 @@ public final class Cleaner {
             + "T=$(mktemp -d /data/local/tmp/.adgod-selection.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-selection.XXXXXX) || exit 1; "
             + "ADGOD_SEL_TMP=\"$T\"; export ADGOD_SEL_TMP; "
             + "adgod_bl='中'; if [ \"${#adgod_bl}\" = 3 ]; then ADGOD_BYTELEN=1; else ADGOD_BYTELEN=0; fi; export ADGOD_BYTELEN; "
+            + "adgod_sel_timeout() { adgod_st=$1; shift; if command -v timeout >/dev/null 2>&1; then timeout \"$adgod_st\" \"$@\"; else \"$@\"; fi; }; "
             + "trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; L=\"$T/lst\"; R=\"$T/res\"; : > \"$L\" || exit 1; : > \"$R\" || exit 1; ";
     }
 
@@ -2470,6 +2471,28 @@ public final class Cleaner {
                 + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null " + redirect + " || exit 1; "
                 + "else find " + q(root) + " " + predicate
                 + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null " + redirect + " || exit 1; fi; fi; ";
+    }
+
+    /**
+     * 勾选扫描版 Android/data 缓存子树：只枚举一级应用目录下的 cache/code_cache/files/cache，
+     * 每 16 根一批带超时 find，输出格式与 selectionFind 一致（支持 -printf 时自带大小）。
+     * 避免整棵 Android/data 的 -path 全树遍历在大存储/FUSE 上卡死。
+     */
+    private static String selectionAndroidDataCacheScan(String predicate) {
+        String pfTail = " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null >> \"$L\" || exit 1; ";
+        String bareTail = " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null >> \"$L\" || exit 1; ";
+        String tail = " find \"$@\" " + predicate;
+        return "if [ -d " + q(SD + "/Android/data") + " ]; then adgod_pf_ok=0; if adgod_pf; then adgod_pf_ok=1; fi; "
+            + "set --; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
+            + "[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; "
+            + "for adgod_ac in \"$adgod_ad/cache\" \"$adgod_ad/code_cache\" \"$adgod_ad/files/cache\"; do "
+            + "[ -d \"$adgod_ac\" ] && [ ! -L \"$adgod_ac\" ] || continue; "
+            + "set -- \"$@\" \"$adgod_ac\"; "
+            + "if [ \"$#\" -ge 16 ]; then if [ \"$adgod_pf_ok\" = 1 ]; then adgod_sel_timeout 10" + tail + pfTail
+            + "else adgod_sel_timeout 10" + tail + bareTail + "fi; set --; fi; "
+            + "done; done; "
+            + "if [ \"$#\" -gt 0 ]; then if [ \"$adgod_pf_ok\" = 1 ]; then adgod_sel_timeout 10" + tail + pfTail
+            + "else adgod_sel_timeout 10" + tail + bareTail + "fi; fi; fi; ";
     }
 
     /** 逐记录处理候选（NUL 分隔，路径中的 TAB/换行不拆记录）；body 里可用 $f 与 $sz。 */
@@ -2613,9 +2636,9 @@ public final class Cleaner {
         } else if ("logfiles".equals(id)) {
             String predicate = "-maxdepth 6 -type f \\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7";
             body = selectionFind(SD + "/Download", predicate, false)
-                    + selectionFind(SD + "/Android/data", predicate, true) + selectionWorker(regular);
+                    + selectionAndroidDataCacheScan(predicate) + selectionWorker(regular);
         } else if ("cachetop".equals(id)) {
-            body = "find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "
+            body = "adgod_sel_timeout 20 find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "
                     + "\\( -name cache -o -name code_cache \\) -print0 2>/dev/null > \"$T/dirs\"; "
                     + "if [ -s \"$T/dirs\" ]; then : > \"$T/top\" || exit 1; "
                     + "xargs -0 -n 256 sh -c " + q(selectionProtocolFunctions() + cacheTopBatchBody()) + " sh \"$T\" < \"$T/dirs\" >> \"$T/top\" || exit 1; "
