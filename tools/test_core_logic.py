@@ -2505,5 +2505,53 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn("scanListScript(c, id, cfgCache)", delete_sel)
 
 
+    def test_round248_trash_selected_precomputes_awk_index_marks(self):
+        from test_common import record as _record
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        records = []
+        expected_remaining = []
+        pairs = []
+        selected = []
+        selected_total = 0
+        for i in range(60):
+            dest = trash / f"obj{i}"
+            size = i + 1
+            dest.write_bytes(b"x" * size)
+            orig = self.sd / f"r{i}.txt"
+            rec = _record(dest, orig)
+            pairs.append((dest, orig))
+            records.append(rec)
+            if i % 2 == 0:
+                selected.append((dest, orig))
+                selected_total += size
+            else:
+                expected_remaining.append(rec)
+        index.write_text("".join(records), encoding="utf-8")
+        args = ["trashselected", "false"]
+        for dest, orig in selected:
+            args.append(b64(self.device_path(dest) + "\u001f" + self.device_path(orig)))
+        script = self.java(*args)
+        self.assertIn("ADGOD_SEL_CHOSEN=\"$ADGOD_INDEX_DIR/.work.$$.chosen\"", script)
+        self.assertIn("printf '%s\\n'", script)
+        self.assertIn("grep -Fxq --", script)
+        self.assertNotIn("adgod_selected() { case", script)
+        self.assertIn("adgod_marks=1", script)
+        self.assertIn("FILENAME==ARGV[1]{m[$0]=1;next}", script)
+        script = self.sandbox(script)
+        for dest, orig in pairs:
+            script = script.replace(b64(self.device_path(dest)), b64(str(dest)))
+            script = script.replace(b64(self.device_path(orig)), b64(str(orig)))
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT={len(selected)}|{selected_total}", result.stdout)
+        for i, (dest, _orig) in enumerate(pairs):
+            self.assertEqual(dest.exists(), i % 2 == 1, i)
+        self.assertEqual(index.read_text(encoding="utf-8"), "".join(expected_remaining))
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

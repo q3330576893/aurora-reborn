@@ -6484,3 +6484,30 @@
 ### 后续
 
 - 第 248 轮候选：`adgod_consume_index` 恢复/清空批处理仍逐条解码，可评估与列表相同的流式批量解码快路径、或继续审查索引迁移/回退与 `MainActivity` 剩余格式化热路径。
+
+## 第 248 轮（2026-12-19）— 主题 Cleaner：勾选回收站索引预计算 awk 命中标记
+
+### 调研
+
+- 本轮未引入外部代码，主代理本地基准 `trashSelectedScript`：1000 条 V2 索引中勾选 500 条交错删除。
+- 旧实现把勾选 key 拼成超长 `adgod_selected() { case "$1" in key1|key2|...) ... esac; }`，`adgod_consume_index` 在快速选择分支与解析后通用分支都对每条 V2 记录做长串 case 匹配（未选中记录也要扫完整个模式串）；基准 CPU 约 0.80s / 墙钟 1.67s。
+- 勾选 key 形如 `b64dest<TAB>b64orig`，与 V2 索引字段一一对应且不含换行/单引号风险（base64 + tab）；可用一次 awk 关联数组按索引行顺序生成 0/1/2 标记（1=选中 V2、0=未选中 V2、2=非 V2 走旧逻辑）。
+
+### 改动
+
+- `Cleaner.java`：
+  - `trashSelectedScript` 不再生成超长 case 模式串：把有效勾选 key 用单条 `printf` 写入 `.work.$$.chosen`（权限临时文件随 trap 清理），`adgod_selected` 改为对 chosen 文件 `grep -Fxq --` 的兼容回退（仅非 V2/标记不可用时使用；空选择直接返回 1）。
+  - `adgod_consume_index` 在持锁后、遍历索引前用一次 awk 生成 `.work.$$.marks`：非 V2/字段数不为 3 的行输出 2，V2 行用 `b64dest<TAB>b64orig` 查 chosen 关联数组输出 1/0；成功打开 FD 3 后设置 `adgod_marks=1`。
+  - 遍历循环按标记消费：0 直接写回原索引并 continue（不解析/不解码），1 跳过重复 key/case 检查直接 parse 并选中，2 或标记不可用时保留原 `adgod_selected` 快速分支与通用回退；循环结束关闭 FD 3 再进入 purge 清单阶段，旧静态协议行保留。
+  - `adgod_cleanup_work` 增加 `.work.$$.chosen/.marks` 清理。
+- 测试 `tools/test_core_logic.py` 新增 round248：静态断言 chosen/awk marks/无旧 case 模式；60 条索引勾选 30 条删除，验证仅选中对象被删、剩余索引逐字节保持未选中记录顺序、无 `.work.*` 残留。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 152、core_logic 57、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地基准（1000 条索引交错勾选 500 条删除）：CPU 约 0.804s -> 0.564s（约 -30%），墙钟约 1.67s -> 1.37s。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 249 轮候选：`adgod_consume_index` 恢复/清空批处理仍逐条解码，可评估与列表相同的流式批量解码快路径、或继续审查索引迁移/回退与 `MainActivity` 剩余格式化热路径。

@@ -577,7 +577,7 @@ public final class Cleaner {
             + base64Probe() + "\n"
             + base64CanonFunction() + "\n"
             + base64DecodeFunction() + "\n"
-            + "adgod_cleanup_work() { rm -f \"$ADGOD_INDEX_DIR/.work.$$.in\" \"$ADGOD_INDEX_DIR/.work.$$.out\" \"$ADGOD_INDEX_DIR/.work.$$.dec\" \"$ADGOD_INDEX_DIR/.work.$$.dec.out\" \"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" \"$ADGOD_INDEX_DIR/.work.$$.tb.in\" \"$ADGOD_INDEX_DIR/.work.$$.tb.raw\" \"$ADGOD_INDEX_DIR/.work.$$.tb.mk\" \"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" \"$ADGOD_INDEX_DIR/.work.$$.purge.s\" \"$ADGOD_INDEX_DIR/.work.$$.purge.b\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.bin\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" \"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" 2>/dev/null; }\n"
+            + "adgod_cleanup_work() { rm -f \"$ADGOD_INDEX_DIR/.work.$$.in\" \"$ADGOD_INDEX_DIR/.work.$$.out\" \"$ADGOD_INDEX_DIR/.work.$$.dec\" \"$ADGOD_INDEX_DIR/.work.$$.dec.out\" \"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" \"$ADGOD_INDEX_DIR/.work.$$.tb.in\" \"$ADGOD_INDEX_DIR/.work.$$.tb.raw\" \"$ADGOD_INDEX_DIR/.work.$$.tb.mk\" \"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" \"$ADGOD_INDEX_DIR/.work.$$.purge.s\" \"$ADGOD_INDEX_DIR/.work.$$.purge.b\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.bin\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" \"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" 2>/dev/null; }\n"
             + "trap 'adgod_cleanup_work' EXIT\n"
             + "adgod_b64_fill() { ADGOD_B64_RESULT=''; adgod_bin=\"$ADGOD_INDEX_DIR/.work.$$.in\"; adgod_bout=\"$ADGOD_INDEX_DIR/.work.$$.out\"; "
             + "if printf '%s' \"$1\" > \"$adgod_bin\" 2>/dev/null; then "
@@ -809,9 +809,24 @@ public final class Cleaner {
             + "    exec 8>> \"$adgod_next\" || { rm -f \"$adgod_next\"; adgod_unlock_index; return 1; }\n"
             + "    adgod_pw=\"$ADGOD_INDEX_DIR/.work.$$.purge\"; adgod_purge=0\n"
             + "    if [ \"$adgod_mode\" = delete ] && : > \"$adgod_pw.d\" 2>/dev/null && : > \"$adgod_pw.r\" 2>/dev/null && : > \"$adgod_pw.m\" 2>/dev/null; then adgod_purge=1; exec 6>> \"$adgod_pw.d\"; exec 7>> \"$adgod_pw.r\"; exec 4>> \"$adgod_pw.m\"; fi\n"
+            + "    adgod_marks=0\n"
+            + "    if [ \"$adgod_all\" != 1 ] && [ \"$adgod_use_fast\" = 1 ] && [ -n \"${ADGOD_SEL_CHOSEN:-}\" ] && [ -r \"$ADGOD_SEL_CHOSEN\" ]; then\n"
+            + "        adgod_marks_file=\"$ADGOD_INDEX_DIR/.work.$$.marks\"\n"
+            + "        if awk -F\"$ADGOD_TAB\" 'FILENAME==ARGV[1]{m[$0]=1;next}{if ($1==\"ADGOD_TRASH_V2\" && NF==3) {k=$2 FS $3; print ((k in m)?1:0)} else print 2}' \"$ADGOD_SEL_CHOSEN\" \"$ADGOD_INDEX_FILE\" > \"$adgod_marks_file\" 2>/dev/null; then\n"
+            + "            if exec 3< \"$adgod_marks_file\"; then adgod_marks=1; fi\n"
+            + "        fi\n"
+            + "    fi\n"
             + "    while IFS= read -r adgod_raw || [ -n \"$adgod_raw\" ]; do\n"
             + "        adgod_keep=1\n"
-            + "        if [ \"$adgod_all\" != 1 ] && [ \"$adgod_use_fast\" = 1 ]; then\n"
+            + "        adgod_mark=''\n"
+            + "        if [ \"$adgod_marks\" = 1 ]; then\n"
+            + "            IFS= read -r adgod_mark <&3 || adgod_mark=''\n"
+            + "            if [ \"$adgod_mark\" = 0 ]; then\n"
+            + "                printf '%s\\n' \"$adgod_raw\" >&8 || { rm -f \"$adgod_next\"; adgod_unlock_index; return 1; }\n"
+            + "                continue\n"
+            + "            fi\n"
+            + "        fi\n"
+            + "        if [ \"$adgod_all\" != 1 ] && [ \"$adgod_use_fast\" = 1 ] && [ \"$adgod_marks\" != 1 ]; then\n"
             + "            case \"$adgod_raw\" in\n"
             + "                ADGOD_TRASH_V2\"$ADGOD_TAB\"*)\n"
             + "                    adgod_fastrest=${adgod_raw#*\"$ADGOD_TAB\"}\n"
@@ -830,7 +845,7 @@ public final class Cleaner {
             + "        if adgod_parse_index_line \"$adgod_raw\"; then\n"
             + "            dest=$ADGOD_PARSED_DEST; orig=$ADGOD_PARSED_ORIG\n"
             + "            adgod_pick=0\n"
-            + "            if [ \"$adgod_all\" = 1 ]; then adgod_pick=1; else adgod_index_key || ADGOD_RECORD_KEY=''; adgod_selected \"$ADGOD_RECORD_KEY\" && adgod_pick=1; fi\n"
+            + "            if [ \"$adgod_all\" = 1 ] || [ \"$adgod_mark\" = 1 ]; then adgod_pick=1; else adgod_index_key || ADGOD_RECORD_KEY=''; adgod_selected \"$ADGOD_RECORD_KEY\" && adgod_pick=1; fi\n"
             + "            if [ \"$adgod_pick\" = 1 ]; then\n"
             + "                adgod_name=$orig; adgod_name=${adgod_name%%\"$ADGOD_LF\"*}; adgod_name=${adgod_name%%\"$ADGOD_CR\"*}\n"
             + "                if ! adgod_path_present \"$dest\"; then echo \"跳过（回收站对象不存在）$adgod_name\" >&2\n"
@@ -857,6 +872,7 @@ public final class Cleaner {
             + "            printf '%s\\n' \"$adgod_raw\" >&8 || { rm -f \"$adgod_next\"; adgod_unlock_index; return 1; }\n"
             + "        fi\n"
             + "    done < \"$ADGOD_INDEX_FILE\"\n"
+            + "    if [ \"$adgod_marks\" = 1 ]; then exec 3<&-; adgod_marks=0; fi\n"
             + "    if [ \"$adgod_purge\" = 1 ]; then exec 6>&- 7>&- 4>&-; fi\n"
             + "    if [ \"$adgod_purge\" = 1 ] && [ -s \"$adgod_pw.m\" ]; then\n"
             + "        adgod_line_count \"$adgod_pw.m\"; adgod_pn=$ADGOD_LINE_COUNT\n"
@@ -2721,18 +2737,22 @@ public final class Cleaner {
     /** 只处理权威索引中与勾选路径对精确匹配的条目。 */
     public static String trashSelectedScript(java.util.List<String[]> items, boolean restore) {
         StringBuilder sb = new StringBuilder(trashShellFunctions());
-        sb.append("adgod_fast_select=1; adgod_selected() { case \"$1\" in ");
-        boolean any = false;
+        sb.append("adgod_fast_select=1; ");
+        StringBuilder keys = new StringBuilder();
         if (items != null) for (String[] item : items) {
             if (item == null || item.length != 2 || item[0] == null || item[1] == null) continue;
-            if (any) sb.append('|');
             String key = java.util.Base64.getEncoder().encodeToString(item[0].getBytes(java.nio.charset.StandardCharsets.UTF_8))
                     + "\t" + java.util.Base64.getEncoder().encodeToString(item[1].getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            sb.append(RootShell.quote(key));
-            any = true;
+            keys.append(' ').append(RootShell.quote(key));
         }
-        if (any) sb.append(") return 0;; ");
-        sb.append("*) return 1;; esac; }; adgod_consume_index ")
+        if (keys.length() > 0) {
+            sb.append("ADGOD_SEL_CHOSEN=\"$ADGOD_INDEX_DIR/.work.$$.chosen\"; ");
+            sb.append("printf '%s\\n'").append(keys).append(" > \"$ADGOD_SEL_CHOSEN\" 2>/dev/null || { rm -f \"$ADGOD_SEL_CHOSEN\"; ADGOD_SEL_CHOSEN=''; }; ");
+            sb.append("adgod_selected() { [ -n \"${ADGOD_SEL_CHOSEN:-}\" ] && grep -Fxq -- \"$1\" \"$ADGOD_SEL_CHOSEN\"; }; ");
+        } else {
+            sb.append("ADGOD_SEL_CHOSEN=''; adgod_selected() { return 1; }; ");
+        }
+        sb.append("adgod_consume_index ")
                 .append(restore ? "restore" : "delete").append(" 0");
         return sb.toString();
     }
