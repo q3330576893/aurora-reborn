@@ -7891,3 +7891,15 @@
 - `tools/test_security_safety.py` 12 tests OK。
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 340 轮（2026-12-19）— 主题 E：hasUnsafeSelectionSegment 双斜线原生检测
+
+### 改动
+
+- `Cleaner.hasUnsafeSelectionSegment`：双斜线检测改用 `path.indexOf("//")`，提前返回。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

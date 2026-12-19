@@ -2533,6 +2533,7 @@ public final class Cleaner {
     /** 拒绝空段、. / .. 与回收站路径段，不切分整条路径。 */
     /** 单遍扫描路径段，避免 indexOf 重复扫描。 */
     private static boolean hasUnsafeSelectionSegment(String path) {
+        if (path.indexOf("//") >= 0) return true;
         int len = path.length();
         int segStart = 1;
         for (int i = 1; i <= len; i++) {
