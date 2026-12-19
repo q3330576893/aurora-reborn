@@ -2975,5 +2975,22 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(find_sh), 1, calls)
 
 
+    def test_round212_selection_worker_creates_bare_stat_file_lazily(self):
+        script = self.export("scanlist", "apkclean")
+        self.assertIn("adgod_rec_bok=1", script)
+        self.assertIn('if [ "$adgod_rec_n" = 0 ]; then : > "$adgod_rec_bare" 2>/dev/null || adgod_rec_bok=0; fi;', script)
+        self.assertNotIn(': > "$adgod_rec_bare" 2>/dev/null && {', script)
+        download = self.sd / "Download"
+        download.mkdir()
+        p = download / "a.apk"
+        p.write_bytes(b"x" * 5)
+        bindir, log = self.wrappers("stat")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(p)})
+        stat_calls = [l for l in log.read_text().splitlines() if l.startswith("stat ")] if log.exists() else []
+        self.assertEqual(stat_calls, [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

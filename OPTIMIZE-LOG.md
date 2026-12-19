@@ -5656,3 +5656,26 @@
 ### 后续
 
 - 第 212 轮候选：`trashListScript` 索引解析/输出、`selectionWorker` 裸路径分支、或 `adgod_consume_index` 索引消费。
+
+## 第 212 轮（2026-12-19）— 主题 Cleaner：勾选 worker 裸路径 stat 清单延迟创建
+
+### 调研
+
+- 子代理沿用 round209 四路探测结论（模型暂停/额度用尽/连接超时），主代理完成。
+- `selectionWorker` 每个 xargs 批次（64 条记录）无条件 `: > "$adgod_rec_bare"` 创建裸路径 stat 清单，即使设备支持 `find -printf`、所有记录都是 `S大小<TAB>路径`（正常路径）。同时裸路径写入失败时没有状态位，可能用不完整清单继续对齐判断。
+
+### 改动
+
+- `Cleaner.java` `selectionWorker`：
+  - 新增 `adgod_rec_bok=1`；仅在遇到首条裸路径记录时才创建 `.bare` 文件，创建/追加失败置 `adgod_rec_bok=0` 并停止计数。
+  - 仅当 `adgod_rec_n > 0 && adgod_rec_bok = 1` 时才执行批量 stat 并打开 FD 3；否则保持逐记录 stat 回退，不因半截清单误对齐。
+- 测试 `tools/test_cleanup_perf.py` 新增 round212：断言生成脚本含延迟创建逻辑且不再 upfront 创建；apkclean 正常路径回归无 stat 调用且候选解析正确。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 122、core_logic 52、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 213 轮候选：`trashListScript` 索引解析/输出、`adgod_consume_index` 恢复批量 mkdir、或 `MainActivity` 剩余格式化路径。
