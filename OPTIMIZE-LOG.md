@@ -4521,3 +4521,31 @@
 ### 后续
 
 - 第 166 轮可继续：cachetop/corpse 批处理路径编码合并，或将同一组流式 Base64 复用于回收站列表/其它逐项编码热点。
+
+## 第 166 轮（2026-12-19）— 主题 A：cachetop/corpse 勾选候选路径批量 Base64
+
+### 调研
+
+- 子代理探测 5 路（`subagents/round166/launch.sh` 与 `*.log`）：openminds/omniai/xingchi 配额/客户端限制、jarvisai/jarvisai2 gpt-6.1-sol 当日配额仍不可用；主代理完成。
+- 第 165 轮已把 `selectionWorker` 的 5 类扫描路径合并为每批一次 Base64；`cacheTopBatchBody` 与 `corpseBatchBody` 仍对每个目录调用一次 `adgod_emit_item`/`adgod_b64_enc_fill`（每批 32 个目录、每目录一次 base64 fork），这两类扫描同样只做 du 批量，遗漏了路径编码批量。
+
+### 改动
+
+- `Cleaner.java` `selectionProtocolFunctions` 新增可复用批编码助手：
+  - `adgod_b64_batch_open <tmp> <paths...>`：批内 >1、`ADGOD_B64W=1`、`ADGOD_BYTELEN=1`、`ADGOD_SEL_TMP` 存在时，所有路径补 0..2 空格对齐 3 字节写入临时输入，一次 `base64 -w 4` 打开 FD 5；条件不满足或失败自动关闭批模式。
+  - `adgod_b64_batch_next <path>`：按路径字节长度从 FD 5 读取 4 字符组，调用 `adgod_b64_pad1/pad2` 生成规范 Base64 写入 `adgod_pre_enc`，失败/非批模式置空并回退逐条 `adgod_b64_enc_fill`。
+  - `adgod_b64_batch_close`：关闭 FD 5 并删除 `.b64in.$$`/`.b64raw.$$`。
+- `cacheTopBatchBody`、`corpseBatchBody`：进入 du 批处理前对整批路径调用 `adgod_b64_batch_open`；成功对齐与 du 回退两条分支都按顺序 `adgod_b64_batch_next` 后再 `adgod_path_b64`/`adgod_emit_item`，结束 `adgod_b64_batch_close`；du 行数、阈值过滤与 STAT 口径不变，失败自动逐目录回退旧编码。
+- 测试 `tools/test_cleanup_perf.py` 新增 round166：
+  - corpse 勾选扫描 3 个残留目录：断言 base64 仅探针 + 1 次 `-w 4` 批量编码，候选完整、临时文件无残留。
+  - cachetop 勾选扫描 35 个缓存目录（假 du 输出带差异大小，覆盖 TOP30 截断与第二批 3 项跨批解码）：断言 2 次 `-w 4` 批量 + 1 次探针、TOP30 结果与大小正确、临时文件无残留。
+  - 模拟 `base64 -w 4` 不可用：cachetop 5 个目录自动逐目录回退（探针 + 1 次失败批 + 5 次单条），候选完整、无残留。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 94、battery 12、core_logic 40、ui_details 86、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 167 轮候选：回收站索引/恢复逐条 `base64 -d` 解码热点、`adgod_mv_list` 每文件 `mv` 进程、或 UI/启动轮换主题。

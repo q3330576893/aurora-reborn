@@ -1889,6 +1889,24 @@ public final class Cleaner {
             + "adgod_path_b64() { if [ -n \"${adgod_pre_enc:-}\" ]; then ADGOD_B64_RESULT=$adgod_pre_enc; return 0; fi; adgod_b64_enc_fill \"$1\"; }; "
             + "adgod_b64_pad1() { adgod_pb=${1%??}; adgod_pc=${adgod_pb#\"${adgod_pb%?}\"}; case \"$adgod_pc\" in [A-P]) adgod_pc=A;; [Q-Za-f]) adgod_pc=Q;; [g-v]) adgod_pc=g;; *) adgod_pc=w;; esac; ADGOD_B64_PAD=\"${adgod_pb%?}$adgod_pc==\"; }; "
             + "adgod_b64_pad2() { adgod_pb=${1%?}; adgod_pc=${adgod_pb#\"${adgod_pb%?}\"}; case \"$adgod_pc\" in [A-D]) adgod_pc=A;; [E-H]) adgod_pc=E;; [I-L]) adgod_pc=I;; [M-P]) adgod_pc=M;; [Q-T]) adgod_pc=Q;; [U-X]) adgod_pc=U;; [Y-Za-b]) adgod_pc=Y;; [c-f]) adgod_pc=c;; [g-j]) adgod_pc=g;; [k-n]) adgod_pc=k;; [o-r]) adgod_pc=o;; [s-v]) adgod_pc=s;; [w-z]) adgod_pc=w;; [0-3]) adgod_pc=0;; [4-7]) adgod_pc=4;; *) adgod_pc=8;; esac; ADGOD_B64_PAD=\"${adgod_pb%?}$adgod_pc=\"; }; "
+            + "adgod_b64_batch_open() { adgod_b64_batch_tmp=$1; shift; adgod_b64_batch_ok=0; adgod_b64_batch_fd=0; "
+            + "adgod_b64_batch_in=\"$adgod_b64_batch_tmp/.b64in.$$\"; adgod_b64_batch_raw=\"$adgod_b64_batch_tmp/.b64raw.$$\"; "
+            + "if [ \"$#\" -gt 1 ] && [ \"${ADGOD_B64W:-0}\" = 1 ] && [ \"${ADGOD_BYTELEN:-0}\" = 1 ] && [ -n \"${ADGOD_SEL_TMP:-}\" ] && : > \"$adgod_b64_batch_in\" 2>/dev/null; then "
+            +   "adgod_b64_batch_ok=1; for adgod_bp in \"$@\"; do adgod_bl=${#adgod_bp}; "
+            +   "printf '%s' \"$adgod_bp\" >> \"$adgod_b64_batch_in\" 2>/dev/null || adgod_b64_batch_ok=0; "
+            +   "adgod_bpad=$(( (3 - adgod_bl % 3) % 3 )); "
+            +   "if [ \"$adgod_b64_batch_ok\" = 1 ] && [ \"$adgod_bpad\" -gt 0 ]; then printf '%*s' \"$adgod_bpad\" '' >> \"$adgod_b64_batch_in\" 2>/dev/null || adgod_b64_batch_ok=0; fi; done; "
+            +   "if [ \"$adgod_b64_batch_ok\" = 1 ]; then if base64 -w 4 < \"$adgod_b64_batch_in\" > \"$adgod_b64_batch_raw\" 2>/dev/null; then exec 5< \"$adgod_b64_batch_raw\"; adgod_b64_batch_fd=1; else adgod_b64_batch_ok=0; fi; fi; "
+            + "fi; }; "
+            + "adgod_b64_batch_next() { adgod_pre_enc=''; "
+            + "if [ \"$adgod_b64_batch_ok\" = 1 ]; then adgod_bl=${#1}; adgod_beg=$(( (adgod_bl + 2) / 3 )); adgod_beb=''; adgod_beok=1; "
+            +   "while [ \"$adgod_beg\" -gt 0 ]; do IFS= read -r adgod_bg <&5 || { adgod_beok=0; break; }; [ \"${#adgod_bg}\" = 4 ] || { adgod_beok=0; break; }; adgod_beb=\"$adgod_beb$adgod_bg\"; adgod_beg=$((adgod_beg-1)); done; "
+            +   "if [ \"$adgod_beok\" = 1 ] && [ \"$adgod_bl\" -gt 0 ]; then adgod_brem=$((adgod_bl % 3)); "
+            +     "if [ \"$adgod_brem\" = 1 ]; then adgod_b64_pad1 \"$adgod_beb\"; adgod_pre_enc=$ADGOD_B64_PAD; "
+            +     "elif [ \"$adgod_brem\" = 2 ]; then adgod_b64_pad2 \"$adgod_beb\"; adgod_pre_enc=$ADGOD_B64_PAD; "
+            +     "else adgod_pre_enc=$adgod_beb; fi; "
+            +   "else adgod_b64_batch_ok=0; fi; fi; }; "
+            + "adgod_b64_batch_close() { if [ \"$adgod_b64_batch_fd\" = 1 ]; then exec 5<&-; adgod_b64_batch_fd=0; fi; rm -f \"$adgod_b64_batch_in\" \"$adgod_b64_batch_raw\" 2>/dev/null; }; "
             + "adgod_emit_item() { adgod_path_b64 \"$2\" || return 1; adgod_encoded=$ADGOD_B64_RESULT; [ -n \"$adgod_encoded\" ] || return 1; printf 'ADGOD_ITEM_B64\\t%s\\t%s\\n' \"$1\" \"$adgod_encoded\"; }; "
             + "adgod_decode_item() { adgod_b64_canon \"$1\" || return 1; adgod_sw=${ADGOD_SEL_WORK:-$$}; "
             + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && printf '%s' \"$1\" > \"$ADGOD_SEL_TMP/.dec.$adgod_sw.in\" 2>/dev/null; then "
@@ -2010,37 +2028,39 @@ public final class Cleaner {
     /** cachetop 勾选候选：每批 32 个 cache 目录一次 du -sk，行数与参数数一致才按位置消费，否则逐目录回退。 */
     private static String cacheTopBatchBody() {
         return "adgod_tmp=$1; shift; adgod_n=$#; adgod_dup=\"$adgod_tmp/du.$$\"; adgod_ok=0; "
+            + "adgod_b64_batch_open \"$adgod_tmp\" \"$@\"; "
             + "if [ \"$adgod_n\" -gt 0 ]; then du -sk \"$@\" > \"$adgod_dup\" 2>/dev/null; "
             + "adgod_lines=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_lines=$((adgod_lines+1)); done < \"$adgod_dup\"; "
             + "case \"$adgod_lines\" in ''|*[!0-9]*) adgod_lines=0;; esac; "
             + "[ \"$adgod_lines\" = \"$adgod_n\" ] && adgod_ok=1; fi; "
             + "if [ \"$adgod_ok\" = 1 ]; then "
-            + "while IFS= read -r adgod_line; do f=$1; shift; "
+            + "while IFS= read -r adgod_line; do f=$1; shift; adgod_b64_batch_next \"$f\"; "
             + "sz=${adgod_line%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
-            + "[ \"$sz\" -gt 1024 ] || continue; adgod_b64_enc_fill \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
+            + "[ \"$sz\" -gt 1024 ] || continue; adgod_path_b64 \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
             + "printf '%s\\t%s\\n' \"$((sz*1024))\" \"$e\"; done < \"$adgod_dup\"; "
-            + "else for f in \"$@\"; do usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; "
+            + "else for f in \"$@\"; do adgod_b64_batch_next \"$f\"; usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; "
             + "case \"$sz\" in ''|*[!0-9]*) continue;; esac; [ \"$sz\" -gt 1024 ] || continue; "
-            + "adgod_b64_enc_fill \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
+            + "adgod_path_b64 \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
             + "printf '%s\\t%s\\n' \"$((sz*1024))\" \"$e\"; done; fi; "
-            + "rm -f \"$adgod_dup\" 2>/dev/null; ";
+            + "adgod_b64_batch_close; rm -f \"$adgod_dup\" 2>/dev/null; ";
     }
 
     /** corpse 勾选候选：每批 32 个残留目录一次 du -sk，行数逐项对齐失败则逐目录回退（失败目录仍报 0）。 */
     private static String corpseBatchBody() {
         return "adgod_tmp=$1; shift; adgod_n=$#; adgod_dup=\"$adgod_tmp/du.$$\"; adgod_ok=0; "
+            + "adgod_b64_batch_open \"$adgod_tmp\" \"$@\"; "
             + "if [ \"$adgod_n\" -gt 0 ]; then du -sk \"$@\" > \"$adgod_dup\" 2>/dev/null; "
             + "adgod_lines=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_lines=$((adgod_lines+1)); done < \"$adgod_dup\"; "
             + "case \"$adgod_lines\" in ''|*[!0-9]*) adgod_lines=0;; esac; "
             + "[ \"$adgod_lines\" = \"$adgod_n\" ] && adgod_ok=1; fi; "
             + "if [ \"$adgod_ok\" = 1 ]; then "
-            + "while IFS= read -r adgod_line; do f=$1; shift; "
+            + "while IFS= read -r adgod_line; do f=$1; shift; adgod_b64_batch_next \"$f\"; "
             + "sz=${adgod_line%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
             + "adgod_emit_item \"$sz\" \"$f\" || exit 1; done < \"$adgod_dup\"; "
-            + "else for f in \"$@\"; do usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; "
+            + "else for f in \"$@\"; do adgod_b64_batch_next \"$f\"; usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; "
             + "case \"$sz\" in ''|*[!0-9]*) sz=0;; *) sz=$((sz*1024));; esac; "
             + "adgod_emit_item \"$sz\" \"$f\" || exit 1; done; fi; "
-            + "rm -f \"$adgod_dup\" 2>/dev/null; ";
+            + "adgod_b64_batch_close; rm -f \"$adgod_dup\" 2>/dev/null; ";
     }
 
     /** 返回完整、无歧义的当前候选；不做任何文件处理。 */

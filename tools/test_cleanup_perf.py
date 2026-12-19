@@ -2108,5 +2108,86 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.restricted.glob(".adgod-selection.*")], [])
 
 
+    # ------------------------------------------------ round 166 batched cachetop/corpse base64
+
+    def test_round166_corpse_selection_batches_base64(self):
+        bindir, log = self._corpse_fixture()
+        self.wrappers("base64")
+        result = self.run_script(self.export("scanlist", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = {str(self.sd / "Android" / "data" / n)
+                    for n in ("com.stale.one", "com.stale.two", "a.b")}
+        self.assertEqual(self.parse_scan_items(result.stdout), expected)
+        calls = log.read_text().splitlines()
+        b64 = [l for l in calls if l.startswith("base64 ")]
+        self.assertEqual(sum(1 for l in b64 if l.startswith("base64 -w 4")), 1, b64)
+        self.assertEqual(len(b64), 2, b64)  # probe + one batch encode
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod-selection.*")], [])
+
+    def test_round166_cachetop_selection_batches_base64_per_batch(self):
+        import shlex
+        internal = self.data / "data"
+        paths = []
+        for i in range(35):
+            d = internal / f"com.app{i:02d}" / "cache"
+            d.mkdir(parents=True)
+            paths.append(d)
+        bindir, log = self.wrappers("base64", "du")
+        du = bindir / "du"
+        du.write_text(
+            "#!/bin/sh\n"
+            f"printf 'du %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "for a do case \"$a\" in -*) continue;; esac; "
+            "case \"$a\" in */com.app0[0-4]/*) sz=1000;; */com.app3[2-4]/*) sz=5000;; *) sz=3000;; esac; "
+            "printf '%s\\t%s\\n' \"$sz\" \"$a\"; done\n")
+        du.chmod(0o755)
+        result = self.run_script(self.export("scanlist", "cachetop"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # cachetop 只输出 TOP30：最低的 5 项被截掉，第二批的 3 项仍应正确解码。
+        self.assertEqual(self.parse_scan_items(result.stdout), set(map(str, paths[5:])))
+        sizes = [int(l.split("\t")[1]) for l in result.stdout.splitlines()
+                 if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(sizes), 30)
+        self.assertEqual(sizes.count(5000 * 1024), 3)
+        calls = log.read_text().splitlines()
+        b64 = [l for l in calls if l.startswith("base64 ")]
+        self.assertEqual(sum(1 for l in b64 if l.startswith("base64 -w 4")), 2, b64[:5])
+        self.assertEqual(len(b64), 3, b64[:5])  # probe + 32 + 3 batch encodes
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod-selection.*")], [])
+
+    def test_round166_cachetop_batch_base64_failure_falls_back_per_dir(self):
+        import shlex
+        import shutil
+        internal = self.data / "data"
+        paths = []
+        for i in range(5):
+            d = internal / f"com.small{i}" / "cache"
+            d.mkdir(parents=True)
+            paths.append(d)
+        bindir, log = self.wrappers("base64", "du")
+        du = bindir / "du"
+        du.write_text(
+            "#!/bin/sh\n"
+            f"printf 'du %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "for a do case \"$a\" in -*) continue;; *) printf '2048\\t%s\\n' \"$a\";; esac; done\n")
+        du.chmod(0o755)
+        real_base64 = shutil.which("base64")
+        b64wrap = bindir / "base64"
+        b64wrap.write_text(
+            "#!/bin/sh\n"
+            f"printf 'base64 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \" $* \" in *\" -w 4 \"*) exit 1;; esac\n"
+            f"exec {shlex.quote(real_base64)} \"$@\"\n")
+        b64wrap.chmod(0o755)
+        result = self.run_script(self.export("scanlist", "cachetop"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), set(map(str, paths)))
+        calls = log.read_text().splitlines()
+        b64 = [l for l in calls if l.startswith("base64 ")]
+        self.assertEqual(sum(1 for l in b64 if l.startswith("base64 -w 4")), 1, b64)
+        self.assertEqual(len(b64), 7, b64)  # probe + failed batch + 5 per-dir fallbacks
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod-selection.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
