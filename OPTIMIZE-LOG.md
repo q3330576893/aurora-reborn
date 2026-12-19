@@ -3707,3 +3707,21 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 6 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 65、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android mksh 变量缓存与 `readlink -f` 行为验证。
+
+## 第 143 轮（2026-12-19）— 主题 A：去掉 TAB/换行常量命令替换子 shell
+
+### 改动
+
+1. **`ADGOD_TAB` 与 `trashListScript` 的换行/回车常量改用字面量**
+   - 原先 `trashShellFunctions` 和 `tabVar` 用 `$(printf '\t')` 获取制表符；trash 模式每个删除 worker 启动都会执行 `trashShellFunctions`，每次多 fork 一个子 shell。
+   - 改为在生成脚本中直接以单引号字面量赋值 TAB；`tabVar` 仍优先复用已导出的 `ADGOD_TAB`，只在缺失时赋字面量。
+   - `trashListScript` 原先用两次 `$(printf '\n.')`/`$(printf '\r.')` 子 shell 取换行与回车，改为复用 `displayShFunction` 已定义的 `ADGOD_LF`/`ADGOD_CR`。
+   - 所有记录解析、路径边界判断和协议输出格式不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_shell_tab_and_newline_constants_avoid_printf_subshell`：检查生成脚本不再含这些 `$(printf ...)` 常量，且 `trashlist` 含字面量 TAB 赋值；回收站列表、批次大小回退、时间戳等原有测试继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 5 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 66、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android mksh 字面量换行/回车单引号验证。

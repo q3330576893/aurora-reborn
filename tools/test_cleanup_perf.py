@@ -136,6 +136,18 @@ class CleanupPerfTest(CleanerSandboxTest):
         # Same-directory candidates share one parent realpath lookup (plus whitelist setup).
         self.assertLessEqual(len(readlinks), 6, readlinks)
 
+    def test_shell_tab_and_newline_constants_avoid_printf_subshell(self):
+        for key in ("trash1", "oldfile"):
+            script = self.export("estimate", key)
+            self.assertNotIn("$(printf '\\t')", script)
+        for key in ("oldfile", "apkclean"):
+            script = self.export("script", key)
+            self.assertNotIn("$(printf '\\t')", script)
+        listed = self.export("trashlist")
+        self.assertNotIn("$(printf '\\n.')", listed)
+        self.assertNotIn("$(printf '\\r.')", listed)
+        self.assertIn("ADGOD_TAB='\t'", listed)
+
     def test_trash_mode_batches_timestamp_and_skips_unused_stat(self):
         self.write_cfg("config.md", "回收站=1\n")
         (self.sd / ".thumbnails" / "bulk").mkdir(parents=True)

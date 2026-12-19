@@ -342,7 +342,7 @@ public final class Cleaner {
             + "ADGOD_TRASH_DIR='/storage/emulated/0/.adgod-trash'\n"
             + "ADGOD_INDEX_DIR='/data/data/com.adgod.app/files/.adgod-recycle'\n"
             + "ADGOD_SD='/storage/emulated/0'\n"
-            + "ADGOD_TAB=$(printf '\\t')\n"
+            + "ADGOD_TAB='\t'\n"
             + "ADGOD_SAFE_ROOT_KEY=''; ADGOD_SAFE_ROOT_REAL=''; ADGOD_SAFE_PARENT_KEY=''; ADGOD_SAFE_PARENT_REAL=''\n"
             + base64Functions() + "\n"
             + "adgod_path_present() { [ -e \"$1\" ] || [ -L \"$1\" ]; }\n"
@@ -1605,7 +1605,7 @@ public final class Cleaner {
 
     /** 制表符变量：prelude 定义一次，其它脚本只读变量不再 fork。 */
     private static String tabVar() {
-        return "ADGOD_TAB=${ADGOD_TAB-}; [ -n \"$ADGOD_TAB\" ] || ADGOD_TAB=$(printf '\\t'); export ADGOD_TAB; ";
+        return "ADGOD_TAB=${ADGOD_TAB-}; [ -n \"$ADGOD_TAB\" ] || ADGOD_TAB='\t'; export ADGOD_TAB; ";
     }
 
     /**
@@ -1852,7 +1852,6 @@ public final class Cleaner {
             + "adgod_lock_index || exit 1; "
             + "ADGOD_LIST_TMP=$(mktemp -d /data/local/tmp/.adgod-list.XXXXXX 2>/dev/null) || ADGOD_LIST_TMP=$(mktemp -d /tmp/.adgod-list.XXXXXX) || { adgod_unlock_index; echo '回收站临时目录创建失败' >&2; exit 1; }; "
             + "trap 'rm -rf \"$ADGOD_LIST_TMP\"' EXIT; trap 'exit 1' HUP INT TERM; "
-            + "adgod_lf=$(printf '\\n.'); adgod_lf=${adgod_lf%.}; adgod_cr=$(printf '\\r.'); adgod_cr=${adgod_cr%.}; "
             + "adgod_stage=\"$ADGOD_LIST_TMP/stage\"; adgod_safe_list=\"$ADGOD_LIST_TMP/safe\"; adgod_dusz=\"$ADGOD_LIST_TMP/sizes\"; "
             + ": > \"$adgod_stage\"; : > \"$adgod_safe_list\"; : > \"$adgod_dusz\"; adgod_safe_n=0; adgod_bad=0; "
             + "while IFS= read -r adgod_raw || [ -n \"$adgod_raw\" ]; do "
@@ -1861,7 +1860,7 @@ public final class Cleaner {
             + "adgod_db64=$ADGOD_PARSED_DEST_B64; adgod_ob64=$ADGOD_PARSED_ORIG_B64; "
             + "[ -n \"$adgod_db64\" ] || adgod_db64=$(adgod_b64 \"$dest\") || continue; "
             + "[ -n \"$adgod_ob64\" ] || adgod_ob64=$(adgod_b64 \"$orig\") || continue; "
-            + "case \"$dest\" in *\"$ADGOD_TAB\"*|*\"$adgod_lf\"*|*\"$adgod_cr\"*) "
+            + "case \"$dest\" in *\"$ADGOD_TAB\"*|*\"$ADGOD_LF\"*|*\"$ADGOD_CR\"*) "
             + "adgod_du=$(du -sb \"$dest\" 2>/dev/null) || adgod_du=''; sz=${adgod_du%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
             + "printf '%s\\t%s\\t%s\\n' \"$sz\" \"$adgod_db64\" \"$adgod_ob64\" >> \"$adgod_stage\";; "
             + "*) printf '%s\\t%s\\t%s\\n' '-' \"$adgod_db64\" \"$adgod_ob64\" >> \"$adgod_stage\"; "
