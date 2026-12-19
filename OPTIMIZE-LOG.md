@@ -5210,3 +5210,25 @@
 ### 后续
 
 - 第 193 轮候选：`adgod_consume_index` 永久删除批量 `rm -rf` 分支仍对未选中行解码；`deleteSelectedScript` 回收站模式索引编码复用；或 `MainActivity` 摘要父级 `checked.values` 读取范围。
+
+## 第 193 轮（2026-12-19）— 主题 Cleaner：一键清理共享 shell 前奏，修复大批量脚本 E2BIG
+
+### 调研
+
+- 接手工作区中未提交的批量清理半成品，复查 Linux `binfmts.h` 的 `MAX_ARG_STRLEN = PAGE_SIZE * 32` 与 `RootShell.spawn(new String[]{su, "-c", cmd})` 的单 argv 调用路径；确认每个任务重复携带完整 shell 前奏会在多任务时直接撞单参数上限。
+- 对比当前任务正文：任务之间只依赖公共函数、`ADGOD_*` 状态和各自临时目录，适合把前奏提升到顶层、保留每项子 shell 隔离；未知/只读/需勾选任务仍应沿用原跳过语义。
+
+### 改动
+
+- `Cleaner.java`：抽出 `taskBody`，让 `batchScript` 只生成一次 `prelude`，再拼接各任务正文；`runAllOnce` 通过共享前奏的一次 `su -c` 执行，继续逐项子 shell 隔离、记录失败任务并让后续任务继续运行。
+- `Cleaner.java`：保留 `scriptFor` 的单任务完整脚本接口与 `runAllScript` 的测试/兼容装配路径；只读分析和需逐项勾选任务仍返回跳过，不产生删除脚本。
+- `tools/test_core_logic.py`：增加真实批量脚本覆盖，检查普通/回收站模式均低于 `MAX_ARG_STRLEN`、前奏只生成一次、全是不可直接执行任务时返回空，以及三项任务在沙箱中实际执行并保持统计口径。
+
+### 验证
+
+- 串行执行全部 `tools/test_*.py`：全部通过（核心 48、清理性能 108、后台 14、代码质量 7、UI 97，玻璃渲染与其余套件均通过）。
+- `git diff --check` 通过；未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 194 轮：继续审计 `adgod_consume_index` 永久删除路径与选择脚本的重复 Base64/索引工作，优先处理未选中记录仍发生的解析或编码。

@@ -243,6 +243,11 @@ public class LogicHarness {
       System.out.print(call("runAllScript",
           new Class<?>[]{List.class, List.class, List.class}, ids,
           new java.util.ArrayList<String>(), scripts));
+    } else if ("batchreal".equals(mode)) {
+      String[] ids = new String[args.length - 1];
+      System.arraycopy(args, 1, ids, 0, ids.length);
+      String s = Cleaner.batchScript(ctx(), ids);
+      System.out.print(s == null ? "<null>" : s);
     } else if ("estimate".equals(mode)) {
       String[] ids = new String[args.length - 1];
       System.arraycopy(args, 1, ids, 0, ids.length);
@@ -527,6 +532,38 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(successful.returncode, 0, successful.stdout + successful.stderr)
         self.assertIn("===== 全部完成 =====", successful.stdout)
         self.assertNotIn("任务失败", successful.stderr)
+
+    def test_batch_shares_single_prelude_within_arg_limit(self):
+        ids = ["trash1", "scan", "empty", "logcat", "f2fs", "app", "system", "wx"]
+        self.write_cfg("config.md", "回收站=0\n")
+        plain = self.java("batchreal", *ids)
+        self.assertLess(len(plain), 128 * 1024, len(plain))
+        # 前奏只在顶部一份：能力探测/汇总函数/唯一名函数各出现一次（mv_list 的
+        # xargs 子壳里还有一份 uniqueMv 定义，属预期）。
+        self.assertEqual(plain.count("adgod_pf() {"), 1)
+        self.assertEqual(plain.count("adgod_sumv() {"), 1)
+        self.assertEqual(plain.count("adgod_unique_dest() {"), 2)
+        self.assertEqual(plain.count("===== adgod 批量清理 (8 项) ====="), 1)
+
+        # Only selectable/analysis tasks -> no executable script.
+        self.assertEqual(self.java("batchreal", "apkclean", "dupscan"), "<null>")
+
+        # Trash mode keeps the xargs trash worker copy (2) but still shares the
+        # top-level prelude; 8 default-enabled tasks stay under MAX_ARG_STRLEN.
+        self.write_cfg("config.md", "回收站=1\n")
+        trash = self.java("batchreal", *ids)
+        self.assertLess(len(trash), 128 * 1024, len(trash))
+        self.assertIn("ADGOD_TRASH=1", trash)
+
+        (self.sd / ".thumbnails" / "b").mkdir(parents=True)
+        (self.sd / ".thumbnails" / "b" / "x.tmp").write_bytes(b"12345")
+        script = self.java("batchreal", "trash1", "scan", "empty")
+        result = self.run_script(self.sandbox(script))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("批量清理 (3 项) =====", result.stdout)
+        self.assertIn("全部完成", result.stdout)
+        self.assertIn("STAT=2|0", result.stdout)
+        self.assertFalse((self.sd / ".thumbnails" / "b" / "x.tmp").exists())
 
     def test_cleaner_config_and_path_helpers(self):
         j = self.java
