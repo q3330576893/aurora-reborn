@@ -6645,3 +6645,30 @@
 ### 后续
 
 - 第 254 轮候选：优化 `trashSelectedScript` 大批量勾选 key 的脚本生成/写入（目前按键逐个拼进 Java 字符串与 `printf` 参数，脚本体积随勾选项线性膨胀），或审计 `adgod_index_drop_record_locked` / 旧索引迁移逐条解码路径。
+
+## 第 254 轮（2026-12-19）— 主题 Cleaner：批量解码预扫描迁移到单次 awk
+
+### 调研
+
+- 本轮未引入外部代码，主代理本地基准 `trashRestoreScript` / `trashEmptyScript`（500 条 V2 索引，短路径与 80 个中文字符长路径）。
+- round251–253 的恢复/清空/勾选批处理快路径虽然已用一次外部 `base64 -d` 取代逐条纯 shell 解码，但预扫描阶段仍在 shell `while read` 循环里逐条拆分字段、调用两次 `adgod_b64_canon`（纯 shell 字符集/长度/补位低位校验）并 `printf` 写解码流。长 Base64 字段下该循环仍占用可观 CPU，且与已有 marks 文件消费逻辑耦合了 FD 关闭/重开。
+- 将预扫描改为单次 `awk`：一次读取索引（勾选模式同时按行顺序读取 marks 文件），在 awk 内完成 V2 三字段校验、规范 Base64 校验（含尾部 `=` 数量、位置与末位字符未用低位）、`=`→`A`+`AAAA` 补位与解码流写出，并输出选中记录数；校验失败直接非零退出回退旧逐条循环。shell 不再消耗 marks FD，勾选快路径/回退都从 marks 头部顺序开始。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `batchDecodeAwkScript()`：awk 函数 `canon(s)` 等价实现规范 Base64 校验（字符集、长度 4 倍数、仅尾部最多 2 个 `=`、未用低位为 0）；主规则在 `mf` 非空时用 `getline m < mf` 同步消费 marks（0 跳过、非 1 失败），校验 `NF==3 && $1=="ADGOD_TRASH_V2"`，将两字段转换补位后 `printf "%sAAAA%sAAAA" > out`，END 输出记录数。
+  - `adgod_consume_index` 恢复与删除快路径的预扫描循环统一替换为 `adgod_fast_n=$(awk -F"$ADGOD_TAB" -v mf=... -v out="$adgod_fb64" ... "$ADGOD_INDEX_FILE")`；记录数非数字或 awk 非零退出时置 `adgod_fp_ok=0` 回退旧循环；移除预扫描期间对 marks FD 的关闭/重开逻辑，删除快路径回退只需清空 `.work.$$.purge.d`。
+  - 保留原有快路径门槛（>=32）、worker、行数对齐、清理与索引协议不变。
+- `tools/test_common.py` 的 `TrashShell` 编译夹具同步提取 `batchDecodeAwkScript`。
+- `tools/test_cleanup_perf.py` 新增 round254：断言 awk 预扫描代码存在；42 条记录覆盖 dest/orig Base64 三种 padding 长度组合，恢复成功且仅 1 次 `base64 -d`；追加一条非规范 Base64 尾部字段记录触发 awk 拒绝并回退旧循环，旧循环同样拒绝并原样保留该记录，40 条合法记录正常恢复且不使用 `base64 -d`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 156、core_logic 59、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地基准（500 条，3 轮取最好；同机负载有波动）：恢复短路径 2.073s -> 1.463s（约 -29%）、长路径 2.511s -> 1.869s（约 -26%）；清空短路径 0.693s -> 0.608s（约 -12%）、长路径 1.830s -> 0.997s（约 -46%）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 255 轮候选：把单次 awk 预扫描同样用于 `trashListScript` 大索引快路径（替代其 shell 逐行拆分/规范化循环），或继续审计勾选扫描 `selectionWorker` / 解析回退热点。

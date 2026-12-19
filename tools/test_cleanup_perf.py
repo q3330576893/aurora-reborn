@@ -4261,5 +4261,80 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_round254_batch_decode_awk_prevalidates_canonical_fields(self):
+        import base64 as _b64
+        from test_common import record as _record
+        restore = self.export("trashrestore")
+        for needle in (
+            'function canon(s,',
+            'getline m < mf',
+            'printf "%sAAAA%sAAAA", d, o > out',
+            'END { if (bad) exit 1; print n }',
+        ):
+            self.assertIn(needle, restore)
+
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        records = []
+        restored = []
+        # 覆盖 Base64 三种 padding 长度的 dest/orig 组合。
+        for i in range(42):
+            dest = trash / (("d" * ((i % 3) + 1)) + f"o{i}")
+            dest.write_bytes(b"p-%d" % i)
+            orig = self.sd / "pad" / (("n" * ((i % 3) + 1)) + f"f{i}.txt")
+            orig.parent.mkdir(parents=True, exist_ok=True)
+            records.append(_record(dest, orig))
+            restored.append((dest, orig, b"p-%d" % i))
+        index.write_text("".join(records), encoding="utf-8")
+        bindir, log = self.wrappers("base64")
+        log.write_text("")
+        result = self.run_script(restore, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=42|0", result.stdout)
+        for dest, orig, payload in restored:
+            self.assertFalse(dest.exists())
+            self.assertEqual(orig.read_bytes(), payload)
+        calls = log.read_text().splitlines()
+        self.assertEqual(sum(1 for l in calls if l.startswith("base64 -d")), 1, calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 非规范 Base64 字段被 awk 拒绝后回退旧循环；旧循环同样拒绝并保留该记录。
+        mixed = []
+        mixed_targets = []
+        for i in range(40):
+            dest = trash / f"mix{i}"
+            dest.write_bytes(b"m")
+            orig = self.sd / f"mix-{i}.txt"
+            mixed.append(_record(dest, orig))
+            mixed_targets.append((dest, orig))
+        bad_dest = trash / "badcanon"
+        bad_dest.write_bytes(b"b")
+        good_orig = self.sd / "badcanon.txt"
+        o64 = _b64.b64encode(str(good_orig).encode()).decode()
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        body = o64.rstrip("=")
+        pad = len(o64) - len(body)
+        self.assertIn(pad, (1, 2))
+        idx = alphabet.index(body[-1])
+        # 原尾部字符低位必须为 0；换成下一个字符后必然是非规范 Base64。
+        bad_o64 = body[:-1] + alphabet[idx + 1] + "=" * pad
+        bad_rec = f"ADGOD_TRASH_V2\t{_b64.b64encode(str(bad_dest).encode()).decode()}\t{bad_o64}\n"
+        index.write_text("".join(mixed) + bad_rec, encoding="utf-8")
+        log.write_text("")
+        result2 = self.run_script(restore, bindir)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        self.assertIn("STAT=40|0", result2.stdout)
+        for dest, orig in mixed_targets:
+            self.assertFalse(dest.exists())
+            self.assertTrue(orig.exists())
+        self.assertTrue(bad_dest.exists())
+        self.assertEqual(index.read_text(encoding="utf-8"), bad_rec)
+        calls2 = log.read_text().splitlines()
+        self.assertEqual(sum(1 for l in calls2 if l.startswith("base64 -d")), 0, calls2)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
