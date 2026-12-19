@@ -2860,5 +2860,25 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertGreater(len(rm_calls[0].split()), 3, rm_calls)
 
 
+    def test_round205_trash_list_invokes_du_directly_without_sh_wrapper(self):
+        expected = self._trash_list_fixture(70)
+        import base64
+        bindir, log = self.wrappers("du", "sh")
+        script = self.export("trashlist")
+        self.assertIn('xargs -0 -n 64 du -sb < "$adgod_tl.d" > "$adgod_tl.s"', script)
+        self.assertIn('adgod_tsn" != "$adgod_tn', script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in items]
+        self.assertEqual(decoded, expected)
+        lines = log.read_text().splitlines()
+        du_calls = [l for l in lines if l.startswith("du ")]
+        self.assertEqual(len(du_calls), 2, du_calls)
+        self.assertFalse([l for l in lines if l.startswith("sh ")], lines)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

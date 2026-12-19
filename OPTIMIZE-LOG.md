@@ -5497,3 +5497,26 @@
 ### 后续
 
 - 第 205 轮候选：`trashListScript` 列表热路径、`trashEmptyScript` 索引消费、或 `MainActivity` 格式化热路径。
+
+## 第 205 轮（2026-12-19）— 主题 Cleaner：回收站列表直接 xargs du，去掉 sh 外壳与临时文件
+
+### 调研
+
+- 子代理不可用（沿用当日配额/超时探测结论），主代理完成。
+- `trashListScript` 对每 64 个回收站对象启动一次 `sh -c worker`，worker 在 shell 内执行 `du -sb > tmp.b`、统计行数、再循环输出大小，并删临时文件。常见成功路径（对象都存在）额外付出每批一个 sh 进程、一个临时文件写入/删除与两次文件读循环。
+
+### 改动
+
+- `Cleaner.java` `trashListScript`：
+  - 正常路径改为 `xargs -0 -n 64 du -sb < "$adgod_tl.d" > "$adgod_tl.s"`，直接调用 du，去掉 sh 外壳与每批临时文件；对记录数与 du 输出总行数各做一次统计，相等即按序消费。
+  - 总行数不一致时回退精简 worker（逐项 `du -sb` 输出大小，不重复批量尝试、不建临时文件），输出行数恢复与记录对齐；父循环从 du 输出提取前导数字，兼容两种输出格式。
+  - 清理函数移除不再创建的 `.work.$$.tl.b`。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 117、core_logic 51、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 206 轮候选：`trashListScript` 索引扫描/输出或 `trashEmptyScript` 索引消费、`MainActivity` 格式化热路径、其他批处理去壳。

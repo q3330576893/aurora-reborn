@@ -575,7 +575,7 @@ public final class Cleaner {
             + base64Probe() + "\n"
             + base64CanonFunction() + "\n"
             + base64DecodeFunction() + "\n"
-            + "adgod_cleanup_work() { rm -f \"$ADGOD_INDEX_DIR/.work.$$.in\" \"$ADGOD_INDEX_DIR/.work.$$.out\" \"$ADGOD_INDEX_DIR/.work.$$.dec\" \"$ADGOD_INDEX_DIR/.work.$$.dec.out\" \"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b\" \"$ADGOD_INDEX_DIR/.work.$$.tb.in\" \"$ADGOD_INDEX_DIR/.work.$$.tb.raw\" \"$ADGOD_INDEX_DIR/.work.$$.tb.mk\" \"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" \"$ADGOD_INDEX_DIR/.work.$$.purge.s\" \"$ADGOD_INDEX_DIR/.work.$$.purge.b\" 2>/dev/null; }\n"
+            + "adgod_cleanup_work() { rm -f \"$ADGOD_INDEX_DIR/.work.$$.in\" \"$ADGOD_INDEX_DIR/.work.$$.out\" \"$ADGOD_INDEX_DIR/.work.$$.dec\" \"$ADGOD_INDEX_DIR/.work.$$.dec.out\" \"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" \"$ADGOD_INDEX_DIR/.work.$$.tb.in\" \"$ADGOD_INDEX_DIR/.work.$$.tb.raw\" \"$ADGOD_INDEX_DIR/.work.$$.tb.mk\" \"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" \"$ADGOD_INDEX_DIR/.work.$$.purge.s\" \"$ADGOD_INDEX_DIR/.work.$$.purge.b\" 2>/dev/null; }\n"
             + "trap 'adgod_cleanup_work' EXIT\n"
             + "adgod_b64_fill() { ADGOD_B64_RESULT=''; adgod_bin=\"$ADGOD_INDEX_DIR/.work.$$.in\"; adgod_bout=\"$ADGOD_INDEX_DIR/.work.$$.out\"; "
             + "if printf '%s' \"$1\" > \"$adgod_bin\" 2>/dev/null; then "
@@ -2540,17 +2540,10 @@ public final class Cleaner {
     /** 字段使用 Base64；文件名中的 TAB/换行不再影响记录边界。 */
     public static String trashListScript() {
         // 回收站列表批量化：先做一次索引扫描收集仍存在的回收对象（路径 NUL 分隔、
-        // 编码字段逐行对齐），再按 32 项一批 du -sb（批次行数对齐失败则回退逐项），
-        // 去掉每项一个 du 进程；输出顺序与逐项口径保持不变。
-        String worker = "adgod_tmp=$1; shift; adgod_n=$#; adgod_ok=0; "
-            + "if [ \"$adgod_n\" -gt 0 ]; then du -sb \"$@\" > \"$adgod_tmp.b\" 2>/dev/null; "
-            + "adgod_lines=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_lines=$((adgod_lines+1)); done < \"$adgod_tmp.b\"; "
-            + "case \"$adgod_lines\" in ''|*[!0-9]*) adgod_lines=0;; esac; [ \"$adgod_lines\" = \"$adgod_n\" ] && adgod_ok=1; fi; "
-            + "if [ \"$adgod_ok\" = 1 ]; then while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_sz=${adgod_ln%%[!0-9]*}; "
-            + "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; printf '%s\\n' \"$adgod_sz\"; done < \"$adgod_tmp.b\"; "
-            + "else for adgod_dd in \"$@\"; do adgod_u=$(du -sb \"$adgod_dd\" 2>/dev/null); adgod_sz=${adgod_u%%[!0-9]*}; "
-            + "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; printf '%s\\n' \"$adgod_sz\"; done; fi; "
-            + "rm -f \"$adgod_tmp.b\" 2>/dev/null; ";
+        // 编码字段逐行对齐），再按 64 项一批直接 xargs du -sb（去掉 sh 外壳与每批临时文件），
+        // 总行数与记录数对齐才按序消费，否则回退逐项 du 补齐；输出顺序与逐项口径不变。
+        String worker = "for adgod_dd in \"$@\"; do adgod_u=$(du -sb \"$adgod_dd\" 2>/dev/null); adgod_sz=${adgod_u%%[!0-9]*}; "
+            + "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; printf '%s\\n' \"$adgod_sz\"; done; ";
         return trashShellFunctions()
             + "adgod_lock_index || exit 1; "
             + "adgod_tl=\"$ADGOD_INDEX_DIR/.work.$$.tl\"; "
@@ -2565,10 +2558,13 @@ public final class Cleaner {
             + "printf '%s\\t%s\\n' \"$adgod_d64\" \"$adgod_o64\" >> \"$adgod_tl.m\" || { adgod_unlock_index; exit 1; }; "
             + "done < \"$ADGOD_INDEX_FILE\"; "
             + "if [ -s \"$adgod_tl.m\" ]; then "
-            +   "xargs -0 -n 64 sh -c " + q(worker) + " sh \"$adgod_tl\" < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; "
+            +   "adgod_tn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_tn=$((adgod_tn+1)); done < \"$adgod_tl.m\"; case \"$adgod_tn\" in ''|*[!0-9]*) adgod_tn=0;; esac; "
+            +   "xargs -0 -n 64 du -sb < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; "
+            +   "adgod_tsn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_tsn=$((adgod_tsn+1)); done < \"$adgod_tl.s\"; case \"$adgod_tsn\" in ''|*[!0-9]*) adgod_tsn=0;; esac; "
+            +   "if [ \"$adgod_tsn\" != \"$adgod_tn\" ]; then xargs -0 -n 64 sh -c " + q(worker) + " sh < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; fi; "
             +   "exec 4< \"$adgod_tl.s\"; "
             +   "while IFS= read -r adgod_meta || [ -n \"$adgod_meta\" ]; do "
-            +     "adgod_sz=''; IFS= read -r adgod_sz <&4 || adgod_sz=0; case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "
+            +     "adgod_sz=''; IFS= read -r adgod_sz <&4 || adgod_sz=0; adgod_sz=${adgod_sz%%[!0-9]*}; case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "
             +     "adgod_d64=${adgod_meta%%\"$ADGOD_TAB\"*}; adgod_o64=${adgod_meta#*\"$ADGOD_TAB\"}; "
             +     "printf 'ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n' \"$adgod_sz\" \"$adgod_d64\" \"$adgod_o64\"; "
             +   "done < \"$adgod_tl.m\"; exec 4<&-; "
