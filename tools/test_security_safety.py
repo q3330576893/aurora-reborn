@@ -262,6 +262,49 @@ class SecuritySafetyTest(CleanerSandboxTest):
         self.assertIn("RC=1", failed.stdout)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
+    def test_round164_pair_b64_wrapped_base64_fallback_long_fields(self):
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        real_base64 = shutil.which("base64")
+        wrapper = bindir / "base64"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            "for a do [ \"$a\" != \"-w\" ] || exit 1; done\n"
+            f"exec {shlex.quote(real_base64)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        cases = [
+            (str(trash) + "/" + "d" * 90, "/storage/emulated/0/" + "子目录/" * 12 + "长文件名.txt"),
+            (str(trash) + "/short", "/tmp/" + "o" * 130),
+            (str(trash) + "/" + "y" * 41, "line\nbreak\t" + "q" * 80),
+        ]
+        commands = ["adgod_lock_index || exit 1"]
+        expected = []
+        for dest, orig in cases:
+            commands.append(
+                f"adgod_index_append_locked {shlex.quote(dest)} {shlex.quote(orig)} || exit 1")
+            expected.append(
+                "ADGOD_TRASH_V2\t"
+                + base64.b64encode(dest.encode()).decode() + "\t"
+                + base64.b64encode(orig.encode()).decode())
+        helper = self.trash_helper
+        overrides = (
+            f"\nADGOD_SD={shlex.quote(str(self.sd))}\n"
+            f"ADGOD_TRASH_DIR={shlex.quote(str(trash))}\n"
+            f"ADGOD_INDEX_DIR={shlex.quote(str(self.index_dir))}\n"
+        )
+        script = helper + overrides + "\n" + "; ".join(commands) + "\necho B64W=$ADGOD_B64W\n"
+        env = dict(**__import__("os").environ)
+        env["PATH"] = str(bindir) + ":" + env.get("PATH", "")
+        result = subprocess.run(SHELL, input=script, text=True, capture_output=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("B64W=0", result.stdout)
+        index = self.index_dir / "index.tsv"
+        self.assertEqual(index.read_text(encoding="utf-8"), "\n".join(expected) + "\n")
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
     def test_trash_permanent_delete_requires_confirmation(self):
         source = (REPO / "app/src/com/adgod/app/MainActivity.kt").read_text()
         body = re.search(r"    fun trashSelected\(restore: Boolean\) \{\n(.*?)\n    \}\n",
