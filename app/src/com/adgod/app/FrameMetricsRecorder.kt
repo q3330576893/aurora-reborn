@@ -337,14 +337,30 @@ internal class FrameMetricsRecorder(
     private companion object {
         const val DEFAULT_MAX_SAMPLES = 1_200
         const val NANOS_PER_MILLI = 1_000_000L
+        const val MILLIS_EXACT_LIMIT = 9_007_199_254_740_992L
         const val DEFAULT_FRAME_PERIOD_NANOS = 16_666_667L
         const val UNKNOWN_SURFACE = "unknown"
         const val UNKNOWN_LOCATION = "unknown"
 
         fun nonNegative(value: Long): Long = value.coerceAtLeast(0L)
 
-        fun formatMillis(nanos: Long): String =
-            String.format(Locale.US, "%.3f", nanos.toDouble() / NANOS_PER_MILLI)
+        fun formatMillis(nanos: Long): String {
+            if (nanos < 0L || nanos > MILLIS_EXACT_LIMIT) {
+                return String.format(Locale.US, "%.3f", nanos.toDouble() / NANOS_PER_MILLI)
+            }
+            var whole = nanos / NANOS_PER_MILLI
+            var frac = (nanos % NANOS_PER_MILLI + 500L) / 1000L
+            if (frac >= 1000L) {
+                whole++
+                frac = 0L
+            }
+            val digits = when {
+                frac >= 100L -> frac.toString()
+                frac >= 10L -> "0$frac"
+                else -> "00$frac"
+            }
+            return "$whole.$digits"
+        }
 
         fun cleanLabel(value: String, fallback: String): String {
             val cleaned = value.filterNot { it.isISOControl() }.trim().take(96)

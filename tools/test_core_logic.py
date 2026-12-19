@@ -1757,7 +1757,11 @@ class CoreLogicTest(unittest.TestCase):
             'const val DEFAULT_MAX_SAMPLES = 1_200',
             'const val NANOS_PER_MILLI = 1_000_000L',
             'const val DEFAULT_FRAME_PERIOD_NANOS = 16_666_667L',
+            "if (nanos < 0L || nanos > MILLIS_EXACT_LIMIT) {",
             'String.format(Locale.US, "%.3f", nanos.toDouble() / NANOS_PER_MILLI)',
+            "var frac = (nanos % NANOS_PER_MILLI + 500L) / 1000L",
+            'frac >= 100L -> frac.toString()',
+            'return "$whole.$digits"',
             "value.filterNot { it.isISOControl() }.trim().take(96)",
             "cleaned.ifEmpty { fallback }",
             "value.replace('\\t', ' ').replace('\\r', ' ').replace('\\n', ' ')",
@@ -2204,6 +2208,30 @@ class CoreLogicTest(unittest.TestCase):
         result = self.run_script(protocol + chr(10) + f"adgod_b64_dec '' {shlex.quote(str(empty))} || exit 1" + chr(10))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(empty.read_bytes(), b"")
+
+    def test_round183_format_millis_uses_integer_scaling_on_exact_range(self):
+        source = FRAME_METRICS.read_text(encoding="utf-8")
+        self.assertIn("const val MILLIS_EXACT_LIMIT = 9_007_199_254_740_992L", source)
+        fmt = extract_fun_body(source, "formatMillis", marker="fun ")
+        self.assertIn("if (nanos < 0L || nanos > MILLIS_EXACT_LIMIT) {", fmt)
+        self.assertIn("var frac = (nanos % NANOS_PER_MILLI + 500L) / 1000L", fmt)
+        self.assertIn("if (frac >= 1000L) {", fmt)
+        self.assertIn('frac >= 100L -> frac.toString()', fmt)
+        self.assertIn('frac >= 10L -> "0$frac"', fmt)
+        self.assertIn('else -> "00$frac"', fmt)
+        self.assertIn('return "$whole.$digits"', fmt)
+        for nanos, expected in (
+            (0, "0.000"), (499, "0.000"), (500, "0.001"), (999, "0.001"),
+            (1500, "0.002"), (16_666_667, "16.667"), (999_499, "0.999"),
+            (999_500, "1.000"), (1_000_500, "1.001"),
+        ):
+            whole = nanos // 1_000_000
+            frac = (nanos % 1_000_000 + 500) // 1000
+            if frac >= 1000:
+                whole += 1
+                frac = 0
+            digits = str(frac) if frac >= 100 else (f"0{frac}" if frac >= 10 else f"00{frac}")
+            self.assertEqual(f"{whole}.{digits}", expected, nanos)
 
 
 if __name__ == "__main__":

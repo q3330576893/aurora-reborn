@@ -4957,3 +4957,28 @@
 ### 后续
 
 - 第 183 轮候选：Cleaner 回收站/勾选协议剩余 fork、UI 其余重组热路径、或 `RootShell`/排程小优化。
+
+## 第 183 轮（2026-12-19）— 主题 G：帧时间导出毫秒格式化去 String.format
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round183/launch.sh`）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额仍不可用；主代理完成。
+- `FrameMetricsRecorder.formatForExport()` 对每个样本最多 15 个字段调用 `formatMillis`，1200 样本导出时约 1.8 万次 `String.format(Locale.US, "%.3f", ...)`；在 2^53 纳秒内，毫秒三位小数可由整数微秒半进位精确得到。
+
+### 改动
+
+- `FrameMetricsRecorder.kt`：
+  - 新增 `MILLIS_EXACT_LIMIT = 9_007_199_254_740_992L`。
+  - `formatMillis(nanos)` 在负数或超过上限时保留原 `String.format` 兜底；其余用 `whole = nanos / NANOS_PER_MILLI` 与 `frac = (nanos % NANOS_PER_MILLI + 500) / 1000` 计算三位小数，满 1000 进位，手工补零输出 `"$whole.$digits"`。
+- 测试 `tools/test_core_logic.py`：
+  - 更新帧指标契约 token 为新实现及兜底分支。
+  - 新增 round183：断言整数缩放/补零分支与兜底存在，并用 Python 同构实现校验 0/499/500/999/1500/16,666,667/进位边界等输出与旧格式化一致。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（core_logic 43、battery 14、cleanup_perf 105、ui_details 93、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地 Java 对比新旧实现对 0..2,999,999ns 全量、30 万随机值（至 1e15）与边界一致（仅超 2^53 极值走兜底）；未构建/未真机验收，未改版本、不发包、不 push。
+
+### 后续
+
+- 第 184 轮候选：`FrameMetricsRecorder` 导出表头/行循环小优化、`Cleaner.java` 回收站或勾选协议剩余 fork、或 UI 重组热路径。
