@@ -174,11 +174,15 @@ public final class Cleaner {
         return sb.toString();
     }
 
+    /** 预编译的统计行匹配器，避免 parseStats 每次重新编译。 */
+    private static final Pattern STATS_LINE_PATTERN =
+            Pattern.compile("(?m)^[ \\t]*(?:STAT|EST)=([0-9]+)\\|([0-9]+)[ \\t\\r]*$");
+
     /** 从合并输出中解析 STAT=n|bytes（同时兼容 EST=n|bytes）；只认整行统计标记，累加饱和不溢出。 */
     public static long[] parseStats(String text) {
         long n = 0, b = 0;
         if (text == null) return new long[]{0, 0};
-        Matcher m = Pattern.compile("(?m)^[ \\t]*(?:STAT|EST)=([0-9]+)\\|([0-9]+)[ \\t\\r]*$").matcher(text);
+        Matcher m = STATS_LINE_PATTERN.matcher(text);
         while (m.find()) {
             try {
                 long dn = Long.parseLong(m.group(1));

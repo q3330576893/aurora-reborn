@@ -4251,3 +4251,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 176 轮（2026-12-19）— 主题 E：parseStats 正则预编译
+
+### 改动
+
+1. **`parseStats` 的统计行正则改为静态预编译 `STATS_LINE_PATTERN`**
+   - 原每次调用 `Pattern.compile(...)`；现复用静态 final Pattern，语义不变，减少重复编译。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。
