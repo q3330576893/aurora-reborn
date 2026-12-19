@@ -3293,3 +3293,23 @@
 ### 后续
 
 - 继续性能与清理引擎：检查数据库/归档/勾选扫描剩余子进程开销。
+
+## 第 119 轮（2026-12-19）— 主题 A：数据库优化按批并发 worker
+
+### 改动
+
+1. **`dbScript` 的 sqlite3 worker 在支持 `xargs -P` 时使用 `-P 4`**
+   - 原先全部数据库由一个串行 `xargs -n 32 sh -c` worker 顺序调用 `sqlite3`（每个库 1 次 sqlite3 + 1 次 stat）。
+   - 脚本开头探测 `xargs -P` 能力，支持时给 worker 加 `-P 4`（最多 4 个并发，每个 worker 仍批量 32 个库）；不支持时自动退串行。`RootShell` 仍保证同时只有一个 root 脚本，独立应用的数据库互不共享锁；`STAT` 只统计成功数，顺序无关。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 的 `test_sjk_batches_sqlite_workers_and_avoids_tr_trim` 增加 xargs 包装器与断言：实际 worker 调用包含 `xargs -0 -n 32 -P 4 sh -c`，仍只有 1 个 sh worker 处理 3 个库。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**51 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 51、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未在真机验证多 sqlite3 并发与存储 I/O 收益。
+
+### 后续
+
+- 继续性能与清理引擎。

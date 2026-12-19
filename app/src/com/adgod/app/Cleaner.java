@@ -993,12 +993,14 @@ public final class Cleaner {
         sb.append("SQLITE=''; if command -v sqlite3 >/dev/null 2>&1; then SQLITE=sqlite3; else ");
         sb.append("for s in /system/xbin/sqlite3 /system/bin/sqlite3 /vendor/bin/sqlite3; do [ -x \"$s\" ] && { SQLITE=\"$s\"; break; }; done; fi; ");
         sb.append("if [ -z \"$SQLITE\" ]; then echo 'sqlite3 不存在，跳过'; echo 'STAT=0|0'; else ");
+        // 多库并行优化（最多 4 个 worker，每个 worker 仍批量处理 32 个库）；xargs 不支持 -P 时退串行。
+        sb.append("adgod_db_par=''; printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1 && adgod_db_par='-P 4'; ");
         sb.append("T=/data/local/tmp/.adgod.$$; mkdir -p \"$T\" 2>/dev/null || T=/tmp/.adgod.$$; L=\"$T/db\"; : > \"$L\"; ");
         sb.append(APP_DATA_BASES);
         sb.append("for base in $bases; do [ -d \"$base\" ] || continue; find \"$base\" -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 >> \"$L\" 2>/dev/null; done; ");
         sb.append("total=$(adgod_count \"$L\"); ");
         sb.append("if [ \"$ADGOD_EST\" = 1 ]; then rm -rf \"$T\"; echo \"预估可优化数据库 $total 个\"; echo \"STAT=$total|0\"; else ");
-        sb.append("adgod_c=$(xargs -0 -n 32 sh -c 'sq=$1; shift; for db in \"$@\"; do [ -f \"$db\" ] || continue; own=$(stat -c %u:%g \"$db\" 2>/dev/null); ");
+        sb.append("adgod_c=$(xargs -0 -n 32 $adgod_db_par sh -c 'sq=$1; shift; for db in \"$@\"; do [ -f \"$db\" ] || continue; own=$(stat -c %u:%g \"$db\" 2>/dev/null); ");
         sb.append("if \"$sq\" \"$db\" \"").append(sql).append("\" >/dev/null 2>&1; then ");
         sb.append("case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; echo 1; fi; done' sh \"$SQLITE\" < \"$L\" 2>/dev/null | wc -l); set -- $adgod_c; ok=${1:-0}; ");
         sb.append("rm -rf \"$T\"; echo \"扫描 $total 个库, 优化成功 $ok 个\"; echo \"STAT=$ok|0\"; fi; fi");

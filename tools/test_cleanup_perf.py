@@ -1062,7 +1062,7 @@ class CleanupPerfTest(CleanerSandboxTest):
             d = self.user0 / f"com.app{i}" / "databases"
             d.mkdir(parents=True)
             (d / "main.db").write_bytes(b"db")
-        bindir, log = self.wrappers("sh", "tr")
+        bindir, log = self.wrappers("sh", "tr", "xargs")
         sqlite3 = bindir / "sqlite3"
         sqlite3.write_text(
             "#!/bin/sh\n"
@@ -1078,6 +1078,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         sh_calls = [l for l in calls if l.startswith("sh ")]
         # One xargs worker shell for all 3 DBs instead of one shell per DB.
         self.assertEqual(len(sh_calls), 1, sh_calls)
+        # Bounded parallel workers are requested when xargs supports -P.
+        self.assertTrue(any(l.startswith("xargs -0 -n 32 -P 4 sh -c ") for l in calls), calls)
         tr_calls = [l for l in calls if l.startswith("tr ")]
         self.assertFalse(any(l.startswith("tr -d") for l in tr_calls), tr_calls)
 
