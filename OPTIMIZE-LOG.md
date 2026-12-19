@@ -5811,3 +5811,25 @@
 ### 后续
 
 - 第 219 轮候选：`trash` 批量移动的 `$adgod_tb.in`/`$adgod_tb.mk` 逐项写入（同模式，可复用 FD + 合并 printf）、`selectionWorker` 第二遍循环、或 `MainActivity` 剩余格式化。
+
+## 第 219 轮（2026-12-19）— 主题 Cleaner：回收站批量移动复用追加 FD 与单次写入
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `trashMoveBatchBody` 在批量 base64 分组阶段对每个合格文件执行 3 次 `>> "$adgod_tb.in"`（目标+padding、源路径+padding）与 1 次 `>> "$adgod_tb.mk"`，不合格文件也写 1 次 `>> "$adgod_tb.mk"`；64 项批次最多约 256 次 open/close。该阶段 7/8 号 FD 未被占用（5/6 号在 base64 之后才用于回读），可同 round217/218 预开追加 FD 并合并路径+padding 为一次 printf。
+
+### 改动
+
+- `Cleaner.java` `trashMoveBatchBody`：
+  - 创建 `$adgod_tb.in`/`$adgod_tb.mk` 后 `exec 7>> "$adgod_tb.in"; exec 8>> "$adgod_tb.mk"`；全部写入改 `>&7`/`>&8`；合格文件目标/源路径各合并为单次 `printf '%s%*s' ... "$adgod_tbpad" '' >&7`；循环结束 `exec 7>&- 8>&-`（在 base64 与 `exec 5</6<` 之前），失败 break 路径同样关闭。
+- 测试 `tools/test_cleanup_perf.py` 新增 round219：静态断言 FD 7/8 打开/写入/关闭、合并 printf 与旧 `>>` 写法移除；20 个文件回收站回归全部写入索引且字节口径为 0、无 `.work.*` 残留。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 127、core_logic 54、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 220 轮候选：`rmListDeleteBody` 的 `$adgod_pf`/`$adgod_mf` 逐项追加（FD 复用 + 合并写入）、`adgod_rmdir_list` 的 `$adgod_rd`/`$adgod_rm`、回收站 purge 批次 `$adgod_pw.d`/`.r`/`.m`。

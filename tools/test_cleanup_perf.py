@@ -3082,5 +3082,36 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(list(Path(self.restricted).glob(".adgod-selection.*")), [])
 
 
+    def test_round219_trash_move_batch_reuses_append_fds_and_single_writes(self):
+        import base64 as _b64
+        self.write_cfg("config.md", "回收站=1\n")
+        script = self.export("script", "trash1")
+        self.assertIn('exec 7>> "$adgod_tb.in"; exec 8>> "$adgod_tb.mk"; adgod_batch_on=1;', script)
+        self.assertIn("%s%*s", script)
+        self.assertIn('"$adgod_tbd" "$adgod_tbpad"', script)
+        self.assertIn('"$f" "$adgod_tbpad"', script)
+        self.assertIn(">&7 2>/dev/null || { adgod_batch_on=0; break; };", script)
+        self.assertIn(">&8 2>/dev/null || adgod_batch_on=0;", script)
+        self.assertIn(">&8 2>/dev/null || { adgod_batch_on=0; break; };", script)
+        self.assertIn("done; exec 7>&- 8>&-; if [ \"$adgod_batch_on\" = 1 ];", script)
+        self.assertNotIn('>> "$adgod_tb.in" 2>/dev/null', script)
+        self.assertNotIn('>> "$adgod_tb.mk" 2>/dev/null', script)
+        bulk = self.sd / ".thumbnails" / "bulk"
+        bulk.mkdir(parents=True)
+        sources = set()
+        for i in range(20):
+            p = bulk / f"f{i}.tmp"
+            p.write_bytes(b"q")
+            sources.add(str(p))
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=21|0", result.stdout)
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 20, records)
+        self.assertEqual({_b64.b64decode(l.split("\t")[2]).decode() for l in records}, sources)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
