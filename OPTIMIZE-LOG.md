@@ -7867,3 +7867,15 @@
 - `tools/test_security_safety.py` 12 tests OK。
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 338 轮（2026-12-19）— 主题 E：isDataLocalTmpPath 使用原生 startsWith
+
+### 改动
+
+- `Cleaner.isDataLocalTmpPath`：前缀判定改用 `s.startsWith("/data/local/tmp/")`，移除逐字符校验。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
