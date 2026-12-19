@@ -538,10 +538,11 @@ public final class Cleaner {
     /** 规则垃圾的所有候选统一经过白名单；同时比较词法路径与解析链接后的路径。 */
     private static final String WHITE_SKIP_CASE =
             "if [ -n \"$ADGOD_WHITE_LIST\" ]; then [ -r \"$ADGOD_WHITE_LIST\" ] || continue; "
-          + "adgod_fp=$(printf \"%s.\" \"$f\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fp=${adgod_fp%.}; "
+          + "case \"$f\" in *[ABCDEFGHIJKLMNOPQRSTUVWXYZ]*) adgod_fp=$(printf \"%s.\" \"$f\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fp=${adgod_fp%.};; *) adgod_fp=$f;; esac; "
           + "adgod_fc=$(readlink -f \"$f\" 2>/dev/null && printf \".\"); "
           + "if [ -n \"$adgod_fc\" ]; then adgod_fc=${adgod_fc%.}; adgod_fc=${adgod_fc%?}; else adgod_fc=$f; fi; "
-          + "if [ \"$adgod_fc\" = \"$f\" ]; then adgod_fc=$adgod_fp; else adgod_fc=$(printf \"%s.\" \"$adgod_fc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fc=${adgod_fc%.}; fi; "
+          + "if [ \"$adgod_fc\" = \"$f\" ]; then adgod_fc=$adgod_fp; else "
+          + "case \"$adgod_fc\" in *[ABCDEFGHIJKLMNOPQRSTUVWXYZ]*) adgod_fc=$(printf \"%s.\" \"$adgod_fc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fc=${adgod_fc%.};; esac; fi; "
           + "adgod_ws=0; "
           + "if [ -n \"$ADGOD_WHITE_NORM\" ] && [ -r \"$ADGOD_WHITE_NORM\" ]; then "
           + "while IFS= read -r adgod_protected; do [ -n \"$adgod_protected\" ] || continue; "
@@ -552,8 +553,8 @@ public final class Cleaner {
           + "while IFS= read -r adgod_w; do [ -n \"$adgod_w\" ] || continue; "
           + "adgod_wc=$(readlink -f \"$adgod_w\" 2>/dev/null && printf \".\"); "
           + "if [ -n \"$adgod_wc\" ]; then adgod_wc=${adgod_wc%.}; adgod_wc=${adgod_wc%?}; else adgod_wc=$adgod_w; fi; "
-          + "adgod_w=$(printf \"%s.\" \"$adgod_w\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_w=${adgod_w%.}; "
-          + "adgod_wc=$(printf \"%s.\" \"$adgod_wc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wc=${adgod_wc%.}; "
+          + "case \"$adgod_w\" in *[ABCDEFGHIJKLMNOPQRSTUVWXYZ]*) adgod_w=$(printf \"%s.\" \"$adgod_w\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_w=${adgod_w%.};; esac; "
+          + "case \"$adgod_wc\" in *[ABCDEFGHIJKLMNOPQRSTUVWXYZ]*) adgod_wc=$(printf \"%s.\" \"$adgod_wc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wc=${adgod_wc%.};; esac; "
           + "for adgod_check in \"$adgod_fp\" \"$adgod_fc\"; do for adgod_protected in \"$adgod_w\" \"$adgod_wc\"; do "
           + "case \"$adgod_protected\" in /) adgod_ws=1;; *) case \"$adgod_check\" in \"$adgod_protected\"|\"$adgod_protected\"/*) adgod_ws=1;; esac;; esac; "
           + "done; done; [ \"$adgod_ws\" = 1 ] && break; done < \"$ADGOD_WHITE_LIST\"; fi; "
@@ -610,7 +611,7 @@ public final class Cleaner {
         // 回退分支用自己的临时文件，不复用 $L：调用方之后还可能用 $L 装候选清单。
         return "if adgod_pf; then find " + findArgs + " -printf '%s\\t%p\\n' > \"" + outFile + "\" 2>/dev/null; "
              + "else : > \"" + outFile + "\"; find " + findArgs + " -print0 2>/dev/null > \"$T/psz\"; "
-             + "xargs -0 -n 64 sh -c 'for f in \"$@\"; do s=$(stat -c %s \"$f\" 2>/dev/null); "
+             + "xargs -0 -n 256 sh -c 'for f in \"$@\"; do s=$(stat -c %s \"$f\" 2>/dev/null); "
              + "case \"$s\" in \"\"|*[!0-9]*) continue;; esac; printf \"%s\\t%s\\n\" \"$s\" \"$f\"; done' sh < \"$T/psz\" 2>/dev/null >> \"" + outFile + "\"; fi; ";
     }
 

@@ -3672,3 +3672,21 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**63 项通过**。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 63、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android xargs 批次验证。
+
+## 第 141 轮（2026-12-19）— 主题 A：白名单大小写归一化省去无大写路径的 tr 子进程
+
+### 改动
+
+1. **`WHITE_SKIP_CASE` 仅在路径含 ASCII 大写字母时调用 `tr`**
+   - 原先每个候选文件/空目录都用 `printf | tr` 把词法路径和真实路径转小写，即使路径本身已全小写也会 fork 两次（`readlink -f` 之外的额外开销）；规则垃圾、空目录和勾选扫描都会走这段逻辑。
+   - 改为先用 shell `case` 检查 `[ABCDEFGHIJKLMNOPQRSTUVWXYZ]`；不含大写时直接使用原路径，含大写或真实路径不同且含大写时才执行原 `tr` 归一化。白名单回退分支（`ADGOD_WHITE_NORM` 不可读时）的 `adgod_w`/`adgod_wc` 同样处理，匹配语义不变。
+2. **`collectSizes` 回退分支 xargs 批次 64 → 256**
+   - 与第 139/140 轮的 256 批次对齐，减少不支持 `find -printf` 设备上逐文件 `stat` 回退的 sh worker 数量。
+3. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_trash_whitelist_skips_tr_for_lowercase_paths`：30 个小写候选路径只允许白名单预计算阶段少量 `tr` 调用（≤4 次），输出 `STAT=30|30`。原有大小写不敏感白名单保护测试继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 4 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 64、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android mksh `case` 字符类验证。

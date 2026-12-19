@@ -110,6 +110,19 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertLessEqual(len(trs), 6 * 3 + 90 * 2 + 10, len(trs))
         self.assertTrue(any(l.startswith("xargs -0 -n 256 -P 4 ") for l in lines), lines[:5])
 
+    def test_trash_whitelist_skips_tr_for_lowercase_paths(self):
+        (self.sd / ".thumbnails").mkdir()
+        for i in range(30):
+            (self.sd / ".thumbnails" / f"f{i}.tmp").write_bytes(b"x")
+        self.write_cfg("whitelist.md", "/storage/emulated/0/Download\n")
+        bindir, log = self.wrappers("tr")
+        result = self.run_script(self.export("estimate", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=30|30", result.stdout)
+        trs = [l for l in log.read_text().splitlines() if l.startswith("tr ")]
+        # Whitelist precompute may call tr; lowercase candidate paths need no tr fork.
+        self.assertLessEqual(len(trs), 4, trs)
+
     def test_trash_mode_batches_timestamp_and_skips_unused_stat(self):
         self.write_cfg("config.md", "回收站=1\n")
         (self.sd / ".thumbnails" / "bulk").mkdir(parents=True)
