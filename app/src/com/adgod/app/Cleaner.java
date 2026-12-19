@@ -1923,7 +1923,8 @@ public final class Cleaner {
                 || s.equals(SD + "/Download")) return false;
         if (s.startsWith(SD + "/Download/")
                 && !(s.equals(SD + "/Download/.tmp") || s.startsWith(SD + "/Download/.tmp/"))) return false;
-        return s.startsWith(SD + "/") || s.startsWith("/data/local/tmp/");
+        return (s.length() > SD.length() && s.startsWith(SD) && s.charAt(SD.length()) == '/')
+                || s.startsWith("/data/local/tmp/");
     }
 
     private static boolean safeRulePath(String p) {
@@ -1934,7 +1935,7 @@ public final class Cleaner {
         if (s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0 || s.indexOf('\0') >= 0) return false;
         if (hasUnsafePathComponents(s)) return false;
         if (s.equals(SD) || s.equals("/") || s.equals("/sdcard")) return false;
-        return s.startsWith(SD + "/");
+        return s.length() > SD.length() && s.startsWith(SD) && s.charAt(SD.length()) == '/';
     }
 
     private static String norm(String p) {

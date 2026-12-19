@@ -7311,3 +7311,16 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 288 轮（2026-12-19）— 主题 E：safe 路径前缀避免拼接
+
+### 改动
+
+- `Cleaner.safeJunkPath` / `safeRulePath`：`s.startsWith(SD + "/")` 改为 `startsWith(SD)` + 边界字符检查，避免中间字符串分配。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `git diff --check` 通过。
