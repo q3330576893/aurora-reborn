@@ -3289,11 +3289,13 @@ class CleanupPerfTest(CleanerSandboxTest):
 
     def test_round228_pair_b64_merges_padding_and_second_path_write(self):
         self.write_cfg("config.md", "回收站=1\n")
+        # 第 281 轮起回收站核心函数写入单引号库串（' 转义为 '\''），静态断言前还原。
         script = self.export("script", "trash1")
-        self.assertIn("printf '\\000%s' \"$adgod_pb\" >> \"$adgod_pin\" 2>/dev/null || adgod_pw=0", script)
-        self.assertIn("printf '\\000\\000%s' \"$adgod_pb\" >> \"$adgod_pin\" 2>/dev/null || adgod_pw=0", script)
-        self.assertIn("else printf '%s' \"$adgod_pb\" >> \"$adgod_pin\" 2>/dev/null || adgod_pw=0; fi", script)
-        self.assertNotIn("if [ \"$adgod_pw\" = 1 ]; then printf '%s' \"$adgod_pb\" >> \"$adgod_pin\"", script)
+        view = script.replace("'\\''", "'")
+        self.assertIn("printf '\\000%s' \"$adgod_pb\" >> \"$adgod_pin\" 2>/dev/null || adgod_pw=0", view)
+        self.assertIn("printf '\\000\\000%s' \"$adgod_pb\" >> \"$adgod_pin\" 2>/dev/null || adgod_pw=0", view)
+        self.assertIn("else printf '%s' \"$adgod_pb\" >> \"$adgod_pin\" 2>/dev/null || adgod_pw=0; fi", view)
+        self.assertNotIn("if [ \"$adgod_pw\" = 1 ]; then printf '%s' \"$adgod_pb\" >> \"$adgod_pin\"", view)
         bulk = self.sd / ".thumbnails" / "bulk"
         bulk.mkdir(parents=True)
         names = ["a.tmp", "ab.tmp", "abc.tmp"]
@@ -3561,9 +3563,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         from test_common import record
         self.write_cfg("config.md", "回收站=1\n")
         script = self.export("script", "trash1")
-        self.assertIn('exec 4>> "$adgod_drop_tmp" || { rm -f "$adgod_drop_tmp"; return 1; }', script)
-        self.assertIn('printf \'%s\\n\' "$adgod_raw" >&4 || { exec 4>&-; rm -f "$adgod_drop_tmp"; return 1; }; fi', script)
-        self.assertIn("done < \"$ADGOD_INDEX_FILE\"\n    exec 4>&-\n", script)
+        view = script.replace("'\\''", "'")
+        self.assertIn('exec 4>> "$adgod_drop_tmp" || { rm -f "$adgod_drop_tmp"; return 1; }', view)
+        self.assertIn('printf \'%s\\n\' "$adgod_raw" >&4 || { exec 4>&-; rm -f "$adgod_drop_tmp"; return 1; }; fi', view)
+        self.assertIn("done < \"$ADGOD_INDEX_FILE\"\n    exec 4>&-\n", view)
         trash = self.sd / ".adgod-trash"
         trash.mkdir(parents=True)
         self.index_dir.mkdir(parents=True)
@@ -3629,8 +3632,9 @@ class CleanupPerfTest(CleanerSandboxTest):
     def test_round240_b64_output_single_read_when_nowrap(self):
         self.write_cfg("config.md", "回收站=1\n")
         trash_script = self.export("script", "trash1")
-        self.assertIn('IFS= read -r adgod_encoded < "$adgod_bout" || [ -n "$adgod_encoded" ] || adgod_encoded=\'\'', trash_script)
-        self.assertIn('if [ "$ADGOD_B64W" = 1 ]; then IFS= read -r adgod_ps < "$adgod_pout" || [ -n "$adgod_ps" ] || adgod_ps=\'\'; else while', trash_script)
+        tview = trash_script.replace("'\\''", "'")
+        self.assertIn('IFS= read -r adgod_encoded < "$adgod_bout" || [ -n "$adgod_encoded" ] || adgod_encoded=\'\'', tview)
+        self.assertIn('if [ "$ADGOD_B64W" = 1 ]; then IFS= read -r adgod_ps < "$adgod_pout" || [ -n "$adgod_ps" ] || adgod_ps=\'\'; else while', tview)
         scan_script = self.export("scanlist", "apkclean")
         self.assertIn('IFS= read -r adgod_encoded < "$adgod_sbout" || [ -n "$adgod_encoded" ] || adgod_encoded=\'\'', scan_script)
         download = self.sd / "Download"
@@ -3664,10 +3668,11 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn(old, corpse_script)
         self.write_cfg("config.md", "回收站=1\n")
         trash_script = self.export("script", "trash1")
-        self.assertIn(helper, trash_script)
+        tview = trash_script.replace("'\\''", "'")
+        self.assertIn(helper, tview)
         # 移动路径只带核心函数：$adgod_pw 计数属于 consume（恢复/清空脚本）。
         self.assertNotIn('adgod_line_count "$adgod_pw.m"', trash_script)
-        self.assertIn('adgod_line_count "$adgod_tb.raw"; adgod_ln=$ADGOD_LINE_COUNT;', trash_script)
+        self.assertIn('adgod_line_count "$adgod_tb.raw"; adgod_ln=$ADGOD_LINE_COUNT;', tview)
         trash_empty = self.export("trashempty")
         self.assertIn('adgod_line_count "$adgod_pw.m"; adgod_pn=$ADGOD_LINE_COUNT', trash_empty)
         self.assertIn('adgod_line_count "$adgod_pw.s"; adgod_psn=$ADGOD_LINE_COUNT', trash_empty)
@@ -5535,7 +5540,8 @@ class CleanupPerfTest(CleanerSandboxTest):
                   "ADGOD_EST=0; ADGOD_TAG=''; ")
         self.assertEqual(batch.count(prefix), len(unique_ids), batch.count(prefix))
         self.assertIn("已跳过只读分析及需逐项勾选的任务: logfiles、dupscan、apkclean", batch)
-        self.assertLess(len(batch) * 5, per_task, (len(batch), per_task))
+        # 回收站单选脚本各带一份库文本后差距缩小，批量仍保持 4 倍以上共享优势。
+        self.assertLess(len(batch) * 4, per_task, (len(batch), per_task))
         # 单项脚本仍保留原有完整前奏（脚本逐字节不变）。
         single = self.export("script", "scan")
         self.assertEqual(single.count("adgod_sumv() {"), 1)
@@ -6029,6 +6035,57 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(s.returncode, 0, s.stderr)
         self.assertFalse(f.exists())
         self.assertIn("STAT=1|25", s.stdout)
+
+
+    def test_round281_trash_core_functions_shared_via_lib_file(self):
+        import base64 as _b64
+        # 第 281 轮：回收站前奏只内嵌一份 trashCoreFunctions，写入临时文件后由
+        # 当前 shell 与 xargs 移动 worker source，不再内嵌第二份(约 19KB)。
+        self.write_cfg("config.md", "回收站=0\n")
+        plain = self.export("script", "scan")
+        self.assertNotIn("ADGOD_TRASH_LIB", plain)
+        self.write_cfg("config.md", "回收站=1\n")
+        for task in ("scan", "trash1", "empty"):
+            script = self.export("script", task)
+            self.assertEqual(script.count("adgod_lock_index() {"), 1, task)
+            self.assertIn("ADGOD_TRASH_LIB", script, task)
+            self.assertIn("ADGOD_TRASH_WORKER=1", script, task)
+            self.assertIn('. "$ADGOD_TRASH_LIB" 2>/dev/null || exit 1;', script, task)
+        batch = self.export("batch", "scan", "empty", "guilei")
+        self.assertEqual(batch.count("adgod_lock_index() {"), 1)
+        self.assertIn("ADGOD_TRASH_WORKER=1", batch)
+        self.assertLess(len(self.export("script", "scan")), 31000)
+        self.assertLess(len(self.export("script", "trash1")), 53500)
+        self.assertLess(len(batch), 40000)
+
+        # 动态：回收站移动仍写入索引，且函数库临时文件在退出时清理。
+        (self.sd / "tmp").mkdir(parents=True, exist_ok=True)
+        f1 = self.sd / "tmp" / "t281a.tmp"
+        f1.write_bytes(b"a" * 11)
+        r1 = self.run_script(self.export("script", "scan"))
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertFalse(f1.exists())
+        self.assertIn("STAT=1|0", r1.stdout)
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 1, records)
+        self.assertEqual(_b64.b64decode(records[0].split("\t")[2]).decode(), str(f1))
+        self.assertEqual(list(self.restricted.glob(".adgod-tl.*")), [])
+
+        # 批量两个回收站任务：函数库在子 shell 间共享，两任务都能移动文件。
+        f2 = self.sd / "tmp" / "t281b.tmp"
+        f2.write_bytes(b"b" * 7)
+        f3 = self.sd / ".cache" / "t281c.tmp"
+        f3.parent.mkdir(parents=True, exist_ok=True)
+        f3.write_bytes(b"")
+        rb = self.run_script(batch)
+        self.assertEqual(rb.returncode, 0, rb.stderr)
+        self.assertFalse(f2.exists())
+        self.assertFalse(f3.exists())
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertGreaterEqual(len(records), 3, records)
+        self.assertEqual(list(self.restricted.glob(".adgod-tl.*")), [])
 
 
 if __name__ == "__main__":

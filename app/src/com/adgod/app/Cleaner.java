@@ -602,7 +602,7 @@ public final class Cleaner {
         return (trash ? "" : lineCountSh() + displayShFunction())
             + "ADGOD_EST=${ADGOD_EST:-0}; ADGOD_TAG=${ADGOD_TAG:-}; " + trashInit
             + "ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; "
-            + (trash ? trashCoreFunctions() + "adgod_lock_index || exit 1; adgod_unlock_index; " : "")
+            + (trash ? trashLibPrelude() + "adgod_lock_index || exit 1; adgod_unlock_index; " : "")
             // adgod_unique_dest 只被删除/移动 worker 的非预估分支调用，预估脚本不需要定义。
             + (est ? "" : uniqueMvFunction())
             + findPrintfProbeFunction()
@@ -629,8 +629,8 @@ public final class Cleaner {
             +     (trash ? "" : "$adgod_p ") + "sh -c " + q(rmListBatchBody(true, white))
             +     " sh < \"$adgod_l\" 2>/dev/null; return 0; "
             :   (trash
-            ?     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 sh -c "
-            +       q(trashCoreFunctions() + trashMoveBatchBody(white))
+            ?     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" ADGOD_TRASH_WORKER=1 xargs -0 -n 256 sh -c "
+            +       q(". \"$ADGOD_TRASH_LIB\" 2>/dev/null || exit 1; " + trashMoveBatchBody(white))
             +       " sh < \"$adgod_l\" 2>/dev/null; "
             :     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 $adgod_p sh -c "
             +       q(rmListBatchBody(false, white))
@@ -704,6 +704,22 @@ public final class Cleaner {
         return trashCoreFunctions() + trashConsumeFunction();
     }
 
+    /**
+     * 回收站核心函数库入口：脚本只内嵌一份 trashCoreFunctions 文本，先写入私有临时文件，
+     * 当前 shell 与 xargs 移动 worker 都 source 该文件，避免前奏再内嵌第二份（约 20KB）。
+     */
+    private static String trashLibPrelude() {
+        return "adgod_tl_src=" + q(trashCoreFunctions()) + "; "
+            + "ADGOD_TRASH_LIB=/data/local/tmp/.adgod-tl.$$; "
+            + "rm -f \"$ADGOD_TRASH_LIB\" 2>/dev/null; "
+            + "if ! { printf '%s\\n' \"$adgod_tl_src\" > \"$ADGOD_TRASH_LIB\"; } 2>/dev/null; then "
+            + "ADGOD_TRASH_LIB=/tmp/.adgod-tl.$$; rm -f \"$ADGOD_TRASH_LIB\" 2>/dev/null; "
+            + "printf '%s\\n' \"$adgod_tl_src\" > \"$ADGOD_TRASH_LIB\" 2>/dev/null; fi; "
+            + "unset adgod_tl_src; export ADGOD_TRASH_LIB; "
+            + "[ -r \"$ADGOD_TRASH_LIB\" ] || { echo '回收站函数库写入失败' >&2; exit 1; }; "
+            + ". \"$ADGOD_TRASH_LIB\" 2>/dev/null; ";
+    }
+
     /** 回收站核心：路径校验、Base64 编码、索引锁/追加与移动；回收站各入口与移动 worker 共用。 */
     private static String trashCoreFunctions() {
         return lineCountSh() + displayShFunction()
@@ -714,7 +730,7 @@ public final class Cleaner {
             + base64Probe() + "\n"
             + base64CanonFunction() + "\n"
             + base64DecodeFunction() + "\n"
-            + "adgod_cleanup_work() { rm -f \"$ADGOD_INDEX_DIR/.work.$$.in\" \"$ADGOD_INDEX_DIR/.work.$$.out\" \"$ADGOD_INDEX_DIR/.work.$$.dec\" \"$ADGOD_INDEX_DIR/.work.$$.dec.out\" \"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" \"$ADGOD_INDEX_DIR/.work.$$.tb.in\" \"$ADGOD_INDEX_DIR/.work.$$.tb.raw\" \"$ADGOD_INDEX_DIR/.work.$$.tb.mk\" \"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" \"$ADGOD_INDEX_DIR/.work.$$.purge.s\" \"$ADGOD_INDEX_DIR/.work.$$.purge.b\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.bin\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" \"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" \"$ADGOD_INDEX_DIR/.work.$$.tl.all\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" \"$ADGOD_INDEX_DIR/.work.$$.fout\" \"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.fnext\" \"$ADGOD_INDEX_DIR/.work.$$.fradd\" \"$ADGOD_INDEX_DIR/.work.$$.fmadd\" \"$ADGOD_INDEX_DIR/.work.$$.pout\" \"$ADGOD_INDEX_DIR/.work.$$.fb64\" \"$ADGOD_INDEX_DIR/.work.$$.fres\" \"$ADGOD_INDEX_DIR/.work.$$.fb64.\"* \"$ADGOD_INDEX_DIR/.work.$$.fres.\"* 2>/dev/null; }\n"
+            + "adgod_cleanup_work() { rm -f \"$ADGOD_INDEX_DIR/.work.$$.in\" \"$ADGOD_INDEX_DIR/.work.$$.out\" \"$ADGOD_INDEX_DIR/.work.$$.dec\" \"$ADGOD_INDEX_DIR/.work.$$.dec.out\" \"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" \"$ADGOD_INDEX_DIR/.work.$$.tb.in\" \"$ADGOD_INDEX_DIR/.work.$$.tb.raw\" \"$ADGOD_INDEX_DIR/.work.$$.tb.mk\" \"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" \"$ADGOD_INDEX_DIR/.work.$$.purge.s\" \"$ADGOD_INDEX_DIR/.work.$$.purge.b\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.bin\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" \"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" \"$ADGOD_INDEX_DIR/.work.$$.tl.all\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" \"$ADGOD_INDEX_DIR/.work.$$.fout\" \"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.fnext\" \"$ADGOD_INDEX_DIR/.work.$$.fradd\" \"$ADGOD_INDEX_DIR/.work.$$.fmadd\" \"$ADGOD_INDEX_DIR/.work.$$.pout\" \"$ADGOD_INDEX_DIR/.work.$$.fb64\" \"$ADGOD_INDEX_DIR/.work.$$.fres\" \"$ADGOD_INDEX_DIR/.work.$$.fb64.\"* \"$ADGOD_INDEX_DIR/.work.$$.fres.\"* 2>/dev/null; [ -n \"${ADGOD_TRASH_WORKER:-}\" ] || rm -f \"$ADGOD_TRASH_LIB\" 2>/dev/null; }\n"
             + "trap 'adgod_cleanup_work' EXIT\n"
             + "adgod_b64_fill() { ADGOD_B64_RESULT=''; adgod_bin=\"$ADGOD_INDEX_DIR/.work.$$.in\"; adgod_bout=\"$ADGOD_INDEX_DIR/.work.$$.out\"; "
             + "if printf '%s' \"$1\" > \"$adgod_bin\" 2>/dev/null; then "

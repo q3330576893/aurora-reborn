@@ -7361,3 +7361,33 @@
 ### 后续
 
 - 第 281 轮候选：执行脚本前奏里 `adgod_countv`/`adgod_sum_count`/`findPrintfProbeFunction` 等定义按任务裁剪；`trash` 模式脚本仍内嵌两份 `trashCoreFunctions`（顶层 + worker 内嵌，约 20KB+），可评估把函数定义写入 `$T` 私有文件后由 worker `.` source 去重（需核实 mksh/toybox sh 兼容与 FD 限制）；`adgod_rm_list` 预估 worker 的 `rmListBatchBody(true)` 里也内嵌 `skipCase(white)`（trash1 预估约 4.5KB 白名单块，可评估白名单仅用规范化前缀较简化版）；也可转向玻璃渲染/定时后台/UI 主题轮换。
+
+## 第 281 轮（2026-12-19）— 主题 Cleaner：回收站核心函数库文件共享，去掉第二份内嵌（每脚本约 -19KB）
+
+### 调研
+
+- `回收站=1` 时每个脚本前奏同时内嵌两份 `trashCoreFunctions()`（约 22KB/份）：一份顶层定义，一份塞进 `adgod_rm_list` 的 `xargs -0 -n 256 sh -c '<函数库 + trashMoveBatchBody>'` 移动 worker（子 `sh` 不继承父 shell 函数）。`trash=1` 脚本因此比 `trash=0` 多约 40KB，批处理脚本同样重复携带。
+- 移动 worker 是串行 xargs（回收站为索引一致性不做并行），改法是把函数库文本写入一个临时文件，顶层 shell 与 worker 都 `.` source 该文件，脚本只内嵌一份文本。
+- 兼容性：mksh/toybox sh 均支持 `. 文件` 与变量 `export`；未用 `export -f`。worker 通过环境变量 `ADGOD_TRASH_LIB` 取路径。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `trashLibPrelude()`：把 `trashCoreFunctions()` 用单引号字面量写入 `ADGOD_TRASH_LIB=/data/local/tmp/.adgod-tl.$$`（写入前 `rm -f` 避免被预置符号链接跟随；失败回退 `/tmp/.adgod-tl.$$`），`export ADGOD_TRASH_LIB` 后 source；source 前检查可读否则报错退出（fail-closed）。
+  - `preludeCore` 的 `trash=true` 分支改用 `trashLibPrelude()`。
+  - `adgod_rm_list` 的回收站 worker 改为 `ADGOD_TRASH_WORKER=1` + `. "$ADGOD_TRASH_LIB" 2>/dev/null || exit 1;` + `trashMoveBatchBody(white)`，不再内嵌函数库。
+  - `adgod_cleanup_work` 末尾仅在非 worker（`ADGOD_TRASH_WORKER` 未设）时删除 `$ADGOD_TRASH_LIB`，避免首个 worker 退出就删掉后续批次要 source 的库文件；EXIT trap 在顶层脚本结束时清理。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round281_trash_core_functions_shared_via_lib_file`：`回收站=1` 下 scan/trash1/empty 脚本 `adgod_lock_index() {` 恰好 1 次、含 `ADGOD_TRASH_LIB`/`ADGOD_TRASH_WORKER=1`/source 语句，`回收站=0` 不含；体积上限 scan < 31KB、trash1 < 53.5KB、batch < 40KB；动态验证回收站移动仍写 `ADGOD_TRASH_V2` 索引、`$T` 外无 `.adgod-tl.*` 残留，批量两任务在子 shell 间共享库文件均成功移动。
+  - 更新 5 处旧静态断言以适配函数库单引号包裹（`'\''` 还原后断言，不修改执行脚本）：`test_round228_pair_b64_merges_padding_and_second_path_write`、`test_round238_index_drop_record_rewrite_reuses_append_fd`、`test_round240_b64_output_single_read_when_nowrap`、`test_round241_large_line_counts_use_single_wc`、`test_round274_batch_script_shares_single_prelude`（批量共享倍数断言 5→4）；`tools/test_core_logic.py::test_trash_mode_selection_delete_skips_size_probe` 中 `adgod_disp() {` 出现次数 2→1。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 191、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（`回收站=1`，第 280 轮后 → 本轮）：scan 49,655→30,429、trash1 72,084→52,858、empty 52,316→33,090、emptydir 51,421→32,195、三任务批 52,189→32,963、batch(scan+empty+guilei) 59,048→39,822；`回收站=0` 不变。
+- 所有任务 script/estimate 导出脚本经 `sh -n` 语法检查通过（两种回收站配置 × 27 任务）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 282 轮候选：回收站核心库里只被恢复/清空入口使用的函数（`adgod_consume`、restore 相关）仍全在 `trashCoreFunctions`，可拆分为移动必需子集给 prelude、完整集给恢复/清空脚本；执行脚本前奏里 `adgod_countv`/`adgod_sum_count`/`findPrintfProbeFunction` 等定义按任务裁剪；勾选删除/扫描脚本（`selectionProtocolFunctions`）也有大量重复定义可按任务裁剪；也可转向玻璃渲染/定时后台/UI 主题轮换。
