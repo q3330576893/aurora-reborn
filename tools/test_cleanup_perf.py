@@ -2323,5 +2323,60 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(du_calls), 2, du_calls[:4])
 
 
+    # ------------------------------------------------ round 170 skip unnecessary db owner stat/chown without VACUUM
+
+    def test_round170_db_optimize_without_vacuum_skips_stat_and_chown(self):
+        import shlex
+        self.write_cfg("config.md", "回收站=0\nSQLite额外优化=0\n")
+        dbdir = self.user0 / "com.example.app" / "files" / "databases"
+        dbdir.mkdir(parents=True)
+        for i in range(18):
+            (dbdir / f"db{i}.db").write_bytes(b"SQLite format 3\x00" + b"x" * 10)
+        bindir, log = self.wrappers("stat", "chown", "sh")
+        sqlite = bindir / "sqlite3"
+        sqlite.write_text("#!/bin/sh\n" f"printf 'sqlite3 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n" "exit 0\n")
+        sqlite.chmod(0o755)
+        result = self.run_script(self.export("script", "sjk"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("扫描 18 个库, 优化成功 18 个", result.stdout)
+        calls = log.read_text().splitlines()
+        self.assertEqual(len([l for l in calls if l.startswith("sqlite3 ")]), 18, calls)
+        self.assertEqual([l for l in calls if l.startswith("stat ")], [], calls)
+        self.assertEqual([l for l in calls if l.startswith("chown ")], [], calls)
+
+    def test_round170_db_optimize_with_vacuum_keeps_owner_restore(self):
+        import os
+        import shlex
+        import shutil
+        self.write_cfg("config.md", "回收站=0\nSQLite额外优化=1\n")
+        dbdir = self.user0 / "com.example.app" / "files" / "databases"
+        dbdir.mkdir(parents=True)
+        dbs = []
+        for i in range(2):
+            db = dbdir / f"db{i}.db"
+            db.write_bytes(b"SQLite format 3\x00" + b"x" * 10)
+            dbs.append(db)
+        bindir, log = self.wrappers("stat", "chown", "sh")
+        real_chown = shutil.which("chown")
+        sqlite = bindir / "sqlite3"
+        sqlite.write_text(
+            "#!/bin/sh\n"
+            f"printf 'sqlite3 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \"$2\" in *VACUUM*) " + shlex.quote(real_chown) + " 4321:4321 \"$1\" 2>/dev/null;; esac\n"
+            "exit 0\n")
+        sqlite.chmod(0o755)
+        result = self.run_script(self.export("script", "sjk"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("扫描 2 个库, 优化成功 2 个", result.stdout)
+        calls = log.read_text().splitlines()
+        self.assertEqual(len([l for l in calls if l.startswith("stat ")]), 2, calls)
+        chowns = [l for l in calls if l.startswith("chown ")]
+        self.assertEqual(len(chowns), 2, calls)
+        self.assertTrue(all(l.startswith("chown 0:0 ") for l in chowns), chowns)
+        for db in dbs:
+            st = os.stat(db)
+            self.assertEqual((st.st_uid, st.st_gid), (0, 0), db)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

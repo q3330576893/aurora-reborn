@@ -1307,9 +1307,11 @@ public final class Cleaner {
         sb.append("for base in $bases; do [ -d \"$base\" ] || continue; find \"$base\" -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 >> \"$L\" 2>/dev/null; done; ");
         sb.append("adgod_countv \"$L\"; total=$ADGOD_COUNT; ");
         sb.append("if [ \"$ADGOD_EST\" = 1 ]; then rm -rf \"$T\"; echo \"预估可优化数据库 $total 个\"; echo \"STAT=$total|0\"; else ");
-        sb.append("xargs -0 -n 64 sh -c 'adgod_dok=0; sq=$1; shift; for db in \"$@\"; do [ -f \"$db\" ] || continue; own=$(stat -c %u:%g \"$db\" 2>/dev/null); ");
+        String ownStat = vacuum ? "own=$(stat -c %u:%g \"$db\" 2>/dev/null); " : "";
+        String chownSafe = vacuum ? "case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; " : "";
+        sb.append("xargs -0 -n 64 sh -c 'adgod_dok=0; sq=$1; shift; for db in \"$@\"; do [ -f \"$db\" ] || continue; ").append(ownStat);
         sb.append("if \"$sq\" \"$db\" \"").append(sql).append("\" >/dev/null 2>&1; then ");
-        sb.append("case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; adgod_dok=$((adgod_dok+1)); fi; done; if [ \"$adgod_dok\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_dok\"; fi' sh \"$SQLITE\" < \"$L\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; ok=$ADGOD_COUNT_SUM; ");
+        sb.append(chownSafe).append("adgod_dok=$((adgod_dok+1)); fi; done; if [ \"$adgod_dok\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_dok\"; fi' sh \"$SQLITE\" < \"$L\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; ok=$ADGOD_COUNT_SUM; ");
         sb.append("rm -rf \"$T\"; echo \"扫描 $total 个库, 优化成功 $ok 个\"; echo \"STAT=$ok|0\"; fi; fi");
         return sb.toString();
     }

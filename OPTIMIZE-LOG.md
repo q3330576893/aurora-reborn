@@ -4633,3 +4633,26 @@
 ### 后续
 
 - 第 170 轮候选：回收站恢复/列表解码与索引处理热点、UI Hero/StatsRow 重组分配、或启动/电池轮换主题。
+
+## 第 170 轮（2026-12-19）— 主题 C/A：数据库优化无 VACUUM 时跳过属主 stat/chown
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round170/launch.sh`）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额仍不可用；主代理完成。
+- `dbScript`（数据库优化 sjk）每库固定执行 `stat -c %u:%g` 与 `chown "$own" "$db"` 两个外部进程；但只有配置 `SQLite额外优化=1` 时才执行 `VACUUM`（可能重建文件），默认 `=0` 仅执行 `PRAGMA busy_timeout; PRAGMA optimize;`，该路径不会改变数据库文件属主，stat/chown 纯属冗余。
+
+### 改动
+
+- `Cleaner.java` `dbScript`：Java 生成期按 `vacuum` 布尔分支拼接 worker——`vacuum=false` 时省略每库 `stat` 与 `chown`；`vacuum=true` 时保持原有 `stat` 后 `chown` 恢复属主逻辑与顺序，安全性不回退。
+- 测试 `tools/test_cleanup_perf.py` 新增 round170：
+  - `SQLite额外优化=0` + 18 个库 + 假 sqlite3：断言 18 次 sqlite3、0 次 stat、0 次 chown、STAT=18|0。
+  - `SQLite额外优化=1` + 2 个库 + 假 sqlite3 在 VACUUM 时把属主改为 4321:4321：断言每库仍各 1 次 stat 与 `chown 0:0`，结束后文件属主恢复 0:0。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 101、battery 12、core_logic 40、ui_details 86、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 171 轮候选：回收站恢复/列表热点、UI Hero/StatsRow 重组分配、或启动/电池主题轮换。
