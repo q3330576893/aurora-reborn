@@ -4431,5 +4431,57 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_round257_trash_list_awk_merges_sizes_and_metadata(self):
+        import base64 as _b64
+        from test_common import record as _record
+        import shutil as _shutil
+        script = self.export("trashlist")
+        self.assertIn('awk -F"$ADGOD_TAB" -v sfile="$adgod_tl.s"', script)
+        self.assertIn('BEGIN { while ((getline line < sfile) > 0) sz[++ns]=line; close(sfile) }', script)
+        self.assertIn('> "$adgod_tl.out" 2>/dev/null; then cat "$adgod_tl.out"; else ', script)
+        self.assertIn('$ADGOD_INDEX_DIR/.work.$$.tl.out', script)
+
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        records = []
+        expected = []
+        for i in range(72):
+            dest = trash / (("d" * ((i % 3) + 1)) + f"m{i}")
+            dest.write_bytes(b"y" * (i + 5))
+            orig = self.sd / f"merge-{i}.txt"
+            records.append(_record(dest, orig))
+            expected.append((str(dest), i + 5, str(orig)))
+        missing = trash / "missingobj"
+        records.append(_record(missing, self.sd / "missing.txt"))
+        index.write_text("".join(records), encoding="utf-8")
+
+        bindir, log = self.wrappers("awk")
+        real_du = _shutil.which("du")
+        real_awk = _shutil.which("awk")
+        wrapper = bindir / "du"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"du $*\" >> '{log}'\n"
+            f"'{real_du}' \"$@\" | '{real_awk}' 'NR==1{{print \"12x34\"}} NR==2{{print \"oops\"}} NR>2{{print}}'\n"
+        )
+        wrapper.chmod(0o755)
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = [l.split("\t") for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        decoded = [(_b64.b64decode(p[2]).decode("utf-8"), int(p[1]), _b64.b64decode(p[3]).decode("utf-8"))
+                   for p in items]
+        exp = list(expected)
+        exp[0] = (exp[0][0], 12, exp[0][2])
+        exp[1] = (exp[1][0], 0, exp[1][2])
+        self.assertEqual(decoded, exp)
+        awk_calls = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
+        self.assertTrue(any(" -v sfile=" in l for l in awk_calls), awk_calls)
+        self.assertLessEqual(len(awk_calls), 3, awk_calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

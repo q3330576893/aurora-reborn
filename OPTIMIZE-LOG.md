@@ -6726,3 +6726,26 @@
 ### 后续
 
 - 第 257 轮候选：继续审计白名单匹配（可按父目录/首段预分桶或把每批候选交给 awk 一次匹配），或优化 `adgod_index_drop_record_locked` / 旧索引迁移路径；也可抽取共享 awk 规范校验片段消除重复。
+
+## 第 257 轮（2026-12-19）— 主题 Cleaner：回收站列表输出合并迁移到单次 awk
+
+### 调研
+
+- 本轮未引入外部代码，主代理本地基准 `trashListScript`：500 条 V2 索引（4 个父目录），短路径与 80 个中文字符长路径。
+- 分段计时（`date +%s%N` 注入）显示 round255 的列表快路径在 500 条短路径下约 0.12s，其中最后一段 `while read meta + read size + printf` 输出循环占约 0.10s；长路径 500 条约 0.29s，输出循环占约 0.44s（抖动后仍超过一半），原因是纯 shell 逐条读两路文件并做字段切分/大小规范化。
+- 将输出阶段改为一次 `awk` 合并 `.m` 元数据与 `.s` 大小：`BEGIN` 用 `getline < sfile` 读入大小行数组，主规则按 `FNR` 对齐、用 `sub(/[^0-9].*/,"",s)` 复刻 `${s%%[!0-9]*}` 取前导数字（空或非数字回退 0），按 `index(d, FS)` 精确切分 `d64/o64` 并输出 `ADGOD_ITEM_B64` 行；结果先写 `.work.$$.tl.out`，awk 成功才 `cat`，失败回退原 shell 循环（保持 awk 不可用/异常时的既有行为与条目输出）。
+
+### 改动
+
+- `Cleaner.java` `trashListScript`：快速路径 `.m/.s` 输出合并由 shell `while read` 改为单次 awk（带临时文件原子输出与 shell 回退）；`trashShellFunctions` 的 `adgod_cleanup_work` 增加 `.work.$$.tl.out` 清理。
+- `tools/test_cleanup_perf.py` 新增 round257：断言 awk 合并标记与 `.tl.out` 清理；72 条记录 + 1 条缺失对象，`du` 包装器把首行大小改为 `12x34`、次行改为 `oops`，断言输出顺序/原路径/大小解析（12 与 0）与旧口径一致、awk 调用不超过 3 次且无 `.work.*` 残留。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 159、core_logic 59、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地 A/B 基准（500 条，交替 6 轮）：短路径 min 0.108s -> 0.040s（约 -63%）、med 0.113s -> 0.043s；80 个中文字符长路径 min 0.288s -> 0.057s（约 -80%）、med 0.295s -> 0.060s。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 258 轮候选：把 `adgod_consume_index` 快路径第二遍（索引 + worker 状态回写/输出文案 shell 循环）同样迁移到 awk，或审计 `adgod_index_drop_record_locked` / 旧索引迁移逐条解码路径；也可合并两份 awk 规范校验脚本消除重复。
