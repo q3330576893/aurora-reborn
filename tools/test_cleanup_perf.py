@@ -2765,7 +2765,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn('xargs -n 256 stat -c %y -- < \\"$T/found\\"', corpse)
         cachetop = source.split("private static String cacheTopScan()", 1)[1].split("\n    }", 1)[0]
         self.assertNotIn("xargs -0 -n 256 sh -c", cachetop)
-        self.assertIn("xargs -0 -n 256 du -sk 2>/dev/null", cachetop)
+        self.assertIn("xargs -0 -n 256 timeout 20 du -sk 2>/dev/null", cachetop)
 
 
     def test_round201_whitelist_prepared_java_and_single_canonical_case_check(self):
@@ -5279,6 +5279,88 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(r6.returncode, 0, r6.stderr)
         self.assertIn("STAT=1|5", r6.stdout)
         self.assertFalse(w.exists())
+
+
+    def test_round270_report_and_scan_tasks_bounded_and_deadline(self):
+        note = "已达单次时间预算，已返回部分结果，剩余项目下次继续"
+        for task in ("bigfiles", "oldfile", "dupscan"):
+            script = self.export("script", task)
+            self.assertIn("ADGOD_DEADLINE", script, task)
+            self.assertIn("adgod_timeout 120 find", script, task)
+            self.assertIn(note, script, task)
+        apk = self.export("script", "apkclean")
+        self.assertIn("ADGOD_DEADLINE", apk)
+        self.assertIn("adgod_timeout 20 find", apk)
+        self.assertIn(note, apk)
+        sjk = self.export("script", "sjk")
+        self.assertIn("ADGOD_DEADLINE", sjk)
+        self.assertIn("adgod_timeout 30 find", sjk)
+        self.assertIn('ADGOD_RM_TMP="$T" ADGOD_RM_RES="$T/cnt.$$" xargs -0 -n 256 sh -c', sjk)
+        self.assertIn("PARTIAL=%s|0", sjk)
+        self.assertIn(note, sjk)
+        broken = self.export("script", "brokenlink")
+        self.assertIn("adgod_timeout 60 find", broken)
+        self.assertIn(note, broken)
+        self.assertIn("timeout 30 du -sk /data/data/*", self.export("script", "apptop"))
+
+    def test_round270_sjk_and_apkclean_deadline_skip_workers(self):
+        self.write_cfg("config.md", "回收站=0\nSQLite额外优化=0\n")
+        dbdir = self.user0 / "com.example.app" / "files" / "databases"
+        dbdir.mkdir(parents=True)
+        db = dbdir / "db0.db"
+        db.write_bytes(b"SQLite format 3\x00" + b"x" * 10)
+        bindir, log = self._incrementing_date_wrapper(start=1000, step=200)
+        sqlite = bindir / "sqlite3"
+        sqlite.write_text("#!/bin/sh\nprintf 'sqlite3 %s\\n' \"$*\" >> " + str(log) + "\nexit 0\n")
+        sqlite.chmod(0o755)
+        sjk = self.export("script", "sjk")
+        r1 = self.run_script(sjk, bindir)
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", r1.stdout)
+        self.assertIn("STAT=0|0", r1.stdout)
+        self.assertEqual([l for l in log.read_text().splitlines() if l.startswith("sqlite3 ")], [])
+        bindir2 = self.root / "bin_sjk_ok"
+        bindir2.mkdir()
+        sqlite2 = bindir2 / "sqlite3"
+        sqlite2.write_text("#!/bin/sh\nexit 0\n")
+        sqlite2.chmod(0o755)
+        r2 = self.run_script(sjk, bindir2)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("PARTIAL=1|0", r2.stdout)
+        self.assertIn("STAT=1|0", r2.stdout)
+
+        download = self.sd / "Download"
+        download.mkdir(parents=True)
+        apk = download / "p.apk"
+        apk.write_bytes(b"apk!")
+        bindir3, _log3 = self._incrementing_date_wrapper(start=1000, step=200)
+        apk_script = self.export("script", "apkclean")
+        r3 = self.run_script(apk_script, bindir3)
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", r3.stdout)
+        self.assertIn("STAT=0|0", r3.stdout)
+        self.assertTrue(apk.exists())
+        r4 = self.run_script(apk_script)
+        self.assertEqual(r4.returncode, 0, r4.stderr)
+        self.assertIn("PARTIAL=1|4", r4.stdout)
+        self.assertIn("STAT=1|4", r4.stdout)
+        # apkclean 为可勾选任务，通用入口只统计不删除。
+        self.assertTrue(apk.exists())
+
+    def test_round270_brokenlink_timeout_emits_budget_note(self):
+        (self.sd / "broken").symlink_to(self.sd / "missing")
+        bindir = self.root / "bin_bl"
+        bindir.mkdir()
+        timeout = bindir / "timeout"
+        timeout.write_text("#!/bin/sh\nprintf 'timeout %s\\n' \"$*\" >> '" + str(self.root) + "/bl.log'\nexit 124\n")
+        timeout.chmod(0o755)
+        script = self.export("script", "brokenlink")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", result.stdout)
+        self.assertIn("STAT=0|0", result.stdout)
+        calls = (self.root / "bl.log").read_text().splitlines()
+        self.assertTrue(any(l.startswith("timeout 60 find ") for l in calls), calls)
 
 
 if __name__ == "__main__":

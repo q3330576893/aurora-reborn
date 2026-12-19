@@ -334,6 +334,9 @@ class CleanerSandboxTest(unittest.TestCase):
         bindir.mkdir(exist_ok=True)
         log = self.root / "calls.log"
         stamp = self.DATE_VALUE if date_value is None else date_value
+        # 并行 worker（如 xargs -P 4）同时写调用日志时，长行 printf 会被 stdio 拆成多次
+        # write() 导致多条记录交错成一行；参数多时用宿主机 flock 绝对路径串行化写入。
+        real_flock = shutil.which("flock")
         for name in names:
             real = shutil.which(name)
             self.assertIsNotNone(real, name)
@@ -348,9 +351,18 @@ class CleanerSandboxTest(unittest.TestCase):
                     "esac\n"
                 )
             else:
+                plain = f"printf '%s\\n' \"{name} $*\" >> '{log}'"
+                if real_flock:
+                    logged = (
+                        "if [ $# -gt 20 ] && [ -x '" + real_flock + "' ]; then "
+                        f"exec 9>> '{log}.lock'; '{real_flock}' -x 9; " + plain + "; "
+                        f"'{real_flock}' -u 9; exec 9>&-; else " + plain + "; fi"
+                    )
+                else:
+                    logged = plain
                 body = (
                     "#!/bin/sh\n"
-                    f"printf '%s\\n' \"{name} $*\" >> '{log}'\n"
+                    + logged + "\n"
                     f"exec '{real}' \"$@\"\n"
                 )
             p.write_text(body)

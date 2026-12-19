@@ -373,8 +373,9 @@ public final class Cleaner {
     private static String collectSizes(String findArgs, String outFile, boolean append) {
         String op = append ? ">>" : ">";
         String pre = append ? "" : ": > \"" + outFile + "\"; ";
-        return "if adgod_pf; then find " + findArgs + " -printf '%s\\t%p\\n' " + op + " \"" + outFile + "\" 2>/dev/null; "
-            + "else " + pre + "find " + findArgs + " -print0 2>/dev/null > \"$T/psz\"; "
+        String rcCheck = "adgod_fcr=$?; [ \"$adgod_fcr\" = 124 ] && adgod_expired=1; ";
+        return "if adgod_pf; then adgod_timeout 120 find " + findArgs + " -printf '%s\\t%p\\n' " + op + " \"" + outFile + "\" 2>/dev/null; " + rcCheck
+            + "else " + pre + "adgod_timeout 120 find " + findArgs + " -print0 2>/dev/null > \"$T/psz\"; " + rcCheck
             + "xargs -0 -n 256 sh -c " + q(collectSizesBatchBody()) + " sh \"$T\" < \"$T/psz\" 2>/dev/null " + op + " \"" + outFile + "\"; fi; ";
     }
 
@@ -1645,21 +1646,23 @@ public final class Cleaner {
                 ? "PRAGMA busy_timeout=2000; PRAGMA optimize; VACUUM;"
                 : "PRAGMA busy_timeout=2000; PRAGMA optimize;";
         StringBuilder sb = new StringBuilder();
-        sb.append(head("数据库优化"));
+        sb.append(head("数据库优化")).append(deadlineInit(200));
         sb.append("SQLITE=''; if command -v sqlite3 >/dev/null 2>&1; then SQLITE=sqlite3; else ");
         sb.append("for s in /system/xbin/sqlite3 /system/bin/sqlite3 /vendor/bin/sqlite3; do [ -x \"$s\" ] && { SQLITE=\"$s\"; break; }; done; fi; ");
         sb.append("if [ -z \"$SQLITE\" ]; then echo 'sqlite3 不存在，跳过'; echo 'STAT=0|0'; else ");
         sb.append("T=/data/local/tmp/.adgod.$$; mkdir -p \"$T\" 2>/dev/null || T=/tmp/.adgod.$$; L=\"$T/db\"; : > \"$L\"; ");
         sb.append(APP_DATA_BASES);
-        sb.append("for base in $bases; do [ -d \"$base\" ] || continue; find \"$base\" -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 >> \"$L\" 2>/dev/null; done; ");
+        sb.append("for base in $bases; do [ -d \"$base\" ] || continue; adgod_timeout 30 find \"$base\" -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 >> \"$L\" 2>/dev/null; done; ");
         sb.append("adgod_countv \"$L\"; total=$ADGOD_COUNT; ");
         sb.append("if [ \"$ADGOD_EST\" = 1 ]; then rm -rf \"$T\"; echo \"预估可优化数据库 $total 个\"; echo \"STAT=$total|0\"; else ");
         String ownStat = vacuum ? "own=$(stat -c %u:%g \"$db\" 2>/dev/null); " : "";
         String chownSafe = vacuum ? "case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; " : "";
-        sb.append("xargs -0 -n 256 sh -c 'adgod_dok=0; sq=$1; shift; for db in \"$@\"; do [ -f \"$db\" ] || continue; ").append(ownStat);
-        sb.append("if \"$sq\" \"$db\" \"").append(sql).append("\" >/dev/null 2>&1; then ");
-        sb.append(chownSafe).append("adgod_dok=$((adgod_dok+1)); fi; done; if [ \"$adgod_dok\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_dok\"; fi' sh \"$SQLITE\" < \"$L\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; ok=$ADGOD_COUNT_SUM; ");
-        sb.append("rm -rf \"$T\"; echo \"扫描 $total 个库, 优化成功 $ok 个\"; echo \"STAT=$ok|0\"; fi; fi");
+        String dbWorker = rmDeadlineGuardSh()
+            + "adgod_dok=0; sq=$1; shift; for db in \"$@\"; do [ -f \"$db\" ] || continue; " + ownStat
+            + "if \"$sq\" \"$db\" \"" + sql + "\" >/dev/null 2>&1; then " + chownSafe + "adgod_dok=$((adgod_dok+1)); fi; done; "
+            + "if [ \"$adgod_dok\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_dok\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_dok\"; fi";
+        sb.append("ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c ").append(q(dbWorker)).append(" sh \"$SQLITE\" < \"$L\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; ok=$ADGOD_COUNT_SUM; ");
+        sb.append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; rm -rf \"$T\"; echo \"扫描 $total 个库, 优化成功 $ok 个\"; echo \"STAT=$ok|0\"; fi; fi");
         return sb.toString();
     }
 
@@ -1921,8 +1924,9 @@ public final class Cleaner {
         int minMb = valInt(cfg(c, "scan.md", cfgCache), "重复最小MB", 1);
         String findArgs = "'" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*'";
         String onFail = "rm -rf \"$T\"; exit 1";
-        return head("重复文件扫描（SHA256，只报告）") + tmpInit()
+        return head("重复文件扫描（SHA256，只报告）") + tmpInit() + deadlineInit(200)
             + collectSizes(findArgs, "$T/sized")
+            + "if [ \"${adgod_expired:-0}\" = 1 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
             + "sort -n \"$T/sized\" > \"$T/sized.n\" || { " + onFail + "; }; "
             + "awk -F'\\t' '{if($1==p){if(!s){print b;s=1}print} else {p=$1;b=$0;s=0}}' \"$T/sized.n\" > \"$T/cand\" || { " + onFail + "; }; "
             + hashShards("$T/cand", "sz f",
@@ -1943,8 +1947,9 @@ public final class Cleaner {
     private static String bigFiles(Context c, java.util.Map<String, String> cfgCache) {
         int minMb = valInt(cfg(c, "scan.md", cfgCache), "大文件阈值MB", 50);
         String findArgs = "'" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*'";
-        return head("大文件分析 TOP100（只报告）") + tmpInit()
+        return head("大文件分析 TOP100（只报告）") + tmpInit() + deadlineInit(200)
             + collectSizes(findArgs, "$T/sized")
+            + "if [ \"${adgod_expired:-0}\" = 1 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
             + "sort -rn \"$T/sized\" | awk -F'\\t' 'NR>100{exit} {mb=$1/1048576; tag=\"其他\"; "
             + "if($2 ~ /\\.(mp4|mkv|mov|avi|webm)$/) tag=\"视频\"; "
             + "else if($2 ~ /\\.(apk|apks|xapk)$/) tag=\"安装包\"; "
@@ -2133,10 +2138,11 @@ public final class Cleaner {
 
     /** 安装包：Download 等处 apk/apks/xapk 报告大小；ADGOD_EST 只统计，执行才删。 */
     private static String apkClean() {
-        return head("安装包清理") + tmpInit()
-            + "find '" + SD + "/Download' -type f ! -path '*/.adgod-trash/*' "
+        return head("安装包清理") + tmpInit() + deadlineInit(70)
+            + "adgod_timeout 20 find '" + SD + "/Download' -type f ! -path '*/.adgod-trash/*' "
             + "\\( -iname '*.apk' -o -iname '*.apks' -o -iname '*.xapk' \\) -print0 2>/dev/null > \"$L\"; "
-            + "adgod_rm_list \"$L\" \"$R\"; " + tailFiles();
+            + "adgod_rm_list \"$L\" \"$R\"; "
+            + "if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; " + tailFiles();
     }
 
     /** 缩略图/图片磁盘缓存：已知安全目录内文件，ADGOD_EST 只统计。 */
@@ -2163,10 +2169,11 @@ public final class Cleaner {
                 + " ! -path '*/.adgod-trash/*'";
         String shotArgs = "'" + SD + "/DCIM/Screenshots' '" + SD + "/Pictures/Screenshots' "
                 + "-type f -mtime +" + shotDays;
-        return head("旧文件报告（只报告）") + tmpInit()
+        return head("旧文件报告（只报告）") + tmpInit() + deadlineInit(200)
             + ": > \"$T/sized\"; "
             + collectSizes(downloadArgs, "$T/sized", true)
             + collectSizes(shotArgs, "$T/sized", true)
+            + "if [ \"${adgod_expired:-0}\" = 1 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
             + "awk -F'\\t' -v out=\"$R\" '{printf \"%s 字节  %s\\n\", $1, $2; printf \"1 %s\\n\", $1 >> out}' \"$T/sized\" || exit 1; "
             + "adgod_sumv \"$R\"; echo \"旧文件 $ADGOD_SUM_N 个，共 $ADGOD_SUM_B 字节（只报告，点「处理」可勾选删除）\"; "
             + "echo \"STAT=$ADGOD_SUM_N|$ADGOD_SUM_B\"; rm -rf \"$T\"";
@@ -2259,8 +2266,8 @@ public final class Cleaner {
     private static String cacheTopScan() {
         return head("应用缓存排行")
             + "echo '缓存占用 TOP30（点「处理」可勾选清理）：'; "
-            + "find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d \\( -name cache -o -name code_cache \\) -print0 2>/dev/null "
-            + "| xargs -0 -n 256 du -sk 2>/dev/null "
+            + "adgod_timeout 20 find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d \\( -name cache -o -name code_cache \\) -print0 2>/dev/null "
+            + "| xargs -0 -n 256 timeout 20 du -sk 2>/dev/null "
             + "| sort -rn "
             + "| awk -F'\\t' '$1 ~ /^[0-9]+$/ && $1+0 > 1024 {n++; if (n <= 30) printf \"%8.1f MB  %s\\n\", $1/1024, $2; if (n >= 30) exit}'; "
             + "echo 'STAT=0|0'";
@@ -2270,16 +2277,16 @@ public final class Cleaner {
         String format = "| awk 'NR>20{exit} {kb=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, \"\"); printf \"%8.1f MB  %s\\n\", kb/1024, $0}'; ";
         return head("应用占用排行")
             + "echo '== 内部数据 /data/data TOP20 =='; "
-            + "du -sk /data/data/* 2>/dev/null | sort -rn " + format
+            + "timeout 30 du -sk /data/data/* 2>/dev/null | sort -rn " + format
             + "echo '== 外部数据 " + SD + "/Android/data TOP20 =='; "
-            + "du -sk '" + SD + "/Android/data'/* 2>/dev/null | sort -rn " + format
+            + "timeout 30 du -sk '" + SD + "/Android/data'/* 2>/dev/null | sort -rn " + format
             + "echo 'STAT=0|0'";
     }
 
     private static String brokenLinkScan() {
-        return head("失效链接扫描") + tmpInit()
+        return head("失效链接扫描") + tmpInit() + deadlineInit(70)
             + ": > \"$T/n\"; : > \"$T/shown\"; "
-            + "find '" + SD + "' -type l -exec sh -c " + q("ADGOD_LF='\n'; ADGOD_CR='\r'; "
+            + "adgod_timeout 60 find '" + SD + "' -type l -exec sh -c " + q("ADGOD_LF='\n'; ADGOD_CR='\r'; "
                 + "out=$1; shownf=$2; shift 2; total=0; shown=0; "
                 + "if [ -r \"$out\" ]; then read -r total < \"$out\" || total=0; fi; "
                 + "case \"$total\" in ''|*[!0-9]*) total=0;; esac; "
@@ -2290,9 +2297,10 @@ public final class Cleaner {
                 + "adgod_disp_v=${adgod_disp_v%%\"$ADGOD_LF\"*}; adgod_disp_v=${adgod_disp_v%%\"$ADGOD_CR\"*}; "
                 + "printf \"失效链接: %s\\n\" \"$adgod_disp_v\"; shown=$((shown+1)); fi; done; "
                 + "printf '%s\\n' \"$total\" > \"$out\"; printf '%s\\n' \"$shown\" > \"$shownf\"")
-            + " sh \"$T/n\" \"$T/shown\" {} + 2>/dev/null; "
+            + " sh \"$T/n\" \"$T/shown\" {} + 2>/dev/null; adgod_bl_rc=$?; "
             + "n=0; if [ -r \"$T/n\" ]; then read -r n < \"$T/n\" || n=0; fi; "
             + "case \"$n\" in ''|*[!0-9]*) n=0;; esac; "
+            + "if [ \"${adgod_bl_rc:-0}\" = 124 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
             + "rm -rf \"$T\"; echo \"共 $n 个失效链接（点「处理」勾选删除）\"; echo \"STAT=$n|0\"";
     }
 

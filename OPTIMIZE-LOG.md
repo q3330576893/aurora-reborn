@@ -7058,3 +7058,31 @@
 ### 后续
 
 - 第 270 轮候选：给剩余分析/报告任务（`bigfiles`/`oldfile`/`dupscan`/`corpse`/`cachetop`/`apptop`/`brokenlink`）补 `deadlineInit` 与 find/du 超时（报告类可输出部分结果与说明）；或给 `apkClean`/`dex2`/`sjk` 等补预算守卫；也可审计 `adgod_rm_list` 非 deadline 路径与 `collectSizes` 的大目录超时策略。
+
+## 第 270 轮（2026-12-19）— 主题 Cleaner：报告/扫描任务预算与超时、回归夹具并行日志修复
+
+### 调研
+
+- 本轮未引入外部代码，审计剩余无超时的 `find`/`du`：`collectSizes`（bigfiles/oldfile/dupscan 共用）整盘 find、`apkClean` Download find、`brokenLinkScan` 全盘 `-type l` find、`dbScript`（sjk）databases find 与批量 sqlite3 worker、`cacheTopScan`/`appTopScan` 的 du 批量，均无超时或预算，慢存储/FUSE 下仍可能撞外层 90/240s 超时。
+- 同时定位到回归夹具偶发失败：并行 worker（`xargs -P 4`）同时用 shell `printf` 追加长调用记录时，stdio 把长行拆成多次 `write()` 造成多条日志交错成一行，导致 `test_round244_xargs_batch_256_splits_large_lists` 统计 `stat` 调用数偶发 1 != 2（本轮全量回归中复现一次）。核实为测试夹具竞争，与引擎逻辑无关。
+
+### 改动
+
+- `Cleaner.java`：
+  - `collectSizes`：find 包 `adgod_timeout 120`，捕获退出码 124 时置 `adgod_expired=1`（保留原有 -printf/回退两分支与输出语义）。
+  - `dupScan`/`bigFiles`/`oldFile`：加入 `deadlineInit(200)`，`collectSizes` 后若 `adgod_expired=1` 输出“已达单次时间预算，已返回部分结果，剩余项目下次继续”提示（只报告任务仍输出已扫描部分）。
+  - `apkClean`：加入 `deadlineInit(70)`、`adgod_timeout 20 find` 与预算提示。
+  - `dbScript`（sjk）：加入 `deadlineInit(200)`、databases find 包 `adgod_timeout 30`；worker 改为 `ADGOD_RM_TMP/ADGOD_RM_RES` + `rmDeadlineGuardSh()`，完成批次计数写结果文件并输出 `PARTIAL=%s|0`，收尾预算提示（sqlite3 逐库寻优与 chown 语义不变）。
+  - `brokenLinkScan`：加入 `deadlineInit(70)`、`adgod_timeout 60 find`，捕获退出码 124 输出预算提示。
+  - `cacheTopScan`：find 包 `adgod_timeout 20`，批量 du 改为 `timeout 20 du -sk`；`appTopScan` 两处 du 改为 `timeout 30 du -sk`。
+- `tools/test_common.py`：测试用工具包装器在参数数 >20 时用宿主机 `flock` 绝对路径串行化写调用日志（短行保持原样避免额外 fork），消除并行 worker 日志交错导致的偶发失败。
+- `tools/test_cleanup_perf.py`：更新 round200 的 cachetop 静态断言（timeout 20 du）；新增 round270 三项：静态断言各任务 `ADGOD_DEADLINE`/超时 find/logcat/du 与预算提示；假时钟令 sjk/apkclean worker 前预算过期断言不调用 sqlite3、`STAT=0|0`、文件保留，正常时钟复跑断言 `PARTIAL` 与统计；用退出码 124 的 timeout 包装器断言 brokenlink 输出预算提示与 `STAT=0|0`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 181、core_logic 60、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过；`test_cleanup_perf.py` 另连续复跑 3 次全过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 271 轮候选：`dex2Script`（240s）逐包 `cmd package compile` 与 `dbVacuum` 逐库 VACUUM 补预算守卫；或给 `corpseScan`/`cacheTopScan` 批量 stat/du 接入预算跳过；也可审计 `selectionFind` 整盘 find（dupscan/brokenlink 勾选扫描）的超时与候选完整性策略。
