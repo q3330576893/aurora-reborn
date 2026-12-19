@@ -64,6 +64,12 @@ public final class Cleaner {
 
     private static final String SD = "/storage/emulated/0";
     private static final String ANDROID_DATA_PREFIX = SD + "/Android/data/";
+    private static final String SD_DCIM = SD + "/DCIM";
+    private static final String SD_PICTURES = SD + "/Pictures";
+    private static final String SD_MOVIES = SD + "/Movies";
+    private static final String SD_MUSIC = SD + "/Music";
+    private static final String SD_DOWNLOAD = SD + "/Download";
+    private static final String SD_DOWNLOAD_TMP = SD + "/Download/.tmp";
     private static final Pattern STAT_PATTERN =
             Pattern.compile("(?m)^[ \\t]*(?:STAT|EST)=([0-9]+)\\|([0-9]+)[ \\t\\r]*$");
 
@@ -1917,13 +1923,13 @@ public final class Cleaner {
                 || s.equals("/storage") || s.equals("/storage/emulated") || s.equals(SD) || s.equals("/sdcard")) return false;
         // 硬边界：相册/视频/音乐/下载目录不允许作为“垃圾目录”整目录删除；
         // Download 仅允许其 .tmp 临时子目录（guilei/mover 的显式移动走 safeRulePath，不受此限）。
-        if (s.equals(SD + "/DCIM") || s.startsWith(SD + "/DCIM/")
-                || s.equals(SD + "/Pictures") || s.startsWith(SD + "/Pictures/")
-                || s.equals(SD + "/Movies") || s.startsWith(SD + "/Movies/")
-                || s.equals(SD + "/Music") || s.startsWith(SD + "/Music/")
-                || s.equals(SD + "/Download")) return false;
-        if (s.startsWith(SD + "/Download/")
-                && !(s.equals(SD + "/Download/.tmp") || s.startsWith(SD + "/Download/.tmp/"))) return false;
+        if (s.equals(SD_DCIM) || startsWithSlashBoundary(s, SD_DCIM)
+                || s.equals(SD_PICTURES) || startsWithSlashBoundary(s, SD_PICTURES)
+                || s.equals(SD_MOVIES) || startsWithSlashBoundary(s, SD_MOVIES)
+                || s.equals(SD_MUSIC) || startsWithSlashBoundary(s, SD_MUSIC)
+                || s.equals(SD_DOWNLOAD)) return false;
+        if (startsWithSlashBoundary(s, SD_DOWNLOAD)
+                && !(s.equals(SD_DOWNLOAD_TMP) || startsWithSlashBoundary(s, SD_DOWNLOAD_TMP))) return false;
         return (s.length() > SD.length() && s.startsWith(SD) && s.charAt(SD.length()) == '/')
                 || s.startsWith("/data/local/tmp/");
     }
