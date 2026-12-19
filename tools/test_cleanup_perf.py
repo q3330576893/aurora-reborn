@@ -343,12 +343,13 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.write_cfg("scan.md", "大文件阈值MB=1\n")
         p = self.sd / "large.bin"
         p.write_bytes(b"b" * 1200000)
-        bindir, log = self.wrappers("stat")
+        bindir, log = self.wrappers("stat", "awk")
         script = self.export("script", "bigfiles")
         fast = self.run_script(script, bindir)
         self.assertEqual(fast.returncode, 0, fast.stderr)
         self.assertIn(str(p), fast.stdout)
-        self.assertFalse(log.exists(), "inline find metadata must not spawn stat")
+        self.assertIn("1.1MB [其他]", fast.stdout)
+        self.assertFalse(log.exists(), "inline find metadata formatting must not spawn stat or awk")
         fallback = self.run_script("ADGOD_PF=0; " + script)
         self.assertEqual(fast.stdout, fallback.stdout)
 

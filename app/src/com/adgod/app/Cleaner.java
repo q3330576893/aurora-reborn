@@ -1259,15 +1259,22 @@ public final class Cleaner {
     private static String bigFiles(Context c) {
         int minMb = valInt(cfg(c, "scan.md"), "大文件阈值MB", 50);
         String findArgs = "'" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*'";
-        return head("大文件分析 TOP100（只报告）") + tmpInit()
+        return head("大文件分析 TOP100（只报告）") + tmpInit() + tabVar()
             + ": > \"$T/sized\"; " + collectSizes(findArgs, "$T/sized")
             + "sort -rn \"$T/sized\" | head -n 100 > \"$T/top\"; "
-            + "awk -F'\\t' '{mb=$1/1048576; tag=\"其他\"; "
-            + "if($2 ~ /\\.(mp4|mkv|mov|avi|webm)$/) tag=\"视频\"; "
-            + "else if($2 ~ /\\.(apk|apks|xapk)$/) tag=\"安装包\"; "
-            + "else if($2 ~ /\\.(zip|rar|7z|tar|gz)$/) tag=\"压缩包\"; "
-            + "printf \"%s%.1fMB [%s] %s\\n\", (mb>100?\"★\":\" \"), mb, tag, $2; n++; b+=$1} "
-            + "END{printf \"STAT=%d|%d\\n\", n, b}' \"$T/top\"; rm -rf \"$T\"";
+            // 分类、>100MB 高亮与 MB 格式均在 shell 内完成，与旧 awk 输出、舍入一致。
+            + "while IFS=\"$ADGOD_TAB\" read -r adgod_sz adgod_path; do "
+            + "case \"$adgod_sz\" in ''|*[!0-9]*) continue;; esac; "
+            + "adgod_tag='其他'; case \"$adgod_path\" in "
+            + "*.mp4|*.mkv|*.mov|*.avi|*.webm) adgod_tag='视频';; "
+            + "*.apk|*.apks|*.xapk) adgod_tag='安装包';; "
+            + "*.zip|*.rar|*.7z|*.tar|*.gz) adgod_tag='压缩包';; esac; "
+            + "adgod_q=$((adgod_sz*10/1048576)); adgod_r=$((adgod_sz*10%1048576)); "
+            + "if [ \"$adgod_r\" -gt 524288 ] || { [ \"$adgod_r\" -eq 524288 ] && [ $((adgod_q%2)) -eq 1 ]; }; then adgod_q=$((adgod_q+1)); fi; "
+            + "adgod_star=' '; [ \"$adgod_sz\" -gt 104857600 ] && adgod_star='★'; "
+            + "printf '%s%s.%sMB [%s] %s\\n' \"$adgod_star\" \"$((adgod_q/10))\" \"$((adgod_q%10))\" \"$adgod_tag\" \"$adgod_path\"; "
+            + "n=$((n+1)); b=$((b+adgod_sz)); done < \"$T/top\"; "
+            + "printf 'STAT=%s|%s\\n' \"$n\" \"$b\"; rm -rf \"$T\"";
     }
 
     /** 由 `$T/packages` 构建已安装包查找表；用 shell 参数展开代替 sed/tr/sort/cat。 */

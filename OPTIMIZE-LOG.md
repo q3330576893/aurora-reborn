@@ -3946,3 +3946,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 3 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 157 轮（2026-12-19）— 主题 A：大文件 TOP100 在 shell 内分类和格式化，去掉 awk
+
+### 改动
+
+1. **`bigFiles` 去掉末尾 awk**
+   - 排序后的 TOP100 表由 shell `while` 逐行读取：保留 `视频/安装包/压缩包/其他` 后缀分类与 `>100MB` 的星标高亮；MB 十分位按 `%.1f` 同样舍入（.5 取偶）；累计 `n`、`b` 并输出同一 `STAT` 行。
+   - 新增 `tabVar()` 复用预置 TAB，不新增外部进程。
+2. **回归测试**
+   - `test_bigfiles_inline_metadata_matches_fallback` 改为同时监视 `stat` 和 `awk`，断言快速路径不启动两者，并校验 `1.1MB [其他]` 输出；快速/回退输出仍完全一致。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关用例通过。
+- 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
+- `git diff --check` 通过。未做真机 Android shell 验证。
