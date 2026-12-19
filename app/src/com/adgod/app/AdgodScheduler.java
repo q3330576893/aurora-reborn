@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 
 import java.util.Calendar;
+import java.util.regex.Pattern;
 
 /**
  * 定时清理排程：读 config.md 的「定时任务」总开关 + 每项开关 + 时间键，
@@ -16,6 +17,9 @@ import java.util.Calendar;
 public final class AdgodScheduler {
 
     private AdgodScheduler() {}
+
+    /** 预编译的时间格式校验正则，避免 nextTrigger 每次重新编译。 */
+    private static final Pattern TIME_PATTERN = Pattern.compile("[0-9]{1,2}:[0-9]{2}");
 
     static final String ACTION = "com.adgod.app.SCHEDULED_CLEAN";
     static final String EXTRA_TASK_ID = "task_id";
@@ -185,8 +189,9 @@ public final class AdgodScheduler {
 
     /** "H:mm" → 下一次触发的毫秒时间戳；格式非法返回 -1。 */
     static long nextTrigger(String hhmm) {
-        if (hhmm == null || !hhmm.trim().matches("[0-9]{1,2}:[0-9]{2}")) return -1;
+        if (hhmm == null) return -1;
         String s = hhmm.trim();
+        if (!TIME_PATTERN.matcher(s).matches()) return -1;
         int colon = s.indexOf(':');
         if (colon < 0) return -1;
         int h = Integer.parseInt(s.substring(0, colon));

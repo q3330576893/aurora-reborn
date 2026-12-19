@@ -4413,3 +4413,17 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 189 轮（2026-12-19）— 主题 E：AdgodScheduler nextTrigger 时间校验预编译
+
+### 改动
+
+1. **`nextTrigger` 的时间格式校验由 `String.matches` 改为预编译 `Pattern`**
+   - 原每次调用重新编译正则 `[0-9]{1,2}:[0-9]{2}`；现为静态 `TIME_PATTERN`，查询复用。
+2. **`nextTrigger` 的 `hhmm.trim()` 去重**
+   - 原校验与解析各 trim 一次；现先 trim 一次再校验与解析。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。
