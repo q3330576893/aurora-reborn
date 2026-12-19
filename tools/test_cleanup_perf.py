@@ -646,6 +646,25 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(du_calls), 1, du_calls)
         self.assertFalse(any(l.startswith(("sed ", "tr ", "sort ")) for l in calls), calls)
 
+    def test_corpse_scanlist_parallelizes_du_batches(self):
+        dirs = []
+        for i in range(300):
+            d = self.data / "data" / f"com.old.p{i:03}"
+            d.mkdir(parents=True)
+            (d / "f").write_bytes(b"x" * 2048)
+            dirs.append(str(d))
+        bindir, log = self.wrappers("xargs")
+        bindir.mkdir(exist_ok=True)
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\necho package:com.new.app\n")
+        pm.chmod(0o755)
+        result = self.run_script(self.export("scanlist", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        self.assertEqual(self.parse_scan_items(result.stdout), set(dirs))
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertTrue(any(l.startswith("xargs -n 256 -P 4 du -sk") for l in calls), calls)
+
     def test_corpse_scanlist_falls_back_when_du_lines_short(self):
         leftover = self.data / "data" / "com.only.app"
         leftover.mkdir(parents=True)

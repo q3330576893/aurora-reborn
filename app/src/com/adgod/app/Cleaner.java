@@ -1834,7 +1834,10 @@ public final class Cleaner {
                     // 批量 du：包名合法字符无空白/换行，256 个目录一次 du -sk；
                     // 输出行数与候选数不一致时（不可读/删除竞态）逐项回退，统计口径不变。
                     + "if [ -s \"$T/corpse_dirs\" ]; then "
-                    + "xargs -n 256 du -sk 2>/dev/null < \"$T/corpse_dirs\" > \"$T/corpse_sizes\"; "
+                    // 批量 du 只读不写，xargs 支持 -P 时 4 路并行分片；输出行自包含大小与路径，顺序无关，
+                    // 后续只按行数与候选数比对，不足时仍逐项回退。
+                    + "adgod_p=''; printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1 && adgod_p='-P 4'; "
+                    + "xargs -n 256 $adgod_p du -sk 2>/dev/null < \"$T/corpse_dirs\" > \"$T/corpse_sizes\"; "
                     + "adgod_want=$(wc -l < \"$T/corpse_dirs\"); adgod_got=$(wc -l < \"$T/corpse_sizes\"); "
                     + "if [ \"$adgod_got\" = \"$adgod_want\" ]; then "
                     + "while read -r adgod_sz adgod_f; do case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "

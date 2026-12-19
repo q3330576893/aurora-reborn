@@ -4112,3 +4112,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 存储分析相关 3 项通过，退出码 0。
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 167 轮（2026-12-19）— 主题 A：残留扫描勾选候选批量 du 并行分片
+
+### 改动
+
+1. **`scanListScript` 的 `corpse` 分支批量 `du -sk` 启用 `-P 4` 自动探测**
+   - 与 `adgod_rm_list`/`adgod_rmdir_list`/`dbScript` 一致：先 `printf 'x\n' | xargs -P 1 true` 探测 `-P` 支持，可用则 `xargs -n 256 -P 4 du -sk < corpse_dirs > corpse_sizes`。
+   - `du -sk` 每行自带大小与路径，后续只按行数与候选数比对再逐行解析，不依赖行序；行数不足时仍退回逐项 `du`，回退路径与输出口径不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_corpse_scanlist_parallelizes_du_batches`：300 个残留目录跨两个 256 条批次，校验 300 条候选全部输出且 `xargs` 日志包含 `xargs -n 256 -P 4 du -sk`。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 残留扫描相关 4 项通过，退出码 0。
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。未做真机 Android shell 验证。
