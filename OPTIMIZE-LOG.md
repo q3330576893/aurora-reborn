@@ -3574,3 +3574,20 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_corpse_report_batches_du_across_candidates CleanupPerfTest.test_corpse_report_falls_back_when_du_lines_short CleanupPerfTest.test_corpse_report_du_and_date_parsed_in_shell`：3 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 59、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android stat 多参数输出验证。
+
+## 第 135 轮（2026-12-19）— 主题 A：勾选删除复用扫描大小，去除逐项 stat/du
+
+### 改动
+
+1. **`deleteSelectedScript` 复用候选复验阶段的大小**
+   - 原先 `ADGOD_ALLOWED` 只保存候选 Base64 路径，删除循环对每个勾选文件执行一次 `stat -c %s`，对每个勾选目录（`corpse`/`cachetop`）再执行一次 `du -sk`；这些大小在 `scanListScript` 的 `ADGOD_ITEM_B64` 记录中已经算好。
+   - 改为提取候选清单时同时保存 `路径<TAB>大小`，新增 `adgod_allowed_size` 在 shell 内存中完成成员校验并返回大小；删除分支直接使用该大小计入 `STAT`，不再逐项 stat/du。`brokenlink` 候选大小为 0，仍按原口径计 0 字节。
+   - 候选列表缺失、重复项去重、越界/类型校验和失败返回语义不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_delete_selected_reuses_scan_sizes_without_stat_or_du`：勾选 3 个 APK 断言 `STAT=3|55` 且零次 `stat`；勾选 1 个大缓存目录断言删除成功、全程仅扫描阶段 1 次 `du`、零次 `stat`。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_delete_selected_reuses_scan_sizes_without_stat_or_du CleanupPerfTest.test_delete_selected_checks_allowed_in_shell_without_per_path_grep CleanupPerfTest.test_delete_selected_caches_root_realpath CleanupPerfTest.test_delete_selected_trash_reuses_one_timestamp`：4 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 60、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android shell 验证。

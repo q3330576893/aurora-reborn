@@ -1327,6 +1327,47 @@ class CleanupPerfTest(CleanerSandboxTest):
         # Root and shared parent directory realpaths are cached: not one per file.
         self.assertLessEqual(len(readlinks), 5, readlinks)
 
+    def test_delete_selected_reuses_scan_sizes_without_stat_or_du(self):
+        download = self.sd / "Download"
+        download.mkdir()
+        sizes = [5, 17, 33]
+        device_paths = []
+        for i, size in enumerate(sizes):
+            p = download / f"f{i}.apk"
+            p.write_bytes(b"x" * size)
+            device_paths.append(f"/storage/emulated/0/Download/{p.name}")
+        bindir, log = self.wrappers("stat", "du")
+        script = self.sandbox(self.export("delete", "apkclean", *device_paths))
+        for dev in device_paths:
+            actual = str(download / Path(dev).name)
+            script = script.replace(base64.b64encode(dev.encode()).decode(),
+                                    base64.b64encode(actual.encode()).decode())
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=3|{sum(sizes)}", result.stdout)
+        for p in download.iterdir():
+            self.fail(f"not deleted: {p}")
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse(any(l.startswith("stat ") for l in calls), calls)
+
+        cache = self.data / "data" / "com.foo.bar" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "big.bin").write_bytes(b"x" * 1_200_000)
+        dev = "/data/data/com.foo.bar/cache"
+        bindir, log = self.wrappers("stat", "du")
+        script = self.export("delete", "cachetop", dev)
+        script = script.replace(base64.b64encode(dev.encode()).decode(),
+                                base64.b64encode(str(cache).encode()).decode())
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"STAT=1\|[1-9][0-9]*")
+        self.assertFalse(cache.exists())
+        calls = log.read_text().splitlines() if log.exists() else []
+        du_calls = [l for l in calls if l.startswith("du ")]
+        # One batched du during candidate re-scan; delete reuses its size.
+        self.assertEqual(len(du_calls), 1, du_calls)
+        self.assertFalse(any(l.startswith("stat ") for l in calls), calls)
+
     def test_apptop_reports_both_data_roots(self):
         inner = self.data / "data" / "com.alpha.app"
         inner.mkdir(parents=True)

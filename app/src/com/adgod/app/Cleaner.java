@@ -1774,13 +1774,20 @@ public final class Cleaner {
         sb.append("trap 'rm -rf \"$ADGOD_SELECTION_DIR\"' EXIT; trap 'exit 1' HUP INT TERM; ");
         sb.append("if ( ").append(scanListScript(c, id)).append(" ) > \"$ADGOD_SELECTION_DIR/current\"; then :; else echo '候选复验失败，未处理文件' >&2; exit 1; fi; ");
         sb.append("grep -Fxq 'ADGOD_SCAN_DONE' \"$ADGOD_SELECTION_DIR/current\" || { echo '候选复验不完整' >&2; exit 1; }; ");
-        // 用 shell 参数展开提取候选清单里的 Base64 路径，省掉每轮 awk + cat 两个子进程。
+        // 用 shell 参数展开提取候选清单里的 Base64 路径与大小，省掉每轮 awk + cat，
+        // 并复用扫描阶段已算出的大小（文件来自 find -printf，目录来自批量 du），
+        // 删除时不再逐文件 stat / 逐目录 du。
         sb.append("ADGOD_ALLOWED=''; while IFS= read -r adgod_l; do ");
         sb.append("case \"$adgod_l\" in ADGOD_ITEM_B64\"$ADGOD_TAB\"*\"$ADGOD_TAB\"*) ");
-        sb.append("adgod_r=${adgod_l#*\"$ADGOD_TAB\"}; adgod_e=${adgod_r#*\"$ADGOD_TAB\"}; ");
-        sb.append("case \"$adgod_e\" in *\"$ADGOD_TAB\"*) ;; *) ADGOD_ALLOWED=\"$ADGOD_ALLOWED$ADGOD_LF$adgod_e\";; esac;; esac; ");
+        sb.append("adgod_r=${adgod_l#*\"$ADGOD_TAB\"}; adgod_sz=${adgod_r%%\"$ADGOD_TAB\"*}; ");
+        sb.append("adgod_e=${adgod_r#*\"$ADGOD_TAB\"}; ");
+        sb.append("case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; ");
+        sb.append("case \"$adgod_e\" in ''|*\"$ADGOD_TAB\"*) ;; *) ADGOD_ALLOWED=\"$ADGOD_ALLOWED$ADGOD_LF$adgod_e$ADGOD_TAB$adgod_sz\";; esac;; esac; ");
         sb.append("done < \"$ADGOD_SELECTION_DIR/current\"; ADGOD_ALLOWED=\"$ADGOD_ALLOWED$ADGOD_LF\"; ");
-        sb.append("adgod_allowed() { case \"$ADGOD_ALLOWED\" in *\"$ADGOD_LF$1$ADGOD_LF\"*) return 0;; *) return 1;; esac; }; ");
+        sb.append("adgod_allowed_size() { adgod_sz=''; [ -n \"$1\" ] || return 1; ");
+        sb.append("case \"$ADGOD_ALLOWED\" in *\"$ADGOD_LF$1$ADGOD_TAB\"*) ");
+        sb.append("adgod_r=${ADGOD_ALLOWED#*\"$ADGOD_LF$1$ADGOD_TAB\"}; adgod_sz=${adgod_r%%\"$ADGOD_LF\"*}; ");
+        sb.append("case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; return 0;; *) return 1;; esac; }; ");
         sb.append("n=0; b=0; i=0; adgod_selection_failed=0; ");
         if (trash) sb.append("adgod_stamp=$(date +%Y%m%d%H%M%S); adgod_lock_index || { echo '回收站索引加锁失败' >&2; exit 1; }; ");
         java.util.Set<String> seen = new java.util.HashSet<String>();
@@ -1789,20 +1796,18 @@ public final class Cleaner {
             if (root == null || !seen.add(path)) continue;
             String encoded = android.util.Base64.encodeToString(path.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
             sb.append("f=").append(q(path)).append("; e=").append(q(encoded)).append("; ");
-            sb.append("if adgod_allowed \"$e\" && adgod_selection_safe \"$f\" ")
+            sb.append("if adgod_allowed_size \"$e\" && adgod_selection_safe \"$f\" ")
                     .append(q(root)).append(link ? " 1" : " 0").append("; then ");
             sb.append(link ? "if [ -L \"$f\" ] && [ ! -e \"$f\" ]; then "
                     : dirs ? "if [ -d \"$f\" ] && [ ! -L \"$f\" ]; then "
                     : "if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then ");
-            sb.append(dirs ? "adgod_du=$(du -sk \"$f\" 2>/dev/null) || adgod_du=''; sz=${adgod_du%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
-                    : "sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
             if (trash) {
                 sb.append("i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; ");
                 sb.append("if adgod_trash_move_locked \"$f\" \"$dest\"; then n=$((n+1)); adgod_sanitize \"$f\"; printf '已移入回收站 %s\\n' \"$ADGOD_DISP\"; else adgod_selection_failed=1; adgod_sanitize \"$f\"; printf '移入回收站失败 %s\\n' \"$ADGOD_DISP\" >&2; fi; ");
             } else {
                 sb.append(dirs ? "if rm -rf \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then "
                         : "if rm -f \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then ");
-                sb.append("n=$((n+1)); b=$((b+sz)); adgod_sanitize \"$f\"; printf '已删除 %s\\n' \"$ADGOD_DISP\"; else adgod_selection_failed=1; adgod_sanitize \"$f\"; printf '删除失败 %s\\n' \"$ADGOD_DISP\" >&2; fi; ");
+                sb.append("n=$((n+1)); b=$((b+adgod_sz)); adgod_sanitize \"$f\"; printf '已删除 %s\\n' \"$ADGOD_DISP\"; else adgod_selection_failed=1; adgod_sanitize \"$f\"; printf '删除失败 %s\\n' \"$ADGOD_DISP\" >&2; fi; ");
             }
             sb.append("fi; else adgod_sanitize \"$f\"; printf '跳过不再匹配或越界的候选 %s\\n' \"$ADGOD_DISP\" >&2; fi; ");
         }
