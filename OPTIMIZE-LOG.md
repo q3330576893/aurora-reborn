@@ -5899,3 +5899,24 @@
 ### 后续
 
 - 第 223 轮候选：`adgod_mv_list` 的 `$adgod_fast` 逐项追加、`adgod_rm_list` 估计分支或 `selection` 其他热路径、或 `MainActivity` 剩余格式化。
+
+## 第 223 轮（2026-12-19）— 主题 Cleaner：批量移动 worker 复用追加 FD 写 fast 清单
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `adgod_mv_list` 的批量 worker 对每个非冲突源文件执行 `printf '%s\0' "$f" >> "$adgod_fast"`，64 项批次产生 64 次 open/close。该 FD 只需覆盖收集循环（之后批量 mv 通过 stdin 读取文件），6 号 FD 空闲。
+
+### 改动
+
+- `Cleaner.java` `adgod_mv_list` worker：收集循环前 `exec 6>> "$adgod_fast"`，写入改 `>&6`，循环结束后 `exec 6>&-`（在批量 mv 与回退逐文件之前关闭）。
+- 测试 `tools/test_cleanup_perf.py` 新增 round223：静态断言 FD 6 打开/写入/关闭与旧 `>> "$adgod_fast"` 移除；20 个文件归批回归全部移动且单次批量 mv。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 130、core_logic 55、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 224 轮候选：`adgod_rm_list` 估计分支逐项统计/其他 shell 热路径、删除勾选 `deleteSelectedScript` 的批量写入、或 `MainActivity` 剩余格式化。

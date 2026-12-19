@@ -3156,5 +3156,30 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertFalse(d.exists())
 
 
+    def test_round223_mv_list_worker_reuses_append_fd_for_fast_list(self):
+        src = self.sd / "Download" / "src"
+        dst = self.sd / "Download" / "dst"
+        src.mkdir(parents=True)
+        dst.mkdir(parents=True)
+        for i in range(20):
+            (src / f"f{i:02d}.txt").write_text(f"v{i}")
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/src|/storage/emulated/0/Download/dst\n")
+        script = self.export("script", "guilei")
+        self.assertIn('then exec 6>> "$adgod_fast"; for f in "$@";', script)
+        self.assertIn('if printf', script)
+        self.assertIn('"$f" >&6 2>/dev/null; then adgod_fcnt=$((adgod_fcnt+1));', script)
+        self.assertIn("fi; done; exec 6>&-; fi; if [ \"$adgod_fopen\" = 1 ] &&", script)
+        self.assertNotIn('>> "$adgod_fast" 2>/dev/null', script)
+        bindir, log = self.wrappers("mv")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=20|0", result.stdout)
+        self.assertEqual(list(src.iterdir()), [])
+        self.assertEqual(len(list(dst.iterdir())), 20)
+        mv_calls = [l for l in log.read_text().splitlines() if l.startswith("mv ")]
+        self.assertEqual(len(mv_calls), 1, mv_calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

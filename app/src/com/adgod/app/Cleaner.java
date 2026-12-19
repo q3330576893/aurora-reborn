@@ -540,10 +540,10 @@ public final class Cleaner {
             +   "xargs -0 -n 64 sh -c " + q(uniqueMvFunction()
             +     "dst=$1; shift; adgod_mc=0; adgod_fast=\"$T/mvfast.$$\"; adgod_fcnt=0; adgod_fopen=0; "
             +     ": > \"$adgod_fast\" 2>/dev/null && adgod_fopen=1; "
-            +     "if [ \"$adgod_fopen\" = 1 ]; then for f in \"$@\"; do [ -f \"$f\" ] || continue; "
+            +     "if [ \"$adgod_fopen\" = 1 ]; then exec 6>> \"$adgod_fast\"; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
             +       "d=\"$dst/${f##*/}\"; if [ ! -e \"$d\" ] && [ ! -L \"$d\" ]; then "
-            +         "if printf '%s\\0' \"$f\" >> \"$adgod_fast\" 2>/dev/null; then adgod_fcnt=$((adgod_fcnt+1)); else adgod_fopen=0; break; fi; "
-            +       "fi; done; fi; "
+            +         "if printf '%s\\0' \"$f\" >&6 2>/dev/null; then adgod_fcnt=$((adgod_fcnt+1)); else adgod_fopen=0; break; fi; "
+            +       "fi; done; exec 6>&-; fi; "
             +     "if [ \"$adgod_fopen\" = 1 ] && [ \"$adgod_fcnt\" -gt 3 ]; then "
             +       "xargs -0 -n 64 sh -c 'dst=$1; shift; [ $# -gt 0 ] || exit 0; mv -n \"$@\" \"$dst\" 2>/dev/null; n=0; "
             +         "for f in \"$@\"; do [ ! -e \"$f\" ] && [ ! -L \"$f\" ] && { [ -e \"$dst/${f##*/}\" ] || [ -L \"$dst/${f##*/}\" ]; } && n=$((n+1)); done; "
