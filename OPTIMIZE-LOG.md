@@ -6050,3 +6050,26 @@
 ### 后续
 
 - 第 230 轮候选：白名单路径小写化缓存（当前每个含大写路径每文件 fork 一次 `tr`）、`adgod_rig_list` 等其它热点、或 `MainActivity` 剩余格式化。
+
+## 第 230 轮（2026-12-19）— 主题 Cleaner：白名单小写化按目录缓存，路径逐段处理
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `WHITE_SKIP_CASE` 对每个候选文件在启用白名单时先对整个路径检测大写并 `printf | tr` 小写化；Android 常见路径 `/storage/emulated/0/Download/...` 自带大写目录段，导致每个文件都 fork 一次 `tr`（即使目录、文件名全小写）。目录段可像 realpath 一样按目录缓存小写结果，文件名段通常小写无需 `tr`。
+
+### 改动
+
+- `Cleaner.java` `WHITE_SKIP_CASE`：
+  - 先按 `case "$f" in */*)` 拆目录/文件名；目录小写首次出现时计算并缓存 `ADGOD_WDIRL`/`ADGOD_WDIRL_LC`，后续同目录文件直接复用。
+  - 仅当文件名段含大写才对该段调用 `tr`；无斜杠的相对路径保留原整路径小写回退。后续 realpath 缓存逻辑不变。
+- 测试 `tools/test_cleanup_perf.py` 新增 round230：静态断言目录小写缓存变量与 `adgod_fp="$adgod_fpd/$adgod_fbn"` 生成；60 个文件放在含大写 `Bulk` 目录且白名单包含需大写归一化的条目，删除回归只删 60 个、受保护 `keep.tmp` 保留，`tr` 调用 <= 8 次（旧写法约 60 次）。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 136、core_logic 55、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 231 轮候选：`adgod_fc` realpath 路径的小写化同样复用目录缓存、`adgod_parse_index_line` 解码临时文件复用、或 `MainActivity` 剩余格式化。

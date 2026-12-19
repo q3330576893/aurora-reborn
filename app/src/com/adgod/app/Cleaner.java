@@ -899,8 +899,15 @@ public final class Cleaner {
     /** 规则垃圾的所有候选统一经过白名单；同时比较词法路径与解析链接后的路径。 */
     private static final String WHITE_SKIP_CASE =
             "if [ -n \"$ADGOD_WHITE_LIST\" ]; then [ -r \"$ADGOD_WHITE_LIST\" ] || continue; "
-          + "case \"$f\" in *[[:upper:]]*) adgod_fp=$(printf \"%s.\" \"$f\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fp=${adgod_fp%.};; *) adgod_fp=$f;; esac; "
           + "adgod_fdir=${f%/*}; "
+          + "case \"$f\" in */*) "
+          + "if [ \"$adgod_fdir\" = \"${ADGOD_WDIRL:-}\" ]; then adgod_fpd=${ADGOD_WDIRL_LC:-}; else "
+          + "case \"$adgod_fdir\" in *[[:upper:]]*) adgod_fpd=$(printf \"%s.\" \"$adgod_fdir\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fpd=${adgod_fpd%.};; *) adgod_fpd=$adgod_fdir;; esac; "
+          + "ADGOD_WDIRL=$adgod_fdir; ADGOD_WDIRL_LC=$adgod_fpd; fi; "
+          + "adgod_fbn=${f##*/}; "
+          + "case \"$adgod_fbn\" in *[[:upper:]]*) adgod_fbn=$(printf \"%s.\" \"$adgod_fbn\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fbn=${adgod_fbn%.};; esac; "
+          + "adgod_fp=\"$adgod_fpd/$adgod_fbn\";; "
+          + "*) case \"$f\" in *[[:upper:]]*) adgod_fp=$(printf \"%s.\" \"$f\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fp=${adgod_fp%.};; *) adgod_fp=$f;; esac;; esac; "
           + "if [ -n \"$adgod_fdir\" ] && [ ! -L \"$f\" ]; then "
           + "if [ \"$adgod_fdir\" = \"${ADGOD_WDIR:-}\" ]; then adgod_fc_dir=${ADGOD_WDIR_REAL:-}; else "
           + "adgod_fc_dir=$(readlink -f \"$adgod_fdir\" 2>/dev/null && printf \".\"); "

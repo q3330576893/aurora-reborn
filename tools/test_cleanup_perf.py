@@ -3339,5 +3339,33 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(self.parse_scan_items(result.stdout), expected)
 
 
+    def test_round230_whitelist_lowercases_directories_once_per_directory(self):
+        self.write_cfg("config.md", "回收站=0\n")
+        self.write_cfg("whitelist.md",
+                       "/storage/emulated/0/Keep\n"
+                       "/storage/emulated/0/.thumbnails/Bulk/Keep.TMP\n")
+        bulk = self.sd / ".thumbnails" / "Bulk"
+        bulk.mkdir(parents=True)
+        total = 0
+        for i in range(60):
+            size = (i % 7) + 1
+            (bulk / f"f{i}.tmp").write_bytes(b"x" * size)
+            total += size
+        keep = bulk / "keep.tmp"
+        keep.write_bytes(b"k")
+        script = self.export("script", "trash1")
+        self.assertIn("adgod_fpd", script)
+        self.assertIn("ADGOD_WDIRL_LC", script)
+        self.assertIn('adgod_fp="$adgod_fpd/$adgod_fbn"', script)
+        bindir, log = self.wrappers("tr")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=60|{total}", result.stdout)
+        self.assertTrue(keep.exists())
+        tr_calls = [l for l in log.read_text().splitlines() if l.startswith("tr ")]
+        self.assertGreaterEqual(len(tr_calls), 1, tr_calls)
+        self.assertLessEqual(len(tr_calls), 8, tr_calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
