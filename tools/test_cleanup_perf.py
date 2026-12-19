@@ -154,7 +154,7 @@ class CleanupPerfTest(CleanerSandboxTest):
             p = download / f"pkg{i}.apk"
             p.write_bytes(b"apk" * (i + 1))
             device_paths.append(f"/storage/emulated/0/Download/pkg{i}.apk")
-        bindir, log = self.wrappers("date")
+        bindir, log = self.wrappers("date", "flock")
         script = self.export("delete", "apkclean", *device_paths)
         script = self.sandbox(script)
         # The Java-generated selection key is base64 of the device path; mirror
@@ -170,8 +170,13 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len([p for p in trash.iterdir() if p.is_file()]), 3)
         for dev in device_paths:
             self.assertFalse((self.sd / "Download" / Path(dev).name).exists())
-        dates = [l for l in log.read_text().splitlines() if l.startswith("date ")]
+        lines = log.read_text().splitlines()
+        dates = [l for l in lines if l.startswith("date ")]
         self.assertEqual(len(dates), 1, dates)
+        # One lock/unlock around the whole selection batch (plus prelude lock/unlock),
+        # not one lock/unlock per selected file.
+        flocks = [l for l in lines if l.startswith("flock ")]
+        self.assertLessEqual(len(flocks), 4, flocks)
 
     # ------------------------------------------------ round 86 inline metadata / bounded hashing
 
@@ -1165,6 +1170,23 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "memtrim")
         self.assertNotIn("awk", script)
         self.assertIn("MemAvailable:", script)
+
+    def test_trash_moves_batch_index_lock_per_worker(self):
+        self.write_cfg("config.md", "回收站=1\n")
+        (self.sd / ".thumbnails" / "bulk").mkdir(parents=True)
+        for i in range(70):
+            (self.sd / ".thumbnails" / "bulk" / f"f{i}.tmp").write_bytes(b"z")
+        bindir, log = self.wrappers("flock")
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=71|0", result.stdout)
+        index = self.index_dir / "index.tsv"
+        records = [l for l in index.read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 70, records)
+        flocks = [l for l in log.read_text().splitlines() if l.startswith("flock ")]
+        # Prelude lock/unlock + one lock/unlock per xargs worker (2 workers for 70 files).
+        self.assertLessEqual(len(flocks), 6, flocks)
 
     def test_trash_moves_append_index_without_full_rewrite(self):
         self.write_cfg("config.md", "回收站=1\n")

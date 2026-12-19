@@ -3271,3 +3271,25 @@
 ### 后续
 
 - 继续性能与清理引擎：检查残留报告/数据库瘦身/缓存排行等剩余逐项外部命令。
+
+## 第 118 轮（2026-12-19）— 主题 A：回收站批量移动按 worker 批量持索引锁
+
+### 改动
+
+1. **拆分 `adgod_trash_move_locked` 与 `adgod_trash_move`，回收站批量移动只按批加锁**
+   - 原先每个回收站移动文件都执行一次 `adgod_lock_index`（`flock`）和一次 `adgod_unlock_index`，70 个文件约 142 次 `flock` 调用。
+   - `adgod_trash_move_locked` 在已持锁下完成安全检查、写前索引、`mv -n`、失败回滚；`adgod_trash_move` 保留原有单文件加锁语义（兼容恢复/清空/安全测试）。
+   - `adgod_rm_list` 回收站分支每个 xargs worker（64 文件）只在循环外加锁一次并调用 locked 版本；`deleteSelectedScript` 回收站分支整批勾选只加锁一次。出错或进程退出时锁随进程释放，失败回滚与写前索引语义不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_trash_moves_batch_index_lock_per_worker`：70 个文件 `STAT=71|0`、70 条索引记录，`flock` 调用 ≤6（旧约 142）。
+   - 扩展现有勾选回收站删除测试：3 个 APK 的 `flock` 调用 ≤4（旧 8）。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**51 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 51、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未在真机 mksh 上验证跨外部命令持锁与并发场景。
+
+### 后续
+
+- 继续性能与清理引擎：检查数据库/归档/勾选扫描剩余子进程开销。

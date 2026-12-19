@@ -292,10 +292,12 @@ public final class Cleaner {
             +   "fi; "
             +   "xargs -0 -n 64 $adgod_p sh -c " + q((trash ? trashShellFunctions() : "")
             +     selectionRecordSplit()
+            +     "if [ \"$ADGOD_TRASH\" = 1 ] && ! adgod_lock_index; then exit 1; fi; "
             +     "i=0; adgod_stamp=''; for r in \"$@\"; do adgod_rec \"$r\"; [ -f \"$f\" ] || continue; " + SKIP_CASE
             +     "if [ \"$ADGOD_TRASH\" = 1 ]; then [ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; "
-            +       "if adgod_trash_move \"$f\" \"$dest\"; then printf \"1 0\\n\"; fi; "
-            +     "else if rm -f \"$f\" 2>/dev/null; then printf \"1 %s\\n\" \"$sz\"; fi; fi; done")
+            +       "if adgod_trash_move_locked \"$f\" \"$dest\"; then printf \"1 0\\n\"; fi; "
+            +     "else if rm -f \"$f\" 2>/dev/null; then printf \"1 %s\\n\" \"$sz\"; fi; fi; done; "
+            +     "if [ \"$ADGOD_TRASH\" = 1 ]; then adgod_unlock_index; fi")
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; "
             + "}; "
             + "adgod_rmdir_list() { adgod_l=$1; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
@@ -453,18 +455,25 @@ public final class Cleaner {
             + "    done < \"$ADGOD_INDEX_FILE\"\n"
             + "    mv -f \"$adgod_drop_tmp\" \"$ADGOD_INDEX_FILE\" || { rm -f \"$adgod_drop_tmp\"; return 1; }\n"
             + "}\n"
-            + "adgod_trash_move() {\n"
+            + "adgod_trash_move_locked() {\n"
             + "    adgod_src=$1; adgod_target=$2\n"
             + "    adgod_pair_safe \"$adgod_target\" \"$adgod_src\" && adgod_parent_safe \"$adgod_src\" || return 1\n"
-            + "    adgod_lock_index || return 1\n"
-            + "    if ! adgod_path_present \"$adgod_src\" || adgod_path_present \"$adgod_target\"; then adgod_unlock_index; return 1; fi\n"
+            + "    if ! adgod_path_present \"$adgod_src\" || adgod_path_present \"$adgod_target\"; then return 1; fi\n"
             + "    # Write-ahead: an interrupted move never leaves an unindexed recycle object.\n"
-            + "    adgod_index_append_locked \"$adgod_target\" \"$adgod_src\" || { adgod_unlock_index; return 1; }\n"
+            + "    adgod_index_append_locked \"$adgod_target\" \"$adgod_src\" || return 1\n"
             + "    if mv -n \"$adgod_src\" \"$adgod_target\" 2>/dev/null && ! adgod_path_present \"$adgod_src\" && adgod_path_present \"$adgod_target\"; then\n"
-            + "        adgod_unlock_index; return 0\n"
+            + "        return 0\n"
             + "    fi\n"
             + "    if adgod_path_present \"$adgod_src\" && ! adgod_path_present \"$adgod_target\"; then adgod_index_drop_record_locked \"$adgod_target\" \"$adgod_src\" || true; fi\n"
-            + "    adgod_unlock_index; return 1\n"
+            + "    return 1\n"
+            + "}\n"
+            + "adgod_trash_move() {\n"
+            + "    adgod_tm_src=$1; adgod_tm_target=$2\n"
+            + "    adgod_lock_index || return 1\n"
+            + "    adgod_trash_move_locked \"$adgod_tm_src\" \"$adgod_tm_target\"\n"
+            + "    adgod_tm_rc=$?\n"
+            + "    adgod_unlock_index\n"
+            + "    return $adgod_tm_rc\n"
             + "}\n"
             + "adgod_consume_index() {\n"
             + "    adgod_mode=$1; adgod_all=$2; n=0; b=0; adgod_failure=0\n"
@@ -1714,7 +1723,7 @@ public final class Cleaner {
         sb.append("ADGOD_ALLOWED=$(cat \"$ADGOD_SELECTION_DIR/allowed\" 2>/dev/null); ADGOD_ALLOWED=\"$ADGOD_LF$ADGOD_ALLOWED$ADGOD_LF\"; ");
         sb.append("adgod_allowed() { case \"$ADGOD_ALLOWED\" in *\"$ADGOD_LF$1$ADGOD_LF\"*) return 0;; *) return 1;; esac; }; ");
         sb.append("n=0; b=0; i=0; adgod_selection_failed=0; ");
-        if (trash) sb.append("adgod_stamp=$(date +%Y%m%d%H%M%S); ");
+        if (trash) sb.append("adgod_stamp=$(date +%Y%m%d%H%M%S); adgod_lock_index || { echo '回收站索引加锁失败' >&2; exit 1; }; ");
         java.util.Set<String> seen = new java.util.HashSet<String>();
         for (String path : paths) {
             String root = selectionRoot(id, path);
@@ -1730,7 +1739,7 @@ public final class Cleaner {
                     : "sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
             if (trash) {
                 sb.append("i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; ");
-                sb.append("if adgod_trash_move \"$f\" \"$dest\"; then n=$((n+1)); printf '已移入回收站 %s\\n' \"$(adgod_disp \"$f\")\"; else adgod_selection_failed=1; printf '移入回收站失败 %s\\n' \"$(adgod_disp \"$f\")\" >&2; fi; ");
+                sb.append("if adgod_trash_move_locked \"$f\" \"$dest\"; then n=$((n+1)); printf '已移入回收站 %s\\n' \"$(adgod_disp \"$f\")\"; else adgod_selection_failed=1; printf '移入回收站失败 %s\\n' \"$(adgod_disp \"$f\")\" >&2; fi; ");
             } else {
                 sb.append(dirs ? "if rm -rf \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then "
                         : "if rm -f \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then ");
@@ -1738,6 +1747,7 @@ public final class Cleaner {
             }
             sb.append("fi; else printf '跳过不再匹配或越界的候选 %s\\n' \"$(adgod_disp \"$f\")\" >&2; fi; ");
         }
+        if (trash) sb.append("adgod_unlock_index; ");
         sb.append("echo \"处理 $n 项, $b 字节\"; echo \"STAT=$n|$b\"; [ \"$adgod_selection_failed\" = 0 ]");
         return sb.toString();
     }
