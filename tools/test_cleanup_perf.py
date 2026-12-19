@@ -2710,5 +2710,44 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertGreaterEqual(len(stat_calls), 6, stat_calls)
 
 
+    def test_round199_delete_selected_dirs_batch_du(self):
+        from test_common import CLEANER
+        source = CLEANER.read_text()
+        self.assertIn("boolean batchDu = !trash && dirs;", source)
+        self.assertIn("boolean batchSize = batchStat || batchDu;", source)
+        self.assertIn(r'xargs -0 -n 64 du -sk -- < \"$adgod_sfile\"', source)
+
+        stale_names = ["com.stale.one", "com.stale.two"]
+        device_paths = []
+        for name in stale_names:
+            d = self.sd / "Android" / "data" / name
+            d.mkdir(parents=True)
+            (d / "payload").write_bytes(b"z" * 16)
+            device_paths.append("/storage/emulated/0/Android/data/" + name)
+        bindir, log = self.wrappers("du")
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'package:com.keep.app\\n'\n")
+        pm.chmod(0o755)
+        script = self.export("delete", "corpse", *device_paths)
+        script = self.sandbox(script)
+        for name, dev in zip(stale_names, device_paths):
+            actual = str(self.sd / "Android" / "data" / name)
+            script = script.replace(base64.b64encode(dev.encode()).decode(),
+                                    base64.b64encode(actual.encode()).decode())
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        import re as _re
+        match = _re.search(r"STAT=(\d+)\|(\d+)", result.stdout)
+        self.assertIsNotNone(match, result.stdout)
+        self.assertEqual(match.group(1), "2")
+        self.assertGreater(int(match.group(2)), 0)
+        for name in stale_names:
+            self.assertFalse((self.sd / "Android" / "data" / name).exists())
+        du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
+        # One batched du in scanList corpse candidates + one in deleteSelectedScript.
+        self.assertEqual(len(du_calls), 2, du_calls)
+        self.assertTrue(any(l.startswith("du -sk -- ") for l in du_calls), du_calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

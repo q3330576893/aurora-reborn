@@ -5357,3 +5357,28 @@
 ### 后续
 
 - 第 199 轮候选：回收站模式/目录勾选删除的批量 du/stat 或 `trashListScript`/`consume_index` 热路径，或 UI 日志格式化。
+
+## 第 199 轮（2026-12-19）— 主题 Cleaner：目录勾选删除批量 du 取大小
+
+### 调研
+
+- 子代理：沿用同日 `subagents/round198/launch.sh` 四路 max 探测结论（配额/余额不可用、omniai 超时），主代理完成。
+- `deleteSelectedScript` 对 `corpse`/`cachetop` 等目录任务在非回收站模式逐选中目录执行 `du -sk "$f"`，每项目录一个 du 子进程；与 round198 普通文件批量 stat 同构，可复用同一 NUL 清单与行数对齐机制改为批量 `du -sk --`。
+
+### 改动
+
+- `Cleaner.java` `deleteSelectedScript`：
+  - 在 `batchStat` 基础上新增 `batchDu = !trash && dirs` 与 `batchSize = batchStat || batchDu`；批量准备阶段目录任务使用 `xargs -0 -n 64 du -sk --`，普通文件仍用 `stat -c %s --`。
+  - 逐项循环对 `batchSize` 都从 FD 7 顺序读取大小行；目录分支命中批量时解析 `du` 输出的 `大小\t路径` 行（非数字按 0，乘 1024），未命中/行数不对齐/读失败时回退原逐目录 `du -sk`；FD 关闭与计数口径保持原样。
+- 测试 `tools/test_cleanup_perf.py` 新增 round199：
+  - 静态断言 `batchDu`/`batchSize` 与批量 du 命令。
+  - 行为回归：fake `pm` 下 2 个残留目录勾选删除，`du` 仅调用 2 次（scanList corpse 候选批 + 删除批），两项均删除且 `STAT=2|...` 字节大于 0。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 111、core_logic 51、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 200 轮候选：`trashListScript` 索引遍历/解码热路径、`trashEmptyScript` 批量清空优化、或 `MainActivity` 文本格式化热路径。
