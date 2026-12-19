@@ -1634,14 +1634,27 @@ public final class Cleaner {
                     + "sed 's/^package://' \"$T/packages\" | tr -d '\\r' | sort -u > \"$T/installed\"; "
                     + "ADGOD_INSTALLED=$(cat \"$T/installed\") || ADGOD_INSTALLED=''; ADGOD_INSTALLED=\"$ADGOD_LF$ADGOD_INSTALLED$ADGOD_LF\"; "
                     + "adgod_is_installed() { case \"$ADGOD_INSTALLED\" in *\"$ADGOD_LF$1$ADGOD_LF\"*) return 0;; *) return 1;; esac; }; "
+                    + ": > \"$T/corpse_dirs\"; "
                     + "for base in '" + SD + "/Android/data' '" + SD + "/Android/obb' /data/data; do "
                     + "[ -d \"$base\" ] || continue; for f in \"$base\"/*; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "
                     + "pkg=${f##*/}; case \"$pkg\" in *.*) ;; *) continue;; esac; "
                     + "case \"$pkg\" in *[!A-Za-z0-9_.]*|android|com.android.*|com.google.android.*) continue;; esac; "
                     + "case \"$pkg\" in .*|*.|*..*) continue;; esac; "
                     + "adgod_is_installed \"$pkg\" && continue; "
-                    + "adgod_du=$(du -sk \"$f\" 2>/dev/null) || adgod_du=''; sz=${adgod_du%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
-                    + item + "done; done; ";
+                    + "printf '%s\\n' \"$f\" >> \"$T/corpse_dirs\"; "
+                    + "done; done; "
+                    // 批量 du：包名合法字符无空白/换行，256 个目录一次 du -sk；
+                    // 输出行数与候选数不一致时（不可读/删除竞态）逐项回退，统计口径不变。
+                    + "if [ -s \"$T/corpse_dirs\" ]; then "
+                    + "xargs -n 256 du -sk 2>/dev/null < \"$T/corpse_dirs\" > \"$T/corpse_sizes\"; "
+                    + "adgod_want=$(wc -l < \"$T/corpse_dirs\"); adgod_got=$(wc -l < \"$T/corpse_sizes\"); "
+                    + "if [ \"$adgod_got\" = \"$adgod_want\" ]; then "
+                    + "while read -r adgod_sz adgod_f; do case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "
+                    + "adgod_emit_item \"$((adgod_sz*1024))\" \"$adgod_f\" || exit 1; done < \"$T/corpse_sizes\"; "
+                    + "else while IFS= read -r adgod_f; do "
+                    + "adgod_du=$(du -sk \"$adgod_f\" 2>/dev/null) || adgod_du=''; adgod_sz=${adgod_du%%[!0-9]*}; "
+                    + "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "
+                    + "adgod_emit_item \"$((adgod_sz*1024))\" \"$adgod_f\" || exit 1; done < \"$T/corpse_dirs\"; fi; fi; ";
         } else if ("dupscan".equals(id)) {
             int minMb = valInt(cfg(c, "scan.md"), "重复最小MB", 1);
             body = selectionFind(SD, "-type f -size +" + minMb + "M", false)

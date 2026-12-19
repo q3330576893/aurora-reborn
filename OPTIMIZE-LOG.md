@@ -3249,3 +3249,25 @@
 ### 后续
 
 - 按轮换进入主题 G：电池与后台，再由子代理并行调研/审查。
+
+## 第 117 轮（2026-12-19）— 主题 A：残留勾选扫描批量 `du -sk`
+
+### 改动
+
+1. **`scanListScript("corpse")` 去除逐包目录一次 `du -sk`**
+   - 原实现对每个疑似残留包目录执行一次 `du -sk "$f"`；包目录多时 `du` 子进程数线性增长。
+   - 改为先把通过包名校验且未安装的目录路径写入临时清单，再由 `xargs -n 256 du -sk` 分批测量；行数与候选数一致时逐个输出 `ADGOD_ITEM_B64`（KB×1024 口径不变），不一致时（不可读/竞态）逐项回退重测，输出协议与顺序保持。
+   - 包名已限制为 `[A-Za-z0-9_.]`，路径不含空白/换行；`$T` 由既有 `selectionTmpInit` 清理。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_corpse_scanlist_batches_du_per_chunk`（9 个候选目录仅 1 次 `du`，大小与 `du -sk` 一致，已安装/系统目录不输出）与 `test_corpse_scanlist_falls_back_when_du_lines_short`（批处理缺行时逐项回退仍输出正确大小）。
+   - 注：本环境子代理 CLI（codex/claude）模型配额已用尽（403），本轮无子代理调研/审查结果。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**50 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 50、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android toybox `du -sk` 多参数输出与大量目录验证。
+
+### 后续
+
+- 继续性能与清理引擎：检查残留报告/数据库瘦身/缓存排行等剩余逐项外部命令。

@@ -386,6 +386,71 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(du_calls), 1, du_calls)
         self.assertFalse(any(l.startswith(("cut ", "tr ")) for l in calls), calls)
 
+    def test_corpse_scanlist_batches_du_per_chunk(self):
+        import subprocess
+        expected = {}
+        for i in range(8):
+            leftover = self.data / "data" / f"com.old{i}.app"
+            leftover.mkdir(parents=True)
+            (leftover / "blob").write_bytes(b"o" * (1100 * 1024))
+            expected[str(leftover)] = int(
+                subprocess.check_output(["du", "-sk", str(leftover)]).split()[0]) * 1024
+        ext = self.sd / "Android" / "data" / "com.ext.old"
+        ext.mkdir(parents=True)
+        (ext / "blob").write_bytes(b"e" * (1200 * 1024))
+        expected[str(ext)] = int(
+            subprocess.check_output(["du", "-sk", str(ext)]).split()[0]) * 1024
+        matched = self.data / "data" / "com.new.app"
+        matched.mkdir(parents=True)
+        (matched / "f").write_bytes(b"n")
+        system = self.data / "data" / "com.android.foo"
+        system.mkdir(parents=True)
+        bindir, log = self.wrappers("du")
+        bindir.mkdir(exist_ok=True)
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\necho package:com.new.app\n")
+        pm.chmod(0o755)
+        result = self.run_script(self.export("scanlist", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        items = {}
+        for line in result.stdout.splitlines():
+            if line.startswith("ADGOD_ITEM_B64\t"):
+                _, sz, enc = line.split("\t")
+                items[base64.b64decode(enc).decode()] = int(sz)
+        self.assertEqual(items, expected)
+        calls = log.read_text().splitlines() if log.exists() else []
+        du_calls = [l for l in calls if l.startswith("du ")]
+        # All candidate dirs go through one xargs batch (9 dirs < 256): one du, not per dir.
+        self.assertEqual(len(du_calls), 1, du_calls)
+
+    def test_corpse_scanlist_falls_back_when_du_lines_short(self):
+        leftover = self.data / "data" / "com.only.app"
+        leftover.mkdir(parents=True)
+        (leftover / "f").write_bytes(b"a" * 4096)
+        bindir, log = self.wrappers("du")
+        bindir.mkdir(exist_ok=True)
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\necho package:com.new.app\n")
+        pm.chmod(0o755)
+        real_du = __import__("shutil").which("du")
+        # First du call (the batch) emits no lines, forcing the per-item fallback.
+        counter = bindir / "batch.count"
+        du = bindir / "du"
+        du.write_text("#!/bin/sh\n"
+                      "if [ ! -f '" + str(counter) + "' ]; then : > '" + str(counter) + "'; exit 0; fi\n"
+                      "exec " + real_du + ' "$@"\n')
+        du.chmod(0o755)
+        result = self.run_script(self.export("scanlist", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = {}
+        for line in result.stdout.splitlines():
+            if line.startswith("ADGOD_ITEM_B64\t"):
+                _, sz, enc = line.split("\t")
+                items[base64.b64decode(enc).decode()] = int(sz)
+        self.assertEqual(set(items), {str(leftover)})
+        self.assertGreater(items[str(leftover)], 0)
+
     def test_corpse_report_du_and_date_parsed_in_shell(self):
         leftover = self.data / "data" / "com.old.app"
         leftover.mkdir(parents=True)
