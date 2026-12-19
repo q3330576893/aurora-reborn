@@ -7763,3 +7763,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 329 轮（2026-12-19）— 主题 E：valInt 空值提前返回
+
+### 改动
+
+- `Cleaner.valInt`：配置值为空时提前返回默认值，避免不必要的 `Integer.parseInt` 异常路径。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

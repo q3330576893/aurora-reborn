@@ -1874,9 +1874,11 @@ public final class Cleaner {
     }
 
     private static int valInt(String text, String key, int def) {
+        String v = val(text, key);
+        if (v.length() == 0) return def;
         try {
-            int v = Integer.parseInt(val(text, key));
-            return v > 0 ? v : def;
+            int n = Integer.parseInt(v);
+            return n > 0 ? n : def;
         } catch (Throwable t) {
             return def;
         }
