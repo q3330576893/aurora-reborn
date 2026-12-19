@@ -786,12 +786,29 @@ public final class Cleaner {
             + "}\n"
             + "adgod_consume_index() {\n"
             + "    adgod_mode=$1; adgod_all=$2; n=0; b=0; adgod_failure=0\n"
+            + "    adgod_use_fast=${adgod_fast_select:-0}; adgod_fast_select=0\n"
             + "    adgod_lock_index || { echo '回收站索引加锁失败' >&2; return 1; }\n"
             + "    adgod_next=$(mktemp \"$ADGOD_INDEX_DIR/.index.XXXXXX\") || { adgod_unlock_index; return 1; }\n"
             + "    adgod_pw=\"$ADGOD_INDEX_DIR/.work.$$.purge\"; adgod_purge=0\n"
             + "    if [ \"$adgod_mode\" = delete ] && : > \"$adgod_pw.d\" 2>/dev/null && : > \"$adgod_pw.r\" 2>/dev/null && : > \"$adgod_pw.m\" 2>/dev/null; then adgod_purge=1; fi\n"
             + "    while IFS= read -r adgod_raw || [ -n \"$adgod_raw\" ]; do\n"
             + "        adgod_keep=1\n"
+            + "        if [ \"$adgod_all\" != 1 ] && [ \"$adgod_use_fast\" = 1 ]; then\n"
+            + "            case \"$adgod_raw\" in\n"
+            + "                ADGOD_TRASH_V2\"$ADGOD_TAB\"*)\n"
+            + "                    adgod_fastrest=${adgod_raw#*\"$ADGOD_TAB\"}\n"
+            + "                    adgod_fastd=${adgod_fastrest%%\"$ADGOD_TAB\"*}\n"
+            + "                    if [ \"$adgod_fastd\" != \"$adgod_fastrest\" ]; then\n"
+            + "                        adgod_fasto=${adgod_fastrest#*\"$ADGOD_TAB\"}\n"
+            + "                        case \"$adgod_fasto\" in *\"$ADGOD_TAB\"*) ;; *)\n"
+            + "                            if ! adgod_selected \"$adgod_fastd$ADGOD_TAB$adgod_fasto\"; then\n"
+            + "                                printf '%s\\n' \"$adgod_raw\" >> \"$adgod_next\" || { rm -f \"$adgod_next\"; adgod_unlock_index; return 1; }\n"
+            + "                                continue\n"
+            + "                            fi;;\n"
+            + "                        esac\n"
+            + "                    fi;;\n"
+            + "            esac\n"
+            + "        fi\n"
             + "        if adgod_parse_index_line \"$adgod_raw\"; then\n"
             + "            dest=$ADGOD_PARSED_DEST; orig=$ADGOD_PARSED_ORIG\n"
             + "            adgod_pick=0\n"
@@ -2415,7 +2432,7 @@ public final class Cleaner {
     /** 只处理权威索引中与勾选路径对精确匹配的条目。 */
     public static String trashSelectedScript(java.util.List<String[]> items, boolean restore) {
         StringBuilder sb = new StringBuilder(trashShellFunctions());
-        sb.append("adgod_selected() { case \"$1\" in ");
+        sb.append("adgod_fast_select=1; adgod_selected() { case \"$1\" in ");
         boolean any = false;
         if (items != null) for (String[] item : items) {
             if (item == null || item.length != 2 || item[0] == null || item[1] == null) continue;

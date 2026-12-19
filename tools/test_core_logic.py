@@ -2265,6 +2265,47 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn("val startedAt = ExportTimeFormat.get().format(Date(sessionStartWallMillis))", source)
         self.assertNotIn('val startedAt = SimpleDateFormat(', source)
 
+    def test_round191_trash_selected_skips_parse_for_unselected_v2_records(self):
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+
+        def device(path: Path) -> str:
+            return "/storage/emulated/0/" + str(path.relative_to(self.sd))
+
+        records = []
+        pairs = []
+        for i in range(40):
+            dest = trash / f"obj{i}"
+            dest.write_text(f"v{i}", encoding="utf-8")
+            orig = self.sd / f"r{i}.txt"
+            records.append(record(dest, orig))
+            pairs.append((dest, orig))
+        index.write_text("".join(records), encoding="utf-8")
+
+        sel_dest, sel_orig = pairs[39]
+        args = ["trashselected", "true", b64(device(sel_dest) + "\u001f" + device(sel_orig))]
+        script = self.java(*args)
+        script = self.sandbox(script)
+        for dest, orig in pairs:
+            script = script.replace(b64(device(dest)), b64(str(dest)))
+            script = script.replace(b64(device(orig)), b64(str(orig)))
+        self.assertIn('adgod_selected "$adgod_fastd$ADGOD_TAB$adgod_fasto"', script)
+        counter = self.root / "parse.count"
+        marker = "adgod_parse_index_line() {"
+        self.assertEqual(script.count(marker), 1)
+        script = script.replace(marker, marker + f"\n    printf 'x' >> '{counter}'", 1)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+        self.assertEqual(sel_orig.read_text(encoding="utf-8"), "v39")
+        self.assertFalse(sel_dest.exists())
+        self.assertEqual(counter.read_text(), "x")
+        kept = [idx for idx in range(39) if (self.sd / f"r{idx}.txt").exists() is False]
+        self.assertEqual(kept, list(range(39)))
+        self.assertEqual(index.read_text(encoding="utf-8"), "".join(records[:39]))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

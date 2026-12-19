@@ -5160,3 +5160,28 @@
 ### 后续
 
 - 第 191 轮候选：`Cleaner` 回收站恢复/永久删除脚本逐条解码或重复父目录实时校验、`deleteSelectedScript` 回收站模式索引编码复用，或 `MainActivity` 摘要父级 `checked.values` 读取范围。
+
+## 第 191 轮（2026-12-19）— 主题 Cleaner：勾选回收站操作跳过未选条目的双重解码
+
+### 调研
+
+- 子代理：沿用同日四路 max 探测结论（配额/余额不可用），主代理完成。
+- `adgod_consume_index` 的勾选恢复/永久删除（`adgod_all=0`）对索引每一行先 `adgod_parse_index_line`，而 V2 记录的 `adgod_parse_index_line` 会对 `dest`/`orig` 各做一次纯 shell Base64 解码（每行两次写临时文件+逐 4 字符循环）；随后 `adgod_index_key` 又直接使用记录里已有的 Base64 字段匹配勾选键。索引较大而只勾选少数条目时，未选中行的解码全部是浪费。
+
+### 改动
+
+- `Cleaner.java`：
+  - `trashSelectedScript` 生成的脚本设置 `adgod_fast_select=1`（消费后自动清零，避免污染同 shell 后续操作的默认行为）。
+  - `adgod_consume_index` 在 `adgod_all != 1 && adgod_use_fast = 1` 时先做 V2 字段快速匹配：格式不合（缺字段/多 TAB）走原路径；未命中的 V2 行直接原样写回新索引并 `continue`，不再解码/校验；命中的行仍走完整 `adgod_parse_index_line` 校验与解码，语义不变。
+  - 未设置该标志的手写/测试 `adgod_selected` 仍走原完整解析路径，兼容旧行为。
+- 测试 `tools/test_core_logic.py`：
+  - 新增 round191：构造 40 条 V2 索引只勾选最后一条恢复，向 `adgod_parse_index_line` 注入计数，断言仅被选中 1 条被解析（原实现 40 条），恢复成功、其余 39 条索引原样保留；静态断言快速匹配使用预存 Base64 键。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（core_logic 47、cleanup_perf 107、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 192 轮候选：`adgod_consume_index` 永久删除批量 `rm -rf` 分支仍对未选中行解码（可复用到 all=1 路径的批量 size 统计优化）、`deleteSelectedScript` 回收站模式索引编码复用、或 `MainActivity` 摘要父级读取范围。
