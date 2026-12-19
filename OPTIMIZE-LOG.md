@@ -6672,3 +6672,30 @@
 ### 后续
 
 - 第 255 轮候选：把单次 awk 预扫描同样用于 `trashListScript` 大索引快路径（替代其 shell 逐行拆分/规范化循环），或继续审计勾选扫描 `selectionWorker` / 解析回退热点。
+
+## 第 255 轮（2026-12-19）— 主题 Cleaner：回收站列表预扫描迁移到单次 awk
+
+### 调研
+
+- 本轮未引入外部代码，主代理本地基准 `trashListScript`：500 条 V2 索引（4 个父目录），短路径与 80 个中文字符长路径。
+- round245/250 的列表快路径仍用 shell `while read` 逐行拆分 V2 字段、调用两次 `adgod_b64_canon`、写 `.tl.b64` 与 `.tl.all` 两个文件；与 round254 修复的恢复/清空预扫描是同一类热点。把预扫描改为单次 awk 可在同一进程内完成全部行校验、字段拆分、补位转换与双文件输出。
+- 仍在 awk 中保持与旧 `adgod_b64_canon` 等价的规范 Base64 校验（字符集、长度 4 倍数、仅尾部最多 2 个 `=`、未用低位为 0），任一行非法即非零退出，列表脚本回退原有逐条循环，输出顺序与过滤协议不变。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `trashListPreAwkScript()`：awk 函数 `canon(s)` 校验规范 Base64；主规则要求 `NF==3 && $1=="ADGOD_TRASH_V2"`，先写原始规范字段到 `all`（`printf "%s\t%s\n", d, o > all`），再剥离 `=` 转 `A` 并追加 `AAAA` 写解码流到 `b64`，END 输出记录数；非法行 `exit 1`。
+  - `trashListScript` 快路径删除 shell 逐行预扫描与 FD5/FD4 写入，改为 `adgod_fast_n=$(awk -F"$ADGOD_TAB" -v b64="$adgod_tl.b64" -v all="$adgod_tl.all" ... "$ADGOD_INDEX_FILE")` 并校验数字/退出码，失败时 `adgod_fast_ok=0` 回退旧逐条循环；其余批量解码、worker、状态校验、awk 过滤、du 与输出逻辑不变。
+- `tools/test_cleanup_perf.py`：
+  - 更新 round245/round250 的静态断言以匹配新的 awk 预扫描实现（行为断言不变）。
+  - 新增 round255：断言 awk 预扫描与双文件输出标记；70 条记录（覆盖三种 padding 长度）末尾追加非规范 Base64 字段记录，断言 awk 拒绝并回退旧循环，69 条合法记录完整列出、非法行跳过、不调用 `base64 -d`、无 `.work.*` 残留。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 157、core_logic 59、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地基准（500 条列表，3 轮取最好）：短路径 0.175s -> 0.115s（约 -34%）；80 个中文字符长路径 0.486s -> 0.249s（约 -49%）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 256 轮候选：优化 `adgod_index_drop_record_locked` / 旧索引迁移路径，或审计 `selectionWorker` 批量编码与 `adgod_index_key` 回退热点，也可把 awk 规范校验函数抽成共享 Java 片段消除两份 awk 脚本重复。

@@ -3955,7 +3955,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         from test_common import record as _record
         script = self.export("trashlist")
         for needle in (
-            'adgod_fast_n=$((adgod_fast_n+1))',
+            'if adgod_fast_n=$(awk -F"$ADGOD_TAB" -v b64="$adgod_tl.b64" -v all="$adgod_tl.all"',
+            'printf "%s\\t%s\\n", d, o > all',
             '[ "$adgod_fast_n" -ge 64 ]',
             'base64 -d < "$adgod_tl.b64" > "$adgod_tl.bin"',
             "tr -s '\\000' '\\000' < \"$adgod_tl.bin\" | xargs -0 -n 256 \"$adgod_self\" -c",
@@ -4140,7 +4141,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         import shutil
         script = self.export("trashlist")
         self.assertIn('.work.$$.tl.all', script)
-        self.assertIn('printf \'%s\\t%s\\n\' "$adgod_fd64" "$adgod_fo64" >&4', script)
+        self.assertIn('printf "%s\\t%s\\n", d, o > all', script)
         self.assertIn('awk -v nrec="$adgod_fast_n"', script)
         self.assertIn('s[na]=="1"', script)
         self.assertNotIn('adgod_fast_seen', script)
@@ -4333,6 +4334,54 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(index.read_text(encoding="utf-8"), bad_rec)
         calls2 = log.read_text().splitlines()
         self.assertEqual(sum(1 for l in calls2 if l.startswith("base64 -d")), 0, calls2)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
+    def test_round255_trash_list_awk_prescan_rejects_noncanonical_and_falls_back(self):
+        import base64 as _b64
+        from test_common import record as _record
+        script = self.export("trashlist")
+        for needle in (
+            'if adgod_fast_n=$(awk -F"$ADGOD_TAB" -v b64="$adgod_tl.b64" -v all="$adgod_tl.all"',
+            'printf "%s\\t%s\\n", d, o > all',
+            'printf "%sAAAA%sAAAA", d, o > b64',
+            'END { if (bad) exit 1; print n }',
+        ):
+            self.assertIn(needle, script)
+
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        records = []
+        expected = []
+        for i in range(70):
+            dest = trash / (("d" * ((i % 3) + 1)) + f"o{i}")
+            dest.write_bytes(b"x" * (i + 1))
+            orig = self.sd / f"list-{i}.txt"
+            records.append(_record(dest, orig))
+            expected.append((str(dest), i + 1))
+        bad_dest = trash / "badcanon"
+        bad_dest.write_bytes(b"bad")
+        bad_orig = self.sd / "badcanon.txt"
+        o64 = _b64.b64encode(str(bad_orig).encode()).decode()
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        body = o64.rstrip("=")
+        pad = len(o64) - len(body)
+        idx = alphabet.index(body[-1])
+        bad_o64 = body[:-1] + alphabet[idx + 1] + "=" * pad
+        bad_rec = f"ADGOD_TRASH_V2\t{_b64.b64encode(str(bad_dest).encode()).decode()}\t{bad_o64}\n"
+        index.write_text("".join(records) + bad_rec, encoding="utf-8")
+        bindir, log = self.wrappers("base64")
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in items]
+        self.assertEqual(decoded, expected)
+        calls = log.read_text().splitlines()
+        self.assertEqual(sum(1 for l in calls if l.startswith("base64 -d")), 0, calls)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
