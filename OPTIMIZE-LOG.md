@@ -3625,3 +3625,20 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 5 项通过（long path 无 tr、fallback tr、失败传播、trash list base64 字段、勾选删除复用大小）。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 62、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 138 轮（2026-12-19）— 主题 A：批量删除失败回退去掉逐项 eval
+
+### 改动
+
+1. **`adgod_rm_list` 非回收站分支用大小字符串代替 `eval`**
+   - 原先 worker 用 `eval "adgod_s$adgod_n=\$sz"` 为每个文件保存大小，批量 `rm -f` 失败回退时再逐项 `eval` 取回，避免临时文件但每文件都有 shell 解析/赋值开销。
+   - 改为把大小按顺序拼进 `adgod_szlist`（数字加空格，路径仍在位置参数中），回退时用参数展开逐个取出，保持批量成功/失败统计口径与删除结果不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 的 `test_rm_list_batches_non_trash_rm_per_worker` 增加断言生成脚本不含 `eval "adgod_s`；批量成功与失败回退测试继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 3 项通过。
+- `tools/test_code_quality.py` 7 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 62、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android shell 验证。

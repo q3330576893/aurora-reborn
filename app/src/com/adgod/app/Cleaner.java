@@ -297,16 +297,16 @@ public final class Cleaner {
             +     "if [ \"$ADGOD_TRASH\" = 1 ] && ! adgod_lock_index; then exit 1; fi; "
             // 非回收站：先筛出可删文件放进位置参数，每个 xargs 批次只调用一次 rm -f；
             // 批量失败（竞态/权限）时逐项回退，缺失项按已删除统计，口径与逐文件一致。
-            +     "i=0; adgod_stamp=''; adgod_left=$#; adgod_n=0; adgod_b=0; "
+            +     "i=0; adgod_stamp=''; adgod_left=$#; adgod_n=0; adgod_b=0; adgod_szlist=''; "
             +     "while [ \"$adgod_left\" -gt 0 ]; do r=$1; shift; adgod_left=$((adgod_left-1)); adgod_rec \"$r\"; [ -f \"$f\" ] || continue; " + SKIP_CASE
             +     "if [ \"$ADGOD_TRASH\" = 1 ]; then [ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; "
             +       "if adgod_trash_move_locked \"$f\" \"$dest\"; then printf \"1 0\\n\"; fi; "
             +     "else set -- \"$@\" \"$f\"; adgod_n=$((adgod_n+1)); adgod_b=$((adgod_b+sz)); "
-            +       "eval \"adgod_s$adgod_n=\\$sz\"; fi; done; "
+            +       "adgod_szlist=\"$adgod_szlist$sz \"; fi; done; "
             +     "if [ \"$ADGOD_TRASH\" = 1 ]; then adgod_unlock_index; "
             +     "elif [ \"$adgod_n\" -gt 0 ]; then "
             +       "if rm -f \"$@\" 2>/dev/null; then printf \"%s %s\\n\" \"$adgod_n\" \"$adgod_b\"; "
-            +       "else adgod_i=0; for f in \"$@\"; do adgod_i=$((adgod_i+1)); eval \"adgod_sz=\\$adgod_s$adgod_i\"; "
+            +       "else adgod_szleft=$adgod_szlist; for f in \"$@\"; do adgod_sz=${adgod_szleft%% *}; adgod_szleft=${adgod_szleft#* }; "
             +         "if [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then printf \"1 %s\\n\" \"$adgod_sz\"; "
             +         "elif rm -f \"$f\" 2>/dev/null; then printf \"1 %s\\n\" \"$adgod_sz\"; fi; done; fi; fi")
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; "

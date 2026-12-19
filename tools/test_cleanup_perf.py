@@ -1486,7 +1486,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         for i, sz in enumerate(sizes):
             (thumbs / f"f{i}.tmp").write_bytes(b"x" * sz)
         bindir, log = self.wrappers("rm")
-        result = self.run_script(self.export("script", "thumbclean"), bindir)
+        script = self.export("script", "thumbclean")
+        self.assertNotIn("eval \"adgod_s", script)
+        result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"STAT=3|{sum(sizes)}", result.stdout)
         self.assertEqual(list(thumbs.iterdir()), [])
