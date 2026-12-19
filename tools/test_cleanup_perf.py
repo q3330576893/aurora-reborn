@@ -5611,11 +5611,12 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn(marker_rm, trash)
         self.assertNotIn("adgod_p='-P 4'", trash)
         self.assertLess(len(trash), 86000)
-        # 预估与勾选删除随配置分派到对应变体。
+        # 预估与勾选删除随配置分派到对应变体；第 280 轮起预估脚本只带预估 worker。
         self.write_cfg("config.md", "回收站=0\n")
         est = self.export("estimate", "scan")
         self.assertNotIn(marker_trash, est)
-        self.assertIn(marker_rm, est)
+        self.assertNotIn(marker_rm, est)
+        self.assertIn("= 1 ]; then while IFS= read -r adgod_sz; do f=$1; shift;", est)
         self.assertIn("adgod_p='-P 4'", est)
         del_plain = self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")
         self.assertNotIn(marker_trash, del_plain)
@@ -5796,7 +5797,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 预估分支只在可能以 ADGOD_EST=1 运行的脚本（分析/预估）里注入；
         # 执行脚本固定 ADGOD_EST=0，adgod_rm_list/adgod_rmdir_list/adgod_mv_list
         # 的预估 worker 不再注入。
-        est_rm = 'ADGOD_EST" = 1 ]; then ADGOD_RM_TMP="$T" ADGOD_RM_RES="$adgod_r"'
+        est_rm = "= 1 ]; then while IFS= read -r adgod_sz; do f=$1; shift;"
         est_rmdir = "adgod_rcn="
         est_mv = 'adgod_countv "$adgod_l"'
         exec_tasks = ("scan", "memtrim", "logcat", "app", "system", "wx", "qq",
@@ -5967,6 +5968,67 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(ee.returncode, 0, ee.stderr)
         self.assertTrue(ins.exists())
         self.assertIn("STAT=1|0", ee.stdout)
+
+
+    def test_round280_estimate_scripts_drop_execute_workers(self):
+        # 预估/分析脚本恒 ADGOD_EST=1：只保留三张列表函数的预估 worker，
+        # 删除/移动执行 worker 与 uniqueMvFunction 定义不再注入。
+        exec_workers = (
+            'adgod_pf="$ADGOD_RM_TMP/rm.$$"',  # adgod_rm_list 删除 worker
+            "adgod_rdn=",                      # adgod_rmdir_list 执行 worker
+            "adgod_mc=0",                      # adgod_mv_list 执行 worker
+            "adgod_unique_dest() {",           # 只为执行 worker 服务
+        )
+        for trash in ("0", "1"):
+            self.write_cfg("config.md", f"回收站={trash}\n")
+            # 预估脚本不带任何执行 worker。
+            for task in ("trash1", "scan", "empty", "emptydir", "guilei", "mover", "logcat", "sjk"):
+                est = self.export("estimate", task)
+                for mark in exec_workers:
+                    self.assertNotIn(mark, est, f"{task}:{trash}:{mark}")
+                self.assertIn("ADGOD_EST=1; ADGOD_TAG='[分析] '; ", est, f"{task}:{trash}")
+            # 分析/勾选任务脚本也是 est，同样清理。
+            for task in ("dupscan", "apkclean", "oldfile", "cachetop", "brokenlink"):
+                script = self.export("script", task)
+                for mark in exec_workers:
+                    self.assertNotIn(mark, script, f"{task}:{trash}:{mark}")
+        self.write_cfg("config.md", "回收站=0\n")
+        for trash in ("0",):
+            # 执行脚本仍保留各自需要的执行 worker。
+            scan = self.export("script", "scan")
+            self.assertIn(exec_workers[0], scan)
+            empty = self.export("script", "empty")
+            self.assertIn(exec_workers[1], empty)
+            self.assertIn(exec_workers[3], empty)
+            guilei = self.export("script", "guilei")
+            self.assertIn(exec_workers[2], guilei)
+            self.assertIn(exec_workers[3], guilei)
+            # 批量恒为执行脚本。
+            batch = self.export("batch", "scan", "empty", "guilei")
+            for mark in exec_workers:
+                self.assertIn(mark, batch, mark)
+            delete = self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")
+            self.assertIn(exec_workers[0], delete)
+        # 体积：预估脚本去掉执行 worker 后大幅缩小。
+        self.write_cfg("config.md", "回收站=0\n")
+        self.assertLess(len(self.export("estimate", "scan")), 7200)
+        self.assertLess(len(self.export("estimate", "trash1")), 20000)
+        self.assertLess(len(self.export("estimate", "emptydir")), 6600)
+        self.assertLess(len(self.export("estimate", "guilei")), 6000)
+        self.assertLess(len(self.export("script", "dupscan")), 8300)
+
+        # 行为：预估只统计不删除，执行删除。
+        (self.sd / "tmp").mkdir(parents=True, exist_ok=True)
+        f = self.sd / "tmp" / "est280.tmp"
+        f.write_bytes(b"z" * 25)
+        e = self.run_script(self.export("estimate", "scan"))
+        self.assertEqual(e.returncode, 0, e.stderr)
+        self.assertTrue(f.exists())
+        self.assertIn("STAT=1|25", e.stdout)
+        s = self.run_script(self.export("script", "scan"))
+        self.assertEqual(s.returncode, 0, s.stderr)
+        self.assertFalse(f.exists())
+        self.assertIn("STAT=1|25", s.stdout)
 
 
 if __name__ == "__main__":

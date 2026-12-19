@@ -7334,3 +7334,30 @@
 ### 后续
 
 - 第 280 轮候选：`adgod_countv`/`adgod_sum_count`/`uniqueMvFunction` 前奏定义按任务裁剪（仅 sjk/guilei/mover 等使用）；`trash` 模式脚本仍内嵌两份 `trashCoreFunctions`（顶层 + worker），可评估私有目录文件 source 去重（约 20KB+）；分析/勾选任务前奏仅走 `adgod_rm_list` 预估分支，可进一步裁剪 execute worker（`rmListDeleteBody` 约 10KB）与 `trashCoreFunctions`/`uniqueMvFunction` 等不可达定义；也可转向玻璃渲染/定时后台/UI 主题轮换。
+
+## 第 280 轮（2026-12-19）— 主题 Cleaner：预估/分析脚本去掉不可达的执行 worker
+
+### 调研
+
+- 第 278/279 轮把预估分叉裁剪到前奏与任务体后，`est=true` 脚本（`estimate` 与分析/勾选任务）里 `adgod_rm_list`/`adgod_rmdir_list`/`adgod_mv_list` 仍同时携带 `if [ "$ADGOD_EST" = 1 ]; then <预估>; return 0; fi;` 之后的整套执行 worker：`rmListBatchBody(false)` 的删除 worker（约 4.5KB）、`adgod_rmdir_list` 的 rmdir 爬升 worker（约 3.5KB）、`adgod_mv_list` 的移动 worker（约 3KB，含内嵌 `uniqueMvFunction`）。
+- 但 est 脚本在调用任何函数前就固定 `ADGOD_EST=1`，三个函数的预估分支都以 `return 0` 结束，执行 worker 永不可达；`uniqueMvFunction()` 定义只被这些执行 worker 与 `sortScript` 非预估分支调用，est 脚本也无需定义。
+- 因此 est 前奏只注入各自预估 worker，执行前奏保持原样（第 280 轮前已有全部回归覆盖执行路径）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `preludeCore(trash, white, est)`：`est=true` 时 `adgod_unique_dest` 不再定义；`adgod_rm_list` 只输出预估 worker + `return 0`（不再包 `if [ "$ADGOD_EST" = 1 ]` 也不再追加执行 worker）；`adgod_rmdir_list` 只输出计数 worker + 求和 + `return 0`；`adgod_mv_list` 只输出 `adgod_countv` 计数 + `return 0`。`est=false` 分支行为不变。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round280_estimate_scripts_drop_execute_workers`：两种回收站配置下 `estimate`（trash1/scan/empty/emptydir/guilei/mover/logcat/sjk）与分析/勾选脚本（dupscan/apkclean/oldfile/cachetop/brokenlink）均不含删除/rmdir/mv 执行 worker 与 `adgod_unique_dest() {` 定义且保留 `ADGOD_EST=1; ADGOD_TAG='[分析] '; `；执行脚本、批处理、勾选删除脚本仍保留各自 worker；体积上限 estimate scan < 7.2KB、trash1 < 20KB、emptydir < 6.6KB、guilei < 6KB、dupscan < 8.3KB；动态验证 estimate scan 只计数不删、script scan 删除。
+  - 更新两处旧断言：`test_round275_rm_list_specialized_per_trash_variant`（estimate scan 改为断言不含删除 worker、含预估 worker）、`test_round278_estimate_branch_only_in_estimate_scripts`（est 标记改为 `= 1 ]; then while IFS= read -r adgod_sz; do f=$1; shift;`）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 190、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 279 轮后 → 本轮）：estimate trash1 41,649→19,209（-22,440，约 -54%）；estimate scan 11,681→7,043；estimate emptydir 13,177→6,453；estimate guilei 13,552→5,823；estimate mover 13,563→5,834；estimate sjk 10,360→5,722；estimate f2fs 9,561→4,923；estimate dbvacuum 10,058→5,420；estimate memtrim 9,553→4,915；estimate dex2 10,565→5,927；estimate logcat 10,401→5,763。执行脚本不变。
+- 所有任务 script/estimate 导出脚本经 `sh -n` 语法检查通过（两种回收站配置 × 27 任务）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 281 轮候选：执行脚本前奏里 `adgod_countv`/`adgod_sum_count`/`findPrintfProbeFunction` 等定义按任务裁剪；`trash` 模式脚本仍内嵌两份 `trashCoreFunctions`（顶层 + worker 内嵌，约 20KB+），可评估把函数定义写入 `$T` 私有文件后由 worker `.` source 去重（需核实 mksh/toybox sh 兼容与 FD 限制）；`adgod_rm_list` 预估 worker 的 `rmListBatchBody(true)` 里也内嵌 `skipCase(white)`（trash1 预估约 4.5KB 白名单块，可评估白名单仅用规范化前缀较简化版）；也可转向玻璃渲染/定时后台/UI 主题轮换。

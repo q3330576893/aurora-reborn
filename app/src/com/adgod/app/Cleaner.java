@@ -603,7 +603,8 @@ public final class Cleaner {
             + "ADGOD_EST=${ADGOD_EST:-0}; ADGOD_TAG=${ADGOD_TAG:-}; " + trashInit
             + "ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; "
             + (trash ? trashCoreFunctions() + "adgod_lock_index || exit 1; adgod_unlock_index; " : "")
-            + uniqueMvFunction()
+            // adgod_unique_dest 只被删除/移动 worker 的非预估分支调用，预估脚本不需要定义。
+            + (est ? "" : uniqueMvFunction())
             + findPrintfProbeFunction()
             + tabVar()
             + "adgod_sumv() { adgod_n=0; adgod_b=0; while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; case \"$adgod_y\" in ''|*[!0-9]*) adgod_y=0;; esac; adgod_n=$((adgod_n+adgod_x)); adgod_b=$((adgod_b+adgod_y)); done < \"$1\" 2>/dev/null; ADGOD_SUM_N=$adgod_n; ADGOD_SUM_B=$adgod_b; }; "
@@ -621,26 +622,26 @@ public final class Cleaner {
             :   "adgod_p=''; "
             +       "if [ -z \"${ADGOD_XARGS_P:-}\" ]; then if printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then ADGOD_XARGS_P=1; else ADGOD_XARGS_P=0; fi; fi; "
             +       "[ \"$ADGOD_XARGS_P\" = 1 ] && adgod_p='-P 4'; ")
-            // 预估分支（含仅预估可达的 rmListBatchBody(true)）只在可能以 ADGOD_EST=1 运行的
-            // 脚本（分析/预估）里注入；执行脚本固定 ADGOD_EST=0。
-            +   (est ? "if [ \"$ADGOD_EST\" = 1 ]; then "
-            +     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 "
+            // 预估/分析脚本恒 ADGOD_EST=1，只注入预估 worker（删除/回收站 worker 不可达）；
+            // 执行脚本固定 ADGOD_EST=0，只注入执行 worker。
+            +   (est
+            ?   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 "
             +     (trash ? "" : "$adgod_p ") + "sh -c " + q(rmListBatchBody(true, white))
             +     " sh < \"$adgod_l\" 2>/dev/null; return 0; "
-            +   "fi; " : "")
-            +   (trash
+            :   (trash
             ?     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 sh -c "
             +       q(trashCoreFunctions() + trashMoveBatchBody(white))
             +       " sh < \"$adgod_l\" 2>/dev/null; "
             :     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 $adgod_p sh -c "
             +       q(rmListBatchBody(false, white))
-            +       " sh < \"$adgod_l\" 2>/dev/null; ")
+            +       " sh < \"$adgod_l\" 2>/dev/null; "))
             + "}; "
             + "adgod_rmdir_list() { ADGOD_LIST_COUNT=0; adgod_l=$1; [ -s \"$adgod_l\" ] || return 0; "
-            +   (est ? "if [ \"$ADGOD_EST\" = 1 ]; then ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + "adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + whiteSkip(white)
+            +   (est
+            ?   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + "adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + whiteSkip(white)
             +     "adgod_rcn=$((adgod_rcn+1)); done; if [ \"$adgod_rcn\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_rcn\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_rcn\"; fi") + " sh < \"$adgod_l\" 2>/dev/null; "
-            +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; return 0; fi; " : "")
-            +   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + "adgod_rdn=0; adgod_tmp=$1; shift; adgod_rd=\"$adgod_tmp/rd.$$\"; adgod_rm=\"$adgod_tmp/rdm.$$\"; adgod_idx=0; "
+            +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; return 0; "
+            :   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + "adgod_rdn=0; adgod_tmp=$1; shift; adgod_rd=\"$adgod_tmp/rd.$$\"; adgod_rm=\"$adgod_tmp/rdm.$$\"; adgod_idx=0; "
             +     "if : > \"$adgod_rd\" 2>/dev/null && : > \"$adgod_rm\" 2>/dev/null; then exec 6>> \"$adgod_rd\"; exec 7>> \"$adgod_rm\"; "
             +       "for d in \"$@\"; do adgod_idx=$((adgod_idx+1)); [ -d \"$d\" ] || continue; f=$d; " + RMDIR_SKIP_CASE + whiteSkip(white)
             +       "if printf '%s\\0' \"$d\" >&6 2>/dev/null && printf '%s\\n' \"$adgod_idx\" >&7 2>/dev/null; then :; "
@@ -657,11 +658,12 @@ public final class Cleaner {
             +     "else for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + whiteSkip(white) + "rmdir \"$d\" 2>/dev/null && adgod_rdn=$((adgod_rdn+1)); done; fi; "
             +     "if [ \"$adgod_rdn\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_rdn\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_rdn\"; fi")
             +     " sh \"$T\" < \"$adgod_l\" 2>/dev/null; "
-            +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; "
+            +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; ")
             + "}; "
             + "adgod_mv_list() { ADGOD_LIST_COUNT=0; adgod_l=$1; adgod_d=$2; [ -s \"$adgod_l\" ] || return 0; "
-            +   (est ? "if [ \"$ADGOD_EST\" = 1 ]; then adgod_countv \"$adgod_l\"; ADGOD_LIST_COUNT=$ADGOD_COUNT; return 0; fi; " : "")
-            +   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + uniqueMvFunction()
+            +   (est
+            ?   "adgod_countv \"$adgod_l\"; ADGOD_LIST_COUNT=$ADGOD_COUNT; return 0; "
+            :   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + uniqueMvFunction()
             +     "dst=$1; shift; adgod_mc=0; adgod_fast=\"$T/mvfast.$$\"; adgod_fcnt=0; adgod_fopen=0; "
             +     ": > \"$adgod_fast\" 2>/dev/null && adgod_fopen=1; "
             +     "if [ \"$adgod_fopen\" = 1 ]; then exec 6>> \"$adgod_fast\"; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
@@ -685,7 +687,7 @@ public final class Cleaner {
             +     "rm -f \"$adgod_fast\" \"$adgod_fast.c\" 2>/dev/null; "
             +     "if [ \"$adgod_mc\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_mc\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_mc\"; fi")
             +     " sh \"$adgod_d\" < \"$adgod_l\" 2>/dev/null; "
-            +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; "
+            +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; ")
             + "}; ";
     }
 
