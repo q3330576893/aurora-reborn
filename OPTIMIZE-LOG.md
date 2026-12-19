@@ -7628,3 +7628,14 @@
 
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - `git diff --check` 通过。
+
+## 第 317 轮（2026-12-19）— 主题 E：黑名单去重改用 HashSet
+
+### 改动
+
+- `Cleaner.trashScript`：额外黑名单去重改用 `HashSet`，避免 `ArrayList.contains`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。

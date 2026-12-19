@@ -1322,6 +1322,7 @@ public final class Cleaner {
             String d = junk.get(i);
             if (isWhitePrepared(whiteLower, whitePrefix, d) && !isDataLocalTmpPath(d)) junk.remove(i);
         }
+        java.util.Set<String> junkSet = new java.util.HashSet<String>(junk);
         List<String> extra = readList(cfg(c, "blacklist.md", cfgCache));
         for (String e : extra) {
             if (!safeJunkPath(e)) continue;
@@ -1329,7 +1330,7 @@ public final class Cleaner {
                 if (!safeGlobPath(e)) continue;
             }
             if (isWhitePrepared(whiteLower, whitePrefix, e)) continue;
-            if (!junk.contains(e)) junk.add(e);
+            if (junkSet.add(e)) junk.add(e);
         }
         boolean needsDedupe = trashNeedsDedupe(junk);
 
