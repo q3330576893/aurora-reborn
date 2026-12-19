@@ -7238,3 +7238,15 @@
 - `tools/test_core_logic.py` 60 tests OK。
 - `tools/test_security_safety.py` 12 tests OK。
 - `git diff --check` 通过。
+
+## 第 282 轮（2026-12-19）— 主题 E：hasUnsafePathComponents 单遍字符扫描
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：改为单遍字符扫描检测 `//` 与 `.`/`..` 段，避免 `indexOf` 与多段索引。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

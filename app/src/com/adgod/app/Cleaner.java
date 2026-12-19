@@ -1861,17 +1861,19 @@ public final class Cleaner {
     }
 
     private static boolean hasUnsafePathComponents(String s) {
-        if (s.indexOf("//") >= 0) return true;
         int len = s.length();
-        int start = 0;
-        while (start <= len) {
-            int end = s.indexOf('/', start);
-            if (end < 0) end = len;
-            int partLen = end - start;
-            if (partLen == 1 && s.charAt(start) == '.') return true;
-            if (partLen == 2 && s.charAt(start) == '.' && s.charAt(start + 1) == '.') return true;
-            if (end == len) break;
-            start = end + 1;
+        for (int i = 1; i < len; i++) {
+            if (s.charAt(i) == '/' && s.charAt(i - 1) == '/') return true;
+        }
+        int segStart = 0;
+        for (int i = 0; i <= len; i++) {
+            if (i == len || s.charAt(i) == '/') {
+                int segLen = i - segStart;
+                if (segLen == 1 && s.charAt(segStart) == '.') return true;
+                if (segLen == 2 && s.charAt(segStart) == '.' && segStart + 1 < len
+                        && s.charAt(segStart + 1) == '.') return true;
+                segStart = i + 1;
+            }
         }
         return false;
     }
