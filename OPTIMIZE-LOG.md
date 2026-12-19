@@ -3160,3 +3160,24 @@
 ### 后续
 
 - 按轮换进入主题 B：玻璃 GPU 渲染，先审查底栏/页面 backdrop 录制层与 `recordingCanvasModifier` padding 是否有可验证的收紧空间。
+
+## 第 113 轮（2026-12-19）— 主题 B：收紧底栏录制层纵向 padding
+
+### 改动
+
+1. **`recordingCanvasModifier` 的 `padY` 从 `opticalInset` 收紧为按底栏缩放上界计算**
+   - 原先 padY 使用 `geometry.opticalInset`（`height * 0.145 + 9dp`，约 0.28H），远大于录制层实际内容：Layer 1 只有按 `baseExpansionY = 0.045` 缩放的基础胶囊，Layer 2 的标签与徽标（徽标顶部 0.1675H、底部 0.4185H，且 sp 由 px 换算，不受系统字体缩放影响）都留在底栏高度内。
+   - 改为 `ceil(baseHeightPx * (baseExpansionY * 0.5f) + 3.dp)`：0.0225H 覆盖缩放，3dp 覆盖抗锯齿与取整。`padX`、录制内容、绘制顺序、镜头 shader 与层尺寸的横向范围不变。
+   - 按 308~422dp 宽度 × 2~3.5x 密度估算，两个录制层（base/labels）纵向面积最多减少约 29%。
+2. **回归测试**
+   - `tools/test_glass_render.py` 新增 `test_recording_layer_padding_covers_content_and_shrinks_area`：静态断言 padY 不再使用 `opticalInset` 且使用新公式；数值检查缩放后胶囊半高与徽标上下界都落在新 padding 内，并验证各几何下录制层面积减少到旧值 80% 以下。
+
+### 验证结果
+
+- `python3 tools/test_glass_render.py`：**ALL PASS**（max area saving 29.3%）。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 10、`test_cleanup_perf` 48、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 77。
+- `git diff --check` 通过。未构建 APK、未在真机/模拟器查看底栏镜头动画；本轮为静态/数值与模拟检查，不代表真机帧时间实测。
+
+### 后续
+
+- 按轮换进入主题 C：安全与正确性，优先检查 `openTrash`/`trashListScript` 坏索引行处理与删除输出中文件名伪造 `STAT=` 统计的问题。

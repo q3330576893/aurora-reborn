@@ -365,7 +365,11 @@ internal fun LiquidBottomTabs(
         val bodyH = constraints.maxHeight.takeIf { it != Constraints.Infinity }
             ?: geometry.height.roundToPx()
         val padX = ceil(bodyWidth * 0.08f + dimensions.maxPanelShift).toInt().coerceAtLeast(0)
-        val padY = ceil(geometry.opticalInset.toPx()).toInt().coerceAtLeast(0)
+        // Recorded layers only hold the base capsule and the tab row. The base scale
+        // adds baseExpansionY/2 per side; labels and badges stay inside body height.
+        // 3dp covers anti-aliasing and rounding; opticalInset was ~6x larger than needed.
+        val padY = ceil(baseHeightPx * (geometry.baseExpansionY * 0.5f) + 3.dp.toPx())
+            .toInt().coerceAtLeast(0)
         val child = measurable.measure(Constraints.fixed(bodyW + padX * 2, bodyH + padY * 2))
         layout(bodyW, bodyH) { child.place(-padX, -padY) }
     }

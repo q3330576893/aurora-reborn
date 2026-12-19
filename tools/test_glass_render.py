@@ -702,6 +702,43 @@ def test_selection_recomposition_scoping():
     assert "state.trashChecked.getOrElse(i)" in trash_summary
 
 
+def test_recording_layer_padding_covers_content_and_shrinks_area():
+    source = BOTTOM_TABS.read_text()
+    record = extract_kotlin_block(source, "fun recordingCanvasModifier()")
+    assert "geometry.opticalInset" not in record, "recording pad still uses opticalInset"
+    assert "val padY = ceil(baseHeightPx * (geometry.baseExpansionY * 0.5f) + 3.dp.toPx())" in record
+    # Label/badge vertical placement inside the tab row (all in baseHeight units):
+    # pill inset 0.072, content 0.856, label box height max(label 0.375, badge 0.215+2*0.018),
+    # badge offset -0.145 from the label box top.
+    badge_top = 0.072 + (0.856 - 0.375) / 2 - 0.145
+    badge_bottom = badge_top + 0.215 + 2 * 0.018
+    assert badge_top > 0.0 and badge_bottom < 1.0
+    worst = 0.0
+    for strip in (308.0, 360.0, 411.4, 422.0):
+        effective = min(max(strip, 308.0), 422.0)
+        h_dp = min(effective * (0.9 / 5.766), strip * (0.9 / 5.766))
+        body_w_dp = h_dp * 4.58
+        for density in (2.0, 2.5, 3.0, 3.5):
+            h_px = h_dp * density
+            old_pad_y = math.ceil((h_dp * 0.145 + 9.0) * density)
+            new_pad_y = math.ceil(h_px * (0.045 * 0.5) + 3.0 * density)
+            # Base capsule scales by up to 1.045 around the body center.
+            scaled_half = h_px * 0.5 * 1.045
+            assert new_pad_y >= scaled_half - h_px * 0.5 + 1.0
+            # Badge/label stay vertically inside the unscaled body even after scale.
+            for y in (badge_top, badge_bottom):
+                center_dist = abs(y - 0.5) * h_px * 1.045
+                assert center_dist <= h_px * 0.5 + new_pad_y
+            pad_x_dp = body_w_dp * 0.08 + h_dp * 0.055
+            width = body_w_dp * density + 2 * math.ceil(pad_x_dp * density)
+            old_area = width * (h_px + 2 * old_pad_y)
+            new_area = width * (h_px + 2 * new_pad_y)
+            saving = 1.0 - new_area / old_area
+            worst = max(worst, saving)
+            assert new_area < old_area * 0.8, (strip, density, old_area, new_area)
+    return worst
+
+
 def main():
     results = []
     info = test_lens_padding_covers_samples()
@@ -722,6 +759,8 @@ def main():
     results.append("dominantStage allocation-free chain: ok")
     test_button_transform_memo()
     results.append("button transform memo: ok")
+    saving = test_recording_layer_padding_covers_content_and_shrinks_area()
+    results.append(f"recording layer padding: max area saving {saving:.1%}, content covered: ok")
     for line in results:
         print(line)
     print("ALL PASS")
