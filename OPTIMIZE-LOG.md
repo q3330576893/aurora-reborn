@@ -7973,3 +7973,14 @@
 - `tools/test_core_logic.py` 60 tests OK。
 - `tools/test_security_safety.py` 12 tests OK。
 - `git diff --check` 通过。
+
+## 第 347 轮（2026-12-19）— 主题 E：readList/val 原生 startsWith
+
+### 改动
+
+- `Cleaner.val`、`readList`：注释/等号/减号判定改用 `startsWith`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

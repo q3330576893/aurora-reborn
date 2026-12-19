@@ -1852,7 +1852,7 @@ public final class Cleaner {
             String line = raw;
             if (line.length() > 0 && (line.charAt(0) <= ' ' || line.charAt(line.length() - 1) <= ' '))
                 line = trimSubstring(line, 0, line.length());
-            if (line.length() > 0 && line.charAt(0) == '#') continue;
+            if (line.startsWith("#")) continue;
             int eq = line.indexOf('=');
             if (eq < 0) eq = line.indexOf('＝');
             if (eq < 0) continue;
@@ -1880,15 +1880,14 @@ public final class Cleaner {
             if (s.length() > 0 && (s.charAt(0) <= ' ' || s.charAt(s.length() - 1) <= ' '))
                 s = trimSubstring(s, 0, s.length());
             if (s.length() == 0) continue;
-            char first = s.charAt(0);
-            if (first == '#' || first == '=') continue;
+            if (s.startsWith("#") || s.startsWith("=")) continue;
             int eq = s.indexOf('=');
             if (eq > 0 && (trimmedKeyEquals(s, eq, "开启") || trimmedKeyEquals(s, eq, "开关"))) {
                 String v = trimSubstring(s, eq + 1, s.length());
                 if (!"1".equals(v)) break;
                 continue;
             }
-            if (first == '-') s = trimSubstring(s, 1, s.length());
+            if (s.startsWith("-")) s = trimSubstring(s, 1, s.length());
             if (s.length() > 0) l.add(s);
         }
         return l;
