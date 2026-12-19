@@ -1774,13 +1774,30 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertFalse(p.exists())
         self.assertTrue(note.exists())
         self.assertIn("跳过不再匹配或越界的候选", result.stderr)
+        self.assertNotIn("grep -Fxq", script)
+        self.assertIn("ADGOD_SCAN_COMPLETE=0", script)
         calls = log.read_text().splitlines() if log.exists() else []
-        # Only the one-shot scan-complete marker check uses grep; selected-path
-        # allowed membership is matched in shell memory without awk/cat.
-        self.assertEqual(len(calls), 1, calls)
-        self.assertIn("ADGOD_SCAN_DONE", calls[0])
-        self.assertFalse(any(l.startswith("awk ") for l in calls), calls)
-        self.assertFalse(any(l.startswith("cat ") for l in calls), calls)
+        # Scan-complete marker check is merged into the shell allowed-list loop;
+        # no grep/awk/cat is spawned at all.
+        self.assertEqual(calls, [], calls)
+
+    def test_delete_selected_requires_complete_marker_in_merged_loop(self):
+        download = self.sd / "Download"
+        download.mkdir()
+        p = download / "a.apk"
+        p.write_bytes(b"apk")
+        dev = "/storage/emulated/0/Download/a.apk"
+        script = self.export("delete", "apkclean", dev)
+        script = self.sandbox(script)
+        old = base64.b64encode(dev.encode()).decode()
+        new = base64.b64encode(str(p).encode()).decode()
+        script = script.replace(old, new)
+        self.assertIn("printf 'ADGOD_SCAN_DONE\\n'", script)
+        broken = script.replace("printf 'ADGOD_SCAN_DONE\\n'", ":")
+        result = self.run_script(broken)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("候选复验不完整", result.stderr)
+        self.assertTrue(p.exists())
 
     def test_delete_selected_caches_root_realpath(self):
         download = self.sd / "Download"

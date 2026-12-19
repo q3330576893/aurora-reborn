@@ -4159,3 +4159,20 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 缓存排行勾选扫描相关 3 项通过，退出码 0。
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 170 轮（2026-12-19）— 主题 A：勾选删除复验合并完成标记检查与候选解析，去掉 grep 与重复读文件
+
+### 改动
+
+1. **`deleteSelectedScript` 把 `grep -Fxq 'ADGOD_SCAN_DONE'` 合并进候选允许表循环**
+   - 原先先 `grep -Fxq` 检查完成标记，再另起 `while read` 循环读取同一文件收集 `ADGOD_ALLOWED`，等于两次启动进程/两次读文件。
+   - 改为单次 `while IFS= read -r` 循环：`case` 分支同时识别 `ADGOD_SCAN_DONE`（置 `ADGOD_SCAN_COMPLETE=1`）与 `ADGOD_ITEM_B64` 候选行；循环后校验 `[ "$ADGOD_SCAN_COMPLETE" = 1 ] || 报错退出`。完成标记不完整时仍拒绝整批且退出非零，语义不变。
+2. **回归测试**
+   - 更新 `test_delete_selected_checks_allowed_in_shell_without_per_path_grep`：断言脚本不含 `grep -Fxq`、含 `ADGOD_SCAN_COMPLETE=0`，且 `grep`/`awk`/`cat` 包装器调用数为 0。
+   - 新增 `test_delete_selected_requires_complete_marker_in_merged_loop`：移除扫描完成标记输出后，删除脚本非零退出、报“候选复验不完整”，候选文件保留。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过，退出码 0。
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。未做真机 Android shell 验证。

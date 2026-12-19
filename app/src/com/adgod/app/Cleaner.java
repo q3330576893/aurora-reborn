@@ -1911,17 +1911,18 @@ public final class Cleaner {
         sb.append("ADGOD_SELECTION_DIR=$(mktemp -d /data/local/tmp/.adgod-delete.XXXXXX 2>/dev/null) || ADGOD_SELECTION_DIR=$(mktemp -d /tmp/.adgod-delete.XXXXXX) || exit 1; ");
         sb.append("trap 'rm -rf \"$ADGOD_SELECTION_DIR\"' EXIT; trap 'exit 1' HUP INT TERM; ");
         sb.append("if ( ").append(scanListScript(c, id)).append(" ) > \"$ADGOD_SELECTION_DIR/current\"; then :; else echo '候选复验失败，未处理文件' >&2; exit 1; fi; ");
-        sb.append("grep -Fxq 'ADGOD_SCAN_DONE' \"$ADGOD_SELECTION_DIR/current\" || { echo '候选复验不完整' >&2; exit 1; }; ");
-        // 用 shell 参数展开提取候选清单里的 Base64 路径与大小，省掉每轮 awk + cat，
+        // 用 shell 参数展开同时完成完成标记校验与候选清单解析：一次读文件同时收集
+        // 允许项并识别 ADGOD_SCAN_DONE，省掉单独一次 grep 与一次文件重读；
         // 并复用扫描阶段已算出的大小（文件来自 find -printf，目录来自批量 du），
         // 删除时不再逐文件 stat / 逐目录 du。
-        sb.append("ADGOD_ALLOWED=''; while IFS= read -r adgod_l; do ");
-        sb.append("case \"$adgod_l\" in ADGOD_ITEM_B64\"$ADGOD_TAB\"*\"$ADGOD_TAB\"*) ");
+        sb.append("ADGOD_ALLOWED=''; ADGOD_SCAN_COMPLETE=0; while IFS= read -r adgod_l; do ");
+        sb.append("case \"$adgod_l\" in ADGOD_SCAN_DONE) ADGOD_SCAN_COMPLETE=1;; ADGOD_ITEM_B64\"$ADGOD_TAB\"*\"$ADGOD_TAB\"*) ");
         sb.append("adgod_r=${adgod_l#*\"$ADGOD_TAB\"}; adgod_sz=${adgod_r%%\"$ADGOD_TAB\"*}; ");
         sb.append("adgod_e=${adgod_r#*\"$ADGOD_TAB\"}; ");
         sb.append("case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; ");
         sb.append("case \"$adgod_e\" in ''|*\"$ADGOD_TAB\"*) ;; *) ADGOD_ALLOWED=\"$ADGOD_ALLOWED$ADGOD_LF$adgod_e$ADGOD_TAB$adgod_sz\";; esac;; esac; ");
         sb.append("done < \"$ADGOD_SELECTION_DIR/current\"; ADGOD_ALLOWED=\"$ADGOD_ALLOWED$ADGOD_LF\"; ");
+        sb.append("[ \"$ADGOD_SCAN_COMPLETE\" = 1 ] || { echo '候选复验不完整' >&2; exit 1; }; ");
         sb.append("adgod_allowed_size() { adgod_sz=''; [ -n \"$1\" ] || return 1; ");
         sb.append("case \"$ADGOD_ALLOWED\" in *\"$ADGOD_LF$1$ADGOD_TAB\"*) ");
         sb.append("adgod_r=${ADGOD_ALLOWED#*\"$ADGOD_LF$1$ADGOD_TAB\"}; adgod_sz=${adgod_r%%\"$ADGOD_LF\"*}; ");
