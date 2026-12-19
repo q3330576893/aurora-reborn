@@ -776,7 +776,7 @@ class CoreLogicTest(unittest.TestCase):
             self.assertNotIn(forbidden, reset)
         save = extract_fun_body(main, "saveConfig")
         self.assertIn("RootEnv.write(activity, name,", save)
-        self.assertIn("AdgodScheduler.rescheduleAll(activity)", save)
+        self.assertIn("AdgodScheduler.rescheduleAllReport(activity)", save)
         self.assertIn('Text("载入默认")', main)
 
     def test_rootshell_and_scheduler_helpers(self):

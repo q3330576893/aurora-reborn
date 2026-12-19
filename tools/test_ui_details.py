@@ -249,8 +249,8 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("ascii = line.indexOf('=')", main)
         self.assertIn("full = line.indexOf('＝')", main)
         self.assertIn("if (t.isEmpty() || t.startsWith(\"#\")) continue", main)
-        self.assertIn("AAdgodScheduler.rescheduleAll(activity)" if False else "AdgodScheduler.rescheduleAll(activity)", main)
-        self.assertIn("AdgodScheduler.rescheduleAll(ctx)", main)
+        self.assertIn("AdgodScheduler.rescheduleAllReport(activity)", main)
+        self.assertIn("AdgodScheduler.rescheduleAllReport(ctx)", main)
 
         # Exercise the actual stats-reset regex literal against whitespace/full-width variants.
         match = re.search(

@@ -3204,3 +3204,27 @@
 ### 后续
 
 - 按轮换进入主题 D：UI 细节与动效。
+
+## 第 115 轮（2026-12-19）— 主题 D：定时排程结果按原因分类显示
+
+### 改动
+
+1. **`AdgodScheduler` 新增结构化排程结果 `RescheduleReport` / `rescheduleAllReport`**
+   - 原先 `rescheduleAll` 只返回成功数量，把“总开关/任务关闭”“时间格式无效”“系统排程失败”都混为 0，设置页只能笼统提示。
+   - 新增包内可见的 `RescheduleReport`：`configFailed / scheduled / disabled / invalidTime / failed`；`rescheduleAllReport` 逐项区分禁用、时间无效、排程成功与 `schedule()` 失败，禁用/无效任务仍取消旧闹钟，配置读取失败时仍保留现有闹钟。
+   - `rescheduleAll` 保持原整数返回契约（配置失败 -1，否则已排程数），委托给新方法。
+2. **UI 统一排程结果文案 `scheduleReportText`**
+   - 保存配置和设置页“重新排程定时任务”都改用报告：显示已排程数量，以及分别的未开启、时间格式无效、排程失败数量；配置失败仍明确提示读取配置失败。
+3. **回归测试**
+   - `tools/test_battery_background.py` 新增 `reschedule_report` 场景与 `test_reschedule_report_separates_disabled_invalid_and_failed`：验证总开关关闭（12 项禁用）、时间无效（11 禁用 + 1 无效）、排程失败（11 禁用 + 1 失败）、正常（11 禁用 + 1 成功）；更新 UI 静态断言。
+   - 更新 `tools/test_core_logic.py`、`tools/test_ui_details.py` 中对旧调用名的静态断言。
+
+### 验证结果
+
+- `python3 tools/test_battery_background.py`：**11 项通过**；其余脚本通过数见下。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 48、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android 排程 UI 交互验证。
+
+### 后续
+
+- 按轮换进入主题 F：体积与启动。

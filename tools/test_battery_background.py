@@ -355,6 +355,23 @@ public class BatteryHarness {
       System.out.println("reschedule_n=" + n);
       System.out.println("cancels_after_reschedule=" + c.alarmManager.cancelCodes.size());
       System.out.println("sets_after_reschedule=" + c.alarmManager.setCalls.size());
+    } else if ("reschedule_report".equals(mode)) {
+      writeCfg(base, "定时任务=0\\n清理垃圾=1\\n垃圾时间=03:15\\n");
+      Context c0 = ctx(base);
+      AdgodScheduler.RescheduleReport r0 = AdgodScheduler.rescheduleAllReport(c0);
+      System.out.println("disabled_all=" + r0.disabled + "," + r0.scheduled + "," + r0.invalidTime + "," + r0.failed);
+      writeCfg(base, "定时任务=1\\n清理垃圾=0\\n扫描清理=1\\n扫描时间=99:99\\n");
+      Context c1 = ctx(base);
+      AdgodScheduler.RescheduleReport r1 = AdgodScheduler.rescheduleAllReport(c1);
+      System.out.println("invalid=" + r1.disabled + "," + r1.invalidTime + "," + r1.scheduled + "," + r1.failed);
+      writeCfg(base, "定时任务=1\\n清理垃圾=1\\n垃圾时间=03:15\\n");
+      Context c2 = ctx(base);
+      c2.alarmManager.failSet = true;
+      AdgodScheduler.RescheduleReport r2 = AdgodScheduler.rescheduleAllReport(c2);
+      System.out.println("failed=" + r2.disabled + "," + r2.invalidTime + "," + r2.scheduled + "," + r2.failed);
+      Context c3 = ctx(base);
+      AdgodScheduler.RescheduleReport r3 = AdgodScheduler.rescheduleAllReport(c3);
+      System.out.println("scheduled=" + r3.disabled + "," + r3.invalidTime + "," + r3.scheduled + "," + r3.failed);
     } else if ("schedule_failure".equals(mode)) {
       writeCfg(base, "定时任务=1\\n清理垃圾=1\\n垃圾时间=03:15\\n");
       Context c = ctx(base);
@@ -587,6 +604,13 @@ class BatteryBackgroundTest(unittest.TestCase):
         self.assertEqual(v["status"], "4")
         self.assertEqual(v["sets"], "0")
 
+    def test_reschedule_report_separates_disabled_invalid_and_failed(self):
+        v = self.run_harness("reschedule_report")
+        self.assertEqual(v["disabled_all"], "12,0,0,0")
+        self.assertEqual(v["invalid"], "11,1,0,0")
+        self.assertEqual(v["failed"], "11,0,0,1")
+        self.assertEqual(v["scheduled"], "11,0,1,0")
+
     def test_boot_timezone_time_and_package_actions(self):
         v = self.run_harness("boot_actions")
         self.assertEqual(v["boot"], "true")
@@ -722,8 +746,14 @@ class BatteryBackgroundTest(unittest.TestCase):
             run_async.index("activity.runOnUiThread"),
             run_async.index("Notifier.maybeNotify(activity, notifyTitle, summary)"),
         )
-        self.assertIn('n < 0 -> "已保存 $display，定时排程失败：读取配置失败"', main)
-        self.assertIn('n < 0 -> "排程失败：读取配置文件.md 失败"', main)
+        self.assertIn("val report = AdgodScheduler.rescheduleAllReport(activity)", main)
+        self.assertIn('toast(scheduleReportText(report, "已保存 $display，"))', main)
+        self.assertIn("val report = AdgodScheduler.rescheduleAllReport(ctx)", main)
+        self.assertIn("val msg = scheduleReportText(report)", main)
+        self.assertIn("report.configFailed", main)
+        self.assertIn("项时间格式无效", main)
+        self.assertIn("项排程失败", main)
+        self.assertIn("项未开启", main)
         self.assertIn("省电时可能延后", main)
 
 

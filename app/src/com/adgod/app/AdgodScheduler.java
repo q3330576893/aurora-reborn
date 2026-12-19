@@ -48,28 +48,54 @@ public final class AdgodScheduler {
             {"guilei", "文件归类", "归类时间"},
     };
 
+    /** 每项任务的排程结果，供 UI 区分未开启、时间无效与系统排程失败。 */
+    static final class RescheduleReport {
+        boolean configFailed;
+        int scheduled;
+        int disabled;
+        int invalidTime;
+        int failed;
+    }
+
     /**
      * 重新排全部定时任务，返回已排程数量；配置读取失败返回 -1 并保留现有闹钟，
      * 不用 assets 默认值（定时任务=0）静默取消用户排程。
      */
     public static synchronized int rescheduleAll(Context c) {
+        RescheduleReport report = rescheduleAllReport(c);
+        if (report.configFailed) return -1;
+        return report.scheduled;
+    }
+
+    /** 与 rescheduleAll 相同的排程动作，但返回每类结果的数量；配置失败时不改动现有闹钟。 */
+    static synchronized RescheduleReport rescheduleAllReport(Context c) {
+        RescheduleReport report = new RescheduleReport();
         String cfg;
         try {
             cfg = RootEnv.readForTask(c, "config.md");
         } catch (RuntimeException e) {
             android.util.Log.w("adgod", "读取配置失败，保留现有定时排程", e);
-            return -1;
+            report.configFailed = true;
+            return report;
         }
-        int n = 0;
+        boolean master = "1".equals(configValue(cfg, "定时任务"));
         for (int i = 0; i < SCHEDULE.length; i++) {
-            long at = trigger(cfg, i);
-            if (at > 0) {
-                if (schedule(c, i, at)) n++;
-            } else {
-                schedule(c, i, at);
+            String[] task = SCHEDULE[i];
+            if (!master || !"1".equals(configValue(cfg, task[1]))) {
+                schedule(c, i, -1);
+                report.disabled++;
+                continue;
             }
+            long at = nextTrigger(configValue(cfg, task[2]));
+            if (at <= 0) {
+                schedule(c, i, -1);
+                report.invalidTime++;
+                continue;
+            }
+            if (schedule(c, i, at)) report.scheduled++;
+            else report.failed++;
         }
-        return n;
+        return report;
     }
 
     /** 兼容旧调用：视为正常首次触发（非配置失败重试）。 */

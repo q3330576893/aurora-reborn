@@ -1090,12 +1090,8 @@ class AppState(private val activity: ComponentActivity) {
         val ok = RootEnv.write(activity, name,
             if (configRawMode) configText else serializeConfig())
         if (ok) {
-            val n = AdgodScheduler.rescheduleAll(activity)
-            toast(when {
-                n < 0 -> "已保存 $display，定时排程失败：读取配置失败"
-                n > 0 -> "已保存 $display，已排程 $n 个定时任务"
-                else -> "已保存 $display"
-            })
+            val report = AdgodScheduler.rescheduleAllReport(activity)
+            toast(scheduleReportText(report, "已保存 $display，"))
             log("✎ 保存配置 $display")
             editLine = null
             configName = null
@@ -1374,6 +1370,20 @@ private val LiteralInputOptions = KeyboardOptions(
 
 private fun Modifier.targetText(value: String): Modifier =
     clearAndSetSemantics { text = AnnotatedString(value) }
+
+internal fun scheduleReportText(
+    report: AdgodScheduler.RescheduleReport,
+    savedPrefix: String = "",
+): String {
+    if (report.configFailed) return "${savedPrefix}定时排程失败：读取配置失败"
+    val parts = mutableListOf<String>()
+    if (report.scheduled > 0) parts.add("已排程 ${report.scheduled} 个定时任务")
+    if (report.disabled > 0) parts.add("${report.disabled} 项未开启")
+    if (report.invalidTime > 0) parts.add("${report.invalidTime} 项时间格式无效")
+    if (report.failed > 0) parts.add("${report.failed} 项排程失败")
+    if (parts.isEmpty()) return "${savedPrefix}未排程：没有定时任务"
+    return savedPrefix + parts.joinToString("，")
+}
 
 @Composable
 private fun DialogNote(text: String, modifier: Modifier = Modifier, semanticText: String = text) {
@@ -2161,12 +2171,8 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
                     subtitle = "按配置文件设定时间重新排程，保存配置时自动更新",
                     leading = { GoldIcon("clock") }, chevron = true,
                     onClick = {
-                        val n = AdgodScheduler.rescheduleAll(ctx)
-                        val msg = when {
-                            n > 0 -> "已排程 $n 个定时任务"
-                            n < 0 -> "排程失败：读取配置文件.md 失败"
-                            else -> "未排程：总开关/任务开关未开，或时间格式无效（配置文件.md）"
-                        }
+                        val report = AdgodScheduler.rescheduleAllReport(ctx)
+                        val msg = scheduleReportText(report)
                         state.toast(msg); state.log("⏰ $msg")
                     })
                 MochiListRow(title = "通知权限", subtitle = "清理完成通知所需权限",
