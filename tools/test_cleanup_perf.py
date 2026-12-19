@@ -103,7 +103,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         # whitelist entry per file (90 * 7 = 630); precomputed list is ~96.
         self.assertLessEqual(len(readlinks), 6 + 90 + 10, len(readlinks))
         self.assertLessEqual(len(trs), 6 * 3 + 90 * 2 + 10, len(trs))
-        self.assertTrue(any(l.startswith("xargs -0 -n 64 -P 4 ") for l in lines), lines[:5])
+        self.assertTrue(any(l.startswith("xargs -0 -n 256 -P 4 ") for l in lines), lines[:5])
 
     def test_trash_lowercase_paths_skip_tr_and_uppercase_fallback_matches(self):
         self.write_cfg("whitelist.md",
@@ -164,11 +164,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         dates = [l for l in lines if l.startswith("date ")]
         stats = [l for l in lines if l.startswith("stat ")]
         flocks = [l for l in lines if l.startswith("flock ")]
-        # Two xargs workers of 64 files each; each worker computes one stamp.
-        self.assertEqual(len(dates), 2, dates)
+        # 70 文件在 256 批量下属同一 worker 批次，只计算一次时间戳。
+        self.assertEqual(len(dates), 1, dates)
         self.assertEqual(len(stats), 0, stats)
-        # One outer index init lock + one lock per xargs batch, not one flock per file.
-        self.assertEqual(len(flocks), 3, flocks)
+        # One outer index init lock + one lock per xargs batch (70 files = 1 batch of 256).
+        self.assertEqual(len(flocks), 2, flocks)
         # Only index initialization allocates a temp file; per-file append is O(1).
         self.assertEqual(len([l for l in lines if l.startswith("mktemp ")]), 1, lines)
 
@@ -272,7 +272,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         for path in expected:
             self.assertEqual(parsed[path], sizes[path])
         stats = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
-        self.assertEqual(len(stats), 2, stats)
+        self.assertEqual(len(stats), 1, stats)
 
     def test_round160_selection_falls_back_when_batch_stat_misaligns(self):
         import shlex
@@ -444,7 +444,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"STAT=130|{total}", result.stdout)
         stats = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
-        self.assertEqual(len(stats), 3, stats[:5])
+        self.assertEqual(len(stats), 1, stats[:5])
 
     def test_rm_list_delete_batches_stat_and_matches_estimate(self):
         self.write_cfg("config.md", "回收站=0\n")
@@ -464,7 +464,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn(f"STAT=130|{total}", result.stdout)
         self.assertEqual(list(thumb.iterdir()), [])
         stats = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
-        self.assertEqual(len(stats), 3, stats[:5])
+        self.assertEqual(len(stats), 1, stats[:5])
 
     def test_rm_list_batch_stat_failure_falls_back_to_per_file(self):
         import shlex
@@ -1180,7 +1180,7 @@ class CleanupPerfTest(CleanerSandboxTest):
             "exit 0\n")
         sqlite.chmod(0o755)
         script = self.export("script", "sjk")
-        self.assertIn("xargs -0 -n 64", script)
+        self.assertIn("xargs -0 -n 256", script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("扫描 18 个库, 优化成功 18 个", result.stdout)
@@ -1260,7 +1260,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         xargs_calls = [l for l in calls if l.startswith("xargs ")]
         # rm worker + rmdir worker + nested batched rmdir (round 152/168).
         self.assertEqual(len(xargs_calls), 3, calls)
-        self.assertEqual(len([l for l in xargs_calls if l.startswith("xargs -0 -n 64 rmdir --")]), 1, calls)
+        self.assertEqual(len([l for l in xargs_calls if l.startswith("xargs -0 -n 256 rmdir --")]), 1, calls)
 
     # ------------------------------------------------ round 93 empty dir single find pass
 
@@ -1712,8 +1712,8 @@ class CleanupPerfTest(CleanerSandboxTest):
             decoded.append((base64.b64decode(fields[2]).decode("utf-8"), int(fields[1])))
         self.assertEqual(decoded, expected)
         du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
-        # 70 objects: two batched du -sb calls (64+6), not one per object.
-        self.assertEqual(len(du_calls), 2, du_calls[:5])
+        # 70 objects fit one 256-item batch: one batched du -sb call, not one per object.
+        self.assertEqual(len(du_calls), 1, du_calls[:5])
         self.assertTrue(all(len(l.split()) > 3 for l in du_calls), du_calls)
         self.assertIn("STAT=0|0", result.stdout)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
@@ -1839,11 +1839,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(list(cache.iterdir()), [])
         calls = log.read_text().splitlines()
         rm_calls = [l for l in calls if l.startswith("rm -f -- ")]
-        # 64+6 files: one batched rm invocation per worker batch (2 total).
-        self.assertEqual(len(rm_calls), 2, rm_calls)
+        # 70 files fit one 256-item worker batch: one batched rm invocation.
+        self.assertEqual(len(rm_calls), 1, rm_calls)
         self.assertTrue(all(len(l.split()) > 3 for l in rm_calls), rm_calls)
         stats = [l for l in calls if l.startswith("stat ")]
-        self.assertEqual(len(stats), 2, stats)
+        self.assertEqual(len(stats), 1, stats)
 
     def test_round148_rm_list_batch_failure_falls_back_per_file(self):
         import shlex
@@ -2078,9 +2078,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines()
         b64 = [l for l in calls if l.startswith("base64 ")]
         wide = [l for l in b64 if l.startswith("base64 -w 4")]
-        # 70 records -> xargs batches 64 + 6 -> two batch encodes, plus one probe.
-        self.assertEqual(len(wide), 2, b64[:8])
-        self.assertEqual(len(b64), 3, b64[:8])
+        # 70 records fit one 256-item xargs batch -> one batch encode, plus one probe.
+        self.assertEqual(len(wide), 1, b64[:8])
+        self.assertEqual(len(b64), 2, b64[:8])
         self.assertEqual([p.name for p in self.restricted.glob(".adgod-selection.*")], [])
 
     def test_round165_selection_batch_base64_failure_falls_back_per_record(self):
@@ -2155,8 +2155,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(sizes.count(5000 * 1024), 30)
         calls = log.read_text().splitlines()
         b64 = [l for l in calls if l.startswith("base64 ")]
-        self.assertEqual(sum(1 for l in b64 if l.startswith("base64 -w 4")), 2, b64[:5])
-        self.assertEqual(len(b64), 3, b64[:5])  # probe + 64 + 6 batch encodes
+        self.assertEqual(sum(1 for l in b64 if l.startswith("base64 -w 4")), 1, b64[:5])
+        self.assertEqual(len(b64), 2, b64[:5])  # probe + one 256-item batch encode
         self.assertEqual([p.name for p in self.restricted.glob(".adgod-selection.*")], [])
 
     def test_round166_cachetop_batch_base64_failure_falls_back_per_dir(self):
@@ -2213,8 +2213,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(list(dst.iterdir())), 70)
         calls = log.read_text().splitlines()
         mv_calls = [l for l in calls if l.startswith("mv ")]
-        # 70 文件按 64 一批由外层 xargs 分成 2 批；每批一次批量 mv，不再逐文件 fork。
-        self.assertEqual(len(mv_calls), 2, mv_calls[:5])
+        # 70 文件在 256 批量下属同一批；一次批量 mv，不再逐文件 fork。
+        self.assertEqual(len(mv_calls), 1, mv_calls[:5])
         self.assertTrue(all(len(l.split()) > 4 for l in mv_calls), mv_calls)
         self.assertEqual([l for l in calls if l.startswith("date ")], [])
 
@@ -2281,7 +2281,7 @@ class CleanupPerfTest(CleanerSandboxTest):
 
     # ------------------------------------------------ round 168 tightened 64-item cleanup batches
 
-    def test_round168_rm_list_uses_one_rm_per_64_item_batch(self):
+    def test_round168_rm_list_uses_one_rm_per_256_item_batch(self):
         cache = self.sd / ".cache"
         cache.mkdir(parents=True)
         total = 0
@@ -2296,16 +2296,16 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(list(cache.iterdir()), [])
         calls = log.read_text().splitlines()
         rm_calls = [l for l in calls if l.startswith("rm -f -- ")]
-        # 130 files -> 64+64+2 worker batches, one batched rm each (was 9 with -n 16).
-        self.assertEqual(len(rm_calls), 3, rm_calls[:6])
+        # 130 files fit one 256-item worker batch: one batched rm (was 9 with -n 16).
+        self.assertEqual(len(rm_calls), 1, rm_calls[:6])
         self.assertTrue(all(len(l.split()) > 3 for l in rm_calls), rm_calls)
         stats = [l for l in calls if l.startswith("stat ")]
-        self.assertEqual(len(stats), 3, stats)
+        self.assertEqual(len(stats), 1, stats)
 
 
-    # ------------------------------------------------ round 169 tightened 64-item scan batches
+    # ------------------------------------------------ round 169 tightened scan batches
 
-    def test_round169_corpse_scan_batches_stat_and_du_at_64(self):
+    def test_round169_corpse_scan_batches_stat_and_du_at_256(self):
         import shlex
         data = self.sd / "Android" / "data"
         for i in range(70):
@@ -2322,9 +2322,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines()
         stat_calls = [l for l in calls if l.startswith("stat ")]
         du_calls = [l for l in calls if l.startswith("du ")]
-        # 70 leftover dirs -> 64+6 stat batches and 64+6 du batches.
-        self.assertEqual(len(stat_calls), 2, stat_calls[:4])
-        self.assertEqual(len(du_calls), 2, du_calls[:4])
+        # 70 leftover dirs fit one 256-item stat batch and one du batch.
+        self.assertEqual(len(stat_calls), 1, stat_calls[:4])
+        self.assertEqual(len(du_calls), 1, du_calls[:4])
 
 
     # ------------------------------------------------ round 170 skip unnecessary db owner stat/chown without VACUUM
@@ -2455,8 +2455,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(decoded_orig, sources)
         calls = log.read_text().splitlines()
         w4 = [l for l in calls if l == "base64 -w 4"]
-        self.assertEqual(len(w4), 2, calls)  # 64 + 6 file xargs batches
-        self.assertEqual(len([l for l in calls if l.startswith("base64 ")]), 3, calls)
+        self.assertEqual(len(w4), 1, calls)  # 70 files in one 256-item xargs batch
+        self.assertEqual(len([l for l in calls if l.startswith("base64 ")]), 2, calls)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
     def test_round180_trash_move_batch_base64_failure_falls_back_per_file(self):
@@ -2660,7 +2660,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         from test_common import CLEANER
         source = CLEANER.read_text()
         self.assertIn("boolean batchStat = !trash && !dirs && !link;", source)
-        self.assertIn(r'xargs -0 -n 64 stat -c %s -- < \"$adgod_sfile\"', source)
+        self.assertIn(r'xargs -0 -n 256 stat -c %s -- < \"$adgod_sfile\"', source)
         self.assertIn(r'if [ \"$adgod_sfd\" = 1 ]; then exec 7<&-; fi;', source)
 
         download = self.sd / "Download"
@@ -2715,7 +2715,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         source = CLEANER.read_text()
         self.assertIn("boolean batchDu = !trash && dirs;", source)
         self.assertIn("boolean batchSize = batchStat || batchDu;", source)
-        self.assertIn(r'xargs -0 -n 64 du -sk -- < \"$adgod_sfile\"', source)
+        self.assertIn(r'xargs -0 -n 256 du -sk -- < \"$adgod_sfile\"', source)
 
         stale_names = ["com.stale.one", "com.stale.two"]
         device_paths = []
@@ -2754,7 +2754,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         source = CLEANER.read_text()
         corpse = source.split("private static String corpseScan()", 1)[1].split("\n    }", 1)[0]
         self.assertNotIn("sh -c 'stat -c %y", corpse)
-        self.assertIn('xargs -n 64 stat -c %y -- < \\"$T/found\\"', corpse)
+        self.assertIn('xargs -n 256 stat -c %y -- < \\"$T/found\\"', corpse)
         cachetop = source.split("private static String cacheTopScan()", 1)[1].split("\n    }", 1)[0]
         self.assertNotIn("xargs -0 -n 256 sh -c", cachetop)
         self.assertIn("xargs -0 -n 256 du -sk 2>/dev/null", cachetop)
@@ -2789,7 +2789,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         source = CLEANER.read_text()
         self.assertIn(r'adgod_meta=\"$ADGOD_SELECTION_DIR/meta\"', source)
         self.assertIn("adgod_del_item", source)
-        self.assertIn(r'xargs -0 -n 64 rm -f -- < \"$adgod_rmfile\"', source)
+        self.assertIn(r'xargs -0 -n 256 rm -f -- < \"$adgod_rmfile\"', source)
         self.assertIn(r'adgod_b64_dec \"$adgod_b64\" \"$ADGOD_SELECTION_DIR/dec\" 1', source)
         self.assertNotIn("adgod_rmrec", source)
 
@@ -2824,8 +2824,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         from test_common import CLEANER
         source = CLEANER.read_text()
         self.assertIn('String batchRmCmd = dirs ? "rm -rf" : "rm -f";', source)
-        self.assertIn(r'xargs -0 -n 64 rm -rf -- < \"$adgod_rmfile\"', source)
-        self.assertIn(r'xargs -0 -n 64 rm -f -- < \"$adgod_rmfile\"', source)
+        self.assertIn(r'xargs -0 -n 256 rm -rf -- < \"$adgod_rmfile\"', source)
+        self.assertIn(r'xargs -0 -n 256 rm -f -- < \"$adgod_rmfile\"', source)
 
         stale_names = ["com.stale.a", "com.stale.b", "com.stale.c", "com.stale.d"]
         device_paths = []
@@ -2867,7 +2867,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         import base64
         bindir, log = self.wrappers("du", "sh")
         script = self.export("trashlist")
-        self.assertIn('xargs -0 -n 64 du -sb < "$adgod_tl.d" > "$adgod_tl.s"', script)
+        self.assertIn('xargs -0 -n 256 du -sb < "$adgod_tl.d" > "$adgod_tl.s"', script)
         self.assertIn('adgod_tsn" != "$adgod_tn', script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -2877,7 +2877,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(decoded, expected)
         lines = log.read_text().splitlines()
         du_calls = [l for l in lines if l.startswith("du ")]
-        self.assertEqual(len(du_calls), 2, du_calls)
+        self.assertEqual(len(du_calls), 1, du_calls)
         self.assertFalse([l for l in lines if l.startswith("sh ")], lines)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
@@ -2886,7 +2886,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         bindir, log = self._corpse_fixture()
         self.wrappers("du", "sh", "timeout")
         script = self.export("script", "corpse")
-        self.assertIn('xargs -n 64 timeout 30 du -sk < "$T/found" > "$T/szs"', script)
+        self.assertIn('xargs -n 256 timeout 30 du -sk < "$T/found" > "$T/szs"', script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("疑似残留 3 处", result.stdout)
@@ -2954,7 +2954,7 @@ class CleanupPerfTest(CleanerSandboxTest):
 
     def test_round211_thumbclean_batches_image_cache_find_via_exec_plus(self):
         script = self.export("script", "thumbclean")
-        self.assertNotIn("xargs -0 -n 64 sh -c '[ $# -gt 0 ] && find", script)
+        self.assertNotIn("xargs -0 -n 256 sh -c '[ $# -gt 0 ] && find", script)
         self.assertIn("-exec sh -c 'find \"$@\" -type f -print0 2>/dev/null' sh {} +", script)
         import shlex
         names = []
@@ -3049,7 +3049,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(self.parse_scan_items(result.stdout), names)
         calls = log.read_text().splitlines() if log.exists() else []
         b64_calls = [l for l in calls if l.startswith("base64 -w 4")]
-        self.assertEqual(len(b64_calls), 2, b64_calls)
+        self.assertEqual(len(b64_calls), 1, b64_calls)
         self.assertEqual(list(Path(self.restricted).glob(".adgod-selection.*")), [])
 
 
@@ -3613,7 +3613,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("ADGOD_SCAN_DONE", result.stdout)
         self.assertEqual(self.parse_scan_items(result.stdout), names)
         stat_calls = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
-        self.assertEqual(len(stat_calls), 2, stat_calls)
+        self.assertEqual(len(stat_calls), 1, stat_calls)
 
 
     def test_round240_b64_output_single_read_when_nowrap(self):
@@ -3897,6 +3897,57 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn(f"STAT=4|{total2}", result2.stdout)
         self.assertEqual(result2.stdout.count("已删除 "), 4, result2.stdout[-400:])
         self.assertFalse(any(download2.glob("f*.apk")))
+
+
+    def test_round244_xargs_batch_256_splits_large_lists(self):
+        import shlex
+        import shutil
+        # 静态：主要列表处理 worker 使用 256 批量
+        corpse = self.export("script", "corpse")
+        self.assertIn("xargs -n 256 stat -c %y -- < \"$T/found\"", corpse)
+        self.assertIn("xargs -n 256 timeout 30 du -sk < \"$T/found\"", corpse)
+        scan = self.export("scanlist", "apkclean")
+        self.assertIn("xargs -0 -n 256 sh -c", scan)
+        self.assertNotIn("-n 64 ", scan)
+
+        # 300 文件：estimate 分 256+44 两批 stat，实际删除同样两批
+        cache = self.sd / ".thumbnails" / "cache"
+        cache.mkdir(parents=True)
+        total = 0
+        for i in range(300):
+            size = i % 37 + 1
+            (cache / f"j{i}.tmp").write_bytes(b"x" * size)
+            total += size
+        bindir, log = self.wrappers("stat")
+        log.write_text("")
+        result = self.run_script(self.export("estimate", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=300|{total}", result.stdout)
+        stats = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
+        self.assertEqual(len(stats), 2, [len(l.split()) for l in stats])
+
+        bindir2, log2 = self.wrappers("rm")
+        log2.write_text("")
+        result2 = self.run_script(self.export("script", "trash1"), bindir2)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        self.assertIn(f"STAT=301|{total}", result2.stdout)
+        self.assertFalse(cache.exists())
+        rm_calls = [l for l in log2.read_text().splitlines() if l.startswith("rm -f -- ")]
+        self.assertEqual(len(rm_calls), 2, [len(l.split()) for l in rm_calls])
+
+        # 300 个 apk 勾选扫描：预编码也按 256 分两批
+        download = self.sd / "Download"
+        download.mkdir()
+        for i in range(300):
+            (download / f"s{i}.apk").write_bytes(b"a" * (i % 11 + 1))
+        bindir3, log3 = self.wrappers("base64")
+        log3.write_text("")
+        scan_result = self.run_script(self.export("scanlist", "apkclean"), bindir3)
+        self.assertEqual(scan_result.returncode, 0, scan_result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", scan_result.stdout)
+        self.assertEqual(len(self.parse_scan_items(scan_result.stdout)), 300)
+        w4 = [l for l in log3.read_text().splitlines() if l.startswith("base64 -w 4")]
+        self.assertEqual(len(w4), 2, w4)
 
 
 if __name__ == "__main__":

@@ -2276,7 +2276,7 @@ class CoreLogicTest(unittest.TestCase):
                                f"exec {shlex.quote(real)} \"$@\"\n")
             wrapper.chmod(0o755)
         script = self.sandbox(self.java("trashempty"))
-        self.assertIn('xargs -0 -n 64 du -sb < "$adgod_pw.d" > "$adgod_pw.s"', script)
+        self.assertIn('xargs -0 -n 256 du -sb < "$adgod_pw.d" > "$adgod_pw.s"', script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"STAT=5|{total}", result.stdout)

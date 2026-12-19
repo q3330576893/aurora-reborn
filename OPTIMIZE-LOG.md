@@ -6381,3 +6381,28 @@
 ### 后续
 
 - 第 244 轮候选：回收站清空/恢复逐项展开检查、`adgod_parse_index_line` 热点、`MainActivity` 剩余格式化、清理扫描 worker 剩余每项子进程。
+
+## 第 244 轮（2026-12-19）— 主题 Cleaner：列表处理 xargs 批量 64 → 256
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- 用 strace 分析 trash1 预估/实际各 2000 文件的执行：336 次 execve、238 次 wait4 占 0.48s/0.55s，250/2000 批量共 32 个 worker 批次，每批都要重新 fork sh + stat + rm（并重复 PATH 查找 sh），而每文件 shell 内建语句成本不变。把 xargs 批量从 64 提到 256 可把批次及相关 fork 减少 4 倍，且各 batch body 都按"行数 = 参数个数"对齐、超 ARG_MAX 时 xargs 自动拆分，口径不变。
+- 本地基准（2000 文件，3 次中位）：trash1 预估 0.85s→0.29~0.40s，实际 1.21s→0.72~0.81s。
+
+### 改动
+
+- `Cleaner.java`：全部 `xargs ... -n 64 ...` 批量（rm_list 预估/删除、rmdir_list、mv_list、trash 批量移动/清空/列表、残留扫描 stat/du、cachetop/corpse 批量、selectionWorker 预编码与 stat、勾选删除 stat/rm/复核 worker）统一改为 `-n 256`；同步两处注释（每批 256）。
+- 测试：
+  - `tools/test_cleanup_perf.py` 静态/动态 `-n 64` 断言更新为 `-n 256`；70/130 文件相关批次计数期望 2/3 批改为 1 批（份量/统计/文件结果断言不变）；重命名 round168/169 测试名去掉 64。
+  - 新增 round244：静态检查 corpse/scan 使用 `-n 256` 且无 `-n 64`；300 文件 estimate 2 批 stat、实际删除 2 批 rm、`STAT=301|字节` 与空目录清理一致；300 个 apk 勾选扫描预编码 2 批 `base64 -w 4`、候选 300 个完整。
+  - `tools/test_core_logic.py` trash 清空 du 批量断言更新为 `-n 256`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 149、core_logic 56、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 245 轮候选：trashListScript 索引快速解析热点、`adgod_b64_dec`/`adgod_consume_index` 逐条开销、或 `MainActivity` 剩余格式化。
