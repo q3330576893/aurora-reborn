@@ -2032,7 +2032,8 @@ public final class Cleaner {
                 || s.equals(SD_DOWNLOAD)) return false;
         if (pathUnderRoot(s, SD_DOWNLOAD)
                 && !(s.equals(SD_DOWNLOAD_TMP) || pathUnderRoot(s, SD_DOWNLOAD_TMP))) return false;
-        return pathUnderRoot(s, SD) || isDataLocalTmpPath(s);
+        boolean underSd = pathUnderRoot(s, SD);
+        return underSd || isDataLocalTmpPath(s);
     }
 
     private static boolean safeRulePath(String p) {

@@ -7820,3 +7820,15 @@
 - `tools/test_security_safety.py` 12 tests OK。
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 334 轮（2026-12-19）— 主题 E：safeJunkPath 复用 SD 边界结果
+
+### 改动
+
+- `Cleaner.safeJunkPath`：SD 边界判定结果复用至最终返回，避免重复 `pathUnderRoot`。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
