@@ -6775,3 +6775,29 @@
 ### 后续
 
 - 第 259 轮候选：优化清空 purge 阶段输出/统计循环（500 条 `while read m + read s + echo` 约 40ms，可一次性 awk 输出），或恢复 worker 中 xargs 分批（512 对）并行度/父目录缓存；也可审计 `adgod_index_drop_record_locked` 与旧索引迁移逐条解码路径，并合并两份 awk 规范校验脚本。
+
+## 第 259 轮（2026-12-19）— 主题 Cleaner：清空 purge 阶段输出与统计迁移到单次 awk
+
+### 调研
+
+- 本轮未引入外部代码，主代理本地基准 `trashEmptyScript`：500 条 V2 索引，短路径与 80 个中文字符长路径。
+- 分段计时：round258 后清空短路径约 0.108s，其中 purge 阶段 `while read meta + read size + echo` 输出循环约 97ms（500 条逐条读两路文件、剥离前导数字、累加 n/b 并 echo），成为最大单项热点；du 与批量 rm 各约 7ms。
+- 将 purge 成功路径输出循环改为单次 awk：`BEGIN` 用 `getline < sfile` 读入 du 大小行数组，主规则按 `FNR` 对齐、`sub(/[^0-9].*/,"",s)` 复刻 shell 前导数字解析（空/非数字回退 0），按首个 TAB 取显示名，写逐项“已永久删除”文案到临时 `.work.$$.pout` 并在 END 输出 `count|bytes`；shell 校验两段均为纯数字后才累加 n/b 并 `cat` 文案，否则回退原 shell 循环。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `purgeOutputAwkScript()`：合并 `.pw.s` 大小与 `.pw.m` 元数据，输出逐项文案与统计。
+  - `adgod_consume_index` purge 成功分支接入 awk 合并 + 临时文案文件；awk 失败或统计格式非法时回退原 while read 输出循环；`adgod_cleanup_work` 增加 `.work.$$.pout` 清理。
+  - `tools/test_common.py` 的 `TrashShell` 夹具同步提取 `purgeOutputAwkScript`。
+- `tools/test_cleanup_perf.py` 新增 round259：静态断言 awk 合并标记；80 条（含 8 条缺失对象）断言 stdout/stderr 逐行文案、统计精确、索引仅保留缺失记录、无 `.work.*` 残留；再用条件失败 awk 包装器强制 purge 输出 awk 失败，验证回退 shell 循环结果完全一致。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 162、core_logic 59、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地 A/B 基准（500 条，交替 4 轮，对比 round258 HEAD）：清空短路径 min 0.110s -> 0.050s（约 -55%），80 个中文字符长路径 0.216s -> 0.068s（约 -69%）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 260 轮候选：恢复 worker 阶段 500 条约 0.50s 主要是 xargs 每 512 对一批串行 `mv`，可评估并行分片（保序分片状态文件）或降低每条 mv 开销；也可审计 `adgod_index_drop_record_locked`/旧索引迁移逐条解码并合并两份 awk 规范校验脚本。

@@ -577,7 +577,7 @@ public final class Cleaner {
             + base64Probe() + "\n"
             + base64CanonFunction() + "\n"
             + base64DecodeFunction() + "\n"
-            + "adgod_cleanup_work() { rm -f \"$ADGOD_INDEX_DIR/.work.$$.in\" \"$ADGOD_INDEX_DIR/.work.$$.out\" \"$ADGOD_INDEX_DIR/.work.$$.dec\" \"$ADGOD_INDEX_DIR/.work.$$.dec.out\" \"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" \"$ADGOD_INDEX_DIR/.work.$$.tb.in\" \"$ADGOD_INDEX_DIR/.work.$$.tb.raw\" \"$ADGOD_INDEX_DIR/.work.$$.tb.mk\" \"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" \"$ADGOD_INDEX_DIR/.work.$$.purge.s\" \"$ADGOD_INDEX_DIR/.work.$$.purge.b\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.bin\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" \"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" \"$ADGOD_INDEX_DIR/.work.$$.tl.all\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" \"$ADGOD_INDEX_DIR/.work.$$.fout\" \"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.fnext\" \"$ADGOD_INDEX_DIR/.work.$$.fradd\" \"$ADGOD_INDEX_DIR/.work.$$.fmadd\" \"$ADGOD_INDEX_DIR/.work.$$.fb64\" \"$ADGOD_INDEX_DIR/.work.$$.fres\" 2>/dev/null; }\n"
+            + "adgod_cleanup_work() { rm -f \"$ADGOD_INDEX_DIR/.work.$$.in\" \"$ADGOD_INDEX_DIR/.work.$$.out\" \"$ADGOD_INDEX_DIR/.work.$$.dec\" \"$ADGOD_INDEX_DIR/.work.$$.dec.out\" \"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" \"$ADGOD_INDEX_DIR/.work.$$.tb.in\" \"$ADGOD_INDEX_DIR/.work.$$.tb.raw\" \"$ADGOD_INDEX_DIR/.work.$$.tb.mk\" \"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" \"$ADGOD_INDEX_DIR/.work.$$.purge.s\" \"$ADGOD_INDEX_DIR/.work.$$.purge.b\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.bin\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" \"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" \"$ADGOD_INDEX_DIR/.work.$$.tl.all\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" \"$ADGOD_INDEX_DIR/.work.$$.fout\" \"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.fnext\" \"$ADGOD_INDEX_DIR/.work.$$.fradd\" \"$ADGOD_INDEX_DIR/.work.$$.fmadd\" \"$ADGOD_INDEX_DIR/.work.$$.pout\" \"$ADGOD_INDEX_DIR/.work.$$.fb64\" \"$ADGOD_INDEX_DIR/.work.$$.fres\" 2>/dev/null; }\n"
             + "trap 'adgod_cleanup_work' EXIT\n"
             + "adgod_b64_fill() { ADGOD_B64_RESULT=''; adgod_bin=\"$ADGOD_INDEX_DIR/.work.$$.in\"; adgod_bout=\"$ADGOD_INDEX_DIR/.work.$$.out\"; "
             + "if printf '%s' \"$1\" > \"$adgod_bin\" 2>/dev/null; then "
@@ -990,14 +990,24 @@ public final class Cleaner {
             + "        adgod_prc=0\n"
             + "        xargs -0 -n 256 rm -rf -- < \"$adgod_pw.d\" 2>/dev/null || adgod_prc=1\n"
             + "        if [ \"$adgod_prc\" = 0 ] && [ \"$adgod_psn\" = \"$adgod_pn\" ]; then\n"
-            + "            exec 3< \"$adgod_pw.s\"\n"
-            + "            while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do\n"
-            + "                adgod_sz=''; IFS= read -r adgod_sz <&3 || adgod_sz=0; adgod_sz=${adgod_sz%%[!0-9]*}\n"
-            + "                case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac\n"
-            + "                adgod_name=${adgod_pl#*\"$ADGOD_TAB\"}\n"
-            + "                n=$((n+1)); b=$((b+adgod_sz)); echo \"已永久删除 $adgod_name\"\n"
-            + "            done < \"$adgod_pw.m\"\n"
-            + "            exec 3<&-\n"
+            + "            adgod_pok=0; adgod_pout=\"$ADGOD_INDEX_DIR/.work.$$.pout\"\n"
+            + "            if : > \"$adgod_pout\" 2>/dev/null && adgod_psum=$(awk -v sfile=\"$adgod_pw.s\" -v outf=\"$adgod_pout\" " + q(purgeOutputAwkScript()) + " \"$adgod_pw.m\" 2>/dev/null); then\n"
+            + "                adgod_pcn=${adgod_psum%%|*}; adgod_pcb=${adgod_psum#*|}; adgod_pvalid=1\n"
+            + "                case \"$adgod_pcn\" in ''|*[!0-9]*) adgod_pvalid=0;; esac\n"
+            + "                case \"$adgod_pcb\" in ''|*[!0-9]*) adgod_pvalid=0;; esac\n"
+            + "                if [ \"$adgod_pvalid\" = 1 ]; then n=$((n+adgod_pcn)); b=$((b+adgod_pcb)); cat \"$adgod_pout\"; adgod_pok=1; fi\n"
+            + "            fi\n"
+            + "            rm -f \"$adgod_pout\" 2>/dev/null\n"
+            + "            if [ \"$adgod_pok\" != 1 ]; then\n"
+            + "                exec 3< \"$adgod_pw.s\"\n"
+            + "                while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do\n"
+            + "                    adgod_sz=''; IFS= read -r adgod_sz <&3 || adgod_sz=0; adgod_sz=${adgod_sz%%[!0-9]*}\n"
+            + "                    case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac\n"
+            + "                    adgod_name=${adgod_pl#*\"$ADGOD_TAB\"}\n"
+            + "                    n=$((n+1)); b=$((b+adgod_sz)); echo \"已永久删除 $adgod_name\"\n"
+            + "                done < \"$adgod_pw.m\"\n"
+            + "                exec 3<&-\n"
+            + "            fi\n"
             + "        else\n"
             + "            exec 3< \"$adgod_pw.s\"; exec 4< \"$adgod_pw.m\"; exec 5< \"$adgod_pw.r\"\n"
             + "            adgod_mline=''; IFS= read -r adgod_mline <&4 || adgod_mline=''\n"
@@ -2873,6 +2883,21 @@ public final class Cleaner {
             + "elif adgod_parent_safe \"$adgod_orig\" && { [ -d \"${adgod_orig%/*}\" ] || { mkdir -p \"${adgod_orig%/*}\" 2>/dev/null && adgod_parent_safe \"$adgod_orig\"; }; } && mv -n \"$adgod_dest\" \"$adgod_orig\" 2>/dev/null && ! adgod_path_present \"$adgod_dest\" && adgod_path_present \"$adgod_orig\"; then adgod_st=1; "
             + "else adgod_st=4; fi; fi; "
             + "printf '%s\\t%s\\n' \"$adgod_st\" \"$adgod_name\" || exit 1; done; exit 0";
+    }
+
+    /** 回收站 purge 输出：合并 du 大小与待删清单，输出逐项文案与统计。 */
+    private static String purgeOutputAwkScript() {
+        return "BEGIN {\n"
+            + "  while ((getline line < sfile) > 0) sz[++ns]=line; close(sfile)\n"
+            + "  n=0; b=0\n"
+            + "}\n"
+            + "{\n"
+            + "  s=sz[FNR]; if (s == \"\") s=\"0\"; else { sub(/[^0-9].*/, \"\", s); if (s == \"\") s=\"0\" }\n"
+            + "  p=index($0, \"\\t\"); name=(p > 0) ? substr($0,p+1) : $0\n"
+            + "  n++; b=b+s\n"
+            + "  print \"已永久删除 \" name > outf\n"
+            + "}\n"
+            + "END { print n \"|\" b }\n";
     }
 
     /** 回收站恢复第二遍：合并索引、marks 与 worker 状态，生成新索引与逐项文案。 */

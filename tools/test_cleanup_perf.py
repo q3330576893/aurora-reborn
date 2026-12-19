@@ -4657,6 +4657,79 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(any(" -v fres=" in l for l in log.read_text().splitlines()))
         check(kept, expected_out, expected_err, existing, missing)
 
+    def test_round259_empty_purge_output_merges_with_awk_and_falls_back(self):
+        from test_common import record as _record
+        import shutil as _shutil
+        script = self.export("trashempty")
+        for needle in (
+            '-v sfile="$adgod_pw.s" -v outf="$adgod_pout"',
+            'print "已永久删除 " name > outf',
+            'END { print n "|" b }',
+            'adgod_pcn=${adgod_psum%%|*}',
+        ):
+            self.assertIn(needle, script)
+
+        def build():
+            _shutil.rmtree(self.sd, ignore_errors=True)
+            self.sd.mkdir(parents=True)
+            _shutil.rmtree(self.index_dir, ignore_errors=True)
+            self.index_dir.mkdir(parents=True)
+            trash = self.sd / ".adgod-trash"
+            trash.mkdir(parents=True)
+            records = []
+            kept = []
+            expected_out = []
+            expected_err = []
+            existing = []
+            missing = []
+            total = 0
+            for i in range(80):
+                dest = trash / f"po{i}"
+                orig = self.sd / f"p2-{i}.txt"
+                rec = _record(dest, orig)
+                records.append(rec)
+                if i % 10 == 0:
+                    missing.append((dest, orig))
+                    kept.append(rec)
+                    expected_err.append(f"跳过（回收站对象不存在）{orig}")
+                    continue
+                dest.write_bytes(b"x" * (i + 1))
+                existing.append((dest, orig))
+                expected_out.append(f"已永久删除 {orig}")
+                total += i + 1
+            (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+            expected_out += [f"处理 {len(existing)} 项", f"STAT={len(existing)}|{total}"]
+            return kept, expected_out, expected_err, existing, missing
+
+        def check(kept, existing, missing):
+            self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), "".join(kept))
+            for dest, orig in existing:
+                self.assertFalse(dest.exists(), dest)
+                self.assertFalse(orig.exists(), orig)
+            for dest, orig in missing:
+                self.assertFalse(dest.exists(), dest)
+            self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        kept, expected_out, expected_err, existing, missing = build()
+        bindir, log = self._awk_wrapper_conditional()
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), expected_out)
+        self.assertEqual(result.stderr.splitlines(), expected_err)
+        self.assertTrue(any(" -v outf=" in l for l in log.read_text().splitlines()))
+        check(kept, existing, missing)
+
+        kept, expected_out, expected_err, existing, missing = build()
+        bindir, log = self._awk_wrapper_conditional("-v outf=")
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), expected_out)
+        self.assertEqual(result.stderr.splitlines(), expected_err)
+        self.assertTrue(any(" -v outf=" in l for l in log.read_text().splitlines()))
+        check(kept, existing, missing)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

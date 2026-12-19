@@ -222,6 +222,10 @@ def trash_shell_helper() -> str:
         r"    private static String batchDecodeAwkScript\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
+    purge_out = re.search(
+        r"    private static String purgeOutputAwkScript\(\) \{\n.*?^    \}",
+        source, re.M | re.S,
+    ).group()
     restore_pass = re.search(
         r"    private static String restoreSecondPassAwkScript\(\) \{\n.*?^    \}",
         source, re.M | re.S,
@@ -241,7 +245,7 @@ def trash_shell_helper() -> str:
     with tempfile.TemporaryDirectory(prefix="adgod-trash-java-") as tmp:
         java = Path(tmp) / "TrashShell.java"
         java.write_text(
-            "public class TrashShell {\nprivate static final String SD = \"/storage/emulated/0\";\n" + line_count + "\n" + display + "\n" + probe + "\n" + canon + "\n" + decode + "\n" + purge + "\n" + restore_worker + "\n" + delete_worker + "\n" + batch_awk + "\n" + restore_pass + "\n" + delete_pass
+            "public class TrashShell {\nprivate static final String SD = \"/storage/emulated/0\";\n" + line_count + "\n" + display + "\n" + probe + "\n" + canon + "\n" + decode + "\n" + purge + "\n" + restore_worker + "\n" + delete_worker + "\n" + batch_awk + "\n" + purge_out + "\n" + restore_pass + "\n" + delete_pass
             + "\n" + escape_fn + "\n" + q_fn + "\n" + method
             + "\npublic static void main(String[] args) {"
             + "System.out.print(trashShellFunctions());}\n}\n"
