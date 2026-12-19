@@ -5871,5 +5871,103 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=3|0", rm.stdout)
 
 
+    def test_round279_task_body_est_branch_pruned_per_mode(self):
+        # 任务体也按 est 只生成可达分支：执行脚本固定 ADGOD_EST=0，预估/分析固定 1。
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/g_src|/storage/emulated/0/Download/g_dst\n")
+        self.write_cfg("mounter_mover.md",
+                       "/storage/emulated/0/Download/j_src|/storage/emulated/0/Download/j_dst\n")
+        self.write_cfg("dex2oat.md",
+                       "编译模式=speed-profile\n编译应用=app\n加速编译=1\n强制重新编译=1\n")
+        for trash in ("0", "1"):
+            self.write_cfg("config.md", f"回收站={trash}\n")
+            # 每个任务：执行脚本只留执行分支，预估脚本只留预估分支。
+            exec_only = {
+                "trash1": "adgod_tdn=",
+                "logcat": "logcat -c -b",
+                "f2fs": "f2fs_io gc",
+                "dex2": "cmd package compile",
+                "sjk": "adgod_dok=",
+                "dbvacuum": "PRAGMA wal_checkpoint(TRUNCATE)",
+                "memtrim": "drop_caches",
+                "emptydir": "adgod_edn=",
+            }
+            est_only = {
+                "trash1": 'adgod_rmdir_list "$L2"',
+                "logcat": "预估",
+                "f2fs": "预估：TRIM/GC 不产生可统计文件",
+                "dex2": "预估可编译应用",
+                "sjk": "预估可优化数据库",
+                "dbvacuum": "可优化数据库 $c 个（预估）",
+                "memtrim": "预估：内存整理不删文件",
+                "emptydir": 'adgod_rmdir_list "$L2"',
+            }
+            for task, marker in exec_only.items():
+                script = self.export("script", task)
+                self.assertIn(marker, script, f"{task}:{trash}")
+                if task == "logcat":
+                    self.assertNotIn("预估", script, f"{task}:{trash}")
+                else:
+                    self.assertNotIn(est_only[task], script, f"{task}:{trash}")
+                est = self.export("estimate", task)
+                self.assertNotIn(marker, est, f"{task}:{trash}")
+                if task == "logcat":
+                    self.assertNotIn("logcat -c", est, f"{task}:{trash}")
+                else:
+                    self.assertIn(est_only[task], est, f"{task}:{trash}")
+            # guilei/mover：执行才 mkdir/mv，预估只统计。
+            for task, src, dst in (("guilei", "g_src", "g_dst"),
+                                    ("mover", "j_src", "j_dst")):
+                script = self.export("script", task)
+                self.assertIn(f"mkdir -p '/storage/emulated/0/Download/{dst}'", script)
+                self.assertIn(f"then adgod_unique_dest '/storage/emulated/0/Download/{dst}'", script)
+                self.assertNotIn("else [ -f ", script, task)
+                est = self.export("estimate", task)
+                self.assertIn(f"else [ -f '/storage/emulated/0/Download/{src}' ]", est)
+                self.assertNotIn(f"mkdir -p '/storage/emulated/0/Download/{dst}'", est, task)
+                self.assertNotIn(f"then adgod_unique_dest '/storage/emulated/0/Download/{dst}'", est, task)
+            # 批处理恒为执行脚本，只带执行分支。
+            batch = self.export("batch", "trash1", "logcat", "f2fs", "dex2", "sjk",
+                                "dbvacuum", "memtrim", "emptydir", "guilei", "mover")
+            for task, marker in exec_only.items():
+                self.assertIn(marker, batch, task)
+            self.assertNotIn("预估：TRIM/GC 不产生可统计文件", batch)
+            self.assertNotIn("预估可编译应用", batch)
+            self.assertNotIn("预估：内存整理不删文件", batch)
+            self.assertNotIn("else [ -f ", batch)
+        # 体积：预估脚本不带执行 worker（trash1 省约 5KB，emptydir/sjk/f2fs/dbvacuum 各约 1KB）。
+        self.write_cfg("config.md", "回收站=0\n")
+        self.assertLess(len(self.export("estimate", "trash1")), 42000)
+        self.assertLess(len(self.export("estimate", "emptydir")), 13500)
+        self.assertLess(len(self.export("estimate", "sjk")), 10500)
+        self.assertLess(len(self.export("estimate", "f2fs")), 9800)
+        self.assertLess(len(self.export("estimate", "dbvacuum")), 10200)
+        self.assertLess(len(self.export("estimate", "memtrim")), 9700)
+        self.assertLess(len(self.export("script", "dex2")), 8500)
+
+        # 行为：预估仍只统计不删除，执行仍删除。
+        anr = self.data / "anr"
+        anr.mkdir(parents=True, exist_ok=True)
+        crash = anr / "crash.log"
+        crash.write_bytes(b"c" * 12)
+        el = self.run_script(self.export("estimate", "logcat"))
+        self.assertEqual(el.returncode, 0, el.stderr)
+        self.assertIn("STAT=1|12", el.stdout)
+        self.assertTrue(crash.exists())
+        sl = self.run_script(self.export("script", "logcat"))
+        self.assertEqual(sl.returncode, 0, sl.stderr)
+        self.assertIn("STAT=1|12", sl.stdout)
+        self.assertFalse(crash.exists())
+        em = self.run_script(self.export("estimate", "memtrim"))
+        self.assertEqual(em.returncode, 0, em.stderr)
+        self.assertIn("STAT=0|0", em.stdout)
+        ins = self.sd / "tmp" / "inner"
+        ins.mkdir(parents=True, exist_ok=True)
+        ee = self.run_script(self.export("estimate", "emptydir"))
+        self.assertEqual(ee.returncode, 0, ee.stderr)
+        self.assertTrue(ins.exists())
+        self.assertIn("STAT=1|0", ee.stdout)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

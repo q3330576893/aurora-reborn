@@ -2508,15 +2508,16 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn("batchScriptFor(c, ids, safeIds, skippedIds)", run_all)
         batch = source.split("static String batchScriptFor(Context c, String[] ids,", 1)[1].split("\n    }", 1)[0]
         self.assertIn("java.util.Map<String, String> cfgCache = new java.util.HashMap<String, String>();", batch)
-        self.assertIn("scriptBody(c, id, cfgCache)", batch)
+        # 第 279 轮：任务体按 est 只生成可达分支，批量/预估调用带上 est 参数。
+        self.assertIn("scriptBody(c, id, cfgCache, false)", batch)
         est = source.split("public static String estimateScript", 1)[1].split("\n    }", 1)[0]
         self.assertIn("scriptFor(c, id, true, cfgCache)", est)
         script_for = source.split("private static String scriptFor(Context c, String id, boolean estimate,", 1)[1].split("\n    }", 1)[0]
-        self.assertIn("scriptBody(c, id, cfgCache)", script_for)
+        self.assertIn("scriptBody(c, id, cfgCache, est)", script_for)
         script_body = source.split("private static String scriptBody(Context c, String id,", 1)[1].split("\n    }", 1)[0]
-        for call in ("trashScript(c, cfgCache)", "fstrimScript(c, cfgCache)",
-                     "dex2Script(c, cfgCache)", "dbScript(c, cfgCache)",
-                     "sortScript(c, \"file_sort.md\", \"文件归类\", cfgCache)",
+        for call in ("trashScript(c, cfgCache, est)", "fstrimScript(c, cfgCache, est)",
+                     "dex2Script(c, cfgCache, est)", "dbScript(c, cfgCache, est)",
+                     "sortScript(c, \"file_sort.md\", \"文件归类\", cfgCache, est)",
                      "oldFile(c, cfgCache)", "dupScan(c, cfgCache)", "bigFiles(c, cfgCache)"):
             self.assertIn(call, script_body)
         self.assertNotIn('cfg(c, "config.md")', source)

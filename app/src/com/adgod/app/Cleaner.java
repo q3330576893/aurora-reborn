@@ -121,7 +121,7 @@ public final class Cleaner {
                 continue;
             }
             if (safeIds.contains(id)) continue;
-            String body = scriptBody(c, id, cfgCache);
+            String body = scriptBody(c, id, cfgCache, false);
             if (body != null) {
                 safeIds.add(id);
                 bodies.add(body);
@@ -252,48 +252,49 @@ public final class Cleaner {
     }
 
     private static String scriptFor(Context c, String id, boolean estimate, java.util.Map<String, String> cfgCache) {
-        String body = scriptBody(c, id, cfgCache);
-        if (body == null) return null;
         // 逐项授权的任务从通用入口只能分析；真正删除必须走带任务 id 的勾选接口。
         boolean reportOnly = isAnalysisTask(id) || isSelectable(id);
+        boolean est = estimate || reportOnly;
+        // 任务体按 est 只生成实际可达的分支（执行固定 ADGOD_EST=0，预估/分析固定 ADGOD_EST=1）。
+        String body = scriptBody(c, id, cfgCache, est);
+        if (body == null) return null;
         boolean trash = !estimate && !reportOnly
                 && "1".equals(val(cfg(c, "config.md", cfgCache), "回收站"));
         boolean white = "trash1".equals(id);
         boolean rmdir = "empty".equals(id) || "emptydir".equals(id) || "trash1".equals(id);
         boolean mv = "guilei".equals(id) || "mover".equals(id);
-        boolean est = estimate || reportOnly;
         if (est)
             return prelude(false, white, rmdir, mv, true) + "ADGOD_EST=1; ADGOD_TAG='[分析] '; " + body;
         return prelude(trash, white, rmdir, mv, false) + "ADGOD_EST=0; ADGOD_TAG=''; " + body;
     }
 
     /** 单项任务体（不含公共函数前奏）；未知 id 返回 null。 */
-    private static String scriptBody(Context c, String id, java.util.Map<String, String> cfgCache) {
+    private static String scriptBody(Context c, String id, java.util.Map<String, String> cfgCache, boolean est) {
         String body;
-        if ("trash1".equals(id)) body = trashScript(c, cfgCache);
+        if ("trash1".equals(id)) body = trashScript(c, cfgCache, est);
         else if ("scan".equals(id)) body = scanScript();
         else if ("empty".equals(id)) body = emptyScript();
-        else if ("logcat".equals(id)) body = logcatScript();
-        else if ("f2fs".equals(id)) body = fstrimScript(c, cfgCache);
+        else if ("logcat".equals(id)) body = logcatScript(est);
+        else if ("f2fs".equals(id)) body = fstrimScript(c, cfgCache, est);
         else if ("app".equals(id)) body = appCacheScript();
         else if ("system".equals(id)) body = systemCacheScript();
         else if ("wx".equals(id)) body = imScript("微信", new String[]{"com.tencent.mm"}, true);
         else if ("qq".equals(id)) body = imScript("QQ/TIM", new String[]{"com.tencent.mobileqq", "com.tencent.tim"}, false);
         else if ("dy".equals(id)) body = videoScript();
-        else if ("dex2".equals(id)) body = dex2Script(c, cfgCache);
-        else if ("sjk".equals(id)) body = dbScript(c, cfgCache);
-        else if ("guilei".equals(id)) body = sortScript(c, "file_sort.md", "文件归类", cfgCache);
-        else if ("mover".equals(id)) body = sortScript(c, "mounter_mover.md", "MounterMover 归档", cfgCache);
+        else if ("dex2".equals(id)) body = dex2Script(c, cfgCache, est);
+        else if ("sjk".equals(id)) body = dbScript(c, cfgCache, est);
+        else if ("guilei".equals(id)) body = sortScript(c, "file_sort.md", "文件归类", cfgCache, est);
+        else if ("mover".equals(id)) body = sortScript(c, "mounter_mover.md", "MounterMover 归档", cfgCache, est);
         else if ("apkclean".equals(id)) body = apkClean();
         else if ("thumbclean".equals(id)) body = thumbClean();
         else if ("oldfile".equals(id)) body = oldFile(c, cfgCache);
-        else if ("dbvacuum".equals(id)) body = dbVacuum();
+        else if ("dbvacuum".equals(id)) body = dbVacuum(est);
         else if ("dupscan".equals(id)) body = dupScan(c, cfgCache);
         else if ("bigfiles".equals(id)) body = bigFiles(c, cfgCache);
         else if ("corpse".equals(id)) body = corpseScan();
         else if ("storage".equals(id)) body = storageScan();
-        else if ("memtrim".equals(id)) body = memTrimScript();
-        else if ("emptydir".equals(id)) body = emptyDirScript();
+        else if ("memtrim".equals(id)) body = memTrimScript(est);
+        else if ("emptydir".equals(id)) body = emptyDirScript(est);
         else if ("logfiles".equals(id)) body = logFilesScript();
         else if ("cachetop".equals(id)) body = cacheTopScan();
         else if ("apptop".equals(id)) body = appTopScan();
@@ -1360,7 +1361,7 @@ public final class Cleaner {
 
     // ------------------------------------------------------------- 1) trash1
 
-    private static String trashScript(Context c, java.util.Map<String, String> cfgCache) {
+    private static String trashScript(Context c, java.util.Map<String, String> cfgCache, boolean est) {
         List<String> junk = new ArrayList<String>();
         junk.add(SD + "/.thumbnails");
         junk.add(SD + "/.trash");
@@ -1471,10 +1472,14 @@ public final class Cleaner {
                 sb.append("if [ -s \"$L2\" ]; then LC_ALL=C sort -z -u \"$L2\" > \"$T/lst2.u\" 2>/dev/null ")
                   .append("&& mv -f \"$T/lst2.u\" \"$L2\" || rm -f \"$T/lst2.u\"; fi; ");
             }
-            sb.append("c=0; if [ -s \"$L2\" ]; then ")
-              .append("if [ \"$ADGOD_EST\" = 1 ]; then adgod_rmdir_list \"$L2\"; c=$ADGOD_LIST_COUNT; ")
-              .append("else xargs -0 -n 256 sh -c ").append(q(trashDirClimbWorker(roots)))
-              .append(" sh < \"$L2\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; fi; fi; ");
+            sb.append("c=0; if [ -s \"$L2\" ]; then ");
+            if (est) {
+                sb.append("adgod_rmdir_list \"$L2\"; c=$ADGOD_LIST_COUNT; ");
+            } else {
+                sb.append("xargs -0 -n 256 sh -c ").append(q(trashDirClimbWorker(roots)))
+                  .append(" sh < \"$L2\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; ");
+            }
+            sb.append("fi; ");
             sb.append("d2=$((d2+c)); ");
         }
         sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; n=$((n+d2)); ")
@@ -1551,7 +1556,7 @@ public final class Cleaner {
 
     // ------------------------------------------------------------- 4) logcat
 
-    private static String logcatScript() {
+    private static String logcatScript(boolean est) {
         StringBuilder sb = new StringBuilder();
         sb.append(head("日志缓存清理")).append(tmpInit()).append(deadlineInit(70));
         sb.append(LOG_FIND);
@@ -1561,9 +1566,11 @@ public final class Cleaner {
         sb.append("-mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
         sb.append(TMP_LOG_FIND);
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
-        sb.append("bn=0; if [ \"$ADGOD_EST\" != 1 ]; then ");
-        sb.append("for lb in main system radio events kernel crash default; do adgod_timeout 10 logcat -c -b \"$lb\" >/dev/null 2>&1 && bn=$((bn+1)); done; ");
-        sb.append("adgod_timeout 10 logcat -c >/dev/null 2>&1 && bn=$((bn+1)); fi; ");
+        sb.append("bn=0; ");
+        if (!est) {
+            sb.append("for lb in main system radio events kernel crash default; do adgod_timeout 10 logcat -c -b \"$lb\" >/dev/null 2>&1 && bn=$((bn+1)); done; ");
+            sb.append("adgod_timeout 10 logcat -c >/dev/null 2>&1 && bn=$((bn+1)); ");
+        }
         sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; n=$((n+bn)); ")
           .append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; rm -rf \"$T\"; ");
         sb.append("echo \"清理日志文件 $((n-bn)) 个, 清空缓冲区 $bn 个, $b 字节\"; echo \"STAT=$n|$b\"");
@@ -1572,12 +1579,12 @@ public final class Cleaner {
 
     // ------------------------------------------------------------- 5) f2fs
 
-    private static String fstrimScript(Context c, java.util.Map<String, String> cfgCache) {
+    private static String fstrimScript(Context c, java.util.Map<String, String> cfgCache, boolean est) {
+        if (est) return head("脏块整理") + "echo '预估：TRIM/GC 不产生可统计文件'; echo 'STAT=0|0'";
         String cfg = cfg(c, "config.md", cfgCache);
         int dirtyLimit = valInt(cfg, "脏段完成阈值", 100);
         StringBuilder sb = new StringBuilder();
         sb.append(head("脏块整理"));
-        sb.append("if [ \"$ADGOD_EST\" = 1 ]; then echo '预估：TRIM/GC 不产生可统计文件'; echo 'STAT=0|0'; else ");
         // 脏段低于阈值时跳过 GC，避免无意义的写放大；读不到 sysfs 则照常执行
         sb.append("dirty=''; for f in /sys/fs/f2fs/*/dirty_segments; do [ -r \"$f\" ] && dirty=$(cat \"$f\" 2>/dev/null) && break; done; ");
         sb.append("case \"$dirty\" in ''|*[!0-9]*) dirty='';; esac; ");
@@ -1593,7 +1600,7 @@ public final class Cleaner {
         sb.append("if fallocate -l 33554432 /data/local/tmp/.adgod_gc.$$ 2>/dev/null; then sync 2>/dev/null; ");
         sb.append("fallocate -p -o 0 -l 33554432 /data/local/tmp/.adgod_gc.$$ 2>/dev/null; rm -f /data/local/tmp/.adgod_gc.$$; ok=1; fi; fi; ");
         sb.append("if [ \"$ok\" = 1 ]; then echo '已触发 F2FS GC/TRIM'; else echo '设备不支持在线 TRIM/GC，已跳过'; fi; ");
-        sb.append("echo 'STAT=0|0'; fi; fi");
+        sb.append("echo 'STAT=0|0'; fi");
         return sb.toString();
     }
 
@@ -1710,7 +1717,7 @@ public final class Cleaner {
 
     // ------------------------------------------------------------- 11) dex2
 
-    private static String dex2Script(Context c, java.util.Map<String, String> cfgCache) {
+    private static String dex2Script(Context c, java.util.Map<String, String> cfgCache, boolean est) {
         String cfg = cfg(c, "dex2oat.md", cfgCache);
         String mode = val(cfg, "编译模式");
         if (!"speed".equals(mode) && !"speed-profile".equals(mode) && !"verify".equals(mode)
@@ -1737,10 +1744,14 @@ public final class Cleaner {
         String selfSkip = "case \"$p\" in com.adgod.app) continue;; esac; ";
         StringBuilder sb = new StringBuilder();
         sb.append(head("Dex2oat 编译 (" + mode + ")")).append(tmpInit()).append(deadlineInit(200)).append(packageParseSh());
-        sb.append("if ! command -v cmd >/dev/null 2>&1; then echo 'cmd 不存在，跳过'; echo 'STAT=0|0'; rm -rf \"$T\"; ");
-        sb.append("elif [ \"$ADGOD_EST\" = 1 ]; then adgod_timeout 10 pm list packages -3 2>/dev/null > \"$T/pmraw\"; adgod_pkg_lines \"$T/pmraw\" > \"$T/pkgs\"; c=0; ");
-        sb.append(pmListLoop).append(selfSkip).append(patternCase);
-        sb.append("c=$((c+1)); done < \"$T/pkgs\"; echo \"预估可编译应用 $c 个\"; echo \"STAT=$c|0\"; rm -rf \"$T\"; else adgod_timeout 10 pm list packages -3 2>/dev/null > \"$T/pmraw\"; adgod_pkg_lines \"$T/pmraw\" > \"$T/pkgs\"; n=0; ");
+        sb.append("if ! command -v cmd >/dev/null 2>&1; then echo 'cmd 不存在，跳过'; echo 'STAT=0|0'; rm -rf \"$T\"; else ");
+        if (est) {
+            sb.append("adgod_timeout 10 pm list packages -3 2>/dev/null > \"$T/pmraw\"; adgod_pkg_lines \"$T/pmraw\" > \"$T/pkgs\"; c=0; ");
+            sb.append(pmListLoop).append(selfSkip).append(patternCase);
+            sb.append("c=$((c+1)); done < \"$T/pkgs\"; echo \"预估可编译应用 $c 个\"; echo \"STAT=$c|0\"; rm -rf \"$T\"; fi");
+            return sb.toString();
+        }
+        sb.append("adgod_timeout 10 pm list packages -3 2>/dev/null > \"$T/pmraw\"; adgod_pkg_lines \"$T/pmraw\" > \"$T/pkgs\"; n=0; ");
         sb.append(pmListLoop).append(selfSkip).append(patternCase);
         sb.append("if adgod_deadline_hit; then break; fi; ");
         sb.append("ok=0; ");
@@ -1755,7 +1766,7 @@ public final class Cleaner {
 
     // ------------------------------------------------------------- 12) sjk
 
-    private static String dbScript(Context c, java.util.Map<String, String> cfgCache) {
+    private static String dbScript(Context c, java.util.Map<String, String> cfgCache, boolean est) {
         boolean vacuum = "1".equals(val(cfg(c, "config.md", cfgCache), "SQLite额外优化"));
         String sql = vacuum
                 ? "PRAGMA busy_timeout=2000; PRAGMA optimize; VACUUM;"
@@ -1769,7 +1780,10 @@ public final class Cleaner {
         sb.append(APP_DATA_BASES);
         sb.append("for base in $bases; do [ -d \"$base\" ] || continue; adgod_timeout 30 find \"$base\" -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 >> \"$L\" 2>/dev/null; done; ");
         sb.append("adgod_countv \"$L\"; total=$ADGOD_COUNT; ");
-        sb.append("if [ \"$ADGOD_EST\" = 1 ]; then rm -rf \"$T\"; echo \"预估可优化数据库 $total 个\"; echo \"STAT=$total|0\"; else ");
+        if (est) {
+            sb.append("rm -rf \"$T\"; echo \"预估可优化数据库 $total 个\"; echo \"STAT=$total|0\"; fi");
+            return sb.toString();
+        }
         String ownStat = vacuum ? "own=$(stat -c %u:%g \"$db\" 2>/dev/null); " : "";
         String chownSafe = vacuum ? "case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; " : "";
         String dbWorker = rmDeadlineGuardSh()
@@ -1777,13 +1791,13 @@ public final class Cleaner {
             + "if \"$sq\" \"$db\" \"" + sql + "\" >/dev/null 2>&1; then " + chownSafe + "adgod_dok=$((adgod_dok+1)); fi; done; "
             + "if [ \"$adgod_dok\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_dok\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_dok\"; fi";
         sb.append("ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c ").append(q(dbWorker)).append(" sh \"$SQLITE\" < \"$L\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; ok=$ADGOD_COUNT_SUM; ");
-        sb.append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; rm -rf \"$T\"; echo \"扫描 $total 个库, 优化成功 $ok 个\"; echo \"STAT=$ok|0\"; fi; fi");
+        sb.append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; rm -rf \"$T\"; echo \"扫描 $total 个库, 优化成功 $ok 个\"; echo \"STAT=$ok|0\"; fi");
         return sb.toString();
     }
 
     // ------------------------------------------------------------- 13/14) guilei / mover
 
-    private static String sortScript(Context c, String confName, String label, java.util.Map<String, String> cfgCache) {
+    private static String sortScript(Context c, String confName, String label, java.util.Map<String, String> cfgCache, boolean est) {
         String rules = cfg(c, confName, cfgCache);
         StringBuilder sb = new StringBuilder();
         sb.append(head(label)).append(tmpInit()).append(deadlineInit(150)).append("moved=0; ");
@@ -1813,16 +1827,19 @@ public final class Cleaner {
 
             sb.append("if [ ! -e \"$T/stop\" ]; then ");
             sb.append("if [ -e ").append(q(ns)).append(" ]; then ");
-            sb.append("if [ \"$ADGOD_EST\" != 1 ]; then mkdir -p ").append(q(nd)).append(" 2>/dev/null; fi; ");
+            if (!est) sb.append("mkdir -p ").append(q(nd)).append(" 2>/dev/null; ");
             sb.append("if [ -d ").append(q(ns)).append(" ]; then ");
             sb.append("adgod_timeout 15 find ").append(q(ns)).append(" -maxdepth 1 -type f -print0 > \"$L2\" 2>/dev/null; ");
             sb.append("adgod_mv_list \"$L2\" ").append(q(nd)).append("; moved=$((moved+ADGOD_LIST_COUNT)); ");
             sb.append("else ");
-            sb.append("if [ \"$ADGOD_EST\" = 1 ]; then [ -f ").append(q(ns)).append(" ] && moved=$((moved+1)); ");
-            sb.append("else if [ -f ").append(q(ns)).append(" ]; then adgod_unique_dest ").append(q(nd)).append(" ").append(q(ns)).append("; ");
-            sb.append("[ -n \"$ADGOD_MV_DEST\" ] && mv -n ").append(q(ns)).append(" \"$ADGOD_MV_DEST\" 2>/dev/null ");
-            sb.append("&& [ ! -e ").append(q(ns)).append(" ] && [ ! -L ").append(q(ns)).append(" ] ");
-            sb.append("&& { [ -e \"$ADGOD_MV_DEST\" ] || [ -L \"$ADGOD_MV_DEST\" ]; } && moved=$((moved+1)); fi; fi; ");
+            if (est) {
+                sb.append("[ -f ").append(q(ns)).append(" ] && moved=$((moved+1)); ");
+            } else {
+                sb.append("if [ -f ").append(q(ns)).append(" ]; then adgod_unique_dest ").append(q(nd)).append(" ").append(q(ns)).append("; ");
+                sb.append("[ -n \"$ADGOD_MV_DEST\" ] && mv -n ").append(q(ns)).append(" \"$ADGOD_MV_DEST\" 2>/dev/null ");
+                sb.append("&& [ ! -e ").append(q(ns)).append(" ] && [ ! -L ").append(q(ns)).append(" ] ");
+                sb.append("&& { [ -e \"$ADGOD_MV_DEST\" ] || [ -L \"$ADGOD_MV_DEST\" ]; } && moved=$((moved+1)); fi; ");
+            }
             sb.append("fi; fi; fi; ");
         }
         sb.append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; ");
@@ -2296,14 +2313,16 @@ public final class Cleaner {
     }
 
     /** 数据库瘦身：integrity_check 通过才 VACUUM，失败跳过，绝不删库文件。 */
-    private static String dbVacuum() {
+    private static String dbVacuum(boolean est) {
+        if (est) {
+            return head("数据库瘦身") + tmpInit() + deadlineInit(200)
+                + "if ! command -v sqlite3 >/dev/null 2>&1; then echo 'sqlite3 不存在，跳过数据库瘦身'; echo 'STAT=0|0'; rm -rf \"$T\"; else "
+                + "c=0; for db in /data/data/*/databases/*.db; do [ -f \"$db\" ] || continue; "
+                + "case \"$db\" in *com.adgod.app*) continue;; esac; c=$((c+1)); done; "
+                + "echo \"可优化数据库 $c 个（预估）\"; echo \"STAT=$c|0\"; rm -rf \"$T\"; fi";
+        }
         return head("数据库瘦身") + tmpInit() + deadlineInit(200)
-            + "if ! command -v sqlite3 >/dev/null 2>&1; then echo 'sqlite3 不存在，跳过数据库瘦身'; echo 'STAT=0|0'; rm -rf \"$T\"; "
-            + "elif [ \"$ADGOD_EST\" = 1 ]; then "
-            + "c=0; for db in /data/data/*/databases/*.db; do [ -f \"$db\" ] || continue; "
-            + "case \"$db\" in *com.adgod.app*) continue;; esac; c=$((c+1)); done; "
-            + "echo \"可优化数据库 $c 个（预估）\"; echo \"STAT=$c|0\"; "
-            + "rm -rf \"$T\"; else "
+            + "if ! command -v sqlite3 >/dev/null 2>&1; then echo 'sqlite3 不存在，跳过数据库瘦身'; echo 'STAT=0|0'; rm -rf \"$T\"; else "
             + "n=0; b=0; for db in /data/data/*/databases/*.db; do [ -f \"$db\" ] || continue; "
             + "case \"$db\" in *com.adgod.app*) continue;; esac; "
             + "if adgod_deadline_hit; then break; fi; "
@@ -2324,9 +2343,9 @@ public final class Cleaner {
     // ------------------------------------------------- 新增：内存整理 / 空文件夹 / 日志文件
 
     /** 一次性内存整理：drop_caches + am kill-all，报告前后可用内存，不常驻不压制。 */
-    private static String memTrimScript() {
+    private static String memTrimScript(boolean est) {
+        if (est) return head("内存整理") + "echo '预估：内存整理不删文件'; echo 'STAT=0|0'";
         return head("内存整理")
-            + "if [ \"$ADGOD_EST\" = 1 ]; then echo '预估：内存整理不删文件'; echo 'STAT=0|0'; else "
             + "before=$(awk '/MemAvailable/{print $2}' /proc/meminfo 2>/dev/null); "
             + "case \"$before\" in ''|*[!0-9]*) before=0;; esac; "
             + "sync 2>/dev/null; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; "
@@ -2334,14 +2353,14 @@ public final class Cleaner {
             + "after=$(awk '/MemAvailable/{print $2}' /proc/meminfo 2>/dev/null); "
             + "case \"$after\" in ''|*[!0-9]*) after=0;; esac; "
             + "echo \"可用内存 $((before/1024))MB -> $((after/1024))MB\"; "
-            + "echo 'STAT=0|0'; fi";
+            + "echo 'STAT=0|0'";
     }
 
     /** 全存储空文件夹深度清理：多轮 rmdir 处理嵌套空目录，保护相册类目录、Android 子树与回收站。 */
-    private static String emptyDirScript() {
+    private static String emptyDirScript(boolean est) {
         // 一次 find 收集初始空目录，删除时在子壳里逐级 rmdir 父目录：
         // 同级兄弟删除完后最后一个成功上爬，等价于旧多轮 rmdir，但不再重扫全存储。
-        String worker = rmDeadlineGuardSh() + "adgod_edn=0; for adgod_ed in \"$@\"; do adgod_cur=$adgod_ed; "
+        String worker = est ? "" : rmDeadlineGuardSh() + "adgod_edn=0; for adgod_ed in \"$@\"; do adgod_cur=$adgod_ed; "
             + "while :; do "
             + "case \"$adgod_cur\" in \"$ADGOD_EMPTY_ROOT\"/*/*) ;; *) break;; esac; "
             + "adgod_protected=1; "
@@ -2360,8 +2379,9 @@ public final class Cleaner {
             + "! -path '*/.adgod-trash*' ! -path " + q(SD + "/Android") + " ! -path " + q(SD + "/Android/*") + " "
             + "! -path '*/DCIM*' ! -path '*/Pictures*' "
             + "! -path '*/Movies*' ! -path '*/Music*' -print0 2>/dev/null > \"$L2\"; "
-            + "if [ \"$ADGOD_EST\" = 1 ]; then adgod_rmdir_list \"$L2\"; c=$ADGOD_LIST_COUNT; "
-            + "else ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$L2\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; fi; "
+            + (est
+                ? "adgod_rmdir_list \"$L2\"; c=$ADGOD_LIST_COUNT; "
+                : "ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$L2\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; ")
             + "d2=$((d2+c)); "
             + "if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
             + "rm -rf \"$T\"; echo \"删除空文件夹 $d2 个\"; echo \"STAT=$d2|0\"";
