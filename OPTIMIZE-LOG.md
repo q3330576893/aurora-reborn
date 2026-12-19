@@ -7220,3 +7220,34 @@
 ### 后续
 
 - 第 276 轮候选：`adgod_rmdir_list`/`adgod_mv_list` 同样按模式特化（勾选/预估里 `WHITE_SKIP_CASE` 等大块仅在需要时注入）；或看 `ADGOD_EST` 在回收站变体中的可达性；也可转向玻璃渲染/定时后台/UI 主题轮换。
+
+## 第 276 轮（2026-12-19）— 主题 Cleaner：白名单保护块只注入 trash1 脚本（每脚本再省约 27.5KB）
+
+### 调研
+
+- `WHITE_SKIP_CASE`（大小写/符号链接规范化 + 白名单前缀匹配）约 4.5KB。它被 `SKIP_CASE` 与 `adgod_rmdir_list` 两个 worker 各嵌入一次、`SKIP_CASE` 又在 `adgod_rm_list` 的预估/删除 worker 与 `trashMoveBatchBody` 各出现一次，单脚本重复 4~6 段。
+- 整个引擎只有 `trashScript`（任务 `trash1`）会在运行时把 `ADGOD_WHITE_LIST` 指向白名单文件；其他所有脚本由 `prelude` 固定 `ADGOD_WHITE_LIST=''`，`if [ -n "$ADGOD_WHITE_LIST" ]` 永不成立，这段代码只被解析执行判断。`emptyDirScript` 的 worker 同样恒为空（`ADGOD_WHITE_LIST` 从未在该任务赋值）。
+- 白名单相关回归（大小写、符号链接别名、目录缓存、大写回退等）全部走 `trash1`，非 trash1 任务没有白名单语义依赖。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 拆分 `SKIP_CASE_CORE`（不含白名单）与 `SKIP_CASE = SKIP_CASE_CORE + WHITE_SKIP_CASE`；新增 `skipCase(boolean white)`、`whiteSkip(boolean white)`。
+  - `prelude(boolean trash, boolean white)`、`preludeForBatch(trash, white)`、`rmListBatchBody(estimate, white)`、`rmListDeleteBody(white)`、`trashMoveBatchBody(white)` 按 `white` 决定是否嵌入白名单块；`adgod_rmdir_list` 两个 worker 改用 `whiteSkip(white)`。
+  - `scriptFor`：`white = "trash1".equals(id)`；`batchScriptFor`：仅当批次包含 `trash1` 时 `white=true`；`deleteSelectedScript` 传 `white=false`。
+  - `emptyDirScript` worker 去掉无意义的 `WHITE_SKIP_CASE`（该任务从不设置白名单）。
+  - `trashDirClimbWorker`（仅 trash1 使用）保持 `WHITE_SKIP_CASE` 不变。
+- 测试 `tools/test_cleanup_perf.py` 新增 `test_round276_whitelist_block_only_for_trash1`：
+  - 两种回收站配置下：`trash1`（script/estimate）保留白名单元数据与块，scan/empty/emptydir/thumbclean/logcat/app 及 estimate/scanlist/delete 均不含 `adgod_wmode`/`adgod_fc_dir=`，`ADGOD_WHITE_LIST` 仅剩 prelude 的空值赋值 2 处；批量仅含 trash1 时注入白名单块。
+  - 脚本上限：`回收站=0` scan < 18KB、`回收站=1` scan < 59KB、两任务批脚本 < 62KB。
+  - 行为：trash1 仍保护白名单目录并移动其余文件（STAT=2|0，含清空变空目录）；`empty` 对白名单目录内空文件的行为与改动前一致（不读白名单）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 186、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（真实 `Cleaner.java` 导出，第 275 轮后 → 本轮）：`回收站=0` 单项 45,255→17,752（-27,503，约 -61%）；`回收站=1` 单项 85,690→58,187（-27,503，约 -32%）；`trash1` 保持 49,913 / 90,348（白名单块完整保留）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 277 轮候选：`adgod_mv_list`（仅 guilei/mover 使用，约 3.3KB）与 `adgod_scan_flush`/`adgod_countv` 等按任务裁剪；`adgod_rm_list` 预估/删除两个 worker（各约 10KB）可评估只在 `ADGOD_EST` 可达的脚本里保留预估分支；也可转向玻璃渲染/定时后台/UI 主题轮换。

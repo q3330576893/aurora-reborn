@@ -5654,5 +5654,69 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=1|30", r3.stdout)
 
 
+    def test_round276_whitelist_block_only_for_trash1(self):
+        # 只有 trash1 运行时会把 ADGOD_WHITE_LIST 指向白名单文件；其他任务脚本
+        # 不再嵌入 WHITE_SKIP_CASE（~4.5KB × 多个 worker），每脚本再省约 27.5KB。
+        marker = "adgod_wmode"
+        for trash in ("0", "1"):
+            self.write_cfg("config.md", f"回收站={trash}\n")
+            # trash1 保留白名单保护。
+            t1 = self.export("script", "trash1")
+            self.assertIn(marker, t1)
+            self.assertIn("adgod_fc_dir=", t1)
+            self.assertIn('if [ -n "$ADGOD_WHITE_LIST" ]', t1)
+            self.assertIn(marker, self.export("estimate", "trash1"))
+            # 其他任务无白名单代码。
+            for task in ("scan", "empty", "emptydir", "thumbclean", "logcat", "app"):
+                script = self.export("script", task)
+                self.assertNotIn(marker, script, f"{task}:{trash}")
+                self.assertNotIn("adgod_fc_dir=", script, f"{task}:{trash}")
+                self.assertEqual(script.count("ADGOD_WHITE_LIST"), 2, f"{task}:{trash}")
+            for mode_args in (("estimate", "scan"), ("scanlist", "apkclean"),
+                              ("scanlist", "dupscan"),
+                              ("delete", "apkclean", "/storage/emulated/0/Download/x.apk")):
+                other = self.export(*mode_args)
+                self.assertNotIn(marker, other, mode_args)
+            # 批量清理：只要包含 trash1 才注入白名单块。
+            with_t1 = self.export("batch", "trash1", "scan")
+            self.assertIn(marker, with_t1)
+            no_t1 = self.export("batch", "scan", "empty")
+            self.assertNotIn(marker, no_t1)
+        self.write_cfg("config.md", "回收站=0\n")
+        self.assertLess(len(self.export("script", "scan")), 18000)
+        self.write_cfg("config.md", "回收站=1\n")
+        self.assertLess(len(self.export("script", "scan")), 59000)
+        self.assertLess(len(self.export("batch", "scan", "empty")), 62000)
+
+        # 白名单行为仍然生效：trash1 保留白名单目录内文件，移动其余。
+        keep_dir = self.sd / ".thumbnails" / "keep"
+        keep_dir.mkdir(parents=True)
+        keep = keep_dir / "stay.tmp"
+        keep.write_bytes(b"k")
+        bulk = self.sd / ".thumbnails" / "bulk"
+        bulk.mkdir(parents=True)
+        moved = bulk / "move.tmp"
+        moved.write_bytes(b"m")
+        self.write_cfg("whitelist.md", "/storage/emulated/0/.thumbnails/keep\n")
+        r = self.run_script(self.export("script", "trash1"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(keep.exists())
+        self.assertFalse(moved.exists())
+        # 1 个文件入回收站 + 变空的 bulk 目录被清掉。
+        self.assertIn("STAT=2|0", r.stdout)
+        self.assertTrue(bulk.exists() is False)
+        # 非 trash1 任务不使用白名单（与移除前 ADGOD_WHITE_LIST 恒为空一致）：
+        # 白名单列出的目录内空文件仍被 empty 任务清理。
+        (self.sd / "tmp").mkdir(parents=True, exist_ok=True)
+        empty_in_listed = self.sd / "tmp" / "zero.bin"
+        empty_in_listed.write_bytes(b"")
+        self.write_cfg("whitelist.md", "/storage/emulated/0/tmp\n")
+        self.write_cfg("config.md", "回收站=0\n")
+        re = self.run_script(self.export("script", "empty"))
+        self.assertEqual(re.returncode, 0, re.stderr)
+        self.assertFalse(empty_in_listed.exists())
+        self.assertTrue(keep.exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
