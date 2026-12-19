@@ -1623,10 +1623,15 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn('header != "D\\n" && header != "F\\n"', parser)
         self.assertIn('result.out.indexOf("//\\n", start)', parser)
         self.assertIn("start = end + 3", parser)
-        self.assertIn("split(' ', limit = 3)", parser)
+        self.assertNotIn("split(' ', limit = 3)", parser)
+        self.assertIn("val record = result.out.substring(start, end)", parser)
+        self.assertIn("val sp1 = record.indexOf(' ')", parser)
+        self.assertIn("val sp2 = if (sp1 > 0) record.indexOf(' ', sp1 + 1) else -1", parser)
+        self.assertIn("if (sp1 <= 0 || sp2 < 0)", parser)
+        self.assertIn("val mode = record[0]", parser)
         self.assertIn('removePrefix("./")', parser)
         for guard in ("name.isEmpty()", "'/' in name", 'name == "."', 'name == ".."',
-                      "'\\u0000' in name", "bytes == null", "fields[0].isEmpty()"):
+                      "'\\u0000' in name", "bytes == null", "bytes < 0L"):
             self.assertIn(guard, parser)
         self.assertIn("compareByDescending<DirectoryEntry> { it.name == focus }", parser)
         self.assertIn("thenByDescending { it.isDirectory }", parser)
@@ -1641,7 +1646,8 @@ class CoreLogicTest(unittest.TestCase):
         # Kotlin source contract plus arithmetic model, not host execution of Kotlin.
         source = ROOT_DIRECTORY.read_text(encoding="utf-8")
         read = extract_fun_body(source, "read")
-        self.assertIn("bytes == null || bytes < 0L || fields[0].isEmpty()", read)
+        self.assertIn("bytes == null || bytes < 0L", read)
+        self.assertIn("if (sp1 <= 0 || sp2 < 0)", read)
         sizes = extract_fun_body(source, "sizes")
         guard = "lines[index].toLongOrNull()?.takeIf { it >= 0L && it <= Long.MAX_VALUE / 1024L }"
         self.assertIn(guard, sizes)
@@ -2335,6 +2341,18 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn("val parsed = ArrayList<ScanItem>()", finish)
         self.assertIn("val items = if (invalidProtocol) emptyList() else parsed", finish)
         self.assertIn("val complete = result.out.lineSequence().any { it == \"ADGOD_SCAN_DONE\" }", finish)
+
+
+    def test_round193_directory_and_path_lookup_avoid_split_allocations(self):
+        directory = ROOT_DIRECTORY.read_text(encoding="utf-8")
+        self.assertNotIn(".split(", directory)
+        self.assertIn("val record = result.out.substring(start, end)", directory)
+        self.assertIn("val sp1 = record.indexOf(' ')", directory)
+        shell = ROOT_SHELL.read_text(encoding="utf-8")
+        self.assertNotIn("path.split(\":\")", shell)
+        self.assertIn("int end = path.indexOf(':', start);", shell)
+        self.assertIn("if (end > start) {", shell)
+        self.assertIn("if (end == len) break;", shell)
 
 
 if __name__ == "__main__":

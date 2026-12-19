@@ -51,16 +51,23 @@ internal object RootDirectory {
                 incomplete = true
                 break
             }
-            val fields = result.out.substring(start, end).split(' ', limit = 3)
+            val record = result.out.substring(start, end)
             start = end + 3
-            val name = fields.getOrNull(2)?.removePrefix("./").orEmpty()
-            val bytes = fields.getOrNull(1)?.toLongOrNull()
-            if (name.isEmpty() || '/' in name || name == "." || name == ".." || '\u0000' in name ||
-                bytes == null || bytes < 0L || fields[0].isEmpty()) {
+            val sp1 = record.indexOf(' ')
+            val sp2 = if (sp1 > 0) record.indexOf(' ', sp1 + 1) else -1
+            if (sp1 <= 0 || sp2 < 0) {
                 incomplete = true
                 continue
             }
-            entries.add(DirectoryEntry(name, fields[0][0], bytes))
+            val mode = record[0]
+            val bytes = record.substring(sp1 + 1, sp2).toLongOrNull()
+            val name = record.substring(sp2 + 1).removePrefix("./")
+            if (name.isEmpty() || '/' in name || name == "." || name == ".." || '\u0000' in name ||
+                bytes == null || bytes < 0L) {
+                incomplete = true
+                continue
+            }
+            entries.add(DirectoryEntry(name, mode, bytes))
         }
         entries.sortWith(compareByDescending<DirectoryEntry> { it.name == focus }
             .thenByDescending { it.isDirectory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })

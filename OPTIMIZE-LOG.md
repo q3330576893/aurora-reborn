@@ -5212,3 +5212,27 @@
 ### 后续
 
 - 第 193 轮候选：`RootDirectory`/`RootShell` 剩余 `split` 热路径清理、`deleteSelectedScript` 回收站模式索引编码复用，或 `adgod_consume_index` 删除分支解码批量化。
+
+## 第 193 轮（2026-12-19）— 主题 代码质量/解析：目录清单与 PATH 查找去 split 分配
+
+### 调研
+
+- 子代理：沿用同日四路 max 探测结论（配额/余额不可用），主代理完成。
+- `RootDirectory.read` 对每条目录记录执行 `substring(...).split(' ', limit = 3)`，每个文件都分配列表与子串；`RootShell.whichInPath` 对每个 PATH 候选拆 `split(":")` 整份数组。两处都在 UI 目录浏览/root 命令解析热路径，且只需顺序取前两段。
+
+### 改动
+
+- `RootDirectory.kt`：目录记录改用 `record` 子串 + 两次 `indexOf(' ')` 定位 mode/size/name，直接取 `record[0]`，不再生成 `fields` 列表；保留所有非法/截断记录判定与 `//\n` 分帧语义。
+- `RootShell.java`：`whichInPath` 的 PATH 解析改为 `indexOf(':', start)` 循环逐段取目录，跳过空段和结尾空项，不再分配 `String[]`。
+- 测试 `tools/test_core_logic.py`：
+  - 更新目录解析契约断言到手动分段实现（不再要求 `split(' ', limit = 3)`）。
+  - 新增 round193：断言 `RootDirectory.kt` 不含 `.split(`、`RootShell.java` 不再 `path.split(":")`，具备手动分段关键字。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（core_logic 49、cleanup_perf 107、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 194 轮候选：`deleteSelectedScript` 回收站模式复用 Java 预编码路径/减少索引编码子进程、`adgod_consume_index` 删除分支批量化，或 `MainActivity` 其他高频文本格式化。
