@@ -68,6 +68,12 @@ public final class Cleaner {
     private static final Pattern SAFE_GLOB_PATTERN =
             Pattern.compile("/data/local/tmp/[A-Za-z0-9._*?/-]+");
 
+    /** 预编译的选择根相对路径校验正则。 */
+    private static final Pattern SELECTION_CORPSE_PATTERN =
+            Pattern.compile("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+");
+    private static final Pattern SELECTION_CACHETOP_PATTERN =
+            Pattern.compile("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+/(?:cache|code_cache)");
+
     private static final String APP_DATA_BASES =
             "if [ -d /data/user/0 ]; then bases='/data/user/0 /data/user_de/0'; else bases='/data/data'; fi; ";
 
@@ -1823,8 +1829,16 @@ public final class Cleaner {
     private static String selectionRoot(String id, String path) {
         if (!isSelectable(id) || path == null || !path.startsWith("/")
                 || path.indexOf('\0') >= 0 || path.contains("//") || path.endsWith("/")) return null;
-        for (String part : path.split("/")) {
-            if (".".equals(part) || "..".equals(part) || ".adgod-trash".equals(part)) return null;
+        // 单遍扫描路径组件，避免 split 分配。
+        int segStart = 0;
+        for (int i = 0; i <= path.length(); i++) {
+            if (i == path.length() || path.charAt(i) == '/') {
+                int len = i - segStart;
+                if (len == 1 && path.charAt(segStart) == '.') return null;
+                if (len == 2 && path.charAt(segStart) == '.' && path.charAt(segStart + 1) == '.') return null;
+                if (len == 12 && path.regionMatches(segStart, ".adgod-trash", 0, 12)) return null;
+                segStart = i + 1;
+            }
         }
         String[] roots;
         if ("apkclean".equals(id)) roots = new String[]{SD + "/Download"};
@@ -1836,8 +1850,8 @@ public final class Cleaner {
         for (String root : roots) {
             if (!path.startsWith(root + "/")) continue;
             String relative = path.substring(root.length() + 1);
-            if ("corpse".equals(id) && !relative.matches("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+")) continue;
-            if ("cachetop".equals(id) && !relative.matches("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+/(?:cache|code_cache)")) continue;
+            if ("corpse".equals(id) && !SELECTION_CORPSE_PATTERN.matcher(relative).matches()) continue;
+            if ("cachetop".equals(id) && !SELECTION_CACHETOP_PATTERN.matcher(relative).matches()) continue;
             return root;
         }
         return null;

@@ -4323,3 +4323,18 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 182 轮（2026-12-19）— 主题 E：selectionRoot 组件扫描与正则预编译
+
+### 改动
+
+1. **`selectionRoot` 的路径组件校验改为单遍字符扫描**
+   - 原 `path.split("/")` 分配数组；现直接扫描 `.`/`..`/`.adgod-trash` 组件，语义不变。
+
+2. **corpse/cachetop 相对路径正则预编译为 `SELECTION_CORPSE_PATTERN`/`SELECTION_CACHETOP_PATTERN`**
+   - 原每次 `.matches(...)` 重新编译；现复用静态 Pattern。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。
