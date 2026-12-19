@@ -5543,3 +5543,26 @@
 ### 后续
 
 - 第 207 轮候选：`corpseScan` 大小批处理去壳、`trashListScript` 索引解析热路径、或 `MainActivity` 文本格式化。
+
+## 第 207 轮（2026-12-19）— 主题 Cleaner：残留报告直接 xargs timeout du，去掉 sh 外壳与临时文件
+
+### 调研
+
+- 子代理不可用（沿用当日配额/超时探测结论），主代理完成。
+- `corpseScan` 读取残留目录大小时用 `xargs -n 64 sh -c corpseSizeWorker sh "$T"`，worker 建临时文件、跑 `timeout 30 du -sk`、统计行数、再循环输出，正常路径每批多一个 sh 进程和临时文件。可改为 `xargs -n 64 timeout 30 du -sk` 直接执行，只有总输出行数与目录数不一致时才回退逐项 `timeout 10 du`。
+
+### 改动
+
+- `Cleaner.java` `corpseScan`/`corpseSizeWorker`：
+  - 正常路径改为 `xargs -n 64 timeout 30 du -sk < "$T/found" > "$T/szs"`；统计行数与 `adgod_nf` 比较，不一致时调用精简后的 `corpseSizeWorker()` 逐项 `timeout 10 du -sk` 回退并重新计数。
+  - `corpseSizeWorker()` 改为纯逐项回退（不建临时文件、不重复批量尝试）；主报告循环读取大小行时先提取前导数字，兼容 `大小<TAB>路径` 与 `?`。
+- 测试 `tools/test_cleanup_perf.py` 新增 round207：静态断言直接 xargs timeout du 行；残留报告回归断言仅 1 次 du 批量调用、0 次 sh 调用、存在 `timeout 30 du -sk` 调用且报告 3 处、无大小未知。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 118、core_logic 52、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 208 轮候选：`trashListScript` 索引解析热路径、`thumbClean` 内层 find 外壳、或 `MainActivity` 文本格式化。

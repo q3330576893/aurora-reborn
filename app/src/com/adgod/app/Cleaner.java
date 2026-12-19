@@ -1697,17 +1697,10 @@ public final class Cleaner {
             + "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; printf '%s\\n' \"$adgod_sz\"; done; ";
     }
 
-    /** 残留报告大小批处理：每批 32 项一次 du -sk（30s 上限），行数对齐失败则逐项 timeout 10 du；每项输出一行，'?' 表未知。 */
+    /** 残留报告大小回退：总量行数不对齐时逐项 timeout 10 du -sk，每项输出一行，'?' 表未知。 */
     private static String corpseSizeWorker() {
-        return "adgod_tmp=$1; shift; adgod_n=$#; adgod_ok=0; "
-            + "if [ \"$adgod_n\" -gt 0 ]; then timeout 30 du -sk \"$@\" > \"$adgod_tmp.b\" 2>/dev/null; "
-            + "adgod_lines=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_lines=$((adgod_lines+1)); done < \"$adgod_tmp.b\"; "
-            + "case \"$adgod_lines\" in ''|*[!0-9]*) adgod_lines=0;; esac; [ \"$adgod_lines\" = \"$adgod_n\" ] && adgod_ok=1; fi; "
-            + "if [ \"$adgod_ok\" = 1 ]; then while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_kb=${adgod_ln%%[!0-9]*}; "
-            + "case \"$adgod_kb\" in ''|*[!0-9]*) printf '%s\\n' '?'; continue;; esac; printf '%s\\n' \"$adgod_kb\"; done < \"$adgod_tmp.b\"; "
-            + "else for adgod_dd in \"$@\"; do adgod_u=$(timeout 10 du -sk \"$adgod_dd\" 2>/dev/null) || { printf '%s\\n' '?'; continue; }; "
-            + "adgod_kb=${adgod_u%%[!0-9]*}; case \"$adgod_kb\" in ''|*[!0-9]*) printf '%s\\n' '?';; *) printf '%s\\n' \"$adgod_kb\";; esac; done; fi; "
-            + "rm -f \"$adgod_tmp.b\" 2>/dev/null; ";
+        return "for adgod_dd in \"$@\"; do adgod_u=$(timeout 10 du -sk \"$adgod_dd\" 2>/dev/null) || { printf '%s\\n' '?'; continue; }; "
+            + "adgod_kb=${adgod_u%%[!0-9]*}; case \"$adgod_kb\" in ''|*[!0-9]*) printf '%s\\n' '?';; *) printf '%s\\n' \"$adgod_kb\";; esac; done; ";
     }
 
     /** 包名缺席只能作为疑似残留证据；包管理器查询失败时停止推断。 */
@@ -1739,14 +1732,16 @@ public final class Cleaner {
             + "[ \"$adgod_nm\" = \"$adgod_nf\" ] && adgod_mt_ok=1; fi; "
             + "if [ \"$adgod_mt_ok\" = 1 ]; then exec 4< \"$T/mt\"; else exec 4< /dev/null; fi; "
             + "adgod_sz_ok=0; : > \"$T/szs\"; "
-            + "if [ \"$adgod_nf\" -gt 0 ]; then xargs -n 64 sh -c " + q(corpseSizeWorker())
-            + " sh \"$T\" < \"$T/found\" > \"$T/szs\" 2>/dev/null; "
+            + "if [ \"$adgod_nf\" -gt 0 ]; then xargs -n 64 timeout 30 du -sk < \"$T/found\" > \"$T/szs\" 2>/dev/null; "
             + "adgod_ns=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_ns=$((adgod_ns+1)); done < \"$T/szs\"; case \"$adgod_ns\" in ''|*[!0-9]*) adgod_ns=0;; esac; "
+            + "if [ \"$adgod_ns\" != \"$adgod_nf\" ]; then xargs -n 64 sh -c " + q(corpseSizeWorker())
+            + " sh < \"$T/found\" > \"$T/szs\" 2>/dev/null; "
+            + "adgod_ns=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_ns=$((adgod_ns+1)); done < \"$T/szs\"; case \"$adgod_ns\" in ''|*[!0-9]*) adgod_ns=0;; esac; fi; "
             + "[ \"$adgod_ns\" = \"$adgod_nf\" ] && adgod_sz_ok=1; fi; "
             + "if [ \"$adgod_sz_ok\" = 1 ]; then exec 5< \"$T/szs\"; else exec 5< /dev/null; fi; "
             + "while IFS= read -r d; do [ -n \"$d\" ] || continue; pkg=${d##*/}; "
             + "size_label='大小未知（不可读、命令失败或超时）'; "
-            + "adgod_kb=''; if [ \"$adgod_sz_ok\" = 1 ]; then IFS= read -r adgod_kb <&5 || adgod_kb='?'; "
+            + "adgod_kb=''; if [ \"$adgod_sz_ok\" = 1 ]; then IFS= read -r adgod_kb <&5 || adgod_kb='?'; adgod_kb=${adgod_kb%%[!0-9]*}; "
             + "else adgod_u=$(timeout 10 du -sk \"$d\" 2>/dev/null); adgod_kb=${adgod_u%%[!0-9]*}; fi; "
             + "case \"$adgod_kb\" in ''|*[!0-9]*) ;; *) sz=$((adgod_kb*1024)); size_label=\"$sz 字节\"; b=$((b+sz));; esac; "
             + "case \"$size_label\" in 大小未知*) unknown=$((unknown+1));; esac; n=$((n+1)); "

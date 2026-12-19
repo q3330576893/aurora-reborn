@@ -2880,5 +2880,21 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_round207_corpse_report_invokes_timeout_du_directly_without_sh_wrapper(self):
+        bindir, log = self._corpse_fixture()
+        self.wrappers("du", "sh", "timeout")
+        script = self.export("script", "corpse")
+        self.assertIn('xargs -n 64 timeout 30 du -sk < "$T/found" > "$T/szs"', script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("疑似残留 3 处", result.stdout)
+        self.assertNotIn("大小未知（", result.stdout)
+        lines = log.read_text().splitlines()
+        du_calls = [l for l in lines if l.startswith("du ")]
+        self.assertEqual(len(du_calls), 1, du_calls)
+        self.assertFalse([l for l in lines if l.startswith("sh ")], lines)
+        self.assertTrue([l for l in lines if l.startswith("timeout 30 du -sk ")], lines)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
