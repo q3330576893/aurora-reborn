@@ -1840,7 +1840,7 @@ public final class Cleaner {
         for (String w : white) {
             if (w.length() == 0) continue;
             String x = w.toLowerCase(java.util.Locale.US);
-            if (p.equals(x) || p.startsWith(x.endsWith("/") ? x : x + "/")) return true;
+            if (p.equals(x) || p.startsWith((x.length() > 0 && x.charAt(x.length() - 1) == '/') ? x : x + "/")) return true;
         }
         return false;
     }

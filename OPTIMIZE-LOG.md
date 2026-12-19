@@ -7193,3 +7193,13 @@
 ### 验证
 
 - `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 278 轮（2026-12-19）— 主题 E：isWhite 末字符判定
+
+### 改动
+
+- `Cleaner.isWhite`：白名单目录末尾斜线判定改为末字符比较。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
