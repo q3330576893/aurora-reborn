@@ -4494,3 +4494,30 @@
 ### 后续
 
 - 第 164 轮主题 H：测试补强与文档整理。
+
+## 第 165 轮（2026-12-19）— 主题 A：勾选扫描路径 Base64 按 xargs 批合并编码
+
+### 调研
+
+- 子代理并行探测 10 路（`subagents/round165/launch.sh`、`launch2.sh` 与 `*.log`）：openminds/keyruo/xingchi 客户端限制 403、jarvisai/jarvisai2 gpt-6.1-sol 配额用尽、jarvisai gpt-6-astra 额度用尽、omniai gpt-5.6-sol 模型不可用/gpt-6.3-astra 503、p2 429；子代理不可用，由主代理完成。
+- `selectionWorker` 的 5 个勾选扫描任务（apkclean / oldfile / logfiles / dupscan / brokenlink）每批 64 条记录逐条调用 `adgod_emit_item` 或直接 `adgod_b64_enc_fill`，每个候选文件/链接一次 `base64` fork。大文件扫描或失效链接扫描可达数千次 base64 进程。
+- 既有协议要求 `ADGOD_ITEM_B64` 字段为规范 Base64；路径可能含 TAB/换行/中文，不能按行或字符切分。采用“每条路径补 0..2 个空格对齐到 3 字节、整批一次 `base64 -w 4` 输出 4 字符一组，shell 按路径字节数读组并在末组按规范回填 `=`/`==`”的方案；`base64 -w 0` 探针/单条路径旧路径与回退逻辑保持不变。
+
+### 改动
+
+- `Cleaner.java`：
+  - `selectionTmpInit` 增加字节长度能力探针 `adgod_bl='中'; if [ "${#adgod_bl}" = 3 ] ...` 导出 `ADGOD_BYTELEN`；字符计数 shell 自动退回逐条编码。
+  - `selectionProtocolFunctions` 新增 `adgod_path_b64`（优先使用本批预编码 `adgod_pre_enc`，否则旧 `adgod_b64_enc_fill`）与 `adgod_b64_pad1`/`adgod_b64_pad2`（按 Base64 字母索引掩码规范化末字符并回填 `==`/`=`，修复补位字符对末组低位的影响）。
+  - `selectionWorker`：批内记录数 >1 且 `ADGOD_B64W=1`、`ADGOD_BYTELEN=1` 时，在同一轮预处理中把路径写入 `.rsz.$$.b64in`，一次 `base64 -w 4` 生成组流并打开 FD 4；主循环按每条路径长度读取组、生成规范 Base64 放入 `adgod_pre_enc` 供 `adgod_emit_item` / dupscan body 使用。批编码失败、读取长度不符或 shell 非字节计数时逐记录回退旧编码，不改变输出协议、过滤与 STAT 口径；临时文件随批清理并随 `$T` trap 兜底。
+- 测试 `tools/test_cleanup_perf.py` 新增 round165：
+  - 70 个混合长度（mod 3 全覆盖）与中文/TAB/换行文件名：断言全部候选与大小正确，`base64 -w 4` 恰好 2 次（64+6 两批）且总 base64 调用 3 次（探针 + 两批），无 selection 临时残留。
+  - 模拟 `base64 -w 4` 失败而 `-w 0` 可用：断言自动逐记录回退（探针 + 1 次失败批 + 5 次单条），候选仍完整且无残留。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 91、battery 12、core_logic 40、ui_details 86、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 166 轮可继续：cachetop/corpse 批处理路径编码合并，或将同一组流式 Base64 复用于回收站列表/其它逐项编码热点。

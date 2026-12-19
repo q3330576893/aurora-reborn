@@ -1886,7 +1886,10 @@ public final class Cleaner {
             + "else adgod_encoded=$(printf '%s' \"$1\" | base64 2>/dev/null) || return 1; adgod_encoded=$(printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'); fi; fi; "
             + "ADGOD_B64_RESULT=$adgod_encoded; }; "
             + "adgod_b64_enc() { adgod_b64_enc_fill \"$1\" || return 1; printf '%s' \"$ADGOD_B64_RESULT\"; }; "
-            + "adgod_emit_item() { adgod_b64_enc_fill \"$2\" || return 1; adgod_encoded=$ADGOD_B64_RESULT; [ -n \"$adgod_encoded\" ] || return 1; printf 'ADGOD_ITEM_B64\\t%s\\t%s\\n' \"$1\" \"$adgod_encoded\"; }; "
+            + "adgod_path_b64() { if [ -n \"${adgod_pre_enc:-}\" ]; then ADGOD_B64_RESULT=$adgod_pre_enc; return 0; fi; adgod_b64_enc_fill \"$1\"; }; "
+            + "adgod_b64_pad1() { adgod_pb=${1%??}; adgod_pc=${adgod_pb#\"${adgod_pb%?}\"}; case \"$adgod_pc\" in [A-P]) adgod_pc=A;; [Q-Za-f]) adgod_pc=Q;; [g-v]) adgod_pc=g;; *) adgod_pc=w;; esac; ADGOD_B64_PAD=\"${adgod_pb%?}$adgod_pc==\"; }; "
+            + "adgod_b64_pad2() { adgod_pb=${1%?}; adgod_pc=${adgod_pb#\"${adgod_pb%?}\"}; case \"$adgod_pc\" in [A-D]) adgod_pc=A;; [E-H]) adgod_pc=E;; [I-L]) adgod_pc=I;; [M-P]) adgod_pc=M;; [Q-T]) adgod_pc=Q;; [U-X]) adgod_pc=U;; [Y-Za-b]) adgod_pc=Y;; [c-f]) adgod_pc=c;; [g-j]) adgod_pc=g;; [k-n]) adgod_pc=k;; [o-r]) adgod_pc=o;; [s-v]) adgod_pc=s;; [w-z]) adgod_pc=w;; [0-3]) adgod_pc=0;; [4-7]) adgod_pc=4;; *) adgod_pc=8;; esac; ADGOD_B64_PAD=\"${adgod_pb%?}$adgod_pc=\"; }; "
+            + "adgod_emit_item() { adgod_path_b64 \"$2\" || return 1; adgod_encoded=$ADGOD_B64_RESULT; [ -n \"$adgod_encoded\" ] || return 1; printf 'ADGOD_ITEM_B64\\t%s\\t%s\\n' \"$1\" \"$adgod_encoded\"; }; "
             + "adgod_decode_item() { adgod_b64_canon \"$1\" || return 1; adgod_sw=${ADGOD_SEL_WORK:-$$}; "
             + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && printf '%s' \"$1\" > \"$ADGOD_SEL_TMP/.dec.$adgod_sw.in\" 2>/dev/null; then "
             + "adgod_sdin=\"$ADGOD_SEL_TMP/.dec.$adgod_sw.in\"; adgod_sdout=\"$ADGOD_SEL_TMP/.dec.$adgod_sw.out\"; "
@@ -1899,7 +1902,9 @@ public final class Cleaner {
         return "command -v base64 >/dev/null 2>&1 && command -v readlink >/dev/null 2>&1 || exit 1; "
             + base64Probe()
             + "T=$(mktemp -d /data/local/tmp/.adgod-selection.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-selection.XXXXXX) || exit 1; "
-            + "ADGOD_SEL_TMP=\"$T\"; export ADGOD_SEL_TMP; trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; L=\"$T/lst\"; R=\"$T/res\"; : > \"$L\" || exit 1; : > \"$R\" || exit 1; ";
+            + "ADGOD_SEL_TMP=\"$T\"; export ADGOD_SEL_TMP; "
+            + "adgod_bl='中'; if [ \"${#adgod_bl}\" = 3 ]; then ADGOD_BYTELEN=1; else ADGOD_BYTELEN=0; fi; export ADGOD_BYTELEN; "
+            + "trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; L=\"$T/lst\"; R=\"$T/res\"; : > \"$L\" || exit 1; : > \"$R\" || exit 1; ";
     }
 
     /** 拆分一条候选记录：`S大小<TAB>路径`（find -printf）或裸路径（回退）：得到 $sz 与 $f。 */
@@ -1961,18 +1966,44 @@ public final class Cleaner {
         // 不支持 find -printf 的设备走裸路径兜底：先对整批裸记录做一次 xargs stat -c %s --，
         // 行数与裸记录数对齐时按顺序消费，否则回退逐记录 stat（与原口径一致）。
         return "xargs -0 -n 64 sh -c " + q(selectionProtocolFunctions() + selectionRecordSplit()
-                + "adgod_rec_open=0; adgod_rec_n=0; adgod_rec_szf=\"${ADGOD_SEL_TMP:-}/.rsz.$$\"; "
+                + "adgod_rec_open=0; adgod_rec_n=0; adgod_rec_szf=\"${ADGOD_SEL_TMP:-}/.rsz.$$\"; adgod_pre_enc=''; adgod_enc_on=0; adgod_enc_fd=0; "
+                + "adgod_enc_in=\"$adgod_rec_szf.b64in\"; adgod_enc_raw=\"$adgod_rec_szf.b64raw\"; "
+                + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && [ \"$#\" -gt 1 ] && [ \"${ADGOD_B64W:-0}\" = 1 ] && [ \"${ADGOD_BYTELEN:-0}\" = 1 ] "
+                +   "&& : > \"$adgod_enc_in\" 2>/dev/null; then adgod_enc_on=1; fi; "
                 + "if [ -n \"${ADGOD_SEL_TMP:-}\" ]; then adgod_rec_bare=\"$adgod_rec_szf.bare\"; : > \"$adgod_rec_bare\" 2>/dev/null && { "
-                +   "for adgod_record in \"$@\"; do case \"$adgod_record\" in S*) ;; *) printf '%s\\0' \"$adgod_record\" >> \"$adgod_rec_bare\"; adgod_rec_n=$((adgod_rec_n+1));; esac; done; "
+                +   "for adgod_record in \"$@\"; do "
+                +     "case \"$adgod_record\" in S*) adgod_rp=${adgod_record#S}; adgod_rp=${adgod_rp#*\"$ADGOD_TAB\"};; "
+                +     "*) printf '%s\\0' \"$adgod_record\" >> \"$adgod_rec_bare\"; adgod_rec_n=$((adgod_rec_n+1)); adgod_rp=$adgod_record;; esac; "
+                +     "if [ \"$adgod_enc_on\" = 1 ]; then adgod_l=${#adgod_rp}; "
+                +       "printf '%s' \"$adgod_rp\" >> \"$adgod_enc_in\" 2>/dev/null || adgod_enc_on=0; "
+                +       "adgod_pad=$(( (3 - adgod_l % 3) % 3 )); "
+                +       "if [ \"$adgod_enc_on\" = 1 ] && [ \"$adgod_pad\" -gt 0 ]; then printf '%*s' \"$adgod_pad\" '' >> \"$adgod_enc_in\" 2>/dev/null || adgod_enc_on=0; fi; "
+                +     "fi; done; "
                 +   "if [ \"$adgod_rec_n\" -gt 0 ]; then xargs -0 -n 64 stat -c %s -- < \"$adgod_rec_bare\" > \"$adgod_rec_szf\" 2>/dev/null; "
                 +     "adgod_rec_ln=0; while IFS= read -r adgod_szline; do adgod_rec_ln=$((adgod_rec_ln+1)); done < \"$adgod_rec_szf\"; "
                 +     "if [ \"$adgod_rec_ln\" = \"$adgod_rec_n\" ]; then exec 3< \"$adgod_rec_szf\"; adgod_rec_open=1; fi; fi; }; fi; "
+                + "if [ \"$adgod_enc_on\" = 1 ]; then "
+                +   "if base64 -w 4 < \"$adgod_enc_in\" > \"$adgod_enc_raw\" 2>/dev/null; then exec 4< \"$adgod_enc_raw\"; adgod_enc_fd=1; else adgod_enc_on=0; fi; "
+                + "fi; "
                 + "for adgod_record in \"$@\"; do "
                 +   "case \"$adgod_record\" in S*) adgod_rec \"$adgod_record\";; "
                 +   "*) if [ \"$adgod_rec_open\" = 1 ]; then f=$adgod_record; IFS= read -r sz <&3 || sz=''; "
                 +      "case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
-                +      "else adgod_rec \"$adgod_record\"; fi;; esac; " + body + "done; "
-                + "if [ \"$adgod_rec_open\" = 1 ]; then exec 3<&-; fi; rm -f \"$adgod_rec_szf\" \"$adgod_rec_szf.bare\" 2>/dev/null; ")
+                +      "else adgod_rec \"$adgod_record\"; fi;; esac; "
+                +   "if [ \"$adgod_enc_on\" = 1 ]; then "
+                +     "adgod_l=${#f}; adgod_eg=$(( (adgod_l + 2) / 3 )); adgod_eb=''; adgod_eok=1; "
+                +     "while [ \"$adgod_eg\" -gt 0 ]; do IFS= read -r adgod_g <&4 || { adgod_eok=0; break; }; "
+                +       "[ \"${#adgod_g}\" = 4 ] || { adgod_eok=0; break; }; adgod_eb=\"$adgod_eb$adgod_g\"; adgod_eg=$((adgod_eg-1)); done; "
+                +     "if [ \"$adgod_eok\" = 1 ] && [ \"$adgod_l\" -gt 0 ]; then "
+                +       "adgod_rem=$((adgod_l % 3)); "
+                +       "if [ \"$adgod_rem\" = 1 ]; then adgod_b64_pad1 \"$adgod_eb\"; adgod_pre_enc=$ADGOD_B64_PAD; "
+                +       "elif [ \"$adgod_rem\" = 2 ]; then adgod_b64_pad2 \"$adgod_eb\"; adgod_pre_enc=$ADGOD_B64_PAD; "
+                +       "else adgod_pre_enc=$adgod_eb; fi; "
+                +     "else adgod_enc_on=0; adgod_pre_enc=''; fi; "
+                +   "fi; " + body + "done; "
+                + "if [ \"$adgod_rec_open\" = 1 ]; then exec 3<&-; fi; "
+                + "if [ \"$adgod_enc_fd\" = 1 ]; then exec 4<&-; fi; "
+                + "rm -f \"$adgod_rec_szf\" \"$adgod_rec_szf.bare\" \"$adgod_enc_in\" \"$adgod_enc_raw\" 2>/dev/null; ")
                 + " sh < \"$L\" 2>/dev/null || exit 1; ";
     }
 
@@ -2047,7 +2078,7 @@ public final class Cleaner {
             int minMb = valInt(cfg(c, "scan.md"), "重复最小MB", 1);
             body = selectionFind(SD, "-type f -size +" + minMb + "M", false)
                     + "{ " + selectionWorker("[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
-                        + "adgod_b64_enc_fill \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
+                        + "adgod_path_b64 \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
                         + "printf '%s\\t%s\\n' \"$sz\" \"$e\" || exit 1; ")
                     + "} > \"$T/sized.raw\" || exit 1; "
                     + "sort -n \"$T/sized.raw\" > \"$T/sized\" || exit 1; "

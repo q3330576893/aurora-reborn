@@ -2052,5 +2052,61 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(removed.exists())
 
 
+    # ------------------------------------------------ round 165 batched selection base64
+
+    def test_round165_selection_batches_base64_per_xargs_batch(self):
+        download = self.sd / "Download"
+        download.mkdir()
+        names = []
+        for i in range(70):
+            suffix = ("", "a", "ab")[i % 3]
+            name = f"p{i:02d}{suffix}"
+            if i % 7 == 0:
+                name += " 中文\t名\n"
+            name += ".apk"
+            p = download / name
+            p.write_bytes(b"x" * (i + 1))
+            names.append(str(p))
+        bindir, log = self.wrappers("base64")
+        result = self.run_script(self.export("scanlist", "apkclean"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), set(names))
+        calls = log.read_text().splitlines()
+        b64 = [l for l in calls if l.startswith("base64 ")]
+        wide = [l for l in b64 if l.startswith("base64 -w 4")]
+        # 70 records -> xargs batches 64 + 6 -> two batch encodes, plus one probe.
+        self.assertEqual(len(wide), 2, b64[:8])
+        self.assertEqual(len(b64), 3, b64[:8])
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod-selection.*")], [])
+
+    def test_round165_selection_batch_base64_failure_falls_back_per_record(self):
+        import shlex
+        import shutil
+        download = self.sd / "Download"
+        download.mkdir()
+        paths = []
+        for i in range(5):
+            p = download / f"f{i}.apk"
+            p.write_bytes(b"apk" * (i + 1))
+            paths.append(str(p))
+        bindir, log = self.wrappers("base64")
+        real_base64 = shutil.which("base64")
+        wrapper = bindir / "base64"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'base64 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \" $* \" in *\" -w 4 \"*) exit 1;; esac\n"
+            f"exec {shlex.quote(real_base64)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("scanlist", "apkclean"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), set(paths))
+        calls = log.read_text().splitlines()
+        b64 = [l for l in calls if l.startswith("base64 ")]
+        self.assertEqual(sum(1 for l in b64 if l.startswith("base64 -w 4")), 1, b64)
+        self.assertEqual(len(b64), 7, b64)  # probe + failed batch + 5 per-record fallbacks
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod-selection.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
