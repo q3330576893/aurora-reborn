@@ -329,7 +329,7 @@ public final class Cleaner {
             + "adgod_d1=$((adgod_b/64)); adgod_d2=$(((adgod_b-adgod_d1*64)/8)); adgod_d3=$((adgod_b-adgod_d1*64-adgod_d2*8)); "
             + "adgod_e=\"$adgod_e\\\\$adgod_d1$adgod_d2$adgod_d3\"; fi; fi; "
             + "adgod_out=\"$adgod_out$adgod_e\"; done; "
-            + "printf '%b' \"$adgod_out\" > \"$adgod_bo\" || return 1; return 0; }; ";
+            + "if [ \"$3\" = 1 ]; then printf '%b.' \"$adgod_out\" > \"$adgod_bo\" || return 1; else printf '%b' \"$adgod_out\" > \"$adgod_bo\" || return 1; fi; return 0; }; ";
     }
 
     private static String tabVar() {
@@ -591,7 +591,7 @@ public final class Cleaner {
             + "adgod_decode_path() {\n"
             + "    adgod_b64_canon \"$1\" || return 1\n"
             + "    adgod_dout=\"$ADGOD_INDEX_DIR/.work.$$.dec.out\"\n"
-            + "    if adgod_b64_dec \"$1\" \"$adgod_dout\"; then printf '.' >> \"$adgod_dout\" || return 1; "
+            + "    if adgod_b64_dec \"$1\" \"$adgod_dout\" 1; then "
             + "adgod_read_var \"$adgod_dout\"; ADGOD_DECODED=${ADGOD_READ_RESULT%.}; "
             + "else ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null; printf '.'); ADGOD_DECODED=${ADGOD_DECODED%.}; fi\n"
             + "    [ -n \"$ADGOD_DECODED\" ]\n"
@@ -1848,8 +1848,7 @@ public final class Cleaner {
             + "adgod_max=0\n"
             + "while IFS=\"$ADGOD_TAB\" read -r sz adgod_encoded; do\n"
             + "    [ -n \"$sz\" ] || continue\n"
-            + "    adgod_b64_dec \"$adgod_encoded\" \"$T/b64\" || { echo '排名路径解码失败：结果不完整'; adgod_failed=$((adgod_failed+1)); continue; }\n"
-            + "    printf '.' >> \"$T/b64\" || { echo '排名路径解码失败：结果不完整'; adgod_failed=$((adgod_failed+1)); continue; }\n"
+            + "    adgod_b64_dec \"$adgod_encoded\" \"$T/b64\" 1 || { echo '排名路径解码失败：结果不完整'; adgod_failed=$((adgod_failed+1)); continue; }\n"
             + "    adgod_read_var \"$T/b64\"; adgod_path=$ADGOD_READ_RESULT; adgod_path=${adgod_path%.}\n"
             + "    [ \"$adgod_max\" != 0 ] || adgod_max=$sz\n"
             + "    printf '%s\\n' \"$adgod_path\" > \"$T/shown\" || { echo '排名生成失败：结果不完整'; adgod_failed=$((adgod_failed+1)); continue; }\n"
@@ -2080,8 +2079,8 @@ public final class Cleaner {
             + "adgod_emit_item() { adgod_path_b64 \"$2\" || return 1; adgod_encoded=$ADGOD_B64_RESULT; [ -n \"$adgod_encoded\" ] || return 1; printf 'ADGOD_ITEM_B64\\t%s\\t%s\\n' \"$1\" \"$adgod_encoded\"; }; "
             + "adgod_decode_item() { adgod_b64_canon \"$1\" || return 1; adgod_sw=${ADGOD_SEL_WORK:-$$}; "
             + "adgod_sdout=\"${ADGOD_SEL_TMP:-}/.dec.$adgod_sw.out\"; "
-            + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && adgod_b64_dec \"$1\" \"$adgod_sdout\"; then "
-            + "printf '.' >> \"$adgod_sdout\" || return 1; adgod_read_var \"$adgod_sdout\"; ADGOD_DECODED=${ADGOD_READ_RESULT%.}; "
+            + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && adgod_b64_dec \"$1\" \"$adgod_sdout\" 1; then "
+            + "adgod_read_var \"$adgod_sdout\"; ADGOD_DECODED=${ADGOD_READ_RESULT%.}; "
             + "else ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null; printf '.'); fi; "
             + "ADGOD_DECODED=${ADGOD_DECODED%.}; [ -n \"$ADGOD_DECODED\" ]; }; ";
     }

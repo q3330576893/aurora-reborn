@@ -965,7 +965,8 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn("adgod_b64_dec", script)
         self.assertNotIn('base64 -d < "$adgod_din"', script)
         self.assertIn("adgod_read_var", script)
-        self.assertIn('printf \'.\' >> "$adgod_dout"', script)
+        self.assertIn('adgod_b64_dec "$1" "$adgod_dout" 1', script)
+        self.assertNotIn('printf \'.\' >> "$adgod_dout"', script)
         self.assertIn("adgod_cleanup_work", script)
         self.assertIn(".work.$$.in", script)
         self.assertIn(".work.$$.dec.out", script)
@@ -2184,6 +2185,32 @@ class CoreLogicTest(unittest.TestCase):
         self.assertNotIn('printf \'%s\\\\n\' \\"$adgod_raw\\" >> \\"$adgod_next\\"', source)
         self.assertNotIn('printf \'%s\\\\n\' \\"$adgod_rline\\" >> \\"$adgod_next\\"', source)
         self.assertIn('printf \'%s\\\\n\' \\"$adgod_raw\\" >&8', source)
+
+    def test_round232_b64_dec_writes_marker_in_single_printf(self):
+        from test_common import CLEANER
+        source = CLEANER.read_text()
+        self.assertIn(r"if [ \"$3\" = 1 ]; then printf '%b.' \"$adgod_out\" > \"$adgod_bo\"", source)
+        self.assertIn(r'adgod_b64_dec \"$1\" \"$adgod_dout\" 1', source)
+        self.assertIn(r'adgod_b64_dec \"$adgod_encoded\" \"$T/b64\" 1', source)
+        self.assertIn(r'adgod_b64_dec \"$1\" \"$adgod_sdout\" 1', source)
+        self.assertNotIn(r"printf '.' >> \"$adgod_dout\"", source)
+        self.assertNotIn(r"printf '.' >> \"$adgod_sdout\"", source)
+        self.assertNotIn(r"printf '.' >> \"$T/b64\"", source)
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        orig = self.sd / "-tail\n\tspace 名.\n"
+        dest = trash / "obj-marker"
+        dest.write_bytes(b"payload-marker")
+        index.write_text(record(dest, orig), encoding="utf-8")
+        script = self.sandbox(self.java("trashrestore"))
+        self.assertNotIn('printf \'.\' >> "$adgod_dout"', script)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+        self.assertEqual(orig.read_bytes(), b"payload-marker")
+        self.assertFalse(dest.exists())
 
     def test_round222_consume_index_purge_reuses_append_fds_for_work_lists(self):
         script = self.sandbox(self.java("trashempty"))

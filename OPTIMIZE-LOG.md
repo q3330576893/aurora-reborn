@@ -6096,3 +6096,27 @@
 ### 后续
 
 - 第 232 轮候选：`adgod_parse_index_line`/`adgod_decode_path` 临时解码文件复用减少 open/close、`adgod_index_key`/`adgod_pair_b64` 其它热点、或 `MainActivity` 剩余格式化。
+
+## 第 232 轮（2026-12-19）— 主题 Cleaner：纯 shell Base64 解码一次写入尾部标记，去掉二次追加
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `adgod_b64_dec` 解码后各调用方均需 `printf '.' >> 输出文件` 再整文件读回以保留末尾换行（`adgod_read_var` 语义）；这次单独追加重定向对每条索引记录会多 2 次 open/close（`adgod_parse_index_line` 解码 dest/orig 两次）。把标记 `.` 合并进解码自身的同一次 `printf '%b.'` 写入即可零额外 open/close。
+
+### 改动
+
+- `Cleaner.java` `adgod_b64_dec`：新增可选第三参数，等于 `1` 时用单条 `printf '%b.' "$adgod_out" > "$adgod_bo"` 写出解码结果加尾部标记；否则保持 `printf '%b'`。
+- 三处调用（`adgod_decode_path`、`storage` 排名解码、`selectionProtocolFunctions` 的 `adgod_decode_item`）改为传 `1` 并删除各自单独的 `printf '.' >> ...` 语句。
+- 测试 `tools/test_core_logic.py`：
+  - 既有 base64 工作文件测试断言更新为新调用形式并断言旧追加语句不存在。
+  - 新增 round232：静态断言解码函数三分支与三处调用传 `1`、源码不含旧 `printf '.' >>` 写法；带尾随换行/TAB/中文的恢复路径回归字节正确、`STAT=1|0`。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（core_logic 56、cleanup_perf 137、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 233 轮候选：回收站索引解析重复解码的缓存、`adgod_b64_fill` 写文件复用、或 `MainActivity` 剩余格式化。
