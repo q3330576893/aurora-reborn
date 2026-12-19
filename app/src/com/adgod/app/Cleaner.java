@@ -2411,10 +2411,6 @@ public final class Cleaner {
         sb.append("if ( ").append(scanListScript(c, id, cfgCache)).append(" ) > \"$ADGOD_SELECTION_DIR/current\"; then :; else echo '候选复验失败，未处理文件' >&2; exit 1; fi; ");
         sb.append("grep -Fxq 'ADGOD_SCAN_DONE' \"$ADGOD_SELECTION_DIR/current\" || { echo '候选复验不完整' >&2; exit 1; }; ");
         sb.append("awk -F'\\t' '$1==\"ADGOD_ITEM_B64\" && NF==3 {print $3}' \"$ADGOD_SELECTION_DIR/current\" > \"$ADGOD_SELECTION_DIR/allowed\" || exit 1; n=0; b=0; i=0; adgod_selection_failed=0; ");
-        // 小批量勾选把 allowed 编码表读进 shell 变量做 case 精确匹配，避免每项一次 grep 进程；
-        // 大批量保留 grep 查找，避免长串 shell 模式逐项扫描。
-        boolean setLookup = paths.size() <= 256;
-        if (setLookup) sb.append("adgod_allowed='|'; while IFS= read -r adgod_a; do adgod_allowed=\"$adgod_allowed$adgod_a|\"; done < \"$ADGOD_SELECTION_DIR/allowed\"; ");
         if (trash) sb.append("adgod_stamp=$(date +%Y%m%d%H%M%S); ");
         java.util.Set<String> seen = new java.util.HashSet<String>();
         java.util.LinkedHashMap<String, String> rootVars = new java.util.LinkedHashMap<String, String>();
@@ -2432,6 +2428,18 @@ public final class Cleaner {
             sb.append("adgod_selection_realpath ").append(q(e.getKey())).append(" && ")
                     .append(e.getValue()).append("=$ADGOD_REAL || ")
                     .append(e.getValue()).append("=''; ");
+        }
+        // 勾选编码与 allowed 编入一次 awk 生成逐项命中标记，避免每项一次 grep 或长串 case 扫描。
+        if (!entries.isEmpty()) {
+            sb.append("printf '%s\\n'");
+            for (String[] entry : entries) {
+                String encodedChosen = android.util.Base64.encodeToString(
+                        entry[0].getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                sb.append(' ').append(q(encodedChosen));
+            }
+            sb.append(" > \"$ADGOD_SELECTION_DIR/chosen\" || exit 1; ");
+            sb.append("awk 'FILENAME==ARGV[1]{a[$0]=1;next}{print (($0 in a)?1:0)}' \"$ADGOD_SELECTION_DIR/allowed\" \"$ADGOD_SELECTION_DIR/chosen\" > \"$ADGOD_SELECTION_DIR/hits\" || exit 1; ");
+            sb.append("exec 4< \"$ADGOD_SELECTION_DIR/hits\" || exit 1; ");
         }
         boolean batchStat = !trash && !dirs && !link;
         boolean batchDu = !trash && dirs;
@@ -2485,11 +2493,7 @@ public final class Cleaner {
             if (batchSize) sb.append(recVar).append("='0:0'; ");
             sb.append("f=").append(q(path)).append("; e=").append(q(encoded)).append("; ")
                     .append("adgod_name=$f; adgod_name=${adgod_name%%\"$ADGOD_LF\"*}; adgod_name=${adgod_name%%\"$ADGOD_CR\"*}; ");
-            if (setLookup) {
-                sb.append("adgod_hit=0; case \"$adgod_allowed\" in *\"|$e|\"*) adgod_hit=1;; esac; ");
-            } else {
-                sb.append("adgod_hit=0; grep -Fxq \"$e\" \"$ADGOD_SELECTION_DIR/allowed\" && adgod_hit=1; ");
-            }
+            sb.append("adgod_hit=0; IFS= read -r adgod_hit <&4 || adgod_hit=0; ");
             sb.append("if [ \"$adgod_hit\" = 1 ] && adgod_selection_safe \"$f\" ")
                     .append(q(root)).append(" \"$").append(rootVars.get(root)).append("\" ")
                     .append(link ? "1" : "0").append("; then ");
@@ -2528,6 +2532,7 @@ public final class Cleaner {
             }
             sb.append("fi; else printf '跳过不再匹配或越界的候选 %s\\n' \"$adgod_name\" >&2; fi; ");
         }
+        if (!entries.isEmpty()) sb.append("exec 4<&-; ");
         if (batchSize && !entries.isEmpty()) {
             sb.append("if [ \"$adgod_rmb\" = 1 ]; then exec 6>&-; fi; ");
             if (dirs) sb.append("if [ \"$adgod_rmb\" = 1 ] && [ -s \"$adgod_rmfile\" ]; then xargs -0 -n 64 rm -rf -- < \"$adgod_rmfile\" 2>/dev/null; fi; ");

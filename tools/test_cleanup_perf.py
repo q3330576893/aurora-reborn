@@ -3760,5 +3760,69 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(wc_l), 3, wc_l)
 
 
+    def test_round242_selection_allowed_lookup_uses_single_awk_pass(self):
+        download = self.sd / "Download"
+        download.mkdir()
+        device_paths = []
+        total = 0
+        for i in range(150):
+            p = download / f"sel{i}.apk"
+            p.write_bytes(b"q" * (i % 7 + 1))
+            total += i % 7 + 1
+            device_paths.append(f"/storage/emulated/0/Download/sel{i}.apk")
+        missing = [f"/storage/emulated/0/Download/miss{i}.apk" for i in range(5)]
+        bindir, log = self.wrappers("grep", "awk")
+        log.write_text("")
+        script = self.export("delete", "apkclean", *(device_paths + missing))
+        script = self.sandbox(script)
+        for i, dev in enumerate(device_paths):
+            old = base64.b64encode(dev.encode()).decode()
+            new = base64.b64encode(str(download / f"sel{i}.apk").encode()).decode()
+            script = script.replace(old, new)
+        self.assertNotIn("adgod_allowed", script)
+        self.assertNotIn('grep -Fxq "$e"', script)
+        self.assertIn('adgod_hit=0; IFS= read -r adgod_hit <&4 || adgod_hit=0;', script)
+        self.assertIn("FILENAME==ARGV[1]{a[$0]=1;next}{print (($0 in a)?1:0)}", script)
+        self.assertIn('exec 4< "$ADGOD_SELECTION_DIR/hits" || exit 1;', script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=150|{total}", result.stdout)
+        self.assertEqual(result.stdout.count("已删除 "), 150, result.stdout[-400:])
+        self.assertFalse(any(download.glob("sel*.apk")))
+        calls = log.read_text().splitlines()
+        greps = [l for l in calls if l.startswith("grep ")]
+        self.assertEqual(len(greps), 1, greps)
+        awks = [l for l in calls if l.startswith("awk ")]
+        self.assertEqual(len(awks), 2, awks)
+
+        # 小批量同样走单次 awk：2 个候选删除，1 个非候选跳过
+        small = self.sd / "Download" / "small"
+        small.mkdir()
+        a = small / "a.apk"
+        b = small / "b.apk"
+        c = small / "c.txt"
+        for p in (a, b, c):
+            p.write_bytes(b"s")
+        devs = ["/storage/emulated/0/Download/small/a.apk",
+                "/storage/emulated/0/Download/small/b.apk",
+                "/storage/emulated/0/Download/small/c.txt"]
+        bindir2, log2 = self.wrappers("grep", "awk")
+        log2.write_text("")
+        script2 = self.export("delete", "apkclean", *devs)
+        script2 = self.sandbox(script2)
+        for dev, actual in ((devs[0], a), (devs[1], b), (devs[2], c)):
+            script2 = script2.replace(base64.b64encode(dev.encode()).decode(),
+                                      base64.b64encode(str(actual).encode()).decode())
+        result2 = self.run_script(script2, bindir2)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        self.assertIn("STAT=2|2", result2.stdout)
+        self.assertFalse(a.exists())
+        self.assertFalse(b.exists())
+        self.assertTrue(c.exists())
+        calls2 = log2.read_text().splitlines()
+        self.assertEqual(len([l for l in calls2 if l.startswith("grep ")]), 1, calls2)
+        self.assertEqual(len([l for l in calls2 if l.startswith("awk ")]), 2, calls2)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

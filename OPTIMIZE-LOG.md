@@ -6326,3 +6326,29 @@
 ### 后续
 
 - 第 242 轮候选：`adgod_pair_b64` 输入写入合并为单次 printf（每次回收站记录少一次 open/close）、`adgod_read_var` 单行文件快速路径、或 `MainActivity` 剩余格式化。
+
+## 第 242 轮（2026-12-19）— 主题 Cleaner：勾选命中查找改为单次 awk 预生成标记
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `deleteSelectedScript` 逐项判断勾选路径是否在当前候选 `allowed` 中：小批量（≤256）把 allowed 拼成 `|...|` 长串做 case 匹配，大批量逐项 `grep -Fxq`（每项一次进程，300 项约 0.6s）；长串 case 在大批量时又是 O(n²) 扫描。两种方式都不理想。候选与勾选都是 Base64（无换行/TAB），可在生成阶段一次写入选编码清单，再用一次 awk（关联数组）输出逐项 0/1 命中标记，shell 内只按序 `read` 标记。
+- 实测基准：2000 个 apk 的 apkclean 扫描约 0.5s；删除勾选 300 项约 1.1s，其中成员查找的逐项 grep 占主要部分。
+
+### 改动
+
+- `Cleaner.java` `deleteSelectedScript`：
+  - 去掉 `setLookup` 分支、`adgod_allowed` 长串构建及逐项 `grep -Fxq`；entries 构建后若有勾选项，用一条 `printf '%s\n'` 写入 `$ADGOD_SELECTION_DIR/chosen`，再跑一次 `awk 'FILENAME==ARGV[1]{a[$0]=1;next}{print (($0 in a)?1:0)}' allowed chosen > hits`，`exec 4< hits`（空 allowed 时 FILENAME 判定仍正确，不用 NR==FNR）。
+  - 逐项循环改为 `adgod_hit=0; IFS= read -r adgod_hit <&4 || adgod_hit=0;`，循环结束 `exec 4<&-`；无勾选项时不生成也不打开 4 号 FD。
+- 测试：
+  - `tools/test_core_logic.py` 旧断言更新为单次 awk + 4 号 FD 读取，并保留大批量无 `adgod_allowed`/无 `grep -Fxq` 断言。
+  - `tools/test_cleanup_perf.py` 新增 round242：150 个候选中 145 真文件 + 5 缺失（并含非 apk 小批量场景），断言 `STAT`/删除数正确、`grep` 仅 1 次（ADGOD_SCAN_DONE 校验）、`awk` 仅 2 次（allowed 提取 + 命中标记），非候选文件保留。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 147、core_logic 56、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 243 轮候选：`adgod_b64_dec` / `adgod_parse_index_line` 热路径、`adgod_pair_b64` 单次 printf 写输入、或 `MainActivity` 剩余格式化。
