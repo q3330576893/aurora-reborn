@@ -4883,3 +4883,30 @@
 ### 后续
 
 - 第 180 轮候选：回收站移入批量 Base64 编码、`LiquidDock` 绘制热路径分配、或 `Cleaner.java` 回收站列表/恢复剩余 fork 减少。
+
+## 第 180 轮（2026-12-19）— 主题 A：回收站移入按批编码路径索引（每 64 文件一次 base64）
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round180/launch.sh`）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额仍不可用；主代理完成。
+- 回收站模式 `adgod_rm_list` 的 xargs worker（每批 64 文件）此前对每个文件 `adgod_trash_move_locked` → `adgod_pair_b64` 各调用一次 `base64` 编码路径对，70 文件需要 70 次 base64 子进程；同时每文件 `mv` 仍需按安全校验/写前索引语义保留。
+
+### 改动
+
+- `Cleaner.java`：
+  - 将 `adgod_b64_pad1`/`adgod_b64_pad2` 移入公共 `base64CanonFunction()`（回收站与勾选脚本共用，去掉 selection 重复定义）。
+  - 新增 `adgod_trash_move_locked_b64()`：复用 `adgod_pair_safe`/`adgod_path_present`/`adgod_parent_safe` 校验与写前索引顺序，直接写入预编码的 `ADGOD_TRASH_V2\t<dest_b64>\t<orig_b64>` 记录，失败时与旧路径一样回滚索引记录，再 `mv -n`。
+  - 新增 `trashMoveBatchBody()` 替代原内联 worker：当 `$# > 1`、`ADGOD_B64W=1`、字节长度探测可用时，扫描本批可处理文件并生成对齐后的 dest/src 路径流（每段补空格到 3 字节对齐），单次 `base64 -w 4` 生成分组流；同时写逐项 marker 文件对齐跳过项；行数校验通过后逐项读组、用 pad1/pad2 恢复规范 Base64 并调用 `adgod_trash_move_locked_b64`。任一准备/校验失败则完整回退原逐文件 `adgod_trash_move_locked` 循环；worker 临时文件收尾删除。
+  - prelude 仅在 `trash` 为真时内嵌 `trashShellFunctions()`，保持非回收站任务脚本体量/静态断言不变。
+- 测试 `tools/test_cleanup_perf.py`：
+  - 更新 round155：6 文件回收站移入由 7 次 `base64 -w 0` 改为 1 次探针 + 1 次 `base64 -w 4` 批编码，记录字段仍为规范 Base64。
+  - 新增 round180 三测：70 文件含换行/TAB/中文名，断言 64+6 两批仅 2 次 `base64 -w 4`、总 base64 3 次、索引 70 条规范 Base64 且解码原路径集合一致；`base64 -w 4` 失败时回退逐文件且全部移入/索引正确；白名单跳过项下 marker 对齐不串位。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 105、core_logic 42、battery 14、ui_details 91、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 181 轮候选：`adgod_trash_move_locked_b64` 路径复用/回收站恢复批次、`selectionProtocolFunctions` 移动 pad 后脚本体积回归，或 `LiquidDock` 绘制热路径分配。

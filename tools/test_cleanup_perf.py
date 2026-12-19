@@ -1999,9 +1999,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         for record in records:
             dest = base64.b64decode(record.split("\t")[1]).decode()
             self.assertTrue(dest.startswith(str(self.sd / ".adgod-trash") + "/"), dest)
-        enc = [l for l in log.read_text().splitlines() if l == "base64 -w 0"]
-        # 1 probe + exactly one combined encode per moved record (was two per record).
-        self.assertEqual(len(enc), 7, enc)
+        calls = log.read_text().splitlines()
+        enc = [l for l in calls if l == "base64 -w 0"]
+        # Round 180: probe only; all six records encode in one -w 4 batch (was one per record).
+        self.assertEqual(len(enc), 1, calls)
+        self.assertEqual(len([l for l in calls if l == "base64 -w 4"]), 1, calls)
 
 
     def test_round157_rmdir_list_counts_duplicate_entries_once(self):
@@ -2408,6 +2410,109 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(any("End\\n" in l for l in ranked), ranked)
         calls = log.read_text().splitlines()
         self.assertFalse(any(l.startswith("base64 -d") for l in calls), calls)
+
+    # ------------------------------------------------ round 180 batched trash index base64
+
+    def test_round180_trash_move_batches_index_base64_and_preserves_special_names(self):
+        import base64 as _b64
+        import shlex
+        import shutil
+        self.write_cfg("config.md", "回收站=1\n")
+        bulk = self.sd / ".thumbnails" / "bulk"
+        bulk.mkdir(parents=True)
+        names = [f"f{i}.tmp" for i in range(68)] + ["A\nB\tC.tmp", "中文 名.tmp"]
+        sources = set()
+        for name in names:
+            (bulk / name).write_bytes(b"z")
+            sources.add(str(bulk / name))
+        bindir, log = self.wrappers("base64", "flock", "mktemp", "date")
+        real_base64 = shutil.which("base64")
+        wrapper = bindir / "base64"
+        wrapper.write_text(
+            "#!/bin/sh" + chr(10) +
+            f"printf 'base64 %s\\n' \"$*\" >> {shlex.quote(str(log))}" + chr(10) +
+            f"exec {shlex.quote(real_base64)} \"$@\"" + chr(10))
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=71|0", result.stdout)
+        trash = self.sd / ".adgod-trash"
+        self.assertEqual(len([p for p in trash.iterdir() if p.is_file()]), 70)
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 70, records)
+        decoded_orig = set()
+        for line in records:
+            fields = line.split("\t")
+            self.assertEqual(len(fields), 3, line)
+            for field in (fields[1], fields[2]):
+                self.assertEqual(_b64.b64encode(_b64.b64decode(field)).decode(), field)
+            dest = _b64.b64decode(fields[1]).decode()
+            orig = _b64.b64decode(fields[2]).decode()
+            self.assertEqual(Path(dest).parent, trash)
+            self.assertTrue(Path(dest).is_file(), dest)
+            decoded_orig.add(orig)
+        self.assertEqual(decoded_orig, sources)
+        calls = log.read_text().splitlines()
+        w4 = [l for l in calls if l == "base64 -w 4"]
+        self.assertEqual(len(w4), 2, calls)  # 64 + 6 file xargs batches
+        self.assertEqual(len([l for l in calls if l.startswith("base64 ")]), 3, calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+    def test_round180_trash_move_batch_base64_failure_falls_back_per_file(self):
+        import base64 as _b64
+        import shlex
+        import shutil
+        self.write_cfg("config.md", "回收站=1\n")
+        bulk = self.sd / ".thumbnails" / "bulk"
+        bulk.mkdir(parents=True)
+        for i in range(10):
+            (bulk / f"f{i}.tmp").write_bytes(b"y")
+        bindir, log = self.wrappers("base64", "flock", "mktemp", "date")
+        real_base64 = shutil.which("base64")
+        wrapper = bindir / "base64"
+        wrapper.write_text(
+            "#!/bin/sh" + chr(10) +
+            f"printf 'base64 %s\\n' \"$*\" >> {shlex.quote(str(log))}" + chr(10) +
+            "for a do [ \"$a\" = 4 ] && exit 1; done" + chr(10) +
+            f"exec {shlex.quote(real_base64)} \"$@\"" + chr(10))
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=11|0", result.stdout)
+        trash = self.sd / ".adgod-trash"
+        self.assertEqual(len([p for p in trash.iterdir() if p.is_file()]), 10)
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 10, records)
+        decoded = {_b64.b64decode(l.split("\t")[2]).decode() for l in records}
+        self.assertEqual(decoded, {str(bulk / f"f{i}.tmp") for i in range(10)})
+        calls = log.read_text().splitlines()
+        self.assertEqual(len([l for l in calls if l == "base64 -w 4"]), 1, calls)
+        self.assertEqual(len([l for l in calls if l == "base64 -w 0"]), 11, calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+    def test_round180_trash_move_batch_markers_align_with_skipped_files(self):
+        import base64 as _b64
+        self.write_cfg("config.md", "回收站=1\n")
+        (self.sd / ".thumbnails" / "keep").mkdir(parents=True)
+        keep = self.sd / ".thumbnails" / "keep" / "stay.tmp"
+        keep.write_bytes(b"k")
+        self.write_cfg("whitelist.md", "/storage/emulated/0/.thumbnails/keep\n")
+        bulk = self.sd / ".thumbnails" / "bulk"
+        bulk.mkdir(parents=True)
+        moved = set()
+        for name in ("a.tmp", "b\nc.tmp", "d\te.tmp"):
+            (bulk / name).write_bytes(b"m")
+            moved.add(str(bulk / name))
+        result = self.run_script(self.export("script", "trash1"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=4|0", result.stdout)
+        self.assertTrue(keep.exists())
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        decoded = {_b64.b64decode(l.split("\t")[2]).decode() for l in records}
+        self.assertEqual(decoded, moved)
 
 
 if __name__ == "__main__":
