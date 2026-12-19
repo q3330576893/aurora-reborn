@@ -2344,5 +2344,16 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(index.read_text(encoding="utf-8"), "".join(records[:39]))
 
 
+    def test_round195_selection_root_avoids_per_call_arrays_and_concat(self):
+        source = CLEANER.read_text()
+        root_body = source.split("private static String selectionRoot(", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("private static boolean pathUnderRoot(String path, String root)", source)
+        self.assertIn("pathUnderRoot(path, SD + \"/Download\")", root_body)
+        self.assertIn("path.charAt(root.length()) == '/'", source)
+        self.assertNotIn("new String[]{", root_body)
+        self.assertNotIn('root + "/"', root_body)
+        self.assertNotIn("for (String root : roots)", root_body)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

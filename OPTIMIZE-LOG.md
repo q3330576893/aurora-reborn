@@ -5254,3 +5254,24 @@
 ### 后续
 
 - 第 195 轮：继续处理回收站索引列表/消费路径的批量解码与重复进程，或转向 `MainActivity` 高频格式化热点。
+
+## 第 195 轮（2026-12-19）— 主题 Cleaner：勾选路径根校验去数组与字符串拼接分配
+
+### 调研
+
+- 复查 `selectionRoot` 的调用链：`deleteSelectedScript` 每个勾选项调用一次，`MainActivity` 的选择结果也逐条经 `isSelectionPathAllowed` 校验；旧实现每次创建根数组，并对每个候选拼接 `root + "/"`，对不需要相对路径的任务还额外分配 `relative`。
+- 对照现有边界测试确认只有 `corpse` 和 `cachetop` 需要相对路径结构校验，其余任务只需严格判断路径位于固定根的子树中。
+
+### 改动
+
+- `Cleaner.java`：新增 `pathUnderRoot`，使用长度、前缀和根后分隔符检查，避免根字符串拼接；`selectionRoot` 改按任务分支直接返回静态根，移除每次调用的 `new String[]{...}` 与根循环，仅在需要时截取并验证相对路径。
+- `tools/test_core_logic.py`：新增 round195 静态契约，确保根守卫无数组/拼接/根循环，同时保留既有路径边界矩阵覆盖行为。
+
+### 验证
+
+- round195 定向测试通过；随后将串行执行全部 `tools/test_*.py`，通过后提交。
+- 未改版本、不发包、不 push。
+
+### 后续
+
+- 第 196 轮：审计 `estimateScript`/`runAllOnce` 的配置重复读取，或继续做回收站列表索引的批量解码优化。

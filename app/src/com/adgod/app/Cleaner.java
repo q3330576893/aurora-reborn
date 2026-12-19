@@ -2177,26 +2177,49 @@ public final class Cleaner {
                 || (tailLen == 10 && rel.regionMatches(tailStart, "code_cache", 0, 10));
     }
 
+    /** path 必须严格位于 root 之下（分隔符为 '/'）；避免每候选拼接 root + "/"。 */
+    private static boolean pathUnderRoot(String path, String root) {
+        return path.length() > root.length() && path.startsWith(root)
+                && path.charAt(root.length()) == '/';
+    }
+
     /** 规则根必须在扫描和删除两端相同；拒绝路径别名、目录根和回收站。 */
     private static String selectionRoot(String id, String path) {
         if (!isSelectable(id) || path == null || !path.startsWith("/")
                 || path.indexOf('\0') >= 0 || path.contains("//") || path.endsWith("/")
                 || hasUnsafeSelectionSegment(path)) return null;
-        String[] roots;
-        if ("apkclean".equals(id)) roots = new String[]{SD + "/Download"};
-        else if ("oldfile".equals(id)) roots = new String[]{SD + "/Download", SD + "/DCIM/Screenshots", SD + "/Pictures/Screenshots"};
-        else if ("logfiles".equals(id)) roots = new String[]{SD + "/Download", SD + "/Android/data"};
-        else if ("corpse".equals(id)) roots = new String[]{SD + "/Android/data", SD + "/Android/obb", "/data/data"};
-        else if ("cachetop".equals(id)) roots = new String[]{"/data/data", SD + "/Android/data"};
-        else roots = new String[]{SD};
-        for (String root : roots) {
-            if (!path.startsWith(root + "/")) continue;
-            String relative = path.substring(root.length() + 1);
-            if ("corpse".equals(id) && !isPackageLike(relative, relative.length())) continue;
-            if ("cachetop".equals(id) && !isCacheTopRelative(relative)) continue;
-            return root;
+        if ("apkclean".equals(id)) {
+            return pathUnderRoot(path, SD + "/Download") ? SD + "/Download" : null;
         }
-        return null;
+        if ("oldfile".equals(id)) {
+            if (pathUnderRoot(path, SD + "/Download")) return SD + "/Download";
+            if (pathUnderRoot(path, SD + "/DCIM/Screenshots")) return SD + "/DCIM/Screenshots";
+            if (pathUnderRoot(path, SD + "/Pictures/Screenshots")) return SD + "/Pictures/Screenshots";
+            return null;
+        }
+        if ("logfiles".equals(id)) {
+            if (pathUnderRoot(path, SD + "/Download")) return SD + "/Download";
+            if (pathUnderRoot(path, SD + "/Android/data")) return SD + "/Android/data";
+            return null;
+        }
+        if ("corpse".equals(id)) {
+            String root;
+            if (pathUnderRoot(path, SD + "/Android/data")) root = SD + "/Android/data";
+            else if (pathUnderRoot(path, SD + "/Android/obb")) root = SD + "/Android/obb";
+            else if (pathUnderRoot(path, "/data/data")) root = "/data/data";
+            else return null;
+            String relative = path.substring(root.length() + 1);
+            return isPackageLike(relative, relative.length()) ? root : null;
+        }
+        if ("cachetop".equals(id)) {
+            String root;
+            if (pathUnderRoot(path, "/data/data")) root = "/data/data";
+            else if (pathUnderRoot(path, SD + "/Android/data")) root = SD + "/Android/data";
+            else return null;
+            String relative = path.substring(root.length() + 1);
+            return isCacheTopRelative(relative) ? root : null;
+        }
+        return pathUnderRoot(path, SD) ? SD : null;
     }
 
     public static boolean isSelectionPathAllowed(String id, String path) {
