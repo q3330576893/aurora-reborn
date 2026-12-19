@@ -3473,3 +3473,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**58 项通过**。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 58、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android mksh/toybox 验证。
+
+## 第 129 轮（2026-12-19）— 主题 A：数据库优化合并两个数据目录的 find
+
+### 改动
+
+1. **`dbScript` 用一次 `find $bases` 扫描 user0 与 user_de**
+   - 原先按 `$bases` 循环，每个存在目录各执行一次 `find`（正常两个 user 目录共两次）。
+   - 改为单次 `find $bases -maxdepth 4 ... -print0`；`$bases` 仅来自固定常量，缺失目录只输出 stderr 并继续扫描其余目录。数据库候选集合与后续并行 sqlite 优化口径不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 的 `test_sjk_batches_sqlite_workers_and_avoids_tr_trim` 增加 user_de 数据库，断言 `find` 仅 1 次且参数同时包含两个目录，共扫描优化 4 个库。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_sjk_batches_sqlite_workers_and_avoids_tr_trim`：通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 58、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android `find` 多路径验证。

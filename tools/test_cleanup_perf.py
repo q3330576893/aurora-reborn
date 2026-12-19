@@ -1184,7 +1184,10 @@ class CleanupPerfTest(CleanerSandboxTest):
             d = self.user0 / f"com.app{i}" / "databases"
             d.mkdir(parents=True)
             (d / "main.db").write_bytes(b"db")
-        bindir, log = self.wrappers("sh", "tr", "xargs")
+        de = self.user_de / "com.de.app" / "databases"
+        de.mkdir(parents=True)
+        (de / "main.db").write_bytes(b"db")
+        bindir, log = self.wrappers("sh", "tr", "xargs", "find")
         sqlite3 = bindir / "sqlite3"
         sqlite3.write_text(
             "#!/bin/sh\n"
@@ -1194,12 +1197,17 @@ class CleanupPerfTest(CleanerSandboxTest):
         sqlite3.chmod(0o755)
         result = self.run_script(self.export("script", "sjk"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("扫描 3 个库, 优化成功 3 个", result.stdout)
-        self.assertIn("STAT=3|0", result.stdout)
+        self.assertIn("扫描 4 个库, 优化成功 4 个", result.stdout)
+        self.assertIn("STAT=4|0", result.stdout)
         calls = log.read_text().splitlines() if log.exists() else []
         sh_calls = [l for l in calls if l.startswith("sh ")]
-        # One xargs worker shell for all 3 DBs instead of one shell per DB.
+        # One xargs worker shell for all 4 DBs instead of one shell per DB.
         self.assertEqual(len(sh_calls), 1, sh_calls)
+        # user0 and user_de databases are collected by one merged find.
+        find_calls = [l for l in calls if l.startswith("find ")]
+        self.assertEqual(len(find_calls), 1, find_calls)
+        self.assertIn(str(self.user0), find_calls[0])
+        self.assertIn(str(self.user_de), find_calls[0])
         # Bounded parallel workers are requested when xargs supports -P.
         self.assertTrue(any(l.startswith("xargs -0 -n 32 -P 4 sh -c ") for l in calls), calls)
         tr_calls = [l for l in calls if l.startswith("tr ")]
