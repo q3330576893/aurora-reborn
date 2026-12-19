@@ -7926,3 +7926,15 @@
 - `tools/test_security_safety.py` 12 tests OK。
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 343 轮（2026-12-19）— 主题 E：selectionRoot 原生字符串判定
+
+### 改动
+
+- `Cleaner.selectionRoot`：双斜线与尾斜杠判定改用 `contains`/`endsWith`。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
