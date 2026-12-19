@@ -1263,6 +1263,33 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(sum(line.startswith("ADGOD_TRASH_V2\t")
                              for line in index.read_text().splitlines()), 2)
 
+    def test_round207_batch_script_shares_prelude_and_isolates_lock_failure(self):
+        self.write_cfg("config.md", "回收站=1\n")
+        ids = ["scan", "empty", "logcat", "f2fs", "app", "system", "wx", "qq",
+               "dy", "dex2", "sjk", "guilei", "mover", "memtrim", "emptydir",
+               "dupscan", "apkclean", "logfiles", "scan"]
+        batch = self.export("batch", *ids)
+        direct = ids[:15]
+        direct_total = sum(len(self.export("script", task)) for task in direct)
+
+        self.assertEqual(batch.count("adgod_sumv() {"), 1)
+        self.assertEqual(batch.count("adgod_rm_list() {"), 1)
+        self.assertEqual(batch.count("adgod_rmdir_list() {"), 1)
+        self.assertEqual(batch.count("ADGOD_EST=0; ADGOD_TAG='';"), len(direct))
+        self.assertLess(len(batch), direct_total // 5)
+        self.assertIn("已跳过只读分析及需逐项勾选的任务: dupscan、apkclean、logfiles", batch)
+        self.assertNotIn("adgod_consume_index() {", batch)
+
+        bindir, _ = self.wrappers("flock")
+        (bindir / "flock").write_text("#!/bin/sh\nexit 1\n")
+        (bindir / "flock").chmod(0o755)
+        result = self.run_script(self.export("batch", "scan", "empty"), bindir)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("任务失败：scan（退出码 1）", result.stderr)
+        self.assertIn("任务失败：empty（退出码 1）", result.stderr)
+        self.assertIn("批量清理结束，但有任务失败", result.stdout)
+        self.assertNotIn("===== 全部完成 =====", result.stdout)
+
     # ------------------------------------------------ round 101 wc trim and empty dir pass merge
 
     def test_empty_script_merges_dir_lists_and_trims_counts_without_tr(self):

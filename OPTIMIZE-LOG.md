@@ -7155,3 +7155,30 @@
 - 串行执行全部 `tools/*.py` 通过：benchmark、cleanup 183、code quality 8、core logic 60、glass ALL PASS、installer 7、security 12、size/startup 3、trash legacy 13、UI 98；`test_common.py` 无独立测试入口。
 - 未做 Android/Kotlin 构建或真机验证；未改版本、不发包、不 push。
 - 未做 Android/Kotlin 构建或真机验证；未改版本、不发包、不 push。
+
+## 第 274 轮（newsites round 207，2026-12-19）— 主题 A/F：一键批处理脚本共享前奏
+
+### 调研
+
+- 承接半成品提交 `37460af`（拆出 `trashCoreFunctions()` / `trashConsumeFunction()`）与 round206，审视一键清理路径 `runAllOnce`：旧实现把每个任务的 `scriptFor(c,id,false,cfgCache)` 完整拼进批次脚本，而每个 `scriptFor` 都自带一份完整 `prelude()`（几十个 shell 函数定义 + 常量大段）。N 项开启任务即重复 N 份前奏，脚本体积与 `su` 一次性传给 shell 的解析成本随任务数线性膨胀，属纯浪费。
+- 参考 Toybox `xargs` 的组批思路（每批最小负载、避免注入 worker 不用的代码），结合此前 round273 的 helper 拆分：批处理只需在批次头部注入一份公共函数，任务体在各自子 shell 中执行即可（子 shell 继承父 shell 的函数定义与导出变量），任务间变量/退出码仍互相隔离。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `batchScriptFor(c, ids, safeIds, skippedIds)`：统一遍历 id，只收集 `scriptBody()`（不含前奏），返回 `runAllScript(..., sharedPrelude)`；`runAllOnce` 改为调用它。
+  - `preludeForBatch(trash)`：回收站模式下把前奏里的一次性锁探测 `adgod_lock_index || exit 1; adgod_unlock_index;` 改写为批次级标记 `adgod_batch_lock`，避免前奏重复注入时的整体 `exit` 中断整批。
+  - `BATCH_TASK_PREFIX`：每个任务子 shell 开头检查 `adgod_batch_lock`（锁不可用则仅该任务 exit 1）并复位 `ADGOD_EST/ADGOD_TAG`；`runAllScript` 新增 `sharedPrelude` 重载，前奏仅出现一次。
+  - `scriptFor` 抽出 `scriptBody()`，单项/预估路径行为不变。
+- `tools/test_common.py`：harness 新增 `batch` 导出模式。
+- `tools/test_cleanup_perf.py`：新增 round207，断言批次只含一份 `adgod_sumv/adgod_rm_list/adgod_rmdir_list`、每任务体一份状态前缀、体积 < 逐项总和的 1/5、跳过项提示正确、无 `adgod_consume_index`；并用 `flock` 退出 1 的包装器断言锁不可用时两个任务均退出 1、输出「任务失败」且不打印「全部完成」。
+- `tools/test_core_logic.py`：同步 `runAllOnce`/`batchScriptFor`/`scriptBody` 结构断言。
+
+### 验证
+
+- 串行全部 `tools/*.py` 通过：cleanup 184、code quality 8、core logic 60、battery 14、security 12、trash legacy 13、size/startup 3、module installer 通过、UI 98；`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验证；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 275 轮候选：`estimateScript` 同样为每项注入完整前奏，可复用批次共享前奏降低预估调用体积；或继续 `selectionFind` 整盘超时、`cacheTopScan` 批量 `du` 预算；也可回到玻璃 GPU/UI 主题轮换。

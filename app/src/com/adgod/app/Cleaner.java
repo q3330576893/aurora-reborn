@@ -98,28 +98,61 @@ public final class Cleaner {
             return new RootShell.Result(-1, "", "没有开启任何清理任务");
         List<String> safeIds = new ArrayList<String>();
         List<String> skippedIds = new ArrayList<String>();
-        List<String> scripts = new ArrayList<String>();
+        String script = batchScriptFor(c, ids, safeIds, skippedIds);
+        if (script == null) {
+            return new RootShell.Result(0, "没有可直接执行的任务；只读分析及需逐项勾选的任务已跳过。", "");
+        }
+        return RootShell.run(script, 900000L);
+    }
+
+    /**
+     * 一键批处理脚本：公共函数前奏只注入一次，任务体各自在子 shell 中执行。
+     * 此前每个任务都自带完整前奏，N 项任务重复 N 份；子 shell 继承父 shell 的函数定义，任务之间的变量/退出仍互相隔离。
+     */
+    static String batchScriptFor(Context c, String[] ids, List<String> safeIds, List<String> skippedIds) {
+        if (ids == null || ids.length == 0) return null;
         java.util.Map<String, String> cfgCache = new java.util.HashMap<String, String>();
+        boolean trash = "1".equals(val(cfg(c, "config.md", cfgCache), "回收站"));
+        List<String> bodies = new ArrayList<String>();
         for (String id : ids) {
             if (isSelectable(id) || isAnalysisTask(id)) {
                 if (!skippedIds.contains(id)) skippedIds.add(id);
                 continue;
             }
             if (safeIds.contains(id)) continue;
-            String script = scriptFor(c, id, false, cfgCache);
-            if (script != null) {
+            String body = scriptBody(c, id, cfgCache);
+            if (body != null) {
                 safeIds.add(id);
-                scripts.add(script);
+                bodies.add(body);
             }
         }
-        if (safeIds.isEmpty()) {
-            return new RootShell.Result(0, "没有可直接执行的任务；只读分析及需逐项勾选的任务已跳过。", "");
-        }
-        return RootShell.run(runAllScript(safeIds, skippedIds, scripts), 900000L);
+        if (safeIds.isEmpty()) return null;
+        return runAllScript(safeIds, skippedIds, bodies, preludeForBatch(trash));
     }
+
+    /** 共享前奏时把回收站锁探测变成批次标记，由各任务子 shell 单独失败。 */
+    private static String preludeForBatch(boolean trash) {
+        String p = prelude(trash);
+        if (!trash) return p;
+        String probe = "adgod_lock_index || exit 1; adgod_unlock_index; ";
+        return p.replace(probe,
+                "adgod_batch_lock=1; adgod_lock_index || adgod_batch_lock=0; "
+                + "[ \"$adgod_batch_lock\" = 1 ] && adgod_unlock_index; ");
+    }
+
+    /** 共享前奏模式下每个任务子 shell 的开头：锁守卫与单项脚本的状态复位。 */
+    private static final String BATCH_TASK_PREFIX =
+            "[ \"${adgod_batch_lock:-1}\" != 0 ] || { echo '回收站索引锁不可用，任务未执行' >&2; exit 1; }; "
+            + "ADGOD_EST=0; ADGOD_TAG=''; ";
 
     /** 保留逐任务隔离与继续执行，同时把子脚本明确的非零退出状态传回 UI。 */
     private static String runAllScript(List<String> safeIds, List<String> skippedIds, List<String> scripts) {
+        return runAllScript(safeIds, skippedIds, scripts, null);
+    }
+
+    /** sharedPrelude 非空时在批次头部注入一次，并给每个任务体加状态前缀。 */
+    private static String runAllScript(List<String> safeIds, List<String> skippedIds, List<String> scripts,
+                                       String sharedPrelude) {
         StringBuilder sb = new StringBuilder();
         sb.append("echo '===== adgod 批量清理 (").append(safeIds.size()).append(" 项) ====='\n");
         if (!skippedIds.isEmpty()) {
@@ -127,8 +160,11 @@ public final class Cleaner {
               .append(String.join("、", skippedIds)).append("'\n");
         }
         sb.append("adgod_batch_failed=0\n");
+        if (sharedPrelude != null) sb.append(sharedPrelude).append('\n');
         for (int i = 0; i < scripts.size(); i++) {
-            sb.append("(\n").append(scripts.get(i)).append("\n)\n");
+            sb.append("(\n");
+            if (sharedPrelude != null) sb.append(BATCH_TASK_PREFIX);
+            sb.append(scripts.get(i)).append("\n)\n");
             sb.append("adgod_batch_status=$?\n")
               .append("if [ \"$adgod_batch_status\" -ne 0 ]; then adgod_batch_failed=1; ")
               .append("printf '任务失败：%s（退出码 %s）\\n' ")
@@ -198,6 +234,19 @@ public final class Cleaner {
     }
 
     private static String scriptFor(Context c, String id, boolean estimate, java.util.Map<String, String> cfgCache) {
+        String body = scriptBody(c, id, cfgCache);
+        if (body == null) return null;
+        // 逐项授权的任务从通用入口只能分析；真正删除必须走带任务 id 的勾选接口。
+        boolean reportOnly = isAnalysisTask(id) || isSelectable(id);
+        boolean trash = !estimate && !reportOnly
+                && "1".equals(val(cfg(c, "config.md", cfgCache), "回收站"));
+        if (estimate || reportOnly)
+            return prelude(false) + "ADGOD_EST=1; ADGOD_TAG='[分析] '; " + body;
+        return prelude(trash) + "ADGOD_EST=0; ADGOD_TAG=''; " + body;
+    }
+
+    /** 单项任务体（不含公共函数前奏）；未知 id 返回 null。 */
+    private static String scriptBody(Context c, String id, java.util.Map<String, String> cfgCache) {
         String body;
         if ("trash1".equals(id)) body = trashScript(c, cfgCache);
         else if ("scan".equals(id)) body = scanScript();
@@ -228,13 +277,7 @@ public final class Cleaner {
         else if ("apptop".equals(id)) body = appTopScan();
         else if ("brokenlink".equals(id)) body = brokenLinkScan();
         else return null;
-        // 逐项授权的任务从通用入口只能分析；真正删除必须走带任务 id 的勾选接口。
-        boolean reportOnly = isAnalysisTask(id) || isSelectable(id);
-        boolean trash = !estimate && !reportOnly
-                && "1".equals(val(cfg(c, "config.md", cfgCache), "回收站"));
-        if (estimate || reportOnly)
-            return prelude(false) + "ADGOD_EST=1; ADGOD_TAG='[分析] '; " + body;
-        return prelude(trash) + "ADGOD_EST=0; ADGOD_TAG=''; " + body;
+        return body;
     }
 
     public static boolean isAnalysisTask(String id) {
