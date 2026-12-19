@@ -4064,3 +4064,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 5 项通过，退出码 0。
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 164 轮（2026-12-19）— 主题 A：结果汇总直接读入变量，去掉命令替换子 shell
+
+### 改动
+
+1. **新增 `adgod_read_sum`，所有任务结果汇总不再 `set -- $(adgod_sum ...)`**
+   - `adgod_sum` 拆成只读文件的 `adgod_read_sum`（结果放入 `adgod_n`/`adgod_b`）与保持旧接口的 `adgod_sum` 包装。
+   - `tailFiles`、`trashScript`、`emptyScript`、`logcatScript`、`imScript`、`oldFile` 报告、`dbVacuum` 共 7 处改为直接调用 `adgod_read_sum` 并读取变量，省去每个任务结束的一次命令替换子 shell 与临时输出解析；`STAT` 口径与显示文本不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_result_sum_reads_without_command_substitution`：校验 `empty`/`logcat`/`wx`/`trash1`/`dbvacuum` 脚本不再包含 `$(adgod_sum ...)`，改为 `adgod_read_sum`；并实际执行 `empty` 任务校验空文件与空目录仍为 `STAT=2|0`。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_result_sum_reads_without_command_substitution`：通过，退出码 0。
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。未做真机 Android shell 验证。

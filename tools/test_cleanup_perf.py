@@ -131,6 +131,18 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(any(" -P 4 " in l for l in del_calls), del_calls)
         self.assertEqual(len([p for p in (self.sd / ".adgod-trash").iterdir() if p.is_file()]), 300)
 
+    def test_result_sum_reads_without_command_substitution(self):
+        for task in ("empty", "logcat", "wx", "trash1"):
+            script = self.export("script", task)
+            self.assertNotIn('$(adgod_sum "$R")', script)
+            self.assertIn('adgod_read_sum "$R"', script)
+        self.assertNotIn('$(adgod_sum "$T/dbv.out")', self.export("script", "dbvacuum"))
+        (self.sd / "tmp" / "sub").mkdir(parents=True)
+        (self.sd / "tmp" / "e.txt").write_bytes(b"")
+        result = self.run_script(self.export("script", "empty"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|0", result.stdout)
+
     def test_trash_whitelist_precomputed_exported_as_shell_var(self):
         (self.sd / ".thumbnails" / "keep").mkdir(parents=True)
         (self.sd / ".thumbnails" / "drop").mkdir(parents=True)
