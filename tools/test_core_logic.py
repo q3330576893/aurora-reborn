@@ -2176,6 +2176,15 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_round216_consume_index_keeps_append_fd_for_next_index(self):
+        from test_common import CLEANER
+        source = CLEANER.read_text()
+        self.assertIn('exec 8>> \\"$adgod_next\\"', source)
+        self.assertIn('exec 8>&-', source)
+        self.assertNotIn('printf \'%s\\\\n\' \\"$adgod_raw\\" >> \\"$adgod_next\\"', source)
+        self.assertNotIn('printf \'%s\\\\n\' \\"$adgod_rline\\" >> \\"$adgod_next\\"', source)
+        self.assertIn('printf \'%s\\\\n\' \\"$adgod_raw\\" >&8', source)
+
     def test_round214_restore_rechecks_parent_safety_only_after_mkdir(self):
         from test_common import CLEANER
         source = CLEANER.read_text()

@@ -5744,3 +5744,25 @@
 ### 后续
 
 - 第 216 轮候选：`selectionWorker` 主循环、`adgod_consume_index` 索引写入 FD 复用、或 `MainActivity` 其他格式化。
+
+## 第 216 轮（2026-12-19）— 主题 Cleaner：索引消费重写复用追加文件描述符
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（openminds/jarvisai 配额用尽、omniai 连接超时），主代理完成。
+- `adgod_consume_index` 逐行过滤索引时对每条保留记录执行 `printf ... >> "$adgod_next"`，每个保留行都重新 open/close 新索引临时文件；清空/恢复大量记录时产生 N 次 open/close。写回目标文件在函数结束时才 rename 提交，期间可复用一个追加 FD。
+
+### 改动
+
+- `Cleaner.java` `adgod_consume_index`：
+  - mktemp 后 `exec 8>> "$adgod_next"` 一次打开，快速跳过、普通保留与 purge 失败保留三处写入改为 `>&8`；`mv -f` 提交前 `exec 8>&-` 关闭（与 purge 分支使用的 FD 3/4/5 不冲突）。
+- 测试 `tools/test_core_logic.py` 新增 round216：静态断言 FD 8 打开/写入/关闭且旧的 `>> "$adgod_next"` 写入已移除；既有清空/恢复/失败保留回归全部通过。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（core_logic 54、cleanup_perf 124、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 217 轮候选：`selectionWorker` 主循环、`MainActivity` 剩余格式化、或 `trashListScript` 输出/解码。
