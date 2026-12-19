@@ -3897,3 +3897,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过（含强制 `xargs -n 2` 的 55 条失效链接跨批累计、全局仅显示 50 条、有效链接排除）。
 - 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 154 轮（2026-12-19）— 主题 A：存储分析去掉每条路径的显示子 shell
+
+### 改动
+
+1. **排名输出与失败记录不再用 `$(adgod_storage_show ...)`**
+   - 原先每条排名项和每条未完成路径都通过命令替换调用 `adgod_storage_show`，即使快路径直接 `printf` 也要多一次子 shell。
+   - 排名行改为先输出前缀再直接调用 `adgod_storage_show`（函数自带换行）；失败记录改为 `{ printf 前缀 >> fail && adgod_storage_show >> fail; } || 报错`，保留写入失败检测与输出格式；转义慢路径不变。
+2. **回归测试**
+   - 存储分析用例补充断言：生成脚本不含 `$(adgod_storage_show`；普通路径与特殊路径转义用例继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
+- `git diff --check` 通过。未做真机 Android shell 验证。

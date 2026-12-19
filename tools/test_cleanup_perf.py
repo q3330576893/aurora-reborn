@@ -1398,6 +1398,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(awks, [], awks)
         script = self.export("script", "storage")
         self.assertNotIn("$(printf '\\t')", script)
+        self.assertNotIn("$(adgod_storage_show", script)
 
     def test_storage_scan_escapes_special_paths_via_slow_path(self):
         names = {"odd\\name": "odd\\\\name", "tab\tname": "tab\\tname",
