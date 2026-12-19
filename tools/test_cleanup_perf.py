@@ -3545,5 +3545,44 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(records), 2, records)
 
 
+    def test_round238_index_drop_record_rewrite_reuses_append_fd(self):
+        import shlex
+        import shutil
+        from test_common import record
+        self.write_cfg("config.md", "回收站=1\n")
+        script = self.export("script", "trash1")
+        self.assertIn('exec 4>> "$adgod_drop_tmp" || { rm -f "$adgod_drop_tmp"; return 1; }', script)
+        self.assertIn('printf \'%s\\n\' "$adgod_raw" >&4 || { exec 4>&-; rm -f "$adgod_drop_tmp"; return 1; }; fi', script)
+        self.assertIn("done < \"$ADGOD_INDEX_FILE\"\n    exec 4>&-\n", script)
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        existing = []
+        for i in range(3):
+            dest = trash / f"old-{i}"
+            dest.write_bytes(b"o")
+            existing.append(record(dest, self.sd / f"old-orig-{i}.txt"))
+        index = self.index_dir / "index.tsv"
+        index.write_text("".join(existing), encoding="utf-8")
+        bulk = self.sd / ".thumbnails" / "bulk"
+        bulk.mkdir(parents=True)
+        (bulk / "bad.tmp").write_bytes(b"x")
+        bindir, log = self.wrappers("base64", "flock", "mktemp", "date", "mv")
+        real_mv = shutil.which("mv")
+        wrapper = bindir / "mv"
+        wrapper.write_text(
+            "#!/bin/sh" + chr(10) +
+            f"printf 'mv %s\\n' \"$*\" >> {shlex.quote(str(log))}" + chr(10) +
+            "for a do case \"$a\" in */bad.tmp) exit 1;; esac; done" + chr(10) +
+            f"exec {shlex.quote(real_mv)} \"$@\"" + chr(10))
+        wrapper.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((bulk / "bad.tmp").exists())
+        lines = [l for l in index.read_text(encoding="utf-8").splitlines()
+                 if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(lines, [r.rstrip("\n") for r in existing])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

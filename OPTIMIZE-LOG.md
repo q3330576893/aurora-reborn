@@ -6232,3 +6232,24 @@
 ### 后续
 
 - 第 238 轮候选：`adgod_index_drop_record_locked` 重写临时索引逐行追加复用 FD、`adgod_parse_index_line` 其它热点、或 `MainActivity` 剩余格式化。
+
+## 第 238 轮（2026-12-19）— 主题 Cleaner：索引回退重写临时文件复用追加 FD
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `adgod_index_drop_record_locked` 在 mv 失败回退时逐行保留原索引，使用 `printf '%s\n' "$adgod_raw" >> "$adgod_drop_tmp"` 每条保留记录一次 open/close；该函数在回退时被调用，4 号 FD 在所有调用上下文（批量 worker 读 5/6、勾选删除读 5、独立 move）均空闲，可预开持久追加 FD 并在 `mv -f` 前关闭。
+
+### 改动
+
+- `Cleaner.java` `adgod_index_drop_record_locked`：mktemp 后 `exec 4>> "$adgod_drop_tmp"`，保留行写入改 `>&4`（写失败先 `exec 4>&-` 再删除临时文件返回 1），循环结束 `exec 4>&-` 后再 `mv -f` 提交。
+- 测试 `tools/test_cleanup_perf.py` 新增 round238：静态断言 FD 4 打开/写入/关闭与旧追加写法；预置 3 条索引记录并让 `bad.tmp` 移动失败触发回退重写，验证索引最终按原样保留 3 条、坏记录被剔除且 `bad.tmp` 未移动。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 143、core_logic 56、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 239 轮候选：`adgod_parse_index_line` 解码/校验热点、`selectionWorker` 第二遍解码循环、或 `MainActivity` 剩余格式化。
