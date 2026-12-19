@@ -566,6 +566,27 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn("===== 全部完成 =====", successful.stdout)
         self.assertNotIn("任务失败", successful.stderr)
 
+    def test_run_all_hoists_shared_prelude_once(self):
+        empty = self.java("script", "empty")
+        system = self.java("script", "system")
+        self.assertIn("adgod_read_sum()", empty)
+        self.assertIn("adgod_read_sum()", system)
+        batch = self.java("batchscript", "2", "empty", "system",
+                          b64(empty), b64(system))
+        # The shared prelude (functions/trash init) is emitted once, not once per task.
+        self.assertEqual(batch.count("adgod_read_sum()"), 1)
+        self.assertLess(len(batch), len(empty) + len(system))
+        self.assertIn('echo "== ${ADGOD_TAG}空文件清理 =="', batch)
+        self.assertIn('echo "== ${ADGOD_TAG}系统缓存清理 =="', batch)
+        (self.sd / "tmp").mkdir()
+        (self.sd / "tmp" / "e.txt").write_bytes(b"")
+        result = self.run_script(self.sandbox(batch))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("===== 全部完成 =====", result.stdout)
+        self.assertIn('== 空文件清理 ==', result.stdout)
+        self.assertIn('== 系统缓存清理 ==', result.stdout)
+        self.assertIn("删除空文件 1 个, 空目录 0 个", result.stdout)
+
     def test_cleaner_config_and_path_helpers(self):
         j = self.java
         self.assertEqual(j("val", b64("回收站＝1\n"), b64("回收站")), "1")

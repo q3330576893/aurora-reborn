@@ -112,6 +112,25 @@ public final class Cleaner {
         return RootShell.run(runAllScript(safeIds, skippedIds, scripts), 900000L);
     }
 
+    /**
+     * 批量执行时各任务脚本携带同一份公共前奏（函数定义/回收站初始化）；
+     * 仅当全部脚本都以该前奏开头时提取出来只输出一次，避免每项重复解析数 KB shell。
+     */
+    private static String sharedBatchPrelude(List<String> scripts) {
+        if (scripts == null || scripts.size() < 2) return null;
+        String first = scripts.get(0);
+        if (first == null || !first.startsWith("ADGOD_LF=")) return null;
+        String marker = "ADGOD_EST=0; ADGOD_TAG=''; ";
+        int at = first.lastIndexOf(marker);
+        if (at <= 0) return null;
+        String prefix = first.substring(0, at + marker.length());
+        if (!prefix.contains("adgod_read_sum()")) return null;
+        for (String s : scripts) {
+            if (s == null || s.length() <= prefix.length() || !s.startsWith(prefix)) return null;
+        }
+        return prefix;
+    }
+
     /** 保留逐任务隔离与继续执行，同时把子脚本明确的非零退出状态传回 UI。 */
     private static String runAllScript(List<String> safeIds, List<String> skippedIds, List<String> scripts) {
         StringBuilder sb = new StringBuilder();
@@ -121,8 +140,11 @@ public final class Cleaner {
               .append(String.join("、", skippedIds)).append("'\n");
         }
         sb.append("adgod_batch_failed=0\n");
+        String shared = sharedBatchPrelude(scripts);
+        if (shared != null) sb.append(shared).append('\n');
         for (int i = 0; i < scripts.size(); i++) {
-            sb.append("(\n").append(scripts.get(i)).append("\n)\n");
+            String body = shared == null ? scripts.get(i) : scripts.get(i).substring(shared.length());
+            sb.append("(\n").append(body).append("\n)\n");
             sb.append("adgod_batch_status=$?\n")
               .append("if [ \"$adgod_batch_status\" -ne 0 ]; then adgod_batch_failed=1; ")
               .append("printf '任务失败：%s（退出码 %s）\\n' ")

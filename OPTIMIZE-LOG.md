@@ -4211,3 +4211,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 缓存排行勾选扫描相关 4 项通过，退出码 0。
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 173 轮（2026-12-19）— 主题 F/E：一键清理批量脚本共享前奏只输出一次
+
+### 改动
+
+1. **`runAllScript` 提取所有任务共享的公共前奏，在父 shell 只定义一次**
+   - 原先 `runAllOnce` 把每个任务的完整脚本（含 `prelude` 的全部公共函数、回收站初始化、白名单变量初始化）各自塞进 `( ... )` 子 shell；一键勾选多项时同一份数 KB shell 被重复解析 N 次。
+   - 新增 `sharedBatchPrelude`：仅当所有脚本都以 `ADGOD_LF=` 开头、共享到 `ADGOD_EST=0; ADGOD_TAG=''; ` 前缀、且该前缀包含 `adgod_read_sum()`（确认是 Cleaner 公共前奏）时，把这段前缀提到父 shell 输出一次，各任务子 shell 只保留任务正文；逐任务子 shell 隔离、退出码回传与继续执行语义不变。测试用的普通脚本不满足条件，行为不变。
+2. **回归测试**
+   - `tools/test_core_logic.py` 新增 `test_run_all_hoists_shared_prelude_once`：用真实 `empty` 与 `system` 脚本生成批量脚本，校验 `adgod_read_sum()` 只出现 1 次、批量脚本比两份脚本拼接更短，并在沙盒执行验证两项任务都完成且空文件清理统计正确。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_core_logic.py CoreLogicTest.test_run_all_hoists_shared_prelude_once CoreLogicTest.test_run_all_reports_child_failures_and_continues`：通过，退出码 0。
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。未做真机 Android shell 验证。
