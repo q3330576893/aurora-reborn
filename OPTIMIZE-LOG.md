@@ -5007,3 +5007,30 @@
 ### 后续
 
 - 第 185 轮候选：`FrameMetricsRecorder` 导出表头常量/回调热路径、`Cleaner.java` 存储分析或回收站恢复剩余优化、UI 重组热路径。
+
+## 第 185 轮（2026-12-19）— 主题 UI/库：液态底栏默认配色单例复用
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round185/launch.sh`）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额仍不可用；主代理完成。
+- `LiquidDock` 的 `colors` 默认参数与 `dockContainerColor` 默认参数均调用 `LiquidDockDefaults.colors()`，每次求值都会新建 `LiquidDockColors` 实例（默认调用方重组时重复分配）；默认调色板完全不可变且一致。
+
+### 改动
+
+- `LiquidDockColors.kt`：
+  - `LiquidDockDefaults` 新增 `public val defaultColors: LiquidDockColors` 共享默认调色板。
+  - `colors(...)` 的默认参数改为引用 `defaultColors` 各字段，调用行为不变但不再重复构造默认颜色。
+  - `dockContainerColor` 默认参数改为 `LiquidDockDefaults.defaultColors`。
+- `LiquidDock.kt`：
+  - `LiquidDock(colors = ...)` 默认参数改为 `LiquidDockDefaults.defaultColors`。
+- 测试 `tools/test_ui_details.py`：
+  - 新增 round185：断言共享 `defaultColors`、`colors()` 默认参数引用共享字段、`LiquidDock` 与 `dockContainerColor` 默认值复用单例且不再使用 `colors()`。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（ui_details 94、battery 14、cleanup_perf 105、core_logic 45、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 186 轮候选：`Cleaner.java` 回收站恢复或选择协议剩余 fork、`LiquidDock` 绘制/组合热路径、或 `FrameMetricsRecorder` 导出热点。

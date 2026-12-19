@@ -2685,6 +2685,16 @@ class UiDetailsTest(unittest.TestCase):
                 got = f"{seconds // 3600} 小时 {seconds % 3600 // 60} 分"
             self.assertEqual(got, expected, ms)
 
+    def test_round185_liquid_dock_default_palette_is_shared(self):
+        colors = (REPO / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/LiquidDockColors.kt").read_text()
+        self.assertIn("public val defaultColors: LiquidDockColors = LiquidDockColors(", colors)
+        self.assertIn("badge: Color = defaultColors.badge", colors)
+        self.assertIn("content: Color = defaultColors.content", colors)
+        self.assertIn("dockContainerColor(colors: LiquidDockColors = LiquidDockDefaults.defaultColors)", colors)
+        dock = (REPO / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/LiquidDock.kt").read_text()
+        self.assertIn("colors: LiquidDockColors = LiquidDockDefaults.defaultColors,", dock)
+        self.assertNotIn("colors: LiquidDockColors = LiquidDockDefaults.colors(),", dock)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -35,12 +35,21 @@ public object LiquidDockDefaults {
      * @param content Foreground color for tab labels and the circular action icon.
      * @param badgeContent Foreground color for badge text.
      */
+    /** Shared default palette; callers that do not override colors can reuse this instance. */
+    public val defaultColors: LiquidDockColors = LiquidDockColors(
+        badge = Color(0xFFFE2C55),
+        translucentFallback = Color.Black.copy(alpha = 0.24f),
+        legacyFallback = Color(0xFF373737).copy(alpha = 0.92f),
+        content = Color.White,
+        badgeContent = Color.White,
+    )
+
     public fun colors(
-        badge: Color = Color(0xFFFE2C55),
-        translucentFallback: Color = Color.Black.copy(alpha = 0.24f),
-        legacyFallback: Color = Color(0xFF373737).copy(alpha = 0.92f),
-        content: Color = Color.White,
-        badgeContent: Color = Color.White,
+        badge: Color = defaultColors.badge,
+        translucentFallback: Color = defaultColors.translucentFallback,
+        legacyFallback: Color = defaultColors.legacyFallback,
+        content: Color = defaultColors.content,
+        badgeContent: Color = defaultColors.badgeContent,
     ): LiquidDockColors = LiquidDockColors(
         badge = badge,
         translucentFallback = translucentFallback,
@@ -62,7 +71,7 @@ public object LiquidDockDefaults {
     public fun contentClearance(stripWidth: Dp): Dp = dockClear(stripWidth)
 }
 
-internal fun dockContainerColor(colors: LiquidDockColors = LiquidDockDefaults.colors()): Color =
+internal fun dockContainerColor(colors: LiquidDockColors = LiquidDockDefaults.defaultColors): Color =
     if (Build.VERSION.SDK_INT >= 31) colors.translucentFallback else colors.legacyFallback
 
 /** API <33 (or missing backdrop) has no runtime-shader glass, so draw the flat fallback tint. */

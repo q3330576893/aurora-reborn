@@ -89,7 +89,7 @@ public fun LiquidDock(
     actionIcon: ImageVector? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
-    colors: LiquidDockColors = LiquidDockDefaults.colors(),
+    colors: LiquidDockColors = LiquidDockDefaults.defaultColors,
     hapticFeedbackEnabled: Boolean = true,
 ) {
     if (tabs.isEmpty()) return
