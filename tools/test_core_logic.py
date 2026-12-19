@@ -2187,11 +2187,13 @@ class CoreLogicTest(unittest.TestCase):
 
     def test_round222_consume_index_purge_reuses_append_fds_for_work_lists(self):
         script = self.sandbox(self.java("trashempty"))
-        self.assertIn('then adgod_purge=1; exec 6>> "$adgod_pw.d"; exec 7>> "$adgod_pw.r"; exec 9>> "$adgod_pw.m"; fi', script)
+        self.assertIn('then adgod_purge=1; exec 6>> "$adgod_pw.d"; exec 7>> "$adgod_pw.r"; exec 4>> "$adgod_pw.m"; fi', script)
         self.assertIn('"$dest" >&6 2>/dev/null && printf', script)
         self.assertIn('"$adgod_raw" >&7 2>/dev/null && printf', script)
-        self.assertIn('"$adgod_d64" "$adgod_name" >&9 2>/dev/null; then', script)
-        self.assertIn('if [ "$adgod_purge" = 1 ]; then exec 6>&- 7>&- 9>&-; fi', script)
+        self.assertIn('"$adgod_d64" "$adgod_name" >&4 2>/dev/null; then', script)
+        self.assertIn('if [ "$adgod_purge" = 1 ]; then exec 6>&- 7>&- 4>&-; fi', script)
+        self.assertIn('adgod_unlock_index() { exec 9>&-; }', script)
+        self.assertNotIn('exec 9>> "$adgod_pw', script)
         self.assertNotIn('>> "$adgod_pw.d" 2>/dev/null', script)
         self.assertNotIn('>> "$adgod_pw.r" 2>/dev/null', script)
         self.assertNotIn('>> "$adgod_pw.m" 2>/dev/null', script)

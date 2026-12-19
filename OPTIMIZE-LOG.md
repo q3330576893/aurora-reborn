@@ -5941,3 +5941,24 @@
 ### 后续
 
 - 第 225 轮候选：勾选回收站批量 dest 预编码循环（`$adgod_din` 逐项 open/close + 两次 printf）复用追加 FD + 合并写入、或 `MainActivity` 剩余格式化。
+
+## 第 225 轮（2026-12-19）— 主题 正确性：修复索引消费 purge 清单复用 FD 9 与 flock 索引锁冲突
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- 自查 `adgod_lock_index` 发现索引互斥锁使用 `exec 9>>"$ADGOD_INDEX_DIR/lock"` + `flock -x 1 >&9`，`adgod_unlock_index() { exec 9>&-; }`。round222 在 `adgod_consume_index` 中把 purge 清单 `$adgod_pw.m` 也开在 FD 9 上，会替换锁 FD 导致扫描索引期间过早释放 flock，且 `adgod_unlock_index` 关闭的是清单 FD。属于正确性回退，优先修复。
+
+### 改动
+
+- `Cleaner.java` `adgod_consume_index`：purge 清单 `.m` 改用空闲的 FD 4（扫描阶段仅作输入后用，读取阶段才 `exec 4<`）；打开/写入/关闭三处同步更新为 `exec 4>>`/`>&4`/`exec 6>&- 7>&- 4>&-`；FD 9 专留给索引锁。
+- 测试 `tools/test_core_logic.py` round222 测试更新为 FD 4 断言，并新增 `adgod_unlock_index() { exec 9>&-; }` 存在与 `exec 9>> "$adgod_pw` 不存在断言。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（core_logic 55、cleanup_perf 131、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 226 轮候选：勾选回收站批量 dest 预编码循环（`$adgod_din` 逐项 open/close + 两次 printf）复用追加 FD（避开 9）与合并写入。
