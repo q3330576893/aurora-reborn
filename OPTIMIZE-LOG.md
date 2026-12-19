@@ -7506,3 +7506,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 306 轮（2026-12-19）— 主题 E：isAndroidDataCacheRoot 前缀判定避免 startsWith
+
+### 改动
+
+- `Cleaner.isAndroidDataCacheRoot`：先 `startsWith(SD)`，再逐字符校验 `/Android/data/`，避免整段前缀扫描。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
