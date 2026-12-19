@@ -4275,3 +4275,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 178 轮（2026-12-19）— 主题 E：val 配置读取零 split
+
+### 改动
+
+1. **`val` 由 `replace+split` 改为按换行单遍扫描**
+   - 原 `text.replace("\r","").split("\n")` 为整个配置分配字符串数组；现用 `indexOf('\n')` 循环切片，保留全角等号兼容与注释跳过语义，减少分配。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。

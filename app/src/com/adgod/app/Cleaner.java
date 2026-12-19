@@ -1170,14 +1170,24 @@ public final class Cleaner {
 
     private static String val(String text, String key) {
         if (text == null) return "";
-        String[] lines = text.replace("\r", "").split("\n");
-        for (String raw : lines) {
-            String line = raw.trim();
-            if (line.startsWith("#")) continue;
-            int eq = line.indexOf('=');
-            if (eq < 0) eq = line.indexOf('＝');
-            if (eq < 0) continue;
-            if (line.substring(0, eq).trim().equals(key)) return line.substring(eq + 1).trim();
+        String t = text.replace("\r", "");
+        int n = t.length();
+        int start = 0;
+        while (start <= n) {
+            int end = t.indexOf('\n', start);
+            if (end < 0) end = n;
+            String line = t.substring(start, end).trim();
+            if (!line.startsWith("#")) {
+                int eq = line.indexOf('=');
+                if (eq < 0) eq = line.indexOf('＝');
+                if (eq >= 0) {
+                    String k = line.substring(0, eq).trim();
+                    if (k.equals(key)) return line.substring(eq + 1).trim();
+                }
+            }
+            if (end == n) break;
+            start = end + 1;
+            continue;
         }
         return "";
     }
