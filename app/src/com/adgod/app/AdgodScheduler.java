@@ -214,9 +214,25 @@ public final class AdgodScheduler {
         return cal.getTimeInMillis();
     }
 
+    /** 去掉所有回车符；无回车时直接返回原串。 */
+    private static String stripCr(String text) {
+        if (text == null) return null;
+        int cr = text.indexOf('\r');
+        if (cr < 0) return text;
+        StringBuilder sb = new StringBuilder(text.length());
+        int start = 0;
+        while (cr >= 0) {
+            sb.append(text, start, cr);
+            start = cr + 1;
+            cr = text.indexOf('\r', start);
+        }
+        sb.append(text, start, text.length());
+        return sb.toString();
+    }
+
     static String configValue(String text, String key) {
         if (text == null) return "";
-        String t = text.replace("\r", "");
+        String t = stripCr(text);
         int n = t.length();
         int start = 0;
         while (start <= n) {
