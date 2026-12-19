@@ -4362,3 +4362,18 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 185 轮（2026-12-19）— 主题 E：AdgodScheduler 配置解析与时间拆分零 split
+
+### 改动
+
+1. **`configValue` 由 `split("\\n")` 改为按换行单遍扫描**
+   - 保留注释跳过与全角等号兼容。
+
+2. **`nextTrigger` 的 `"H:mm"` 拆分由 `split(":")` 改为 `indexOf(':')`**
+   - 避免为短字符串分配数组。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。

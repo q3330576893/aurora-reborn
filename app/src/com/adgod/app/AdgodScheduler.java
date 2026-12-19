@@ -186,9 +186,11 @@ public final class AdgodScheduler {
     /** "H:mm" → 下一次触发的毫秒时间戳；格式非法返回 -1。 */
     static long nextTrigger(String hhmm) {
         if (hhmm == null || !hhmm.trim().matches("[0-9]{1,2}:[0-9]{2}")) return -1;
-        String[] p = hhmm.trim().split(":");
-        int h = Integer.parseInt(p[0]);
-        int m = Integer.parseInt(p[1]);
+        String s = hhmm.trim();
+        int colon = s.indexOf(':');
+        if (colon < 0) return -1;
+        int h = Integer.parseInt(s.substring(0, colon));
+        int m = Integer.parseInt(s.substring(colon + 1));
         if (h > 23 || m > 59) return -1;
         Calendar cal = Calendar.getInstance();
         cal.set(Calendar.HOUR_OF_DAY, h);
@@ -203,15 +205,22 @@ public final class AdgodScheduler {
 
     static String configValue(String text, String key) {
         if (text == null) return "";
-        for (String raw : text.split("\n")) {
-            String line = raw.trim();
-            if (line.startsWith("#")) continue;
-            int eq = line.indexOf('=');
-            if (eq < 0) eq = line.indexOf('＝');
-            if (eq < 0) continue;
-            if (line.substring(0, eq).trim().equals(key)) {
-                return line.substring(eq + 1).trim();
+        String t = text.replace("\r", "");
+        int n = t.length();
+        int start = 0;
+        while (start <= n) {
+            int end = t.indexOf('\n', start);
+            if (end < 0) end = n;
+            String line = t.substring(start, end).trim();
+            if (!line.startsWith("#")) {
+                int eq = line.indexOf('=');
+                if (eq < 0) eq = line.indexOf('＝');
+                if (eq >= 0 && line.substring(0, eq).trim().equals(key)) {
+                    return line.substring(eq + 1).trim();
+                }
             }
+            if (end == n) break;
+            start = end + 1;
         }
         return "";
     }
