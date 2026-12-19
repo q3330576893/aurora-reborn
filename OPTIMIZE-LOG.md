@@ -7716,3 +7716,14 @@
 
 - 串行运行全部 `tools/test_*.py`，全部 OK。
 - `git diff --check` 通过。
+
+## 第 325 轮（2026-12-19）— 主题 E：normalizeWhitePath 词法规范化替代 NIO
+
+### 改动
+
+- `Cleaner.normalizeWhitePath`：改为手写词法规范化（折叠重复斜线与 `.` 段，`..` 不越过根），避免 `Paths.get().normalize()` 对象分配；行为经多用例对照 Java `Path.normalize` 一致。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

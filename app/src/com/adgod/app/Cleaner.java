@@ -1901,14 +1901,32 @@ public final class Cleaner {
     }
 
     /** 白名单是绝对路径前缀；先消除多余斜线及 . / ..，不展开通配符。 */
+    /** 词法规范化：折叠重复斜线与 "." 段，".." 不越过根；避免 NIO Path 对象分配。 */
     private static String normalizeWhitePath(String path) {
         if (path == null || path.length() == 0 || path.charAt(0) != '/' || path.indexOf('\0') >= 0
                 || path.indexOf('\n') >= 0 || path.indexOf('\r') >= 0) return null;
-        try {
-            return java.nio.file.Paths.get(path).normalize().toString();
-        } catch (RuntimeException invalidPath) {
-            return null;
+        int len = path.length();
+        java.util.ArrayList<String> stack = new java.util.ArrayList<String>();
+        int i = 0;
+        while (i < len) {
+            while (i < len && path.charAt(i) == '/') i++;
+            if (i >= len) break;
+            int start = i;
+            while (i < len && path.charAt(i) != '/') i++;
+            String seg = path.substring(start, i);
+            if (seg.equals(".")) continue;
+            if (seg.equals("..")) {
+                if (!stack.isEmpty()) stack.remove(stack.size() - 1);
+                continue;
+            }
+            stack.add(seg);
         }
+        if (stack.isEmpty()) return "/";
+        StringBuilder sb = new StringBuilder();
+        for (String seg : stack) {
+            sb.append('/').append(seg);
+        }
+        return sb.toString();
     }
 
     private static boolean isWhite(List<String> white, String path) {
