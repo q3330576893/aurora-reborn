@@ -4709,3 +4709,28 @@
 ### 后续
 
 - 第 173 轮候选：存储分析路径编码/格式 awk 进一步批量化、UI Hero/StatsRow 重组分配、或启动/电池主题轮换。
+
+## 第 173 轮（2026-12-19）— 主题 G：定时排程解析与配置扫描去正则/拆分分配
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round173/launch.sh`）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额仍不可用；主代理完成。
+- `AdgodScheduler.nextTrigger` 每次排程/触发都用 `Pattern.matcher().matches()` + `trimmed.split(":")` 校验并解析 `H:mm`；`configValues`/`configValue` 都用 `text.split("\n")` 分配整份行数组。排程与每次通知/触发读取配置均会走到这些路径。
+
+### 改动
+
+- `AdgodScheduler.java`：
+  - 删除 `java.util.regex.Pattern`/`HHMM`，`nextTrigger` 改为手工扫描 `:` 位置、长度与 ASCII 数字，等价拒绝空串、非法数字、`1:2`、`24:00`、`23:60`、多冒号、负号等；仍复用传入 `Calendar` 与 `now`。
+  - `configValues`/`configValue` 改为 `indexOf('\n')` 逐行 substring 扫描，新增 `configLineEnd`/`configEquals` 小工具；保持 `#` 注释跳过、`=`/`＝` 首个分隔符、键值 trim、同名键保留首次出现、`null` 返回空。
+- 测试 `tools/test_battery_background.py`：
+  - 新增 `trigger_matrix` harness 模式，覆盖 5 个合法时间（含前后空格、单位数小时、`00:00`）与 12 个非法输入。
+  - 新增 `test_round173_scheduler_manual_time_parse_and_config_scan`：校验合法时间落在未来 48 小时内、非法时间全返回 `-1`，并静态断言移除 `Pattern.compile`/`split(":")`/`text.split(` 且保留新扫描函数。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（battery 13、cleanup_perf 102、core_logic 41、ui_details 86、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 174 轮候选：`FrameMetricsRecorder` 每帧回调分配优化、`AdgodScheduler` 排程 PendingIntent/Intent 复用、或 UI Hero/StatsRow 重组热路径缓存。

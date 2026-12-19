@@ -314,6 +314,16 @@ public class BatteryHarness {
       System.out.println("v_time=" + values.get("垃圾时间"));
       System.out.println("v_tz=" + values.get("定时任务"));
       System.out.println("v_empty=" + AdgodScheduler.configValues(null).isEmpty());
+    } else if ("trigger_matrix".equals(mode)) {
+      String[] ok = {"03:15", "3:15", " 23:59 ", "00:00", "9:05"};
+      for (int i = 0; i < ok.length; i++) {
+        System.out.println("ok" + i + "=" + AdgodScheduler.nextTrigger(ok[i]));
+      }
+      String[] bad = {"", "abc", "1:2", "24:00", "23:60", "1:23:45", "-1:00",
+          "12:3a", "123:45", "12:345", ":00", "12:"};
+      for (int i = 0; i < bad.length; i++) {
+        System.out.println("bad" + i + "=" + AdgodScheduler.nextTrigger(bad[i]));
+      }
     } else if ("config_failure_retry".equals(mode)) {
       Context c = ctx(base);
       int s0 = AdgodScheduler.onAlarm(c, "trash1", 0);
@@ -761,6 +771,24 @@ class BatteryBackgroundTest(unittest.TestCase):
         self.assertIn('n < 0 -> "已保存 $display，定时排程失败：读取配置失败"', main)
         self.assertIn('n < 0 -> "排程失败：读取配置文件.md 失败"', main)
         self.assertIn("省电时可能延后", main)
+
+    def test_round173_scheduler_manual_time_parse_and_config_scan(self):
+        v = self.run_harness("trigger_matrix")
+        now = int(__import__("time").time() * 1000)
+        day = 24 * 60 * 60 * 1000
+        for i in range(5):
+            at = int(v["ok" + str(i)])
+            self.assertGreater(at, now - 1000, i)
+            self.assertLess(at, now + 2 * day, i)
+        for i in range(12):
+            self.assertEqual(v["bad" + str(i)], "-1", i)
+        source = SCHEDULER.read_text()
+        self.assertNotIn("Pattern.compile", source)
+        self.assertNotIn("split(\":\")", source)
+        self.assertNotIn("text.split(", source)
+        self.assertIn("private static int configLineEnd(String text, int start)", source)
+        self.assertIn("private static int configEquals(String line)", source)
+        self.assertIn("if (colon < 1 || colon > 2 || len != colon + 3) return -1;", source)
 
 
 if __name__ == "__main__":

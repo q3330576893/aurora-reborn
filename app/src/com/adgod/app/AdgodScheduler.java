@@ -8,7 +8,6 @@ import android.content.Intent;
 import java.util.Calendar;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 /**
  * 定时清理排程：读 config.md 的「定时任务」总开关 + 每项开关 + 时间键，
@@ -164,8 +163,6 @@ public final class AdgodScheduler {
         return PendingIntent.getBroadcast(c, 1000 + code, it, flags);
     }
 
-    private static final Pattern HHMM = Pattern.compile("[0-9]{1,2}:[0-9]{2}");
-
     /** "H:mm" → 下一次触发的毫秒时间戳；格式非法返回 -1。 */
     static long nextTrigger(String hhmm) {
         return nextTrigger(hhmm, Calendar.getInstance(), System.currentTimeMillis());
@@ -174,10 +171,21 @@ public final class AdgodScheduler {
     private static long nextTrigger(String hhmm, Calendar cal, long now) {
         if (hhmm == null) return -1;
         String trimmed = hhmm.trim();
-        if (!HHMM.matcher(trimmed).matches()) return -1;
-        String[] p = trimmed.split(":");
-        int h = Integer.parseInt(p[0]);
-        int m = Integer.parseInt(p[1]);
+        int colon = trimmed.indexOf(':');
+        int len = trimmed.length();
+        if (colon < 1 || colon > 2 || len != colon + 3) return -1;
+        int h = 0;
+        for (int i = 0; i < colon; i++) {
+            char ch = trimmed.charAt(i);
+            if (ch < '0' || ch > '9') return -1;
+            h = h * 10 + (ch - '0');
+        }
+        int m = 0;
+        for (int i = colon + 1; i < len; i++) {
+            char ch = trimmed.charAt(i);
+            if (ch < '0' || ch > '9') return -1;
+            m = m * 10 + (ch - '0');
+        }
         if (h > 23 || m > 59) return -1;
         // 复用 Calendar 前先按 now 重置日期，避免上一任务跨天 +1 残留到下一条。
         cal.setTimeInMillis(now);
@@ -191,33 +199,53 @@ public final class AdgodScheduler {
         return cal.getTimeInMillis();
     }
 
+    private static int configLineEnd(String text, int start) {
+        int nl = text.indexOf('\n', start);
+        return nl < 0 ? text.length() : nl;
+    }
+
+    private static int configEquals(String line) {
+        int eq = line.indexOf('=');
+        return eq < 0 ? line.indexOf('＝') : eq;
+    }
+
     /** 一次遍历解析整份配置；同名键保留首次出现，与 configValue 的逐键扫描口径一致。 */
     static Map<String, String> configValues(String text) {
         Map<String, String> values = new HashMap<>();
         if (text == null) return values;
-        for (String raw : text.split("\n")) {
-            String line = raw.trim();
-            if (line.startsWith("#")) continue;
-            int eq = line.indexOf('=');
-            if (eq < 0) eq = line.indexOf('＝');
-            if (eq < 0) continue;
-            String key = line.substring(0, eq).trim();
-            if (!values.containsKey(key)) values.put(key, line.substring(eq + 1).trim());
+        int len = text.length();
+        int start = 0;
+        while (start <= len) {
+            int end = configLineEnd(text, start);
+            String line = text.substring(start, end).trim();
+            if (!line.startsWith("#")) {
+                int eq = configEquals(line);
+                if (eq >= 0) {
+                    String key = line.substring(0, eq).trim();
+                    if (!values.containsKey(key)) values.put(key, line.substring(eq + 1).trim());
+                }
+            }
+            if (end == len) break;
+            start = end + 1;
         }
         return values;
     }
 
     static String configValue(String text, String key) {
         if (text == null) return "";
-        for (String raw : text.split("\n")) {
-            String line = raw.trim();
-            if (line.startsWith("#")) continue;
-            int eq = line.indexOf('=');
-            if (eq < 0) eq = line.indexOf('＝');
-            if (eq < 0) continue;
-            if (line.substring(0, eq).trim().equals(key)) {
-                return line.substring(eq + 1).trim();
+        int len = text.length();
+        int start = 0;
+        while (start <= len) {
+            int end = configLineEnd(text, start);
+            String line = text.substring(start, end).trim();
+            if (!line.startsWith("#")) {
+                int eq = configEquals(line);
+                if (eq >= 0 && line.substring(0, eq).trim().equals(key)) {
+                    return line.substring(eq + 1).trim();
+                }
             }
+            if (end == len) break;
+            start = end + 1;
         }
         return "";
     }
