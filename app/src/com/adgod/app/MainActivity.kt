@@ -455,6 +455,14 @@ class AppState(private val activity: ComponentActivity) {
         frameMetricsRecorder.close()
     }
 
+    // 时间格式器按线程复用，避免每次写日志/任务结束都重新编译 SimpleDateFormat 图案。
+    private val logStampFormat = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+    }
+    private val clockFormat = ThreadLocal.withInitial {
+        SimpleDateFormat("HH:mm:ss", Locale.US)
+    }
+
     // 清空可发生在后台写入和主线程回调之间，已清空的预览不能重新显示。
     private var logGeneration = 0L
     private var fullLogSeq = 0L
@@ -467,7 +475,7 @@ class AppState(private val activity: ComponentActivity) {
             }
             java.io.FileOutputStream(logFile, true).bufferedWriter().use { writer ->
                 if (body.isNotEmpty()) writer.appendLine(body)
-                writer.append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
+                writer.append(logStampFormat.get()!!.format(Date()))
                 writer.append("  ").appendLine(s)
             }
         } catch (_: Throwable) {}
@@ -617,7 +625,7 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     private fun now(): String =
-        SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        clockFormat.get()!!.format(Date())
 
     fun checkRoot() {
         if (!rootCheckBusy.compareAndSet(false, true)) return

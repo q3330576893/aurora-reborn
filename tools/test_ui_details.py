@@ -2634,6 +2634,19 @@ class UiDetailsTest(unittest.TestCase):
         digits = str(frac) if scale == 10 else (f"0{frac}" if frac < 10 else str(frac))
         return f"{whole}.{digits}{unit}"
 
+    def test_round179_log_and_clock_formatters_are_reused_per_thread(self):
+        main = MAIN.read_text()
+        self.assertIn("private val logStampFormat = ThreadLocal.withInitial {", main)
+        self.assertIn('SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)', main)
+        self.assertIn("private val clockFormat = ThreadLocal.withInitial {", main)
+        self.assertIn('SimpleDateFormat("HH:mm:ss", Locale.US)', main)
+        write_log = extract_fun_body(main, "writeLogEntry", marker="private fun ")
+        self.assertIn("logStampFormat.get()!!.format(Date())", write_log)
+        self.assertNotIn("SimpleDateFormat(", write_log)
+        now = extract_fun_body(main, "now", marker="private fun ")
+        self.assertIn("clockFormat.get()!!.format(Date())", now)
+        self.assertNotIn("SimpleDateFormat(", now)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

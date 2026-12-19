@@ -4859,3 +4859,27 @@
 ### 后续
 
 - 第 179 轮候选：回收站移入批量 Base64 编码、日志时间格式化复用、或 `LiquidDock` 绘制热路径分配。
+
+## 第 179 轮（2026-12-19）— 主题 UI：日志/时钟时间格式器按线程复用
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round179/launch.sh`）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额仍不可用；主代理完成。
+- `writeLogEntry` 与 `now()` 每次写日志/任务开始结束都新建 `SimpleDateFormat`，重复解析时间图案并构造格式化状态；日志与任务输出本身已知在多个后台线程触发。
+
+### 改动
+
+- `MainActivity.kt`：
+  - 新增 `logStampFormat`/`clockFormat` 两个 `ThreadLocal.withInitial` 复用的 `SimpleDateFormat`（分别是 `yyyy-MM-dd HH:mm:ss` 与 `HH:mm:ss`，Locale.US），按线程隔离避免共享可变格式器的线程安全问题。
+  - `writeLogEntry` 改用 `logStampFormat.get()!!.format(Date())`，`now()` 改用 `clockFormat.get()!!.format(Date())`；输出格式与原来完全一致。
+- 测试 `tools/test_ui_details.py`：
+  - 新增 round179：断言两个 ThreadLocal 格式器及图案存在，`writeLogEntry`/`now` 使用复用格式器且不再各自 `new SimpleDateFormat`。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（ui_details 91、battery 14、cleanup_perf 102、core_logic 42、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 180 轮候选：回收站移入批量 Base64 编码、`LiquidDock` 绘制热路径分配、或 `Cleaner.java` 回收站列表/恢复剩余 fork 减少。
