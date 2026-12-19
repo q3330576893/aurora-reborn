@@ -1074,7 +1074,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn('adgod_storage_enc "$T/dpath" "$T/enc"', script)
         self.assertNotIn("| base64 -d", script)
         self.assertNotIn("| awk -v size", script)
-        self.assertIn('base64 -d < "$T/b64"', script)
+        self.assertIn('adgod_b64_dec "$adgod_encoded" "$T/b64"', script)
+        self.assertNotIn('base64 -d < "$T/b64"', script)
         self.assertIn('> "$T/fmt"', script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1085,7 +1086,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         enc = [l for l in calls if l == "base64 -w 0"]
         self.assertEqual(len(enc), 3, calls)  # probe + one encode per measured item
         dec = [l for l in calls if l == "base64 -d"]
-        self.assertEqual(len(dec), 2, calls)  # one decode per ranked item
+        self.assertEqual(len(dec), 0, calls)  # round 172: pure-shell path decode, zero forks
         self.assertFalse([l for l in calls if l.startswith("tr ")], calls)
 
     # ------------------------------------------------ round 96 cachetop batched du selection
@@ -2377,6 +2378,36 @@ class CleanupPerfTest(CleanerSandboxTest):
         for db in dbs:
             st = os.stat(db)
             self.assertEqual((st.st_uid, st.st_gid), (0, 0), db)
+
+
+    # ------------------------------------------------ round 172 pure-shell storage path decode
+
+    def test_round172_storage_scan_decodes_ranked_paths_without_base64_d(self):
+        import shlex
+        import shutil
+        special = self.sd / "A\nB\tC"
+        special.mkdir()
+        (special / "f.bin").write_bytes(b"x" * 20)
+        trailing = self.sd / "End\n"
+        trailing.mkdir()
+        (trailing / "f.bin").write_bytes(b"y" * 10)
+        bindir, log = self.wrappers("base64")
+        real_base64 = shutil.which("base64")
+        wrapper = bindir / "base64"
+        wrapper.write_text(
+            "#!/bin/sh" + chr(10) +
+            f"printf 'base64 %s\\n' \"$*\" >> {shlex.quote(str(log))}" + chr(10) +
+            "for a do [ \"$a\" != \"-d\" ] || exit 1; done" + chr(10) +
+            f"exec {shlex.quote(real_base64)} \"$@\"" + chr(10))
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("script", "storage"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ranked = [l for l in result.stdout.splitlines() if " MB " in l]
+        self.assertEqual(len(ranked), 2, result.stdout)
+        self.assertTrue(any("A\\nB\\tC" in l for l in ranked), ranked)
+        self.assertTrue(any("End\\n" in l for l in ranked), ranked)
+        calls = log.read_text().splitlines()
+        self.assertFalse(any(l.startswith("base64 -d") for l in calls), calls)
 
 
 if __name__ == "__main__":

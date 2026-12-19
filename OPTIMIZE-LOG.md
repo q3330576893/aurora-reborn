@@ -4684,3 +4684,28 @@
 ### 后续
 
 - 第 172 轮候选：存储分析解码路径（top30）纯 shell 化或 `storageScan` 其余 fork、UI Hero/StatsRow 重组分配、启动/电池主题轮换。
+
+## 第 172 轮（2026-12-19）— 主题 A：存储分析排名路径纯 shell 解码
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round172/launch.sh`）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额仍不可用；主代理完成。
+- 第 171 轮纯 shell Base64 解码已用于回收站与勾选协议，但 `storageScan` 的 TOP30 排名仍对每个路径写 `$T/b64` 后 fork 一次 `base64 -d`，路径解码再被命令替换包裹；最多 30 次解码 fork，且特殊路径依赖外部进程行为。
+
+### 改动
+
+- `Cleaner.java` `storageScan`：
+  - 注入 `base64DecodeFunction()` 与本地 `adgod_read_var`（保留多行/尾随换行读回语义）。
+  - 排名循环改为 `adgod_b64_dec "$adgod_encoded" "$T/b64"` 直接写文件，追加 `.` 哨兵后 `adgod_read_var` 读回并去哨兵；解码失败继续按原口径打印“排名路径解码失败：结果不完整”并计入 `adgod_failed`；`adgod_storage_enc` 编码路径与格式 awk/条形图逻辑保持不变。
+- 测试 `tools/test_cleanup_perf.py`：
+  - 更新 `test_storage_scan_encodes_paths_from_file_without_subshell`：断言脚本含纯 shell 解码、无 `base64 -d < "$T/b64"`，运行时 `base64 -d` 调用数 0（原为每项一次）。
+  - 新增 round172：`base64` 包装器拒绝 `-d`，目录名含换行/TAB 与尾随换行；断言存储分析仍完成排名并正确转义输出，零 `base64 -d` 调用。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 102、battery 12、core_logic 41、ui_details 86、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 173 轮候选：存储分析路径编码/格式 awk 进一步批量化、UI Hero/StatsRow 重组分配、或启动/电池主题轮换。
