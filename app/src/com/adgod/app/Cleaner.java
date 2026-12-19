@@ -1242,6 +1242,7 @@ public final class Cleaner {
                 || p.charAt(sdLen + 12) != 'a' || p.charAt(sdLen + 13) != '/') return false;
         String prefix = ANDROID_DATA_PREFIX;
         int relStart = prefix.length();
+        if (p.length() < relStart + 7) return false;
         int slash = p.indexOf('/', relStart);
         if (slash <= relStart) return false;
         int restStart = slash + 1;

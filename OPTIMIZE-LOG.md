@@ -7808,3 +7808,15 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 333 轮（2026-12-19）— 主题 E：isAndroidDataCacheRoot 最小长度提前返回
+
+### 改动
+
+- `Cleaner.isAndroidDataCacheRoot`：缓存根路径至少包含包名与 cache 段，提前拒绝过短输入。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
