@@ -1306,7 +1306,7 @@ public final class Cleaner {
         String pattern = null;
         boolean appsInvalid = false;
         if (!"app".equalsIgnoreCase(apps) && !"all".equalsIgnoreCase(apps)) {
-            if (apps.matches("[A-Za-z0-9._*?,-]+")) pattern = apps;
+            if (isDexPattern(apps)) pattern = apps;
             else appsInvalid = true;
         }
         if (appsInvalid) {
@@ -1370,8 +1370,7 @@ public final class Cleaner {
         String rules = cfg(c, confName);
         StringBuilder sb = new StringBuilder();
         sb.append(head(label)).append(tmpInit()).append("moved=0; ");
-        String[] lines = rules.split("\n");
-        for (String raw : lines) {
+        for (String raw : configLines(rules)) {
             String line = raw.trim();
             if (line.length() == 0 || line.startsWith("#")) continue;
             String src, dst;
@@ -1381,10 +1380,15 @@ public final class Cleaner {
                 src = line.substring(0, bar).trim();
                 dst = line.substring(bar + 1).trim();
             } else {
-                String[] parts = line.split("\\s+", 2);
-                if (parts.length < 2) continue;
-                src = parts[0].trim();
-                dst = parts[1].trim();
+                int cut = 0;
+                int len = line.length();
+                while (cut < len && !isConfigSpace(line.charAt(cut))) cut++;
+                if (cut == 0 || cut == len) continue;
+                int next = cut;
+                while (next < len && isConfigSpace(line.charAt(next))) next++;
+                if (next == len) continue;
+                src = line.substring(0, cut);
+                dst = line.substring(next);
             }
             if (!safeRulePath(src) || !safeRulePath(dst)) continue;
             String ns = norm(src), nd = norm(dst);
@@ -1408,6 +1412,22 @@ public final class Cleaner {
     }
 
     // ------------------------------------------------------------- 配置/路径工具
+
+    private static boolean isConfigSpace(char c) {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\u000B';
+    }
+
+    private static boolean isDexPattern(String s) {
+        if (s == null || s.length() == 0) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            boolean ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+                    || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '*'
+                    || c == '?' || c == ',' || c == '-';
+            if (!ok) return false;
+        }
+        return true;
+    }
 
     private static String cfg(Context c, String name) {
         if (c == null) return "";
@@ -2037,13 +2057,58 @@ public final class Cleaner {
         return "adgod_selection_realpath() { ADGOD_REAL=$(readlink -f \"$1\" 2>/dev/null && printf '.') || return 1; ADGOD_REAL=${ADGOD_REAL%.}; ADGOD_REAL=${ADGOD_REAL%?}; [ -n \"$ADGOD_REAL\" ]; }; adgod_selection_safe() { adgod_f=$1; adgod_root=$2; adgod_root_real=$3; adgod_link=$4; case \"$adgod_f\" in \"$adgod_root\"/*) ;; *) return 1;; esac; [ -n \"$adgod_root_real\" ] || return 1; adgod_expected=\"$adgod_root_real/${adgod_f#\"$adgod_root\"/}\"; if [ \"$adgod_link\" = 1 ]; then adgod_selection_realpath \"${adgod_f%/*}\" || return 1; [ \"$ADGOD_REAL\" = \"${adgod_expected%/*}\" ]; return; fi; if [ -L \"$adgod_f\" ]; then adgod_selection_realpath \"$adgod_f\" || return 1; [ \"$ADGOD_REAL\" = \"$adgod_expected\" ]; return; fi; adgod_sdir=${adgod_f%/*}; if [ \"${ADGOD_SDIR-__adgod_none__}\" != \"$adgod_sdir\" ]; then ADGOD_SDIR=$adgod_sdir; ADGOD_SDIR_OK=0; if adgod_selection_realpath \"$adgod_sdir\"; then ADGOD_SDIR_REAL=$ADGOD_REAL; ADGOD_SDIR_OK=1; fi; fi; [ \"$ADGOD_SDIR_OK\" = 1 ] || return 1; [ \"$ADGOD_SDIR_REAL/${adgod_f##*/}\" = \"$adgod_expected\" ]; }; ";
     }
 
+    /** 拒绝空段、. / .. 与回收站路径段，不切分整条路径。 */
+    private static boolean hasUnsafeSelectionSegment(String path) {
+        int len = path.length();
+        int start = 1;
+        while (start <= len) {
+            int end = path.indexOf('/', start);
+            if (end < 0) end = len;
+            int segLen = end - start;
+            if (segLen == 0) return true;
+            if (segLen == 1 && path.charAt(start) == '.') return true;
+            if (segLen == 2 && path.charAt(start) == '.' && path.charAt(start + 1) == '.') return true;
+            if (segLen == 12 && path.startsWith(".adgod-trash", start)) return true;
+            if (end == len) break;
+            start = end + 1;
+        }
+        return false;
+    }
+
+    /** 包名形态：[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+。 */
+    private static boolean isPackageLike(String s, int end) {
+        if (end <= 0) return false;
+        boolean dot = false, seg = false;
+        for (int i = 0; i < end; i++) {
+            char c = s.charAt(i);
+            if (c == '.') {
+                if (!seg) return false;
+                dot = true;
+                seg = false;
+            } else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+                    || (c >= '0' && c <= '9') || c == '_') {
+                seg = true;
+            } else {
+                return false;
+            }
+        }
+        return dot && seg;
+    }
+
+    private static boolean isCacheTopRelative(String rel) {
+        int slash = rel.indexOf('/');
+        if (slash <= 0 || !isPackageLike(rel, slash)) return false;
+        int tailStart = slash + 1;
+        int tailLen = rel.length() - tailStart;
+        return (tailLen == 5 && rel.regionMatches(tailStart, "cache", 0, 5))
+                || (tailLen == 10 && rel.regionMatches(tailStart, "code_cache", 0, 10));
+    }
+
     /** 规则根必须在扫描和删除两端相同；拒绝路径别名、目录根和回收站。 */
     private static String selectionRoot(String id, String path) {
         if (!isSelectable(id) || path == null || !path.startsWith("/")
-                || path.indexOf('\0') >= 0 || path.contains("//") || path.endsWith("/")) return null;
-        for (String part : path.split("/")) {
-            if (".".equals(part) || "..".equals(part) || ".adgod-trash".equals(part)) return null;
-        }
+                || path.indexOf('\0') >= 0 || path.contains("//") || path.endsWith("/")
+                || hasUnsafeSelectionSegment(path)) return null;
         String[] roots;
         if ("apkclean".equals(id)) roots = new String[]{SD + "/Download"};
         else if ("oldfile".equals(id)) roots = new String[]{SD + "/Download", SD + "/DCIM/Screenshots", SD + "/Pictures/Screenshots"};
@@ -2054,8 +2119,8 @@ public final class Cleaner {
         for (String root : roots) {
             if (!path.startsWith(root + "/")) continue;
             String relative = path.substring(root.length() + 1);
-            if ("corpse".equals(id) && !relative.matches("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+")) continue;
-            if ("cachetop".equals(id) && !relative.matches("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+/(?:cache|code_cache)")) continue;
+            if ("corpse".equals(id) && !isPackageLike(relative, relative.length())) continue;
+            if ("cachetop".equals(id) && !isCacheTopRelative(relative)) continue;
             return root;
         }
         return null;

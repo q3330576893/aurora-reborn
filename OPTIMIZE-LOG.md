@@ -5134,3 +5134,29 @@
 ### 后续
 
 - 第 190 轮候选：`SelectionSummary`/`TrashSummary` 的 `checked.size`/`checked.values` 仍在父级读取导致勾选变化整块重组，可进一步缓存/下沉；或 `Cleaner` 回收站恢复/永久删除脚本细节、`LiquidDock` 热路径。
+
+## 第 190 轮（2026-12-19）— 主题 Cleaner：配置/路径校验彻底去正则与去切分
+
+### 调研
+
+- 子代理：沿用同日 `subagents/round189/launch.sh` 四路 max 探测结果（openminds Astra 余额用尽、jarvisai/jarvisai2 sol 配额用尽、omniai 超时），子代理不可用，主代理完成。
+- 第 186 轮清理了 `val`/`readList`/`hasUnsafePathComponents`/`safeGlobPath` 的正则路径；复查 `Cleaner.java` 仍残留 `sortScript` 的 `rules.split("\n")`、`line.split("\\s+", 2)`，`dex2oat` 的 `apps.matches(...)`，以及 `selectionRoot` 的 `path.split("/")` 与两条 `relative.matches(...)`（每条勾选路径都会调用）。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `isConfigSpace(char)`、`isDexPattern(String)`；`dex2oat` 编译应用白名单改逐字符校验，不再每次编译 Pattern。
+  - `sortScript` 改用 `configLines(rules)`，空白分隔规则改 `indexOf` 式逐字符找界，去掉 `split` 正则。
+  - 新增 `hasUnsafeSelectionSegment(String)`，单次扫描拒绝空段/`.`/`..`/`.adgod-trash`；新增 `isPackageLike(String,int)` 与 `isCacheTopRelative(String)`，用逐字符校验替代 `relative.matches(...)`；`selectionRoot` 复用这些辅助函数，不再 `split("/")` 或编译正则。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 round190：静态断言 `Cleaner.java` 不再含 `.split(` / `.matches(`，对应辅助函数存在且被调用；行为验证 CRLF + 制表符多空白的归类规则可正常归档，dex 编译应用通配通过、非法字符 fail-closed 跳过。
+  - `tools/test_core_logic.py` 扩展 `selectionRoot` 边界用例（连续点、前导点、cache 后缀多余路径/前缀）。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 107、core_logic 46、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 191 轮候选：`Cleaner` 回收站恢复/永久删除脚本逐条解码或重复父目录实时校验、`deleteSelectedScript` 回收站模式索引编码复用，或 `MainActivity` 摘要父级 `checked.values` 读取范围。

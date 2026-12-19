@@ -2539,6 +2539,45 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("/storage/emulated/0/../bad", trash)
         self.assertNotIn("/data/local/tmp/a;b*", trash)
 
+    def test_round190_cleaner_removes_remaining_regex_split_paths(self):
+        from test_common import CLEANER
+        source = CLEANER.read_text()
+        for token in (".split(", ".matches("):
+            self.assertNotIn(token, source)
+        self.assertIn("private static boolean hasUnsafeSelectionSegment(String path)", source)
+        self.assertIn("private static boolean isPackageLike(String s, int end)", source)
+        self.assertIn("private static boolean isCacheTopRelative(String rel)", source)
+        self.assertIn("private static boolean isDexPattern(String s)", source)
+        sort_body = source.split("private static String sortScript(", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("for (String raw : configLines(rules))", sort_body)
+        self.assertNotIn("split(", sort_body)
+        root_body = source.split("private static String selectionRoot(", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("hasUnsafeSelectionSegment(path)", root_body)
+        self.assertIn("isPackageLike(relative, relative.length())", root_body)
+        self.assertIn("isCacheTopRelative(relative)", root_body)
+        self.assertNotIn("matches(", root_body)
+
+        # Whitespace-separated CRLF rule still parses and archives files.
+        src = self.sd / "Download" / "src"
+        dst = self.sd / "Download" / "dst"
+        src.mkdir(parents=True)
+        dst.mkdir(parents=True)
+        (src / "a.txt").write_text("a")
+        self.write_cfg("file_sort.md",
+                       "# rule\r\n/storage/emulated/0/Download/src\t \t/storage/emulated/0/Download/dst\r\n")
+        result = self.run_script(self.export("script", "guilei"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+        self.assertEqual((dst / "a.txt").read_text(), "a")
+
+        # Dex allow-list validation keeps valid wildcards and fails closed on bad chars.
+        self.write_cfg("dex2oat.md",
+                       "编译模式=speed-profile\n编译应用=com.example.*\n强制重新编译=1\n加速编译=1\n")
+        self.assertIn("com.example.*", self.export("script", "dex2"))
+        self.write_cfg("dex2oat.md",
+                       "编译模式=speed-profile\n编译应用=com.example;rm\n强制重新编译=1\n加速编译=1\n")
+        self.assertIn("已跳过", self.export("script", "dex2"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
