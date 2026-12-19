@@ -2004,7 +2004,7 @@ public final class Cleaner {
             s = trimSubstring(s, 0, s.length());
         if (s.length() < 2) return false;
         if (s.endsWith("/")) return false;
-        if (s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0 || s.indexOf('\0') >= 0) return false;
+        if (s.contains("\n") || s.contains("\r") || s.contains("\u0000")) return false;
         if (hasUnsafePathComponents(s)) return false;
         if (s.equals("/") || s.equals("/data") || s.equals("/system") || s.equals("/vendor")
                 || s.equals("/storage") || s.equals("/storage/emulated") || s.equals(SD) || s.equals("/sdcard")) return false;
@@ -2028,7 +2028,7 @@ public final class Cleaner {
             s = trimSubstring(s, 0, s.length());
         if (s.length() < 2) return false;
         if (s.endsWith("/")) return false;
-        if (s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0 || s.indexOf('\0') >= 0) return false;
+        if (s.contains("\n") || s.contains("\r") || s.contains("\u0000")) return false;
         if (hasUnsafePathComponents(s)) return false;
         if (s.equals(SD) || s.equals("/") || s.equals("/sdcard")) return false;
         return pathUnderRoot(s, SD);
