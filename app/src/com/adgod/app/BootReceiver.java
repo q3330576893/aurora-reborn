@@ -7,11 +7,15 @@ import android.content.Intent;
 /** 系统恢复广播：开机、时区/时间变更、应用更新后幂等重排定时清理（只重排，不执行清理）。 */
 public class BootReceiver extends BroadcastReceiver {
 
+    private static final java.util.Set<String> HANDLED_ACTIONS =
+            new java.util.HashSet<String>(java.util.Arrays.asList(
+                    Intent.ACTION_BOOT_COMPLETED,
+                    Intent.ACTION_TIMEZONE_CHANGED,
+                    Intent.ACTION_TIME_CHANGED,
+                    Intent.ACTION_MY_PACKAGE_REPLACED));
+
     static boolean handlesAction(String action) {
-        return Intent.ACTION_BOOT_COMPLETED.equals(action)
-                || Intent.ACTION_TIMEZONE_CHANGED.equals(action)
-                || Intent.ACTION_TIME_CHANGED.equals(action)
-                || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action);
+        return action != null && HANDLED_ACTIONS.contains(action);
     }
 
     @Override

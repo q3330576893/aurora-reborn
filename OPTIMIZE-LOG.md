@@ -4463,3 +4463,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 193 轮（2026-12-19）— 主题 E：BootReceiver handlesAction 预计算集合
+
+### 改动
+
+1. **`handlesAction` 改为查询静态 `HANDLED_ACTIONS` 集合**
+   - 原四次字符串比较；现 O(1) 查询，语义不变（含 null 守卫）。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。
