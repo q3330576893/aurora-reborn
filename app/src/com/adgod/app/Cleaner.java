@@ -1581,12 +1581,12 @@ public final class Cleaner {
             + "printf '%s\\n' \"$d\" >> \"$T/found\" || exit 1; done; done; "
             + "adgod_nf=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_nf=$((adgod_nf+1)); done < \"$T/found\"; case \"$adgod_nf\" in ''|*[!0-9]*) adgod_nf=0;; esac; "
             + "adgod_mt_ok=0; : > \"$T/mt\"; "
-            + "if [ \"$adgod_nf\" -gt 0 ]; then xargs -n 32 sh -c 'stat -c %y -- \"$@\" 2>/dev/null' sh < \"$T/found\" > \"$T/mt\" 2>/dev/null; "
+            + "if [ \"$adgod_nf\" -gt 0 ]; then xargs -n 64 sh -c 'stat -c %y -- \"$@\" 2>/dev/null' sh < \"$T/found\" > \"$T/mt\" 2>/dev/null; "
             + "adgod_nm=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_nm=$((adgod_nm+1)); done < \"$T/mt\"; case \"$adgod_nm\" in ''|*[!0-9]*) adgod_nm=0;; esac; "
             + "[ \"$adgod_nm\" = \"$adgod_nf\" ] && adgod_mt_ok=1; fi; "
             + "if [ \"$adgod_mt_ok\" = 1 ]; then exec 4< \"$T/mt\"; else exec 4< /dev/null; fi; "
             + "adgod_sz_ok=0; : > \"$T/szs\"; "
-            + "if [ \"$adgod_nf\" -gt 0 ]; then xargs -n 32 sh -c " + q(corpseSizeWorker())
+            + "if [ \"$adgod_nf\" -gt 0 ]; then xargs -n 64 sh -c " + q(corpseSizeWorker())
             + " sh \"$T\" < \"$T/found\" > \"$T/szs\" 2>/dev/null; "
             + "adgod_ns=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_ns=$((adgod_ns+1)); done < \"$T/szs\"; case \"$adgod_ns\" in ''|*[!0-9]*) adgod_ns=0;; esac; "
             + "[ \"$adgod_ns\" = \"$adgod_nf\" ] && adgod_sz_ok=1; fi; "
@@ -2106,7 +2106,7 @@ public final class Cleaner {
                     + "case \"$pkg\" in android|com.android.*|com.google.android.*) continue;; esac; "
                     + "case \"$installed\" in *\"|$pkg|\"*) continue;; esac; "
                     + "printf '%s\\n' \"$f\" >> \"$T/dirs\" || exit 1; done; done; "
-                    + "if [ -s \"$T/dirs\" ]; then xargs -n 32 sh -c "
+                    + "if [ -s \"$T/dirs\" ]; then xargs -n 64 sh -c "
                     + q(selectionProtocolFunctions() + corpseBatchBody()) + " sh \"$T\" < \"$T/dirs\" || exit 1; fi; ";
         } else if ("dupscan".equals(id)) {
             int minMb = valInt(cfg(c, "scan.md"), "重复最小MB", 1);
@@ -2133,7 +2133,7 @@ public final class Cleaner {
             body = "find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "
                     + "\\( -name cache -o -name code_cache \\) -print0 2>/dev/null > \"$T/dirs\"; "
                     + "if [ -s \"$T/dirs\" ]; then : > \"$T/top\" || exit 1; "
-                    + "xargs -0 -n 32 sh -c " + q(selectionProtocolFunctions() + cacheTopBatchBody()) + " sh \"$T\" < \"$T/dirs\" >> \"$T/top\" || exit 1; "
+                    + "xargs -0 -n 64 sh -c " + q(selectionProtocolFunctions() + cacheTopBatchBody()) + " sh \"$T\" < \"$T/dirs\" >> \"$T/top\" || exit 1; "
                     + "sort -rn \"$T/top\" | head -30 | awk -F'\\t' '{printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $1, $2}'; fi; ";
         } else {
             body = selectionFind(SD, "-type l", false)

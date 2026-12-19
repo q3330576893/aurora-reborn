@@ -4606,3 +4606,30 @@
 ### 后续
 
 - 第 169 轮候选：cachetop/corpse 外层 xargs 32→64、回收站列表/恢复解码热点、UI/玻璃每帧路径轮换。
+
+## 第 169 轮（2026-12-19）— 主题 A：残留/缓存勾选与残留报告扫描批大小收紧到 64
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round169/launch.sh`）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额仍不可用；主代理完成。
+- 第 168 轮统一了删除/回收站/归档侧内层批大小，但勾选扫描与残留报告仍保留 32 项批次：`corpseScan` 修改时间 stat 与大小 du、`corpse` 勾选候选生成、`cachetop` 勾选候选生成都按 32 分叉，大残留集合需要两倍 worker/du/stat 进程。
+
+### 改动
+
+- `Cleaner.java`：
+  - `corpseScan` 批量 `stat -c %y --` 与批量 `du -sk`（`corpseSizeWorker`）外层 `xargs -n 32` → `-n 64`。
+  - `corpse` 勾选候选目录生成后的 `xargs -n 32 sh`（`corpseBatchBody`）→ `-n 64`。
+  - `cachetop` 勾选候选目录 `xargs -0 -n 32 sh`（`cacheTopBatchBody`）→ `-n 64`。
+  - 原有的行数对齐才消费、失败逐项回退、基 64 批量路径编码临时文件清理逻辑保持不变。
+- 测试 `tools/test_cleanup_perf.py`：
+  - round166 cachetop 批编码用例扩到 70 个缓存目录（假 du 前 40 项低占用、后 30 项高占用），断言 64+6 两批各一次 `base64 -w 4`、TOP30 全部来自高占用项且跨批路径全部正确解码。
+  - 新增 round169：70 个疑似残留目录报告，断言 stat 批次与 du 批次均为 2（64+6），输出“疑似残留 70 处”。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 99、battery 12、core_logic 40、ui_details 86、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 170 轮候选：回收站恢复/列表解码与索引处理热点、UI Hero/StatsRow 重组分配、或启动/电池轮换主题。

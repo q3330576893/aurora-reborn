@@ -2128,7 +2128,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         import shlex
         internal = self.data / "data"
         paths = []
-        for i in range(35):
+        for i in range(70):
             d = internal / f"com.app{i:02d}" / "cache"
             d.mkdir(parents=True)
             paths.append(d)
@@ -2138,21 +2138,21 @@ class CleanupPerfTest(CleanerSandboxTest):
             "#!/bin/sh\n"
             f"printf 'du %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
             "for a do case \"$a\" in -*) continue;; esac; "
-            "case \"$a\" in */com.app0[0-4]/*) sz=1000;; */com.app3[2-4]/*) sz=5000;; *) sz=3000;; esac; "
+            "case \"$a\" in */com.app[0-3][0-9]/*) sz=1000;; *) sz=5000;; esac; "
             "printf '%s\\t%s\\n' \"$sz\" \"$a\"; done\n")
         du.chmod(0o755)
         result = self.run_script(self.export("scanlist", "cachetop"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
-        # cachetop 只输出 TOP30：最低的 5 项被截掉，第二批的 3 项仍应正确解码。
-        self.assertEqual(self.parse_scan_items(result.stdout), set(map(str, paths[5:])))
+        # cachetop 只输出 TOP30：最低的 40 项被截掉，第二批 6 项也参与解码。
+        self.assertEqual(self.parse_scan_items(result.stdout), set(map(str, paths[40:])))
         sizes = [int(l.split("\t")[1]) for l in result.stdout.splitlines()
                  if l.startswith("ADGOD_ITEM_B64\t")]
         self.assertEqual(len(sizes), 30)
-        self.assertEqual(sizes.count(5000 * 1024), 3)
+        self.assertEqual(sizes.count(5000 * 1024), 30)
         calls = log.read_text().splitlines()
         b64 = [l for l in calls if l.startswith("base64 ")]
         self.assertEqual(sum(1 for l in b64 if l.startswith("base64 -w 4")), 2, b64[:5])
-        self.assertEqual(len(b64), 3, b64[:5])  # probe + 32 + 3 batch encodes
+        self.assertEqual(len(b64), 3, b64[:5])  # probe + 64 + 6 batch encodes
         self.assertEqual([p.name for p in self.restricted.glob(".adgod-selection.*")], [])
 
     def test_round166_cachetop_batch_base64_failure_falls_back_per_dir(self):
@@ -2297,6 +2297,30 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(all(len(l.split()) > 3 for l in rm_calls), rm_calls)
         stats = [l for l in calls if l.startswith("stat ")]
         self.assertEqual(len(stats), 3, stats)
+
+
+    # ------------------------------------------------ round 169 tightened 64-item scan batches
+
+    def test_round169_corpse_scan_batches_stat_and_du_at_64(self):
+        import shlex
+        data = self.sd / "Android" / "data"
+        for i in range(70):
+            d = data / f"com.stale{i:02d}" / "cache"
+            d.mkdir(parents=True)
+            (d / "payload").write_bytes(b"x" * 16)
+        bindir, log = self.wrappers("stat", "du")
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'package:com.keep.app\\n'\n")
+        pm.chmod(0o755)
+        result = self.run_script(self.export("script", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("疑似残留 70 处", result.stdout)
+        calls = log.read_text().splitlines()
+        stat_calls = [l for l in calls if l.startswith("stat ")]
+        du_calls = [l for l in calls if l.startswith("du ")]
+        # 70 leftover dirs -> 64+6 stat batches and 64+6 du batches.
+        self.assertEqual(len(stat_calls), 2, stat_calls[:4])
+        self.assertEqual(len(du_calls), 2, du_calls[:4])
 
 
 if __name__ == "__main__":
