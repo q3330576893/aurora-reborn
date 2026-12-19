@@ -3181,5 +3181,31 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(mv_calls), 1, mv_calls)
 
 
+    def test_round224_delete_selected_writes_stat_list_in_one_printf(self):
+        download = self.sd / "Download"
+        download.mkdir()
+        names = ["a.apk", "空格 名.apk", "c.apk"]
+        device_paths = []
+        total = 0
+        for i, name in enumerate(names):
+            (download / name).write_bytes(b"a" * (i + 1))
+            total += i + 1
+            device_paths.append("/storage/emulated/0/Download/" + name)
+        script = self.export("delete", "apkclean", *device_paths)
+        self.assertNotIn('>> "$adgod_sfile"', script)
+        self.assertIn("printf '%s\\000' '/storage/emulated/0/Download/a.apk' "
+                      "'/storage/emulated/0/Download/空格 名.apk' '/storage/emulated/0/Download/c.apk' "
+                      "> \"$adgod_sfile\" 2>/dev/null || adgod_sn=0;", script)
+        script = self.sandbox(script)
+        for name, dev in zip(names, device_paths):
+            script = script.replace(base64.b64encode(dev.encode()).decode(),
+                                    base64.b64encode(str(download / name).encode()).decode())
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=3|{total}", result.stdout)
+        for name in names:
+            self.assertFalse((download / name).exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

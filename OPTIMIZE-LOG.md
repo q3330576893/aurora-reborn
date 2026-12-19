@@ -5920,3 +5920,24 @@
 ### 后续
 
 - 第 224 轮候选：`adgod_rm_list` 估计分支逐项统计/其他 shell 热路径、删除勾选 `deleteSelectedScript` 的批量写入、或 `MainActivity` 剩余格式化。
+
+## 第 224 轮（2026-12-19）— 主题 Cleaner：勾选删除批量 stat 清单合并为单次 printf
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `deleteSelectedScript` 批量大小路径在 Java 生成阶段为每个勾选路径各生成一条 `printf '%s\000' <path> >> "$adgod_sfile"` 语句，N 个勾选项在 shell 里产生 N 次重定向 open/close；printf 格式可复用参数，一条 `printf '%s\000' p1 p2 ... > "$adgod_sfile"` 即可写出全部 NUL 记录，只开一次文件。
+
+### 改动
+
+- `Cleaner.java` `deleteSelectedScript`：批量 stat/du 清单改为生成单条 `printf '%s\000' <q(path1)> <q(path2)> ... > "$adgod_sfile" 2>/dev/null || adgod_sn=0;`，去掉逐项 `>>` 语句；失败口径（整条失败置 `adgod_sn=0` 回退逐项）不变。
+- 测试 `tools/test_cleanup_perf.py` 新增 round224：静态断言无 `>> "$adgod_sfile"` 且单条 printf 列出全部路径；3 个勾选文件（含空格中文名）回归全部删除且 `STAT=3|6`。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 131、core_logic 55、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 225 轮候选：勾选回收站批量 dest 预编码循环（`$adgod_din` 逐项 open/close + 两次 printf）复用追加 FD + 合并写入、或 `MainActivity` 剩余格式化。

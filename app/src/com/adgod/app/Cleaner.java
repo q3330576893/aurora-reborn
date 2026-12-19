@@ -2414,9 +2414,11 @@ public final class Cleaner {
             sb.append("adgod_rmb=0; adgod_rmrecs=''; adgod_rmfile=\"$ADGOD_SELECTION_DIR/rmlist\"; : > \"$adgod_rmfile\" 2>/dev/null && adgod_rmb=1; ");
             sb.append("adgod_sfile=\"$ADGOD_SELECTION_DIR/stats\"; adgod_sout=\"$ADGOD_SELECTION_DIR/stats.out\"; adgod_sok=0; adgod_sfd=0; adgod_sn=1; ");
             sb.append("if : > \"$adgod_sfile\" 2>/dev/null; then ");
+            sb.append("printf '%s\\000'");
             for (String[] entry : entries) {
-                sb.append("printf '%s\\000' ").append(q(entry[0])).append(" >> \"$adgod_sfile\" 2>/dev/null || adgod_sn=0; ");
+                sb.append(' ').append(q(entry[0]));
             }
+            sb.append(" > \"$adgod_sfile\" 2>/dev/null || adgod_sn=0; ");
             sb.append("if [ \"$adgod_sn\" = 1 ]; then ");
             if (batchDu) sb.append("xargs -0 -n 64 du -sk -- < \"$adgod_sfile\" > \"$adgod_sout\" 2>/dev/null; ");
             else sb.append("xargs -0 -n 64 stat -c %s -- < \"$adgod_sfile\" > \"$adgod_sout\" 2>/dev/null; ");
