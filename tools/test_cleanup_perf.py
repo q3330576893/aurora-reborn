@@ -143,6 +143,22 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=2|0", result.stdout)
 
+    def test_trash_whitelist_prelude_uses_single_printf(self):
+        (self.sd / ".thumbnails" / "keep").mkdir(parents=True)
+        (self.sd / ".thumbnails" / "drop").mkdir(parents=True)
+        for i in range(10):
+            (self.sd / ".thumbnails" / "keep" / f"k{i}.tmp").write_bytes(b"k")
+            (self.sd / ".thumbnails" / "drop" / f"d{i}.tmp").write_bytes(b"d")
+        entries = ["/storage/emulated/0/.thumbnails/keep"] + [
+            f"/storage/emulated/0/.keep_entry_{i}" for i in range(40)]
+        self.write_cfg("whitelist.md", "\n".join(entries) + "\n")
+        script = self.export("estimate", "trash1")
+        self.assertEqual(script.count('>> "$T/white"'), 1)
+        self.assertIn("printf '%s\\n' '/storage/emulated/0/.thumbnails/keep'", script)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=10|10", result.stdout)
+
     def test_trash_whitelist_precomputed_exported_as_shell_var(self):
         (self.sd / ".thumbnails" / "keep").mkdir(parents=True)
         (self.sd / ".thumbnails" / "drop").mkdir(parents=True)

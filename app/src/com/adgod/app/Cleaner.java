@@ -750,10 +750,15 @@ public final class Cleaner {
 
         StringBuilder sb = new StringBuilder();
         sb.append(head("规则垃圾清理")).append(tmpInit()).append("d2=0; : > \"$T/white\"; ");
+        // 白名单条目合并为一次 printf 写入：每条目不再单独开关一次目标文件。
+        StringBuilder whiteArgs = new StringBuilder();
         for (String w : white) {
             if (w.startsWith("/") && w.indexOf('\0') < 0) {
-                sb.append("printf '%s\\n' ").append(q(w)).append(" >> \"$T/white\"; ");
+                whiteArgs.append(' ').append(q(w));
             }
+        }
+        if (whiteArgs.length() > 0) {
+            sb.append("printf '%s\\n'").append(whiteArgs).append(" >> \"$T/white\"; ");
         }
         sb.append(": > \"$T/white.lc\"; while IFS= read -r adgod_w; do [ -n \"$adgod_w\" ] || continue; ");
         sb.append("case \"$adgod_w\" in *[ABCDEFGHIJKLMNOPQRSTUVWXYZ]*) adgod_wl=$(printf \"%s.\" \"$adgod_w\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wl=${adgod_wl%.};; *) adgod_wl=$adgod_w;; esac; printf \"%s\\n\" \"$adgod_wl\" >> \"$T/white.lc\"; ");

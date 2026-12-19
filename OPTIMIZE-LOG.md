@@ -4128,3 +4128,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 残留扫描相关 4 项通过，退出码 0。
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 168 轮（2026-12-19）— 主题 A：白名单写入合并为一次 printf，减少逐条重定向
+
+### 改动
+
+1. **`trashScript` 白名单预写入由“每条目一行 `printf >> $T/white`”合并为单次 `printf '%s\n' a b ... >> $T/white`**
+   - 原先白名单每条都是一条独立 shell 命令并各自打开/关闭 `$T/white`；条目多时启动阶段重定向开销线性增长。
+   - 现在生成期收集所有合法（以 `/` 开头且无 NUL）条目作为一次 `printf` 的参数，只重定向一次；写入内容、顺序、过滤规则不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_trash_whitelist_prelude_uses_single_printf`：41 条白名单，校验脚本中 `>> "$T/white"` 仅出现 1 次且参数包含受保护路径，运行预估后受保护目录 10 个文件不计入、其余 10 个计入 `STAT=10|10`。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 白名单相关 4 项通过，退出码 0。
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。未做真机 Android shell 验证。
