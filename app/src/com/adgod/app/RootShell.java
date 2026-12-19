@@ -457,10 +457,10 @@ public final class RootShell {
         if (t == null) return "未知错误";
         String msg = t.getMessage();
         if (msg == null) msg = "";
-        if (t instanceof IOException && msg.contains("Cannot run program")) {
+        if (t instanceof IOException && msg.indexOf("Cannot run program") >= 0) {
             return "无法启动 su（设备未 root，或 su 未安装/未授权）: " + msg;
         }
-        if (msg.contains("Permission denied")) {
+        if (msg.indexOf("Permission denied") >= 0) {
             return "su 已执行但被拒绝（未授权或 SELinux 限制）: " + msg;
         }
         return t.getClass().getName() + (msg.length() == 0 ? "" : ": " + msg);

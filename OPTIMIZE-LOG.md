@@ -7392,3 +7392,14 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 295 轮（2026-12-19）— 主题 E：RootShell 错误描述避免 contains
+
+### 改动
+
+- `RootShell.describe`：`msg.contains(...)` 改为 `indexOf(...) >= 0`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
