@@ -7275,3 +7275,15 @@
 - `tools/test_core_logic.py` 60 tests OK。
 - `tools/test_security_safety.py` 12 tests OK。
 - `git diff --check` 通过。
+
+## 第 285 轮（2026-12-19）— 主题 E：isWhite 边界避免字符串拼接
+
+### 改动
+
+- `Cleaner.isWhite`：末尾斜线边界判定改为字符检查，避免 `x + "/"` 的中间字符串分配。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

@@ -1846,7 +1846,13 @@ public final class Cleaner {
         for (String w : white) {
             if (w.length() == 0) continue;
             String x = w.toLowerCase(java.util.Locale.US);
-            if (p.equals(x) || p.startsWith((x.length() > 0 && x.charAt(x.length() - 1) == '/') ? x : x + "/")) return true;
+            if (p.equals(x)) return true;
+            if (x.length() > 0 && x.charAt(x.length() - 1) == '/') {
+                if (p.startsWith(x)) return true;
+            } else if (p.startsWith(x)
+                    && (p.length() == x.length() || p.charAt(x.length()) == '/')) {
+                return true;
+            }
         }
         return false;
     }
