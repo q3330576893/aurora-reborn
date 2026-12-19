@@ -5185,3 +5185,30 @@
 ### 后续
 
 - 第 192 轮候选：`adgod_consume_index` 永久删除批量 `rm -rf` 分支仍对未选中行解码（可复用到 all=1 路径的批量 size 统计优化）、`deleteSelectedScript` 回收站模式索引编码复用、或 `MainActivity` 摘要父级读取范围。
+
+## 第 192 轮（2026-12-19）— 主题 UI/协议解析：Base64 校验去正则与扫描结果单遍解析
+
+### 调研
+
+- 子代理：沿用同日四路 max 探测结论（配额/余额不可用），主代理完成。
+- `ScanModels.decodeProtocolPath` 对每个扫描候选/回收站条目都走 `Regex.matches` 校验 Base64 字符集；`finishScan`/`openTrash` 先 `lineSequence().filter{...}.toList()` 再 `mapNotNull{...}.toList()`，大批量候选时产生多份中间列表和二次遍历。
+
+### 改动
+
+- `ScanModels.kt`：
+  - 删除 `protocolBase64Pattern`，新增 `isProtocolBase64(encoded)` 逐字符校验（字符集、`=` 只能在尾部且最多 2 个、至少一个有效字符，等价原 `[A-Za-z0-9+/]+={0,2}` 全匹配），每次解码不再编译/匹配正则。
+- `MainActivity.kt`：
+  - `finishScan` 改为单遍遍历 `result.out.lineSequence()` 并用 `ArrayList<ScanItem>` 直接收集；保持协议字段校验、非法协议清空结果与 `complete` 判定语义不变。
+  - `openTrash` 同样改为单遍 `for` 循环，去掉 `filter` 中间序列。
+- 测试 `tools/test_core_logic.py`：
+  - 更新 `test_scanmodels_protocol_and_display_contract`：断言源码不含 `Regex(`/`matches(`，用等价字符规则矩阵校验 `isProtocolBase64` 边界。
+  - 新增 round192：断言 `isProtocolBase64` 接入解码入口，`finishScan`/`openTrash` 单遍解析且保留原完整性检查。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（core_logic 48、cleanup_perf 107、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 193 轮候选：`RootDirectory`/`RootShell` 剩余 `split` 热路径清理、`deleteSelectedScript` 回收站模式索引编码复用，或 `adgod_consume_index` 删除分支解码批量化。

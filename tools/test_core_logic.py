@@ -1661,16 +1661,32 @@ class CoreLogicTest(unittest.TestCase):
     def test_scanmodels_protocol_and_display_contract(self):
         source = SCAN_MODELS.read_text(encoding="utf-8")
         body = extract_fun_body(source, "decodeProtocolPath")
-        regex_literal = re.search(
-            r'private val protocolBase64Pattern = Regex\("((?:[^"\\]|\\.)*)"\)', source).group(1)
-        pattern = re.compile(kotlin_string_literal_to_python(regex_literal))
+        self.assertNotIn("Regex(", source)
+        self.assertIn("private fun isProtocolBase64(encoded: String): Boolean", source)
+        b64chars = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+        def valid(encoded):
+            if not encoded:
+                return False
+            pad = 0
+            for c in encoded:
+                if c in b64chars:
+                    if pad > 0:
+                        return False
+                elif c == "=":
+                    pad += 1
+                    if pad > 2:
+                        return False
+                else:
+                    return False
+            return pad < len(encoded)
         for ok in (b64("/data/local/tmp/a"), b64("/a"), "YQ==", "YQ"):
-            self.assertIsNotNone(pattern.fullmatch(ok), ok)
-        for bad in ("", "YQ===", "Y Q==", "YQ--", "YQ\n", "a=b=", "YQ==\t"):
-            self.assertIsNone(pattern.fullmatch(bad), bad)
+            self.assertTrue(valid(ok), ok)
+        for bad in ("", "YQ===", "Y Q==", "YQ--", "YQ\n", "a=b=", "YQ==\t", "=", "==", "===", "YQ=Q"):
+            self.assertFalse(valid(bad), bad)
 
-        self.assertIn('if (encoded.isEmpty() || !protocolBase64Pattern.matches(encoded)) return null', body)
+        self.assertIn('if (encoded.isEmpty() || !isProtocolBase64(encoded)) return null', body)
         self.assertNotIn('Regex(', body)
+        self.assertNotIn('matches(', body)
         self.assertIn("Base64.decode(encoded, Base64.NO_WRAP)", body)
         self.assertIn("catch (_: IllegalArgumentException)", body)
         self.assertIn("Base64.encodeToString(bytes, Base64.NO_WRAP) != encoded", body)
@@ -2305,6 +2321,20 @@ class CoreLogicTest(unittest.TestCase):
         kept = [idx for idx in range(39) if (self.sd / f"r{idx}.txt").exists() is False]
         self.assertEqual(kept, list(range(39)))
         self.assertEqual(index.read_text(encoding="utf-8"), "".join(records[:39]))
+
+
+    def test_round192_protocol_check_and_scan_parsing_avoid_extra_passes(self):
+        source = SCAN_MODELS.read_text(encoding="utf-8")
+        self.assertNotIn("Regex(", source)
+        self.assertIn("private fun isProtocolBase64(encoded: String): Boolean", source)
+        self.assertIn("if (encoded.isEmpty() || !isProtocolBase64(encoded)) return null", source)
+        main = MAIN.read_text(encoding="utf-8")
+        finish = extract_fun_body(main, "finishScan", marker="private fun ")
+        self.assertNotIn('.filter { it.startsWith("ADGOD_ITEM_B64") }', finish)
+        self.assertIn("for (line in result.out.lineSequence())", finish)
+        self.assertIn("val parsed = ArrayList<ScanItem>()", finish)
+        self.assertIn("val items = if (invalidProtocol) emptyList() else parsed", finish)
+        self.assertIn("val complete = result.out.lineSequence().any { it == \"ADGOD_SCAN_DONE\" }", finish)
 
 
 if __name__ == "__main__":

@@ -827,28 +827,33 @@ class AppState(private val activity: ComponentActivity) {
         // 路径使用 Base64 编码，文件名中的 TAB/换行不能伪造协议字段或记录。
         var invalidProtocol = false
         val complete = result.out.lineSequence().any { it == "ADGOD_SCAN_DONE" }
-        val items = if (!result.ok() || result.truncated || !complete) emptyList() else {
-            val records = result.out.lineSequence()
-                .filter { it.startsWith("ADGOD_ITEM_B64") }
-                .toList()
-            val parsed = records.mapNotNull { line ->
+        val parsed = ArrayList<ScanItem>()
+        if (result.ok() && !result.truncated && complete) {
+            for (line in result.out.lineSequence()) {
+                if (!line.startsWith("ADGOD_ITEM_B64")) continue
                 val fields = line.split('\t', limit = 4)
                 if (fields.size != 3 || fields[0] != "ADGOD_ITEM_B64") {
                     invalidProtocol = true
-                    return@mapNotNull null
+                    continue
                 }
                 val size = fields[1].toLongOrNull()?.takeIf { it >= 0L }
-                    ?: run { invalidProtocol = true; return@mapNotNull null }
+                if (size == null) {
+                    invalidProtocol = true
+                    continue
+                }
                 val path = decodeProtocolPath(fields[2])
-                    ?: run { invalidProtocol = true; return@mapNotNull null }
+                if (path == null) {
+                    invalidProtocol = true
+                    continue
+                }
                 if (!Cleaner.isSelectionPathAllowed(batch.id, path)) {
                     invalidProtocol = true
-                    return@mapNotNull null
+                    continue
                 }
-                ScanItem(size, path)
-            }.toList()
-            if (invalidProtocol) emptyList() else parsed
+                parsed.add(ScanItem(size, path))
+            }
         }
+        val items = if (invalidProtocol) emptyList() else parsed
         val message = when {
             !result.ok() -> "扫描失败（${result.exit}）"
             result.truncated || !complete -> "扫描结果不完整，已停止处理"
@@ -912,7 +917,8 @@ class AppState(private val activity: ComponentActivity) {
                     val items = mutableListOf<Triple<Long, String, String>>()
                     var invalidProtocol = false
                     if (r.ok() && !r.truncated) {
-                        r.out.lineSequence().filter { it.startsWith("ADGOD_ITEM_B64") }.forEach { line ->
+                        for (line in r.out.lineSequence()) {
+                            if (!line.startsWith("ADGOD_ITEM_B64")) continue
                             val p = line.split('\t', limit = 5)
                             val size = p.getOrNull(1)?.toLongOrNull()?.takeIf { it >= 0L }
                             val dest = p.getOrNull(2)?.let(::decodeProtocolPath)

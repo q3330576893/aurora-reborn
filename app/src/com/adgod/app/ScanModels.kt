@@ -24,7 +24,22 @@ internal class ScanSelection(val id: String, val label: String) {
     val checked = mutableStateMapOf<Long, ScanItem>()
 }
 
-private val protocolBase64Pattern = Regex("[A-Za-z0-9+/]+={0,2}")
+private fun isProtocolBase64(encoded: String): Boolean {
+    if (encoded.isEmpty()) return false
+    var pad = 0
+    for (i in 0 until encoded.length) {
+        val c = encoded[i]
+        if ((c in 'A'..'Z') || (c in 'a'..'z') || (c in '0'..'9') || c == '+' || c == '/') {
+            if (pad > 0) return false
+        } else if (c == '=') {
+            pad++
+            if (pad > 2) return false
+        } else {
+            return false
+        }
+    }
+    return pad < encoded.length
+}
 private val protocolUtf8Decoder = object : ThreadLocal<CharsetDecoder>() {
     override fun initialValue(): CharsetDecoder = Charsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPORT)
@@ -33,7 +48,7 @@ private val protocolUtf8Decoder = object : ThreadLocal<CharsetDecoder>() {
 
 /** Decode the versioned root-shell path field without accepting malformed or lossy UTF-8. */
 internal fun decodeProtocolPath(encoded: String): String? {
-    if (encoded.isEmpty() || !protocolBase64Pattern.matches(encoded)) return null
+    if (encoded.isEmpty() || !isProtocolBase64(encoded)) return null
     val bytes = try {
         Base64.decode(encoded, Base64.NO_WRAP)
     } catch (_: IllegalArgumentException) {
