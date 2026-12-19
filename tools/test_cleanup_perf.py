@@ -3434,5 +3434,22 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertFalse((download / name).exists())
 
 
+    def test_round234_hash_shards_reuse_append_fd_for_hashed_outputs(self):
+        report = self.export("script", "dupscan")
+        scan = self.export("scanlist", "dupscan")
+        for script in (report, scan):
+            self.assertIn('exec 6>> "$T/hashed.$k" || exit 1;', script)
+            self.assertIn("done < \"$T/cand\"; exec 6>&-; exit 0 )", script)
+            self.assertIn(">&6 || exit 1;", script)
+            self.assertEqual(script.count('>> "$T/hashed.$k"'), 1, script)
+        expected = self.make_duplicate_tree(include_newline=False)
+        result = self.run_script(scan)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        items = self.parse_scan_items(result.stdout)
+        self.assertEqual(len(items), 4, items)
+        self.assertTrue(items.issubset(expected), items - expected)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

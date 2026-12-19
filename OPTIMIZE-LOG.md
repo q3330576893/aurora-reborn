@@ -6141,3 +6141,24 @@
 ### 后续
 
 - 第 234 轮候选：回收站索引逐条追加（`adgod_index_append_locked` / `adgod_trash_move_locked_b64`）在外层批量循环复用 FD、`adgod_index_drop_record_locked` 回退重写 FD 复用、或 `MainActivity` 剩余格式化。
+
+## 第 234 轮（2026-12-19）— 主题 Cleaner：重复文件哈希分片复用追加 FD 写结果
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `hashShards` 的 4 个分片 worker 对每个同大小候选执行 `printf ... >> "$T/hashed.$k"`，候选多时每文件一次 open/close；分片数量固定为 4，每个 worker 可在 while 读取候选表前打开自己的持久追加 FD（6 号在分片循环内未被 sha256sum/解码路径占用）。
+
+### 改动
+
+- `Cleaner.java` `hashShards`：分片子壳启动后 `exec 6>> "$T/hashed.$k" || exit 1;`，while 结束 `exec 6>&-`；报告版与勾选版 dupscan worker 写入都改为 `>&6 || exit 1;`。
+- 测试 `tools/test_cleanup_perf.py` 新增 round234：静态断言报告/勾选两张脚本都含分片 FD 打开/关闭与 `>&6` 写入，且 `>> "$T/hashed.$k"` 仅剩 exec 一处；4 组重复文件 selection 回归候选数量/集合正确。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 139、core_logic 56、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 235 轮候选：`adgod_index_append_locked` / `adgod_trash_move_locked_b64` 索引追加 FD 复用（需处理回退重写索引时 FD 失效）、`storage` 排名循环 `$T/sizes` 写入复用 FD、或白名单准备文件写入复用 FD。

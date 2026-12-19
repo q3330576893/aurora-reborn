@@ -387,9 +387,9 @@ public final class Cleaner {
             + "if [ ! -s \"" + candFile + "\" ]; then : > \"$T/hashed\" || { " + onFail + "; }; : > \"$T/hsorted\" || { " + onFail + "; }; "
             + "else for k in 0 1 2 3; do : > \"$T/hashed.$k\" || { " + onFail + "; }; done; adgod_pids=''; "
             + "trap 'kill $adgod_pids 2>/dev/null; wait; " + onFail + ";' HUP INT TERM; "
-            + "for k in 0 1 2 3; do ( trap 'exit 1' HUP INT TERM; ADGOD_SEL_WORK=$k; export ADGOD_SEL_WORK; i=0; while IFS=\"$ADGOD_TAB\" read -r " + readVars
+            + "for k in 0 1 2 3; do ( trap 'exit 1' HUP INT TERM; exec 6>> \"$T/hashed.$k\" || exit 1; ADGOD_SEL_WORK=$k; export ADGOD_SEL_WORK; i=0; while IFS=\"$ADGOD_TAB\" read -r " + readVars
             + "; do i=$((i+1)); [ $((i%4)) -eq \"$k\" ] || continue; " + workerBody
-            + "done < \"" + candFile + "\"; exit 0 ) & adgod_pids=\"$adgod_pids $!\"; done; "
+            + "done < \"" + candFile + "\"; exec 6>&-; exit 0 ) & adgod_pids=\"$adgod_pids $!\"; done; "
             + "adgod_hash_failed=0; for adgod_pid in $adgod_pids; do wait \"$adgod_pid\" || adgod_hash_failed=1; done; "
             + "trap 'exit 1' HUP INT TERM; [ \"$adgod_hash_failed\" = 0 ] || { " + onFail + "; }; "
             + ": > \"$T/hashed\" || { " + onFail + "; }; for k in 0 1 2 3; do cat \"$T/hashed.$k\" >> \"$T/hashed\" 2>/dev/null || { " + onFail + "; }; done; "
@@ -1679,7 +1679,7 @@ public final class Cleaner {
                 + "h=$(sha256sum < \"$f\" 2>/dev/null) || { [ -f \"$f\" ] && [ -r \"$f\" ] && exit 1; continue; }; "
                 + "h=${h%% *}; [ \"${#h}\" -eq 64 ] || continue; "
                 + "case \"$h\" in *[!a-f0-9]*) continue;; esac; "
-                + "printf \"%s\\t%s\\t%s\\n\" \"$h\" \"$sz\" \"$f\" >> \"$T/hashed.$k\" || exit 1; ",
+                + "printf \"%s\\t%s\\t%s\\n\" \"$h\" \"$sz\" \"$f\" >&6 || exit 1; ",
                 onFail)
             + "awk -F'\\t' '{if($1==ph){if(!shown){print \"组 \"substr(ph,1,12)\"… 首份保留: \"pf; shown=1} "
             + "n++; b+=$2; print \"  重复: \"$3\" (\"$2\" 字节)\"} "
@@ -2350,7 +2350,7 @@ public final class Cleaner {
                         + "h=$(sha256sum < \"$f\" 2>/dev/null) || { [ -f \"$f\" ] && [ -r \"$f\" ] && exit 1; continue; }; "
                         + "h=${h%% *}; [ \"${#h}\" -eq 64 ] || continue; "
                         + "case \"$h\" in *[!a-f0-9]*) continue;; esac; "
-                        + "printf '%s\\t%s\\t%s\\n' \"$h\" \"$sz\" \"$e\" >> \"$T/hashed.$k\" || exit 1; ",
+                        + "printf '%s\\t%s\\t%s\\n' \"$h\" \"$sz\" \"$e\" >&6 || exit 1; ",
                         "exit 1")
                     + "awk -F'\\t' '{if($1==ph){printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $2, $3} else {ph=$1}}' \"$T/hsorted\"; ";
         } else if ("logfiles".equals(id)) {
