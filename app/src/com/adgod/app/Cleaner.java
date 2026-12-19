@@ -1793,6 +1793,19 @@ public final class Cleaner {
         return lines;
     }
 
+    /** 比较等号前键名，避免 substring/trim 分配。 */
+    private static boolean trimmedKeyEquals(String line, int eq, String key) {
+        int start = 0;
+        while (start < eq && line.charAt(start) <= ' ') start++;
+        int end = eq;
+        while (end > start && line.charAt(end - 1) <= ' ') end--;
+        if (end - start != key.length()) return false;
+        for (int i = 0; i < key.length(); i++) {
+            if (line.charAt(start + i) != key.charAt(i)) return false;
+        }
+        return true;
+    }
+
     private static String val(String text, String key) {
         if (text == null) return "";
         for (String raw : configLines(text)) {
@@ -1801,7 +1814,7 @@ public final class Cleaner {
             int eq = line.indexOf('=');
             if (eq < 0) eq = line.indexOf('＝');
             if (eq < 0) continue;
-            if (line.substring(0, eq).trim().equals(key)) return line.substring(eq + 1).trim();
+            if (trimmedKeyEquals(line, eq, key)) return line.substring(eq + 1).trim();
         }
         return "";
     }

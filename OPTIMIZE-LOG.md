@@ -7428,3 +7428,15 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 299 轮（2026-12-19）— 主题 E：val 键名比较避免 substring/trim 分配
+
+### 改动
+
+- `Cleaner.val`：键名比较改为 `trimmedKeyEquals`，直接按字符比较等号前键名，避免 `substring`/`trim` 中间字符串分配。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
