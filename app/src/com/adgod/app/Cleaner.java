@@ -1810,10 +1810,13 @@ public final class Cleaner {
             String s = raw.trim();
             if (s.length() == 0 || s.startsWith("#") || s.startsWith("=")) continue;
             int eq = s.indexOf('=');
-            if (eq > 0 && (s.substring(0, eq).trim().equals("开启") || s.substring(0, eq).trim().equals("开关"))) {
-                String v = s.substring(eq + 1).trim();
-                if (!"1".equals(v)) break;
-                continue;
+            if (eq > 0) {
+                String key = s.substring(0, eq).trim();
+                if (key.equals("开启") || key.equals("开关")) {
+                    String v = s.substring(eq + 1).trim();
+                    if (!"1".equals(v)) break;
+                    continue;
+                }
             }
             if (s.startsWith("-")) s = s.substring(1).trim();
             if (s.length() > 0) l.add(s);

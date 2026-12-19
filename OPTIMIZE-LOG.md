@@ -7163,3 +7163,13 @@
 ### 验证
 
 - `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 275 轮（2026-12-19）— 主题 E：readList 配置键判定单次 trim
+
+### 改动
+
+- `Cleaner.readList`：`开启/开关` 键判定只 trim 一次，避免重复 `substring().trim()`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK；`tools/test_core_logic.py` 60 tests OK。
