@@ -4338,3 +4338,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 183 轮（2026-12-19）— 主题 E：isSelectable 预计算集合
+
+### 改动
+
+1. **`isSelectable` 改为查询静态 `SELECTABLE_TASK_IDS` 集合**
+   - 原七次字符串比较；新增静态 HashSet，查询 O(1)，语义不变。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。

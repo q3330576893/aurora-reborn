@@ -1747,11 +1747,13 @@ public final class Cleaner {
     // 路径字段始终使用规范 Base64；大小、哈希排序等中间文件也不存裸路径。
     // 完成标记缺失、协议无效或 root 输出截断时，UI 必须拒绝整批候选。
 
+    /** 可选删除任务 id 集合，避免 isSelectable 重复字符串比较。 */
+    private static final java.util.Set<String> SELECTABLE_TASK_IDS =
+            new java.util.HashSet<String>(java.util.Arrays.asList(
+                    "apkclean", "oldfile", "corpse", "dupscan", "cachetop", "logfiles", "brokenlink"));
+
     public static boolean isSelectable(String id) {
-        return "apkclean".equals(id) || "oldfile".equals(id)
-                || "corpse".equals(id) || "dupscan".equals(id)
-                || "cachetop".equals(id) || "logfiles".equals(id)
-                || "brokenlink".equals(id);
+        return id != null && SELECTABLE_TASK_IDS.contains(id);
     }
 
     /**
