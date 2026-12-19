@@ -7299,3 +7299,15 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 287 轮（2026-12-19）— 主题 E：sortScript 归档边界避免拼接
+
+### 改动
+
+- `Cleaner.sortScript`：目标根判定 `nd.startsWith(ns + "/")` 改为 `startsWithSlashBoundary`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
