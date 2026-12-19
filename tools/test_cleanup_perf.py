@@ -5363,5 +5363,65 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(any(l.startswith("timeout 60 find ") for l in calls), calls)
 
 
+    def test_round271_dex2_dbvacuum_corpse_deadline_guards(self):
+        note = "已达单次时间预算，已返回部分结果，剩余项目下次继续"
+        dex = self.export("script", "dex2")
+        self.assertIn("ADGOD_DEADLINE", dex)
+        self.assertIn("adgod_timeout 10 pm list packages -3", dex)
+        self.assertIn("if adgod_deadline_hit; then break; fi;", dex)
+        self.assertIn(note, dex)
+        vac = self.export("script", "dbvacuum")
+        self.assertIn("ADGOD_DEADLINE", vac)
+        self.assertIn("if adgod_deadline_hit; then break; fi;", vac)
+        self.assertIn("adgod_timeout 30 sqlite3", vac)
+        self.assertIn("adgod_timeout 120 sqlite3", vac)
+        self.assertIn(note, vac)
+        corpse = self.export("script", "corpse")
+        self.assertIn("ADGOD_DEADLINE", corpse)
+        self.assertIn("if adgod_deadline_hit; then break; fi;", corpse)
+        self.assertIn(note, corpse)
+
+        # dex2：预算在首包编译前过期 -> cmd 不被调用，输出预算提示。
+        self.write_cfg("dex2oat.md",
+                       "编译模式=speed-profile\n编译应用=com.test.*\n强制重新编译=1\n加速编译=0\n")
+        bindir, log = self._incrementing_date_wrapper(start=1000, step=250)
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'package:com.test.app\\r\\n'\n")
+        pm.chmod(0o755)
+        cmd = bindir / "cmd"
+        cmd.write_text("#!/bin/sh\nprintf 'cmd %s\\n' \"$*\" >> '" + str(log) + "'\nexit 0\n")
+        cmd.chmod(0o755)
+        r1 = self.run_script(dex, bindir)
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertIn(note, r1.stdout)
+        self.assertIn("STAT=0|0", r1.stdout)
+        self.assertEqual([l for l in log.read_text().splitlines() if l.startswith("cmd ")], [])
+        bindir2 = self.root / "bin_dex_ok"
+        bindir2.mkdir()
+        (bindir2 / "pm").write_text("#!/bin/sh\nprintf 'package:com.test.app\\r\\n'\n")
+        (bindir2 / "pm").chmod(0o755)
+        cmd2 = bindir2 / "cmd"
+        cmd2.write_text("#!/bin/sh\nexit 0\n")
+        cmd2.chmod(0o755)
+        r2 = self.run_script(dex, bindir2)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("编译 com.test.app", r2.stdout)
+        self.assertIn("STAT=1|0", r2.stdout)
+
+        # dbvacuum：预算过期不调用 sqlite3。
+        dbdir = self.data / "data" / "com.example.app" / "databases"
+        dbdir.mkdir(parents=True)
+        (dbdir / "main.db").write_bytes(b"sqlite-data")
+        bindir3, log3 = self._incrementing_date_wrapper(start=1000, step=250)
+        sq = bindir3 / "sqlite3"
+        sq.write_text("#!/bin/sh\nprintf 'sqlite3 %s\\n' \"$*\" >> '" + str(log3) + "'\nexit 0\n")
+        sq.chmod(0o755)
+        r3 = self.run_script(vac, bindir3)
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        self.assertIn(note, r3.stdout)
+        self.assertIn("STAT=0|0", r3.stdout)
+        self.assertEqual([l for l in log3.read_text().splitlines() if l.startswith("sqlite3 ")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

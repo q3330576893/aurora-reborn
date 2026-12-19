@@ -7086,3 +7086,28 @@
 ### 后续
 
 - 第 271 轮候选：`dex2Script`（240s）逐包 `cmd package compile` 与 `dbVacuum` 逐库 VACUUM 补预算守卫；或给 `corpseScan`/`cacheTopScan` 批量 stat/du 接入预算跳过；也可审计 `selectionFind` 整盘 find（dupscan/brokenlink 勾选扫描）的超时与候选完整性策略。
+
+## 第 271 轮（2026-12-19）— 主题 Cleaner：dex2oat/dbvacuum/corpse 预算守卫与逐项跳过
+
+### 调研
+
+- 本轮未引入外部代码，审计剩余长循环任务：`dex2Script`（dex2，240s）逐包 `cmd package compile`（加速模式先 `-j 4` 再回退单线程），`dbVacuum`（dbvacuum，240s）逐库 `integrity_check` + `wal_checkpoint/VACUUM`，`corpseScan`（corpse，240s）逐候选目录打印报告；三者都没有 `ADGOD_DEADLINE`，大包列表或大量残留目录时会一直跑到外层 240s 被 -99 杀掉且无部分结果。
+- prelude 已有 `adgod_timeout`，但缺少普通脚本可复用的"预算检查并置 stop"助手；`rmDeadlineGuardSh` 面向 xargs worker（含 `exit 0`），不适用于主 shell 循环。
+
+### 改动
+
+- `Cleaner.java`：
+  - prelude 新增 `adgod_deadline_hit`：未设置 `ADGOD_DEADLINE` 返回 1；`$T/stop` 存在或 `date +%s >= ADGOD_DEADLINE` 时写 stop 并返回 0，供主 shell 循环 `break`。
+  - `dex2Script`：加入 `deadlineInit(200)`；两处 `pm list packages -3` 包 `adgod_timeout 10`；真实编译循环在 `patternCase` 后加 `if adgod_deadline_hit; then break; fi;`；收尾 `$T/stop` 存在时输出预算提示（编译数与 STAT 保持已处理计数）。
+  - `dbVacuum`：加入 `deadlineInit(200)`；真实循环逐库前 `adgod_deadline_hit` 跳过；`integrity_check` 包 `adgod_timeout 30`，`wal_checkpoint/VACUUM` 包 `adgod_timeout 120`；收尾输出预算提示。
+  - `corpseScan`：加入 `deadlineInit(200)`；报告循环逐目录前 `adgod_deadline_hit` 跳过；摘要前输出预算提示。
+- `tools/test_cleanup_perf.py` 新增 round271：静态断言 dex2/dbvacuum/corpse 的 `ADGOD_DEADLINE`、`adgod_deadline_hit`、超时包装与预算提示；假时钟令 dex2 首个包编译前预算过期断言 `cmd` 零调用、`STAT=0|0`，正常时钟复跑断言编译 1 个包；dbvacuum 假时钟断言 `sqlite3` 零调用并输出提示。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 182、core_logic 60、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 272 轮候选：`corpseScan`/`cacheTopScan` 批量 `stat`/`du` 接入 `adgod_deadline_hit` 或整体超时（需同步测试断言）；`storageScan` 已自带 210s 单调时钟预算可复核；`selectionFind` 整盘扫描（dupscan/brokenlink）超时与候选完整性策略；或转向玻璃 GPU/UI 主题轮换。

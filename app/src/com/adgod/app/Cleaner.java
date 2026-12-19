@@ -522,6 +522,7 @@ public final class Cleaner {
             + tabVar()
             + "adgod_sumv() { adgod_n=0; adgod_b=0; while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; case \"$adgod_y\" in ''|*[!0-9]*) adgod_y=0;; esac; adgod_n=$((adgod_n+adgod_x)); adgod_b=$((adgod_b+adgod_y)); done < \"$1\" 2>/dev/null; ADGOD_SUM_N=$adgod_n; ADGOD_SUM_B=$adgod_b; }; "
             + "adgod_timeout() { adgod_ts=$1; shift; if command -v timeout >/dev/null 2>&1; then timeout \"$adgod_ts\" \"$@\"; else \"$@\"; fi; }; "
+            + "adgod_deadline_hit() { [ -n \"${ADGOD_DEADLINE:-}\" ] || return 1; if [ -e \"$T/stop\" ]; then return 0; fi; adgod_dh_now=$(date +%s); if [ \"$adgod_dh_now\" -ge \"$ADGOD_DEADLINE\" ]; then : > \"$T/stop\" 2>/dev/null; return 0; fi; return 1; }; "
             + "adgod_progress_flush() { if [ -s \"$R\" ]; then adgod_sumv \"$R\"; n=$((n+ADGOD_SUM_N)); b=$((b+ADGOD_SUM_B)); : > \"$R\"; fi; : > \"$L\"; }; "
             + "adgod_scan_flush() { if [ -s \"$L\" ]; then adgod_rm_list \"$L\" \"$R\"; fi; adgod_progress_flush; }; "
             + "adgod_countv() { if [ -s \"$1\" ]; then adgod_cc=$(tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c); ADGOD_COUNT=${adgod_cc##* }; else ADGOD_COUNT=0; fi; }; "
@@ -1622,19 +1623,20 @@ public final class Cleaner {
         String pmListLoop = "while IFS= read -r p; do ";
         String selfSkip = "case \"$p\" in com.adgod.app) continue;; esac; ";
         StringBuilder sb = new StringBuilder();
-        sb.append(head("Dex2oat 编译 (" + mode + ")")).append(tmpInit()).append(packageParseSh());
+        sb.append(head("Dex2oat 编译 (" + mode + ")")).append(tmpInit()).append(deadlineInit(200)).append(packageParseSh());
         sb.append("if ! command -v cmd >/dev/null 2>&1; then echo 'cmd 不存在，跳过'; echo 'STAT=0|0'; rm -rf \"$T\"; ");
-        sb.append("elif [ \"$ADGOD_EST\" = 1 ]; then pm list packages -3 2>/dev/null > \"$T/pmraw\"; adgod_pkg_lines \"$T/pmraw\" > \"$T/pkgs\"; c=0; ");
+        sb.append("elif [ \"$ADGOD_EST\" = 1 ]; then adgod_timeout 10 pm list packages -3 2>/dev/null > \"$T/pmraw\"; adgod_pkg_lines \"$T/pmraw\" > \"$T/pkgs\"; c=0; ");
         sb.append(pmListLoop).append(selfSkip).append(patternCase);
-        sb.append("c=$((c+1)); done < \"$T/pkgs\"; echo \"预估可编译应用 $c 个\"; echo \"STAT=$c|0\"; rm -rf \"$T\"; else pm list packages -3 2>/dev/null > \"$T/pmraw\"; adgod_pkg_lines \"$T/pmraw\" > \"$T/pkgs\"; n=0; ");
+        sb.append("c=$((c+1)); done < \"$T/pkgs\"; echo \"预估可编译应用 $c 个\"; echo \"STAT=$c|0\"; rm -rf \"$T\"; else adgod_timeout 10 pm list packages -3 2>/dev/null > \"$T/pmraw\"; adgod_pkg_lines \"$T/pmraw\" > \"$T/pkgs\"; n=0; ");
         sb.append(pmListLoop).append(selfSkip).append(patternCase);
+        sb.append("if adgod_deadline_hit; then break; fi; ");
         sb.append("ok=0; ");
         if (accel) {
             sb.append("cmd package compile -m ").append(mode).append(force).append(" -j 4 \"$p\" >/dev/null 2>&1 && ok=1; ");
         }
         sb.append("[ \"$ok\" = 0 ] && cmd package compile -m ").append(mode).append(force).append(" \"$p\" >/dev/null 2>&1 && ok=1; ");
         sb.append("if [ \"$ok\" = 1 ]; then n=$((n+1)); echo \"  编译 $p\"; fi; ");
-        sb.append("done < \"$T/pkgs\"; echo \"已编译应用 $n 个\"; echo \"STAT=$n|0\"; rm -rf \"$T\"; fi");
+        sb.append("done < \"$T/pkgs\"; if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; echo \"已编译应用 $n 个\"; echo \"STAT=$n|0\"; rm -rf \"$T\"; fi");
         return sb.toString();
     }
 
@@ -1972,7 +1974,7 @@ public final class Cleaner {
 
     /** 包名缺席只能作为疑似残留证据；包管理器查询失败时停止推断。 */
     private static String corpseScan() {
-        return head("疑似残留扫描（归属未确认，只报告）")
+        return head("疑似残留扫描（归属未确认，只报告）") + deadlineInit(200)
             + packageParseSh()
             + lineCountSh()
             + "T=$(mktemp -d /data/local/tmp/.adgod-corpse.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-corpse.XXXXXX) || exit 1; "
@@ -2007,7 +2009,7 @@ public final class Cleaner {
             + "adgod_line_count \"$T/szs\"; adgod_ns=$ADGOD_LINE_COUNT; fi; "
             + "[ \"$adgod_ns\" = \"$adgod_nf\" ] && adgod_sz_ok=1; fi; "
             + "if [ \"$adgod_sz_ok\" = 1 ]; then exec 5< \"$T/szs\"; else exec 5< /dev/null; fi; "
-            + "while IFS= read -r d; do [ -n \"$d\" ] || continue; pkg=${d##*/}; "
+            + "while IFS= read -r d; do [ -n \"$d\" ] || continue; if adgod_deadline_hit; then break; fi; pkg=${d##*/}; "
             + "size_label='大小未知（不可读、命令失败或超时）'; "
             + "adgod_kb=''; if [ \"$adgod_sz_ok\" = 1 ]; then IFS= read -r adgod_kb <&5 || adgod_kb='?'; adgod_kb=${adgod_kb%%[!0-9]*}; "
             + "else adgod_u=$(timeout 10 du -sk \"$d\" 2>/dev/null); adgod_kb=${adgod_u%%[!0-9]*}; fi; "
@@ -2017,6 +2019,7 @@ public final class Cleaner {
             + "mt=${adgod_ml%% *}; "
             + "printf '疑似残留 %s  %s  最后修改 %s  %s\\n  归属未确认；依据：该目录名未出现在 user 0 已安装包名列表。\\n' \"$pkg\" \"$size_label\" \"${mt:-未知}\" \"$d\"; "
             + "done < \"$T/found\"; exec 4<&-; exec 5<&-; "
+            + "if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
             + "printf '疑似残留 %s 处，已知体积 %s 字节；大小未知 %s 处；未完成范围 %s 处。\\n' \"$n\" \"$b\" \"$unknown\" \"$bases\"; "
             + "printf '已匹配安装包 %s 处；跳过系统目录 %s 处、非标准包名目录 %s 处。\\n' \"$matched\" \"$system\" \"$skipped\"; "
             + "echo '只报告未删除；需核实归属后再通过「处理」逐项勾选。'; echo \"STAT=$n|$b\"";
@@ -2181,7 +2184,7 @@ public final class Cleaner {
 
     /** 数据库瘦身：integrity_check 通过才 VACUUM，失败跳过，绝不删库文件。 */
     private static String dbVacuum() {
-        return head("数据库瘦身") + tmpInit()
+        return head("数据库瘦身") + tmpInit() + deadlineInit(200)
             + "if ! command -v sqlite3 >/dev/null 2>&1; then echo 'sqlite3 不存在，跳过数据库瘦身'; echo 'STAT=0|0'; rm -rf \"$T\"; "
             + "elif [ \"$ADGOD_EST\" = 1 ]; then "
             + "c=0; for db in /data/data/*/databases/*.db; do [ -f \"$db\" ] || continue; "
@@ -2190,15 +2193,17 @@ public final class Cleaner {
             + "rm -rf \"$T\"; else "
             + "n=0; b=0; for db in /data/data/*/databases/*.db; do [ -f \"$db\" ] || continue; "
             + "case \"$db\" in *com.adgod.app*) continue;; esac; "
-            + "ok=$(sqlite3 \"$db\" 'PRAGMA integrity_check;' 2>/dev/null | head -n 1); "
+            + "if adgod_deadline_hit; then break; fi; "
+            + "ok=$(adgod_timeout 30 sqlite3 \"$db\" 'PRAGMA integrity_check;' 2>/dev/null | head -n 1); "
             + "[ \"$ok\" = ok ] || { echo \"  跳过(校验失败) $db\"; continue; }; "
             + "adgod_meta=$(stat -c '%s %u:%g' \"$db\" 2>/dev/null); before=${adgod_meta%% *}; own=${adgod_meta#* }; "
-            + "sqlite3 \"$db\" 'PRAGMA wal_checkpoint(TRUNCATE); VACUUM;' >/dev/null 2>&1 || continue; "
+            + "adgod_timeout 120 sqlite3 \"$db\" 'PRAGMA wal_checkpoint(TRUNCATE); VACUUM;' >/dev/null 2>&1 || continue; "
             + "adgod_post=$(stat -c '%s %u:%g' \"$db\" 2>/dev/null); after=${adgod_post%% *}; now_own=${adgod_post#* }; "
             + "if [ \"$own\" != \"$now_own\" ]; then case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; fi; "
             + "case \"$before\" in \"\"|*[!0-9]*) before=0;; esac; "
             + "case \"$after\" in \"\"|*[!0-9]*) after=0;; esac; "
             + "n=$((n+1)); [ \"$before\" -gt \"$after\" ] && b=$((b+before-after)); done; "
+            + "if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
             + "echo \"VACUUM $n 个数据库，释放 $b 字节\"; echo \"STAT=$n|$b\"; rm -rf \"$T\"; fi";
     }
 
