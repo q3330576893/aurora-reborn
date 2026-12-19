@@ -3510,5 +3510,40 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(gone.exists())
 
 
+    def test_round237_trash_index_append_reuses_fd_and_reopens_after_rollback(self):
+        import shlex
+        import shutil
+        self.write_cfg("config.md", "回收站=1\n")
+        script = self.export("script", "trash1")
+        self.assertIn('adgod_index_append_open() { if [ "${ADGOD_IDX_WFD:-0}" = 1 ]; then return 0; fi; exec 3>> "$ADGOD_INDEX_FILE" || return 1; ADGOD_IDX_WFD=1; }', script)
+        self.assertIn('adgod_index_append_close() { if [ "${ADGOD_IDX_WFD:-0}" = 1 ]; then exec 3>&-; ADGOD_IDX_WFD=0; fi; }', script)
+        self.assertIn("adgod_index_drop_and_reopen_locked", script)
+        self.assertIn("adgod_index_append_open || { adgod_unlock_index; exit 1; }; adgod_on=0", script)
+        self.assertIn("adgod_index_append_close; adgod_unlock_index", script)
+        bulk = self.sd / ".thumbnails" / "bulk"
+        bulk.mkdir(parents=True)
+        for name in ("bad.tmp", "a.tmp", "c.tmp"):
+            (bulk / name).write_bytes(b"x")
+        bindir, log = self.wrappers("base64", "flock", "mktemp", "date", "mv")
+        real_mv = shutil.which("mv")
+        wrapper = bindir / "mv"
+        wrapper.write_text(
+            "#!/bin/sh" + chr(10) +
+            f"printf 'mv %s\\n' \"$*\" >> {shlex.quote(str(log))}" + chr(10) +
+            "for a do case \"$a\" in */bad.tmp) exit 1;; esac; done" + chr(10) +
+            f"exec {shlex.quote(real_mv)} \"$@\"" + chr(10))
+        wrapper.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((bulk / "bad.tmp").exists())
+        self.assertFalse((bulk / "a.tmp").exists())
+        self.assertFalse((bulk / "c.tmp").exists())
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        decoded = {base64.b64decode(l.split("\t")[2]).decode() for l in records}
+        self.assertEqual(decoded, {str(bulk / "a.tmp"), str(bulk / "c.tmp")})
+        self.assertEqual(len(records), 2, records)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

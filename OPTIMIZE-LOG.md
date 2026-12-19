@@ -6208,3 +6208,27 @@
 ### 后续
 
 - 第 237 轮候选：回收站索引逐条追加（`adgod_index_append_locked` / `adgod_trash_move_locked_b64`，需处理回退重写索引失效）、`adgod_index_drop_record_locked` 重写 FD、或 `MainActivity` 剩余格式化。
+
+## 第 237 轮（2026-12-19）— 主题 Cleaner：回收站索引追加复用 FD 3，回退重写索引后重新打开
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- 回收站批量移动/勾选移动对每个文件通过 `adgod_index_append_locked` / `adgod_trash_move_locked_b64` 执行 `printf ... >> "$ADGOD_INDEX_FILE"`，每项一次 open/close；索引锁独占期间（fd9 为锁）可在调用方打开持久追加 FD（3 号在批量 worker 与勾选删除的该阶段空闲）复用。风险点是 mv 失败回退 `adgod_index_drop_record_locked` 会重写并 `mv` 替换索引文件，旧追加 FD 会指向被替换的旧 inode，需在回退前后关闭并按新路径重新打开。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `adgod_index_append_open` / `adgod_index_append_close`（`exec 3>> "$ADGOD_INDEX_FILE"`，状态变量 `ADGOD_IDX_WFD`）；`adgod_index_append_locked` 与 `adgod_trash_move_locked_b64` 在 FD 已打开时写 `>&3`，否则保持旧 `>>` 回退。
+  - 新增 `adgod_index_drop_and_reopen_locked`：回退前关闭 FD、重写索引、再对当前 `$ADGOD_INDEX_FILE` 重新打开；两个 move_locked 函数的回退分支改用它。
+  - `trashMoveBatchBody` 与 `deleteSelectedScript` 回收站路径在 `adgod_lock_index` 后打开持久 FD，结束解锁前关闭（打开失败则解锁并退出）。
+- 测试 `tools/test_cleanup_perf.py` 新增 round237：静态断言 open/close/回退重开辅助函数与调用点；3 文件批量回收站移动回归中让 `bad.tmp` 的 mv 失败触发索引回退重写，验证 `bad.tmp` 保留、`a.tmp`/`c.tmp` 正常入索引且索引最终恰好 2 条（关闭重开后写入仍落到新索引）。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 142、core_logic 56、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 238 轮候选：`adgod_index_drop_record_locked` 重写临时索引逐行追加复用 FD、`adgod_parse_index_line` 其它热点、或 `MainActivity` 剩余格式化。
