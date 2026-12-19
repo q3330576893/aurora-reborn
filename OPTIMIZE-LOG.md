@@ -3505,3 +3505,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_corpse_package_validation_uses_shell_without_grep_regex`：通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 58、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android `pm` 输出验证。
+
+## 第 131 轮（2026-12-19）— 主题 A：重复文件哈希分片直接多文件 sort
+
+### 改动
+
+1. **`hashShards` 去掉 4 次 `cat` 合并与中间 `$T/hashed` 文件**
+   - 原先 4 个 worker 分片写完后依次 `cat "$T/hashed.$k" >> "$T/hashed"`，再对合并文件 `sort`。
+   - 改为一次 `sort "$T/hashed.0" ... "$T/hashed.3" > "$T/hsorted"`；分片文件在 worker 启动前已全部创建并检查成功，失败仍 `exit 1`，哈希排序与分组口径不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 的 `test_dupscan_selection_single_awk_pass_and_special_names` 额外包装 `cat`，断言没有 `cat` 调用，原有重复候选与特殊文件名断言继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_dupscan_selection_single_awk_pass_and_special_names CleanupPerfTest.test_dupscan_report_single_awk_pass`：2 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 58、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android toybox 多文件 `sort` 验证。

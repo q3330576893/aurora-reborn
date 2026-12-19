@@ -47,7 +47,7 @@ class CleanupPerfTest(CleanerSandboxTest):
 
     def test_dupscan_selection_single_awk_pass_and_special_names(self):
         expected = self.make_duplicate_tree(include_newline=True)
-        bindir, log = self.wrappers("awk")
+        bindir, log = self.wrappers("awk", "cat")
         result = self.run_script(self.export("scanlist", "dupscan"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ADGOD_SCAN_DONE", result.stdout)
@@ -57,9 +57,13 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(items.issubset(expected), items - expected)
         self.assertNotIn(str(self.sd / "same_size_diff.bin"), items)
         self.assertNotIn(str(self.sd / "unique.bin"), items)
-        awk_calls = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
+        calls = log.read_text().splitlines()
+        awk_calls = [l for l in calls if l.startswith("awk ")]
         # One pass to filter duplicate sizes, one pass to emit duplicate groups.
         self.assertLessEqual(len(awk_calls), 2, awk_calls)
+        # Four hash shards go directly to one multi-file sort; no cat merge.
+        cat_calls = [l for l in calls if l.startswith("cat ")]
+        self.assertEqual(cat_calls, [], cat_calls)
 
     def test_dupscan_report_single_awk_pass(self):
         expected = self.make_duplicate_tree(include_newline=False)

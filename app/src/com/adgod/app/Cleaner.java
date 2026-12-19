@@ -634,8 +634,8 @@ public final class Cleaner {
             + "done < \"" + candFile + "\"; exit 0 ) & adgod_pids=\"$adgod_pids $!\"; done; "
             + "adgod_hash_failed=0; for adgod_pid in $adgod_pids; do wait \"$adgod_pid\" || adgod_hash_failed=1; done; "
             + "trap 'exit 1' HUP INT TERM; [ \"$adgod_hash_failed\" = 0 ] || exit 1; "
-            + ": > \"$T/hashed\" || exit 1; for k in 0 1 2 3; do cat \"$T/hashed.$k\" >> \"$T/hashed\" 2>/dev/null || exit 1; done; "
-            + "sort \"$T/hashed\" > \"$T/hsorted\" || exit 1; ";
+            // 四个分片直接交给一次多文件 sort（省掉逐个 cat 拼接与中间文件）。
+            + "sort \"$T/hashed.0\" \"$T/hashed.1\" \"$T/hashed.2\" \"$T/hashed.3\" > \"$T/hsorted\" || exit 1; ";
     }
 
     // ------------------------------------------------------------- 1) trash1
