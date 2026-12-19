@@ -5298,3 +5298,25 @@
 ### 后续
 
 - 第 197 轮：继续审计应用缓存多 base 合并清单、回收站列表索引解码/批量 `du`，优先处理仍有逐 base 重复扫描的清理路径。
+
+## 第 197 轮（2026-12-19）— 主题 Cleaner：应用缓存跨 base 合并候选后再统一删除
+
+### 调研
+
+- 继续精读已克隆的 `d4rken-org/sdmaid-se`：`PackageCacheFilter`/`DownloadCacheFilter` 先把不同区域的匹配结果汇总，再统一执行去重后的删除；本轮借鉴候选汇总后批处理的生命周期，未复制实现代码。
+- `appCacheScript` 原先在 `/data/user/0`、`/data/user_de/0` 或 `/data/data` 的每个 base 循环内重置 `$L` 并调用一次 `adgod_rm_list`；回收站模式会重复获取时间戳、索引锁和 worker。
+
+### 改动
+
+- `Cleaner.java`：将应用缓存候选清单初始化移到 base 循环前，各 base 的 `find` 统一追加到 `$L`，循环结束后只调用一次 `adgod_rm_list`；保留包名守卫、每 base 目录检查和 `pm`/`ls` 回退。
+- `tools/test_cleanup_perf.py`：新增 round197 静态与沙盒回归，覆盖两个 base 的缓存文件合并清理，并断言回收站模式只取一次时间戳、只做一批索引锁定。
+
+### 验证
+
+- 清理性能定向回归：110 项通过。
+- 串行执行全部 `tools/test_*.py`：全部通过；`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 198 轮：审计非回收站勾选删除的批量 `stat`，继续减少逐项外部进程，同时保持失败项逐条可见和安全复验。

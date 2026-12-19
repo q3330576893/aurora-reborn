@@ -2679,6 +2679,37 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertLessEqual(len([l for l in calls if l.startswith("base64 ")]), 4, calls)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
+    def test_round197_app_cache_merges_bases_into_single_rm_list(self):
+        from test_common import CLEANER
+        source = CLEANER.read_text()
+        body = source.split("private static String appCacheScript()", 1)[1].split("\n    }", 1)[0]
+        self.assertEqual(body.count("adgod_rm_list "), 1)
+        self.assertIn("done; adgod_rm_list", body)
+        self.assertIn('sb.append(tailFiles());', body)
+
+        self.write_cfg("config.md", "回收站=1\n")
+        p1 = self.user0 / "com.a.app" / "cache" / "f1"
+        p2 = self.user_de / "com.b.app" / "cache" / "f2"
+        p1.parent.mkdir(parents=True)
+        p2.parent.mkdir(parents=True)
+        p1.write_bytes(b"1" * 4)
+        p2.write_bytes(b"2" * 8)
+        bindir, log = self.wrappers("flock", "mktemp", "date", date_value="20260101000000")
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'package:com.a.app\\r\\npackage:com.b.app\\r\\n'\n")
+        pm.chmod(0o755)
+        result = self.run_script(self.export("script", "app"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|0", result.stdout)
+        self.assertFalse(p1.exists())
+        self.assertFalse(p2.exists())
+        self.assertEqual(len([p for p in (self.sd / ".adgod-trash").iterdir() if p.is_file()]), 2)
+        calls = log.read_text().splitlines()
+        dates = [line for line in calls if line.startswith("date ")]
+        flocks = [line for line in calls if line.startswith("flock ")]
+        self.assertEqual(len(dates), 1, dates)
+        self.assertEqual(len(flocks), 2, flocks)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
