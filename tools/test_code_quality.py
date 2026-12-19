@@ -534,7 +534,7 @@ class CodeQualityTest(unittest.TestCase):
         self.assertNotIn('setFloatUniform("size"', highlight)
         self.assertIn("private val animationScope: CoroutineScope", highlight)
         self.assertIn("private val position: (size: Size, offset: Offset) -> Offset", highlight)
-        self.assertIn("val shaderPosition = position(size, positionAnimation.value)", highlight)
+        self.assertIn("val shaderPosition = position(size, offset)", highlight)
         self.assertNotIn("val position = position(", highlight)
 
         gesture = (DOCK_INTERNAL / "DragGestureInspector.kt").read_text()

@@ -20,6 +20,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -55,8 +56,11 @@ internal class InteractiveHighlight(
     private var startPosition = Offset.Zero
     private var progressJob: Job? = null
     private var positionJob: Job? = null
+    // Drag positions arrive at pointer rate; writing a snapshot state directly avoids
+    // allocating and dispatching a coroutine for every pointer move just to call snapTo().
+    private val dragPosition = mutableStateOf<Offset?>(null)
     val pressProgress: Float get() = pressProgressAnimation.value
-    val offset: Offset get() = positionAnimation.value - startPosition
+    val offset: Offset get() = (dragPosition.value ?: positionAnimation.value) - startPosition
 
     private val shader =
         if (isRuntimeShaderSupported()) {
@@ -93,7 +97,7 @@ half4 main(float2 coord) {
                         blendMode = BlendMode.Plus
                     )
                     shader.apply {
-                        val shaderPosition = position(size, positionAnimation.value)
+                        val shaderPosition = position(size, offset)
                         setColorUniform("color", Color.White.copy(0.15f * progress))
                         setFloatUniform("radius", size.minDimension * 1.5f)
                         setFloatUniform(
@@ -124,8 +128,8 @@ half4 main(float2 coord) {
                     startPosition = down.position
                     progressJob?.cancel()
                     positionJob?.cancel()
+                    dragPosition.value = down.position
                     progressJob = animationScope.launch { pressProgressAnimation.animateTo(1f, pressProgressAnimationSpec) }
-                    positionJob = animationScope.launch { positionAnimation.snapTo(startPosition) }
                 },
                 onDragEnd = {
                     release()
@@ -134,15 +138,23 @@ half4 main(float2 coord) {
                     release()
                 }
             ) { change ->
-                positionJob?.cancel()
-                positionJob = animationScope.launch { positionAnimation.snapTo(change.position) }
+                dragPosition.value = change.position
             }
         }
 
     private fun release() {
         progressJob?.cancel()
         positionJob?.cancel()
+        val from = dragPosition.value
+        if (from != null) {
+            positionJob = animationScope.launch {
+                positionAnimation.snapTo(from)
+                dragPosition.value = null
+                positionAnimation.animateTo(startPosition, positionAnimationSpec)
+            }
+        } else {
+            positionJob = animationScope.launch { positionAnimation.animateTo(startPosition, positionAnimationSpec) }
+        }
         progressJob = animationScope.launch { pressProgressAnimation.animateTo(0f, pressProgressAnimationSpec) }
-        positionJob = animationScope.launch { positionAnimation.animateTo(startPosition, positionAnimationSpec) }
     }
 }

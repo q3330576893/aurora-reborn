@@ -309,7 +309,8 @@ class UiDetailsTest(unittest.TestCase):
         self.assertNotIn("require(selectedIndex in tabs.indices)", dock)
         self.assertIn("val safeSelectedIndex = selectedIndex.coerceIn(tabs.indices)", dock)
         self.assertIn("selectedTabIndex = { safeSelectedIndex }", dock)
-        self.assertIn("onClick = { if (safeSelectedIndex != index) handleSelect(index) }", dock)
+        self.assertIn("{ if (latestSelectedIndex != index) handleSelect(index) }", dock)
+        self.assertIn("onClick = onSlotClick,", dock)
         self.assertIn("selected = safeSelectedIndex == index", dock)
 
         button = LIQUID_BUTTON.read_text()
@@ -2497,6 +2498,28 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("style = logStyle", log_text)
         self.assertNotIn("MochiTheme.textStyles.footnote.copy(", log_text)
         self.assertIn("val current = latestText", log_text)
+
+
+    def test_round156_dock_slot_clicks_remembered_and_highlight_drag_state(self):
+        dock = LIQUID_DOCK.read_text()
+        self.assertIn("val latestSelectedIndex by rememberUpdatedState(safeSelectedIndex)", dock)
+        self.assertIn(
+            "val onSlotClick: () -> Unit = remember(index, handleSelect) {",
+            dock)
+        self.assertIn("{ if (latestSelectedIndex != index) handleSelect(index) }", dock)
+        self.assertIn("onClick = onSlotClick,", dock)
+        self.assertNotIn("onClick = { if (safeSelectedIndex != index) handleSelect(index) }", dock)
+        highlight = (REPO / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/InteractiveHighlight.kt").read_text()
+        self.assertIn("import androidx.compose.runtime.mutableStateOf", highlight)
+        self.assertIn("private val dragPosition = mutableStateOf<Offset?>(null)", highlight)
+        self.assertIn("val offset: Offset get() = (dragPosition.value ?: positionAnimation.value) - startPosition", highlight)
+        self.assertIn("val shaderPosition = position(size, offset)", highlight)
+        self.assertIn("dragPosition.value = change.position", highlight)
+        self.assertNotIn("positionAnimation.snapTo(change.position)", highlight)
+        self.assertNotIn("positionAnimation.snapTo(startPosition)", highlight)
+        self.assertIn("positionAnimation.snapTo(from)", highlight)
+        self.assertIn("dragPosition.value = null", highlight)
+        self.assertIn("positionAnimation.animateTo(startPosition, positionAnimationSpec)", highlight)
 
 
 if __name__ == "__main__":

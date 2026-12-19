@@ -99,6 +99,7 @@ public fun LiquidDock(
     val hasAction = actionIcon != null && onAction != null
     val haptic = LocalHapticFeedback.current
     val currentOnSelect by rememberUpdatedState(onSelect)
+    val latestSelectedIndex by rememberUpdatedState(safeSelectedIndex)
     val handleSelect: (Int) -> Unit = remember(haptic, hapticFeedbackEnabled) {
         { index ->
             if (hapticFeedbackEnabled) {
@@ -153,8 +154,13 @@ public fun LiquidDock(
                 surfaceColor = surfaceColor,
             ) {
                 tabs.forEachIndexed { index, tab ->
+                    // Remember each slot's click lambda; it reads the latest selection through
+                    // rememberUpdatedState so tab switches do not allocate four new closures.
+                    val onSlotClick: () -> Unit = remember(index, handleSelect) {
+                        { if (latestSelectedIndex != index) handleSelect(index) }
+                    }
                     LiquidBottomTab(
-                        onClick = { if (safeSelectedIndex != index) handleSelect(index) },
+                        onClick = onSlotClick,
                         modifier = Modifier.semantics { selected = safeSelectedIndex == index },
                     ) {
                         Box(contentAlignment = Alignment.Center) {

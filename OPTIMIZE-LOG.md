@@ -4296,3 +4296,29 @@
 ### 后续
 
 - 第 156 轮主题 B/D：底栏槽位 lambda 与 `InteractiveHighlight` 每帧路径。
+
+## 第 156 轮（2026-12-19）— 主题 B/D：底栏槽位点击闭包缓存、InteractiveHighlight 拖动零协程
+
+### 调研
+
+- 子代理探测（`subagents/round156/probe.log`）：openminds gpt-6.1-sol 仍 403 配额用尽，子代理不可用，主代理完成。
+- `LiquidDock` 的 `tabs.forEachIndexed` 每次切换标签重组都会为每个槽位新建 `onClick = { if (safeSelectedIndex != index) ... }` 闭包并更新 clickable lambda（4 槽 = 4 个新闭包）。
+- `InteractiveHighlight` 每个指针移动事件都 `positionJob?.cancel(); animationScope.launch { positionAnimation.snapTo(change.position) }`：60–120Hz 拖动下每个事件分配并调度一个协程/Job，只为做一次即时快照；`drawWithContent` 还直接读 `positionAnimation.value`。
+
+### 改动
+
+- `LiquidDock.kt`：新增 `latestSelectedIndex by rememberUpdatedState(safeSelectedIndex)`；槽位点击闭包改为 `remember(index, handleSelect) { { if (latestSelectedIndex != index) handleSelect(index) } }`，切页不再分配/替换每个槽位的 click lambda，行为与原先一致（点击时读最新选中项，选中同一槽不触发触感）。
+- `InteractiveHighlight.kt`：
+  - 新增 `private val dragPosition = mutableStateOf<Offset?>(null)`；`offset` 取 `(dragPosition.value ?: positionAnimation.value) - startPosition`，绘制读取 `position(size, offset)`。
+  - 拖动开始/移动直接写 `dragPosition.value`，移除每事件 `cancel + launch + snapTo`；抬手/取消时单次启动协程：`positionAnimation.snapTo(from)` 后 `dragPosition.value = null` 再 `animateTo(startPosition)`，保证切换瞬间无跳变、回弹动画与原来一致。
+  - 按下时的 `positionAnimation.snapTo(startPosition)` 也不再单独 launch。
+- 测试：`tools/test_ui_details.py` 新增 round156 断言；更新旧断言引用新 `onSlotClick`；`tools/test_code_quality.py` 同步绘制表达式断言。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（ui_details 85、code_quality 7、glass_render ALL PASS、cleanup_perf 85、core_logic 40 等），`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 157 轮主题 C：批量删除/`adgod_rmdir_list` 重复条目统计口径安全复查。
