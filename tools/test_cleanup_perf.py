@@ -1535,6 +1535,36 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(sum("wal_checkpoint" in l for l in sq), len(dbs), sq)
         self.assertEqual(sum("VACUUM" in l for l in sq), len(dbs), sq)
 
+    def test_round159_dbvacuum_skips_chown_when_owner_unchanged(self):
+        import shlex
+        import shutil
+        base = self.data / "data"
+        changed_db = base / "com.changed.app" / "databases" / "main.db"
+        kept_db = base / "com.kept.app" / "databases" / "main.db"
+        for db in (changed_db, kept_db):
+            db.parent.mkdir(parents=True)
+            db.write_bytes(b"sqlite-data")
+        bindir, log = self.wrappers("chown", "stat")
+        real_chown = shutil.which("chown")
+        sqlite = bindir / "sqlite3"
+        sqlite.write_text(
+            "#!/bin/sh\n"
+            f"printf 'sqlite3 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \"$2\" in *integrity_check*) printf 'ok\\n';; esac\n"
+            f"case \"$2\" in *VACUUM*) case \"$1\" in *com.changed.app*) {shlex.quote(real_chown)} 4321:4321 \"$1\";; esac;; esac\n"
+            "exit 0\n")
+        sqlite.chmod(0o755)
+        result = self.run_script(self.export("script", "dbvacuum"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|0", result.stdout)
+        calls = log.read_text().splitlines()
+        chowns = [l for l in calls if l.startswith("chown ")]
+        self.assertEqual(len(chowns), 1, chowns)
+        self.assertIn("com.changed.app", chowns[0])
+        self.assertTrue(chowns[0].startswith("chown 0:0 "))
+        stats = [l for l in calls if l.startswith("stat ")]
+        self.assertEqual(len(stats), 4, stats)
+
     # ------------------------------------------------ round 144 parent realpath cache / mv stamp reuse
 
     def test_round144_delete_selected_caches_parent_realpath_per_directory(self):

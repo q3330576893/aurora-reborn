@@ -4373,3 +4373,27 @@
 ### 后续
 
 - 第 159 轮轮换主题：回到清理引擎性能（继续找剩余每项 fork 热点）或 UI/玻璃（底栏录制层/悬停路径）。
+
+## 第 159 轮（2026-12-19）— 主题 A：数据库瘦身仅在属主变化时 chown
+
+### 调研
+
+- 子代理探测（`subagents/round159/probe.log`）：openminds gpt-6.1-sol 仍 403 配额用尽，子代理不可用，主代理完成。
+- 复查 `dbVacuum`（数据库瘦身）逐库外部命令：VACUUM 前 `stat -c '%s %u:%g'` 读大小与属主，VACUUM 后再 `stat -c %s` 读大小，并无条件 `chown "$own" "$db"`。三个 sqlite3 调用（integrity/wal_checkpoint/VACUUM）必须保留，但多数库 VACUUM 后属主并未改变，无谓 chown 是每库一次的 fork/exec。
+- `dbScript`（sjk 数据库优化）每库仅一次 stat、一次 sqlite3、一次 chown，缺少 VACUUM 后那次 stat 可复用，保持原逻辑不改。
+
+### 改动
+
+- `Cleaner.java` 的 `dbVacuum`：
+  - VACUUM 成功后的统计改为 `stat -c '%s %u:%g'` 一次同时取 after 大小与当前属主 `now_own`（stat 次数不变，仍为每库 2 次）；
+  - 仅当 `[ "$own" != "$now_own" ]` 时才执行原有 `chown "$own" "$db"`（属主被 VACUUM 改掉时仍恢复原属主，安全性不回退）；属主未变时每库省 1 次 chown fork。
+- 测试 `tools/test_cleanup_perf.py` 新增 round159：两个库中仅一个在 VACUUM 包装器里改属主为 4321:4321，断言脚本恰好只对该库执行 1 次 `chown 0:0` 恢复、stat 仍为 4 次、STAT=2|0。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 88、battery 11、core_logic 40、ui_details 85、trash_legacy 13 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 160 轮可继续清理引擎性能（剩余每项 fork：dbScript 属主处理、logfiles/scan 扫描提示、sortScript 等）或 UI/玻璃轮换。
