@@ -7369,3 +7369,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 293 轮（2026-12-19）— 主题 E：RuleDoc 扩展名判定避免 endsWith
+
+### 改动
+
+- `RuleDoc.toDisplay`：`.md` 后缀判定改为末字符比较。
+
+### 验证
+
+- `tools/test_code_quality.py` 8 tests OK。
+- `git diff --check` 通过。

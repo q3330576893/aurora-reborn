@@ -71,7 +71,8 @@ public final class RuleDoc {
         for (int i = 0; i < DISPLAY.length; i++) {
             if (DISPLAY[i].equals(d)) return DISPLAY[i];
         }
-        if (!d.endsWith(".md")) {
+        if (!(d.length() >= 3 && d.charAt(d.length() - 1) == 'd'
+                && d.charAt(d.length() - 2) == 'm' && d.charAt(d.length() - 3) == '.')) {
             for (int i = 0; i < INTERNAL.length; i++) {
                 if (INTERNAL[i].equalsIgnoreCase(d + ".md")) return DISPLAY[i];
             }
