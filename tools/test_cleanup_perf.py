@@ -4056,5 +4056,49 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual((self.index_dir / "index.tsv").read_text(), "")
 
 
+    def test_round247_parent_safe_realpath_cache_handles_multiple_dirs(self):
+        from test_common import record as _record
+        restore = self.export("trashrestore")
+        for needle in (
+            "ADGOD_RR_K1", "ADGOD_RR_K4", "ADGOD_RP_K1", "ADGOD_RP_K4",
+            'ADGOD_RP_K1=$adgod_parent; ADGOD_RP_V1=$adgod_real_parent',
+        ):
+            self.assertIn(needle, restore)
+        self.assertNotIn("ADGOD_REAL_PARENT_KEY", restore)
+        self.assertNotIn("ADGOD_REAL_ROOT_KEY", restore)
+
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        sd_dirs = [self.sd / "Download" / f"d{j}" for j in range(2)]
+        tmp_dirs = [self.restricted / f"t{j}" for j in range(2)]
+        for d in sd_dirs + tmp_dirs:
+            d.mkdir(parents=True)
+        targets = []
+        records = []
+        for i in range(40):
+            if i % 2 == 0:
+                orig = sd_dirs[(i // 2) % 2] / f"sd-{i}.txt"
+            else:
+                orig = tmp_dirs[(i // 2) % 2] / f"tmp-{i}.txt"
+            dest = trash / f"obj-{i}"
+            payload = b"p-%d" % i
+            dest.write_bytes(payload)
+            records.append(_record(dest, orig))
+            targets.append((dest, orig, payload))
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        bindir, log = self.wrappers("readlink")
+        log.write_text("")
+        result = self.run_script(restore, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=40|0", result.stdout)
+        readlinks = [l for l in log.read_text().splitlines() if l.startswith("readlink ")]
+        self.assertLessEqual(len(readlinks), 6, readlinks)
+        for dest, orig, payload in targets:
+            self.assertFalse(dest.exists())
+            self.assertEqual(orig.read_bytes(), payload)
+        self.assertEqual((self.index_dir / "index.tsv").read_text(), "")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -6459,3 +6459,28 @@
 ### 后续
 
 - 第 247 轮候选：把批量解码/校验快路径扩展到 `adgod_consume_index`（恢复/清空/勾选选择）逐条 Base64 解码热点、或 `adgod_parse_index_line` 迁移/回退路径、或 `adgod_consume_index` 恢复多父目录 realpath 缓存失效热点。
+
+## 第 247 轮（2026-12-19）— 主题 Cleaner：恢复路径 realpath 4 槽缓存消除多目录抖动
+
+### 调研
+
+- 本轮未引入外部代码，主代理本地基准真实 `trashrestore` 脚本：回收站恢复一批分布在 4 个不同父目录的 500 个对象。
+- 旧 `adgod_parent_safe` 只有单槽 `ADGOD_REAL_PARENT_KEY`/`ADGOD_REAL_ROOT_KEY`；索引交错来自 4 个目录时每个文件都缓存未命中，执行一次 `readlink -f "$adgod_parent"`（命令替换子壳 + readlink 进程）。实测 500 项恢复触发 501 次 readlink，墙钟约 2.4s。
+- 目录顺序访问场景下 4 槽 FIFO 缓存即可覆盖常见 2~4 个来源目录/根；超过 4 个仍按原逻辑取真实路径并滚动替换最旧槽。
+
+### 改动
+
+- `Cleaner.java` `adgod_parent_safe`：
+  - 用 4 槽 `ADGOD_RR_K1..K4`/`V1..V4` 缓存根目录 realpath，4 槽 `ADGOD_RP_K1..K4`/`V1..V4` 缓存父目录 realpath；命中时直接取值，未命中才 `readlink -f` 并滚动插入新槽。
+  - 保留原有 `adgod_root_for_path`、祖先目录上爬、真实父路径必须位于真实根内等校验语义，仅替换缓存结构。
+- 测试 `tools/test_cleanup_perf.py` 新增 round247：静态断言 4 槽变量与旧单槽键移除；40 项跨 2 个根/4 个父目录恢复，断言 readlink 调用 ≤6（旧实现约 40+）、全部精确恢复且索引清空。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 152、core_logic 56、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地基准（500 项、4 目录交错恢复）：readlink 调用 501 -> 5，墙钟约 2.39s -> 1.02s。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 248 轮候选：`adgod_consume_index` 恢复/清空批处理仍逐条解码，可评估与列表相同的流式批量解码快路径、或继续审查索引迁移/回退与 `MainActivity` 剩余格式化热路径。
