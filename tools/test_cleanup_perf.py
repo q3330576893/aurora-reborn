@@ -990,7 +990,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         for i in range(6):
             (tmp / f"e{i}").mkdir(parents=True)
         bindir, log = self.wrappers("wc")
-        result = self.run_script(self.export("estimate", "empty"), bindir)
+        script = self.export("estimate", "empty")
+        self.assertIn("xargs -0 -n 256 $adgod_p sh -c 'adgod_n=0; for d", script)
+        result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=6|0", result.stdout)
         self.assertFalse(log.exists(), "estimate count must not spawn wc")

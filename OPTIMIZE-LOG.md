@@ -3962,3 +3962,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关用例通过。
 - 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 158 轮（2026-12-19）— 主题 A：空目录预估计数并行分片
+
+### 改动
+
+1. **`adgod_rmdir_list` 预估分支加入 `-P 4` 自动探测**
+   - 与 `adgod_rm_list` 预估分支一致：先探测 `xargs -P 1` 是否可用，可用则 `-P 4` 并行统计过滤后的空目录数，再经 `adgod_sum1` 汇总；只读计数，不影响删除阶段（删除阶段保持串行以维持 `find -depth` 子目录先删语义）。
+   - `xargs` 不支持 `-P` 时自动退回串行，输出与计数口径不变。
+2. **回归测试**
+   - `test_empty_estimate_counts_in_worker_without_wc` 增加生成的预估脚本包含 `xargs -0 -n 256 $adgod_p sh -c 'adgod_n=0; for d` 的断言；相关 3 项空目录/回收站预估用例通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 3 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
+- `git diff --check` 通过。未做真机 Android shell 验证。

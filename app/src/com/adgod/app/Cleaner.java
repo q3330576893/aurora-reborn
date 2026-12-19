@@ -312,7 +312,8 @@ public final class Cleaner {
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; "
             + "}; "
             + "adgod_rmdir_list() { adgod_l=$1; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
-            +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_c=$(xargs -0 -n 256 sh -c 'adgod_n=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
+            +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_p=''; printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1 && adgod_p='-P 4'; "
+            +     "adgod_c=$(xargs -0 -n 256 $adgod_p sh -c 'adgod_n=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
             +     "adgod_n=$((adgod_n+1)); done; echo \"$adgod_n\"' sh < \"$adgod_l\" 2>/dev/null | adgod_sum1); set -- $adgod_c; echo \"${1:-0}\"; return 0; fi; "
             // 每个 xargs 批次只调用一次 rmdir；失败（非空/权限）时逐项回退并统计实际已移除项。
             +   "adgod_c=$(xargs -0 -n 256 sh -c 'adgod_rmdir_batch() { [ $# -gt 0 ] || { echo 0; return 0; }; "
