@@ -3489,3 +3489,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_sjk_batches_sqlite_workers_and_avoids_tr_trim`：通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 58、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android `find` 多路径验证。
+
+## 第 130 轮（2026-12-19）— 主题 A：残留扫描移除独立 grep 包名校验
+
+### 改动
+
+1. **`installedPackagesInit` 在解析循环内记录是否见到 `package:` 行**
+   - 原先残留报告与勾选扫描都在 `pm list packages` 后额外执行一次 `grep -q '^package:'`，失败/空输出判断依赖外部 grep 进程。
+   - 新增 `ADGOD_HAS_PKG` 标记：解析 `$T/packages` 时检测原始行前缀 `package:`；报告分支在解析后检查该标记，勾选扫描也改为检查该标记，均不再启动 grep。空结果或查询失败的提示、退出码与归属判断口径不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 的 `test_corpse_package_validation_uses_shell_without_grep_regex` 改为断言报告/勾选扫描均零次 grep 调用，并增加 `pm` 空输出时两者均非零退出、报告输出失败提示的断言。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_corpse_package_validation_uses_shell_without_grep_regex`：通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 58、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android `pm` 输出验证。

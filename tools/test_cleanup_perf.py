@@ -767,10 +767,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("已匹配安装包 1 处；跳过系统目录 2 处、非标准包名目录 3 处。", report.stdout)
         self.assertIn("STAT=1|", report.stdout)
         calls = log.read_text().splitlines() if log.exists() else []
-        self.assertFalse(any(l.startswith("grep -E") for l in calls), calls)
-        self.assertFalse(any(l.startswith("grep -F") for l in calls), calls)
-        self.assertEqual(len(calls), 1, calls)
-        log.unlink()
+        self.assertEqual(calls, [], calls)
+        if log.exists():
+            log.unlink()
         bindir, log = self.wrappers("grep")
         pm = bindir / "pm"
         pm.write_text("#!/bin/sh\necho package:com.new.app\n")
@@ -779,9 +778,15 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(scanned.returncode, 0, scanned.stderr)
         self.assertEqual(self.parse_scan_items(scanned.stdout), {str(base / "com.foo.bar")})
         calls = log.read_text().splitlines() if log.exists() else []
-        self.assertFalse(any(l.startswith("grep -E") for l in calls), calls)
-        self.assertFalse(any(l.startswith("grep -F") for l in calls), calls)
-        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(calls, [], calls)
+        # Empty package output still aborts instead of treating every directory as leftover.
+        pm.write_text("#!/bin/sh\nexit 0\n")
+        pm.chmod(0o755)
+        empty_report = self.run_script(self.export("script", "corpse"), bindir)
+        self.assertNotEqual(empty_report.returncode, 0)
+        self.assertIn("包名查询失败或结果为空", empty_report.stdout)
+        empty_scan = self.run_script(self.export("scanlist", "corpse"), bindir)
+        self.assertNotEqual(empty_scan.returncode, 0)
 
     def test_trash_estimate_dedupes_android_cache_and_ancestor_roots(self):
         cache = self.sd / "Android" / "data" / "com.app" / "cache"

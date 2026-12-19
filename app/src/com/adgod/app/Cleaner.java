@@ -1250,7 +1250,8 @@ public final class Cleaner {
 
     /** 由 `$T/packages` 构建已安装包查找表；用 shell 参数展开代替 sed/tr/sort/cat。 */
     private static String installedPackagesInit() {
-        return "ADGOD_INSTALLED=''; while IFS= read -r adgod_ip || [ -n \"$adgod_ip\" ]; do "
+        return "ADGOD_INSTALLED=''; ADGOD_HAS_PKG=0; while IFS= read -r adgod_ip || [ -n \"$adgod_ip\" ]; do "
+            + "case \"$adgod_ip\" in package:*) ADGOD_HAS_PKG=1;; esac; "
             + "adgod_ip=${adgod_ip#package:}; case \"$adgod_ip\" in *\"$ADGOD_CR\") adgod_ip=${adgod_ip%?};; esac; "
             + "[ -n \"$adgod_ip\" ] || continue; ADGOD_INSTALLED=\"$ADGOD_INSTALLED$ADGOD_LF$adgod_ip\"; "
             + "done < \"$T/packages\"; ADGOD_INSTALLED=\"$ADGOD_LF$ADGOD_INSTALLED$ADGOD_LF\"; "
@@ -1262,9 +1263,11 @@ public final class Cleaner {
         return head("疑似残留扫描（归属未确认，只报告）")
             + "T=$(mktemp -d /data/local/tmp/.adgod-corpse.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-corpse.XXXXXX) || exit 1; "
             + "trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; "
-            + "if ! pm list packages --user 0 > \"$T/packages\" 2>/dev/null || ! grep -q '^package:' \"$T/packages\"; then "
+            + "if ! pm list packages --user 0 > \"$T/packages\" 2>/dev/null; then "
             + "echo '包名查询失败或结果为空，无法判断归属；未生成残留结论，未删除文件。'; echo 'STAT=0|0'; exit 1; fi; "
             + installedPackagesInit()
+            + "if [ \"$ADGOD_HAS_PKG\" != 1 ]; then "
+            + "echo '包名查询失败或结果为空，无法判断归属；未生成残留结论，未删除文件。'; echo 'STAT=0|0'; exit 1; fi; "
             + "echo '范围：主用户（user 0）的 Android/data、Android/obb 和 /data/data 一级包名目录；不跟随符号链接。'; "
             + "echo '依据：目录名与 user 0 已安装包名精确比对；未匹配不代表可安全删除，可能是保留数据、其他用户数据或自定义目录。'; "
             + "echo '体积口径：du -sk 已分配空间估算；测量失败显示未知，不计入已知体积。'; "
@@ -1679,8 +1682,8 @@ public final class Cleaner {
                     + selectionWorker(regular);
         } else if ("corpse".equals(id)) {
             body = "ADGOD_LF='\n'; ADGOD_CR='\r'; pm list packages --user 0 > \"$T/packages\" 2>/dev/null || exit 1; "
-                    + "grep -q '^package:' \"$T/packages\" || exit 1; "
                     + installedPackagesInit()
+                    + "[ \"$ADGOD_HAS_PKG\" = 1 ] || exit 1; "
                     + ": > \"$T/corpse_dirs\"; "
                     + "for base in '" + SD + "/Android/data' '" + SD + "/Android/obb' /data/data; do "
                     + "[ -d \"$base\" ] || continue; for f in \"$base\"/*; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "
