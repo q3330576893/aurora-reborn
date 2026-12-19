@@ -471,8 +471,20 @@ class AppState(private val activity: ComponentActivity) {
     @Synchronized
     private fun writeLogEntry(s: String, body: String = ""): Long {
         try {
-            if (logFile.exists() && logFile.length() > 2_000_000L) {
-                logFile.writeText(logFile.readText().takeLast(1_000_000))
+            val logLength = logFile.length()
+            if (logLength > LOG_TRUNCATE_BYTES) {
+                val tail = ByteArray(LOG_KEEP_BYTES)
+                RandomAccessFile(logFile, "r").use { raf ->
+                    raf.seek(logLength - tail.size)
+                    raf.readFully(tail)
+                }
+                var from = 0
+                while (from < tail.size && tail[from] != '\n'.code.toByte()) from++
+                if (from < tail.size) from++
+                RandomAccessFile(logFile, "rw").use { raf ->
+                    raf.setLength(0)
+                    raf.write(tail, from, tail.size - from)
+                }
             }
             java.io.FileOutputStream(logFile, true).bufferedWriter().use { writer ->
                 if (body.isNotEmpty()) writer.appendLine(body)
@@ -1156,6 +1168,8 @@ class AppState(private val activity: ComponentActivity) {
         private const val STATE_TAB = "ui_tab"
         private const val STATE_LOG_EXPANDED = "ui_log_expanded"
         private const val STATE_LAST_MS = "ui_last_ms"
+        private const val LOG_TRUNCATE_BYTES = 4_000_000L
+        private const val LOG_KEEP_BYTES = 1_000_000
 
         fun parseKeyValue(line: String): Pair<String, String>? {
             val ascii = line.indexOf('=')

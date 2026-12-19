@@ -2658,6 +2658,22 @@ class UiDetailsTest(unittest.TestCase):
         digits = str(frac) if scale == 10 else (f"0{frac}" if frac < 10 else str(frac))
         return f"{whole}.{digits}{unit}"
 
+    def test_round208_log_truncation_reads_tail_only_with_hysteresis(self):
+        main = MAIN.read_text()
+        write_log = extract_fun_body(main, "writeLogEntry", marker="private fun ")
+        self.assertIn("private const val LOG_TRUNCATE_BYTES = 4_000_000L", main)
+        self.assertIn("private const val LOG_KEEP_BYTES = 1_000_000", main)
+        self.assertIn("val logLength = logFile.length()", write_log)
+        self.assertIn("if (logLength > LOG_TRUNCATE_BYTES) {", write_log)
+        self.assertIn("val tail = ByteArray(LOG_KEEP_BYTES)", write_log)
+        self.assertIn("raf.seek(logLength - tail.size)", write_log)
+        self.assertIn("raf.readFully(tail)", write_log)
+        self.assertIn("while (from < tail.size && tail[from] != '\\n'.code.toByte()) from++", write_log)
+        self.assertIn("raf.setLength(0)", write_log)
+        self.assertIn("raf.write(tail, from, tail.size - from)", write_log)
+        self.assertNotIn("logFile.readText()", write_log)
+        self.assertNotIn("logFile.writeText(", write_log)
+
     def test_round179_log_and_clock_formatters_are_reused_per_thread(self):
         main = MAIN.read_text()
         self.assertIn("private val logStampFormat = ThreadLocal.withInitial {", main)

@@ -5566,3 +5566,28 @@
 ### 后续
 
 - 第 208 轮候选：`trashListScript` 索引解析热路径、`thumbClean` 内层 find 外壳、或 `MainActivity` 文本格式化。
+
+## 第 208 轮（2026-12-19）— 主题 日志性能：截断滞后与只读尾部
+
+### 调研
+
+- 子代理不可用（沿用当日配额/超时探测结论），主代理完成。
+- `writeLogEntry` 每次写日志前判断 `logFile.length() > 2_000_000L`，一旦超过阈值就整份 `readText()`（2MB）再 `writeText(takeLast(1MB))`；日志刚截断到 1MB 后只追加一行又超过 2MB 的窗口内会每次写日志都重写整份文件，且同步调用可能落在主线程回调路径。可使用滞后阈值并只读/重写尾部 1MB，同时按换行对齐避免从 UTF-8 字符或行中间截断。
+
+### 改动
+
+- `MainActivity.kt`：
+  - `AppState.companion` 新增 `LOG_TRUNCATE_BYTES = 4_000_000L`、`LOG_KEEP_BYTES = 1_000_000`。
+  - `writeLogEntry` 超过阈值时用 `RandomAccessFile` 只读取末尾 1MB 字节，跳过首个不完整行（到下一个换行后），再 `setLength(0)` + `write` 写回；不再整份读/写日志。
+- 测试：
+  - `tools/test_ui_details.py` 新增 round208：静态断言常量、尾部读取、换行对齐、无整份 readText/writeText。
+  - `tools/test_core_logic.py` 更新对应源码断言。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（ui_details 98、core_logic 52、cleanup_perf 118、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push（未做 Kotlin 编译验证）。
+
+### 后续
+
+- 第 209 轮候选：`trashListScript` 索引解码/输出、`MainActivity.writeLogEntry` 追加句柄复用、或 Cleaner 其他批量路径。
