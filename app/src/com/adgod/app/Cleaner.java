@@ -1303,8 +1303,9 @@ public final class Cleaner {
         String findArgs = "'" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*'";
         return head("大文件分析 TOP100（只报告）") + tmpInit() + tabVar()
             + ": > \"$T/sized\"; " + collectSizes(findArgs, "$T/sized")
-            + "sort -rn \"$T/sized\" | head -n 100 > \"$T/top\"; "
+            // 排序结果直接流入格式化循环，读满 100 条即停止：省掉 head 进程与 $T/top 中间文件。
             // 分类、>100MB 高亮与 MB 格式均在 shell 内完成，与旧 awk 输出、舍入一致。
+            + "sort -rn \"$T/sized\" | { adgod_bn=0; adgod_bb=0; "
             + "while IFS=\"$ADGOD_TAB\" read -r adgod_sz adgod_path; do "
             + "case \"$adgod_sz\" in ''|*[!0-9]*) continue;; esac; "
             + "adgod_tag='其他'; case \"$adgod_path\" in "
@@ -1315,8 +1316,9 @@ public final class Cleaner {
             + "if [ \"$adgod_r\" -gt 524288 ] || { [ \"$adgod_r\" -eq 524288 ] && [ $((adgod_q%2)) -eq 1 ]; }; then adgod_q=$((adgod_q+1)); fi; "
             + "adgod_star=' '; [ \"$adgod_sz\" -gt 104857600 ] && adgod_star='★'; "
             + "printf '%s%s.%sMB [%s] %s\\n' \"$adgod_star\" \"$((adgod_q/10))\" \"$((adgod_q%10))\" \"$adgod_tag\" \"$adgod_path\"; "
-            + "n=$((n+1)); b=$((b+adgod_sz)); done < \"$T/top\"; "
-            + "printf 'STAT=%s|%s\\n' \"$n\" \"$b\"; rm -rf \"$T\"";
+            + "adgod_bn=$((adgod_bn+1)); adgod_bb=$((adgod_bb+adgod_sz)); "
+            + "[ \"$adgod_bn\" -lt 100 ] || break; done; "
+            + "printf 'STAT=%s|%s\\n' \"$adgod_bn\" \"$adgod_bb\"; }; rm -rf \"$T\"";
     }
 
     /** 由 `$T/packages` 构建已安装包查找表；用 shell 参数展开代替 sed/tr/sort/cat。 */

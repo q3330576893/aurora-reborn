@@ -4080,3 +4080,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_result_sum_reads_without_command_substitution`：通过，退出码 0。
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 165 轮（2026-12-19）— 主题 A：大文件 TOP100 排序流直接流入格式化循环，去掉 head 与中间文件
+
+### 改动
+
+1. **`bigFiles` 合并 `sort | head > $T/top` 与后续读取循环**
+   - 原先先 `sort -rn "$T/sized" | head -n 100 > "$T/top"`，再另开 `while` 循环读 `$T/top` 做分类/MB 格式化/统计；多一个 `head` 进程，且排序结果要写盘再读回。
+   - 改为 `sort -rn "$T/sized" | { 循环直接读排序流 }`，循环内计数 `adgod_bn` 达到 100 条即 `break` 并输出同一 `STAT` 行；分类标注、>100MB ★ 标记、MB 四舍六入五取偶、行格式与统计口径不变；`$T/top` 中间文件不再生成。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_bigfiles_caps_rows_in_shell_without_head`：105 个稀疏 1.2MB 文件，校验输出恰好 100 行、`STAT=100|120000000`、脚本文本不含 `head -n 100` 且包含 `-lt 100 ] || break`、`head` 包装器调用数为 0。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_bigfiles_caps_rows_in_shell_without_head CleanupPerfTest.test_bigfiles_inline_metadata_matches_fallback`：2 项通过，退出码 0。
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。未做真机 Android shell 验证。

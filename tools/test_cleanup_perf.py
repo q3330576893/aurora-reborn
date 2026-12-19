@@ -424,6 +424,27 @@ class CleanupPerfTest(CleanerSandboxTest):
         fallback = self.run_script("ADGOD_PF=0; " + script)
         self.assertEqual(fast.stdout, fallback.stdout)
 
+    def test_bigfiles_caps_rows_in_shell_without_head(self):
+        self.write_cfg("scan.md", "大文件阈值MB=1\n")
+        bulk = self.sd / "bulk"
+        bulk.mkdir()
+        for i in range(105):
+            p = bulk / f"big{i:03}.bin"
+            with p.open("wb") as fh:
+                fh.truncate(1200000)
+        bindir, log = self.wrappers("head")
+        script = self.export("script", "bigfiles")
+        self.assertNotIn('head -n 100', script)
+        self.assertIn('[ "$adgod_bn" -lt 100 ] || break', script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = [l for l in result.stdout.splitlines() if l.endswith(".bin")]
+        self.assertEqual(len(rows), 100, len(rows))
+        self.assertIn("STAT=100|120000000", result.stdout)
+        head_calls = [l for l in (log.read_text().splitlines() if log.exists() else [])
+                      if l.startswith("head ")]
+        self.assertEqual(head_calls, [], head_calls)
+
     # ------------------------------------------------ round 87 oldfile inline metadata
 
     def test_oldfile_report_inline_sizes_skip_stat_and_match_fallback(self):
