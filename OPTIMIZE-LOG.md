@@ -7705,3 +7705,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 324 轮（2026-12-19）— 主题 E：trashNeedsDedupe 预计算通配符与前缀
+
+### 改动
+
+- `Cleaner.trashNeedsDedupe`：预计算每个条目的通配符标志与前缀字符串，内层循环复用，避免重复 `indexOf`/`substring`。
+
+### 验证
+
+- 串行运行全部 `tools/test_*.py`，全部 OK。
+- `git diff --check` 通过。

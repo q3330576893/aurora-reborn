@@ -1275,24 +1275,33 @@ public final class Cleaner {
 
     /** 仅当黑名单/内置根可能重叠时插入去重步骤，无重叠配置不增加排序开销。 */
     private static boolean trashNeedsDedupe(List<String> junk) {
-        for (int i = 0; i < junk.size(); i++) {
+        int n = junk.size();
+        boolean[] hasWc = new boolean[n];
+        String[] prefix = new String[n];
+        for (int k = 0; k < n; k++) {
+            String s = junk.get(k);
+            int star = s.indexOf('*');
+            int question = s.indexOf('?');
+            boolean g = star >= 0 || question >= 0;
+            hasWc[k] = g;
+            if (g) {
+                int first = star < 0 ? question : (question < 0 || star < question ? star : question);
+                prefix[k] = s.substring(0, first);
+            } else {
+                prefix[k] = "";
+            }
+        }
+        for (int i = 0; i < n; i++) {
             String a = junk.get(i);
-            int aStar = a.indexOf('*');
-            int aQuestion = a.indexOf('?');
-            boolean ag = aStar >= 0 || aQuestion >= 0;
+            boolean ag = hasWc[i];
             if (!ag && isAndroidDataCacheRoot(a)) return true;
-            int aFirst = aStar < 0 ? aQuestion : (aQuestion < 0 || aStar < aQuestion ? aStar : aQuestion);
-            String aprefix = ag ? a.substring(0, aFirst) : "";
-            for (int j = i + 1; j < junk.size(); j++) {
+            String aprefix = ag ? prefix[i] : "";
+            for (int j = i + 1; j < n; j++) {
                 String b = junk.get(j);
-                int bStar = b.indexOf('*');
-                int bQuestion = b.indexOf('?');
-                boolean bg = bStar >= 0 || bQuestion >= 0;
-                int bFirst = bStar < 0 ? bQuestion : (bQuestion < 0 || bStar < bQuestion ? bStar : bQuestion);
-                String bprefix = bg ? b.substring(0, bFirst) : "";
+                boolean bg = hasWc[j];
                 if (ag && bg) return true;
                 if (ag && b.startsWith(aprefix)) return true;
-                if (bg && a.startsWith(bprefix)) return true;
+                if (bg && a.startsWith(prefix[j])) return true;
                 if (!ag && (pathUnderRoot(a, b) || pathUnderRoot(b, a))) return true;
             }
         }
