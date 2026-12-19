@@ -3228,3 +3228,24 @@
 ### 后续
 
 - 按轮换进入主题 F：体积与启动。
+
+## 第 116 轮（2026-12-19）— 主题 F：偏好读取移到启动后台线程
+
+### 改动
+
+1. **`AppState.init` 不再在主线程读 SharedPreferences**
+   - 原先 `init()` 在主线程同步读取 `total_items`、`total_bytes`、`performance_recording_enabled`（首次会触发 SharedPreferences XML 解析与磁盘 IO），再启动日志后台线程。
+   - 改为 `init()` 只启动 `initStartupLog()`；三个偏好值在同一个后台线程读取，再通过 `runOnUiThread` 写回界面状态并设置 `frameMetricsRecorder`。
+   - 统计写回带竞态保护：若读取期间已有任务完成（`statsRevision` 变化），将存储值与内存新增值饱和相加而非覆盖；用户已切换帧记录开关时（`performanceSettingTouched`）不覆盖用户选择。
+2. **回归测试**
+   - `tools/test_size_startup.py` 增强 `test_startup_work_off_main_thread`：断言 `init()` 不含 `prefs.` 与 `frameMetricsRecorder.setEnabled`，偏好读取位于后台线程且在 `runOnUiThread` 之前，包含 `statsRevision` 与 `performanceSettingTouched` 保护。
+
+### 验证结果
+
+- `python3 tools/test_size_startup.py`：**3 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 48、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未构建 APK、未在真机测试启动首帧与偏好加载时序。
+
+### 后续
+
+- 按轮换进入主题 G：电池与后台，再由子代理并行调研/审查。

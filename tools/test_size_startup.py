@@ -128,10 +128,26 @@ class SizeStartupTest(unittest.TestCase):
         self.assertNotIn("RootEnv.read", init)
         self.assertNotIn("RootEnv.write", init)
         self.assertNotIn("统计清零", init)
+        # SharedPreferences (XML + disk) must not be touched on the main thread either.
+        self.assertNotIn("prefs.", init)
+        self.assertNotIn("frameMetricsRecorder.setEnabled", init)
 
         startup_log = extract_fun_body(main, "initStartupLog")
         self.assertIn("Thread({", startup_log)
         self.assertIn("val statsRevisionAtStart = statsRevision.get()", startup_log)
+        self.assertLess(
+            startup_log.index("prefs.getLong(\"total_items\", 0).coerceAtLeast(0L)"),
+            startup_log.index("activity.runOnUiThread {"),
+        )
+        self.assertIn("activity.runOnUiThread {", startup_log)
+        self.assertIn("if (statsRevision.get() == statsRevisionAtStart) {", startup_log)
+        self.assertIn("Cleaner.saturatingAdd(storedItems, totalItems)", startup_log)
+        self.assertIn("if (!performanceSettingTouched) {", startup_log)
+        self.assertIn("performanceSettingTouched = true", main)
+        self.assertLess(
+            startup_log.index("activity.runOnUiThread {"),
+            startup_log.index("resetStartupStatsIfRequested(statsRevisionAtStart)"),
+        )
         self.assertIn("resetStartupStatsIfRequested(statsRevisionAtStart)", startup_log)
         self.assertLess(
             startup_log.index("resetStartupStatsIfRequested(statsRevisionAtStart)"),

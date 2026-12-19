@@ -368,19 +368,31 @@ class AppState(private val activity: ComponentActivity) {
     }
 
     fun init() {
-        totalItems = prefs.getLong("total_items", 0).coerceAtLeast(0L)
-        totalBytes = prefs.getLong("total_bytes", 0).coerceAtLeast(0L)
-        performanceRecordingEnabled = prefs.getBoolean("performance_recording_enabled", false)
-        frameMetricsRecorder.setEnabled(performanceRecordingEnabled)
         initStartupLog()
     }
 
-    // 读取历史日志、统计清零配置检查与追加“就绪”日志都在后台线程，避免启动路径上做磁盘 IO。
+    // 读取偏好统计/帧记录开关、历史日志、统计清零配置检查与追加“就绪”日志都在后台线程，避免启动路径上做磁盘 IO。
     private fun initStartupLog() {
         val generation = logGeneration
         val statsRevisionAtStart = statsRevision.get()
         Thread({
             try {
+                val storedItems = prefs.getLong("total_items", 0).coerceAtLeast(0L)
+                val storedBytes = prefs.getLong("total_bytes", 0).coerceAtLeast(0L)
+                val storedPerf = prefs.getBoolean("performance_recording_enabled", false)
+                activity.runOnUiThread {
+                    if (statsRevision.get() == statsRevisionAtStart) {
+                        totalItems = storedItems
+                        totalBytes = storedBytes
+                    } else {
+                        totalItems = Cleaner.saturatingAdd(storedItems, totalItems)
+                        totalBytes = Cleaner.saturatingAdd(storedBytes, totalBytes)
+                    }
+                    if (!performanceSettingTouched) {
+                        performanceRecordingEnabled = storedPerf
+                        frameMetricsRecorder.setEnabled(storedPerf)
+                    }
+                }
                 resetStartupStatsIfRequested(statsRevisionAtStart)
                 val recent = loadRecentLogLines()
                 activity.runOnUiThread {
@@ -423,8 +435,11 @@ class AppState(private val activity: ComponentActivity) {
 
     private val logFile: File get() = File(activity.filesDir, "adgod.log")
 
+    private var performanceSettingTouched = false
+
     fun updatePerformanceRecordingEnabled(enabled: Boolean) {
         if (performanceRecordingEnabled == enabled) return
+        performanceSettingTouched = true
         performanceRecordingEnabled = enabled
         prefs.edit().putBoolean("performance_recording_enabled", enabled).apply()
         frameMetricsRecorder.setEnabled(enabled)
