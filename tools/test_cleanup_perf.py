@@ -1345,7 +1345,19 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(du_calls), 1, du_calls)
         self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
         awk_calls = [l for l in calls if l.startswith("awk ")]
-        self.assertEqual(len(awk_calls), 1, awk_calls)
+        self.assertEqual(awk_calls, [], calls)
+
+    def test_cachetop_report_formats_and_filters_in_shell_without_awk(self):
+        (self.data / "data" / "com.alpha.app" / "cache").mkdir(parents=True)
+        bindir, log = self.wrappers("awk")
+        du = bindir / "du"
+        du.write_text("#!/bin/sh\nprintf '2048\\t/data/data/com.alpha.app/cache\\n1024\\t/data/data/com.beta.app/cache\\n'\n")
+        du.chmod(0o755)
+        result = self.run_script(self.export("script", "cachetop"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("     2.0 MB  /data/data/com.alpha.app/cache", result.stdout)
+        self.assertNotIn("com.beta.app", result.stdout)
+        self.assertFalse(log.exists() and "awk " in log.read_text(), result.stdout)
 
     def test_thumbclean_batched_image_cache_and_mindepth(self):
         (self.sd / ".thumbnails").mkdir()

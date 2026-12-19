@@ -3929,3 +3929,20 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 156 轮（2026-12-19）— 主题 A：应用缓存排行复用 shell 格式化，去掉 awk
+
+### 改动
+
+1. **抽取 `sizeFormatPipe` 供应用占用排行与缓存排行共用**
+   - 应用占用排行继续使用 shell 内 MB 格式化；缓存排行报告原先 `sort -rn | awk (过滤 >1024KB + 格式化) | head -30`，改为复用同一 shell 循环，附加 `-gt 1024` 过滤后再 `head -30`。
+   - 输出格式、舍入（.5 取偶）和过滤阈值不变，缓存排行少启动一次 awk。
+2. **回归测试**
+   - 原 `test_cachetop_batched_du_and_size_filter` 断言改为不调用 awk。
+   - 新增 `test_cachetop_report_formats_and_filters_in_shell_without_awk`：固定 du 输出校验 2048KB 显示为 `     2.0 MB`，1024KB 被过滤，且未调用 awk。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 3 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
+- `git diff --check` 通过。未做真机 Android shell 验证。

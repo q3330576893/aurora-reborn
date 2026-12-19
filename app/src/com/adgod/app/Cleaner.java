@@ -1558,22 +1558,30 @@ public final class Cleaner {
             + "find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "
             + "\\( -name cache -o -name code_cache \\) -print0 2>/dev/null "
             + "| xargs -0 -n 256 sh -c '[ $# -gt 0 ] && du -sk \"$@\" 2>/dev/null' sh "
-            + "| sort -rn | awk -F'\\t' '$1 ~ /^[0-9]+$/ && $1+0 > 1024 {printf \"%8.1f MB  %s\\n\", $1/1024, $2}' "
-            + "| head -30; "
+            + "| sort -rn " + sizeFormatPipe("[ \"$adgod_kb\" -gt 1024 ] || continue; ")
+            + " | head -30; "
             + "echo 'STAT=0|0'";
     }
 
-    private static String appTopScan() {
-        // 与 awk %.1f 保持同一舍入（四舍六入、恰好 .5 取偶）与宽度；在 shell 内格式化，不启动 awk。
-        String format = "| { while read -r adgod_kb adgod_rest; do case \"$adgod_kb\" in ''|*[!0-9]*) continue;; esac; "
+    /**
+     * du -sk 输出的 KB 排行在 shell 内格式化为 MB：与 awk %.1f 保持同一舍入
+     * （四舍六入、恰好 .5 取偶）与宽度；不启动 awk。minCondition 可附加过滤条件。
+     */
+    private static String sizeFormatPipe(String minCondition) {
+        return "| { while read -r adgod_kb adgod_rest; do case \"$adgod_kb\" in ''|*[!0-9]*) continue;; esac; "
+            + minCondition
             + "adgod_q=$((adgod_kb*10/1024)); adgod_r=$((adgod_kb*10%1024)); "
             + "if [ \"$adgod_r\" -gt 512 ] || { [ \"$adgod_r\" -eq 512 ] && [ $((adgod_q%2)) -eq 1 ]; }; then adgod_q=$((adgod_q+1)); fi; "
-            + "printf '%8s MB  %s\\n' \"$((adgod_q/10)).$((adgod_q%10))\" \"$adgod_rest\"; done; }; ";
+            + "printf '%8s MB  %s\\n' \"$((adgod_q/10)).$((adgod_q%10))\" \"$adgod_rest\"; done; }";
+    }
+
+    private static String appTopScan() {
+        String format = sizeFormatPipe("");
         return head("应用占用排行")
             + "echo '== 内部数据 /data/data TOP20 =='; "
-            + "du -sk /data/data/* 2>/dev/null | sort -rn | head -20 " + format
+            + "du -sk /data/data/* 2>/dev/null | sort -rn | head -20 " + format + "; "
             + "echo '== 外部数据 " + SD + "/Android/data TOP20 =='; "
-            + "du -sk '" + SD + "/Android/data'/* 2>/dev/null | sort -rn | head -20 " + format
+            + "du -sk '" + SD + "/Android/data'/* 2>/dev/null | sort -rn | head -20 " + format + "; "
             + "echo 'STAT=0|0'";
     }
 
