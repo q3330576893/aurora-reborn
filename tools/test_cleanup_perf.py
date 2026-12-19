@@ -1392,10 +1392,27 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=0|0", result.stdout)
         calls = log.read_text().splitlines() if log.exists() else []
         self.assertFalse(any(l.startswith("tr ") for l in calls), calls)
-        # Per item: only one awk for display escaping; MB formatting, bar and
-        # du parsing are shell arithmetic. Old code used 3 awk per item.
+        # Plain printable paths bypass display escaping without spawning awk.
         awks = [l for l in calls if l.startswith("awk ")]
-        self.assertLessEqual(len(awks), 3, awks)
+        self.assertEqual(awks, [], awks)
+        script = self.export("script", "storage")
+        self.assertNotIn("$(printf '\\t')", script)
+
+    def test_storage_scan_escapes_special_paths_via_slow_path(self):
+        names = {"odd\\name": "odd\\\\name", "tab\tname": "tab\\tname",
+                 "line\nname": "line\\nname"}
+        for name in names:
+            d = self.sd / name
+            d.mkdir()
+            (d / "f.bin").write_bytes(b"x" * 100)
+        bindir, log = self.wrappers("awk")
+        result = self.run_script(self.export("script", "storage"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("一级项目 3/3", result.stdout)
+        for display in names.values():
+            self.assertIn(display, result.stdout)
+        awks = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
+        self.assertGreaterEqual(len(awks), 3, awks)
 
     def test_dbvacuum_combines_checkpoint_and_vacuum_in_one_sqlite_call(self):
         dbs = self.data / "data"

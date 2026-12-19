@@ -3865,3 +3865,21 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 5 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 152 轮（2026-12-19）— 主题 A：存储分析显示转义快路径与循环内 TAB 常量
+
+### 改动
+
+1. **`adgod_storage_show` 对普通可打印路径跳过 awk 转义**
+   - 原先每个一级项目（排名 TOP30 与未完成项）都通过 `printf | awk` 逐字符转义反斜杠/TAB/CR/控制字符；常见路径没有这些字符，仍需每条启动一次 awk。
+   - 改为先做 shell `case` 检查：不含反斜杠、TAB、换行、CR 且全部为可打印字符时直接 `printf` 输出；只有特殊路径才走原 awk 慢路径，转义结果不变。
+2. **存储分析排名循环去掉 `$(printf '\t')` 命令替换**
+   - `while IFS="$(printf '\t')" read ...` 在每轮循环条件中 fork 一次 printf；改为复用 prelude 已导出的 `$ADGOD_TAB` 字面量变量。
+3. **回归测试**
+   - `tools/test_cleanup_perf.py` 的存储分析用例收紧为普通路径 0 次 awk，并断言脚本不含 `$(printf '\t')`；新增 `test_storage_scan_escapes_special_paths_via_slow_path` 覆盖含反斜杠/TAB/换行路径仍按原转义显示。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
+- `git diff --check` 通过。未做真机 Android shell 验证。

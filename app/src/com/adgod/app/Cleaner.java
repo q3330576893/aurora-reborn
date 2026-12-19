@@ -1343,6 +1343,9 @@ public final class Cleaner {
             + "trap 'rm -rf \"$T\"' EXIT\n"
             + "trap 'exit 1' HUP INT TERM\n"
             + "adgod_storage_show() {\n"
+            // 常见纯可打印路径无需转义，直接输出，省掉每条路径一次 awk 子进程。
+            + "    case \"$1\" in *'\\'*|*\"$ADGOD_TAB\"*|*\"$ADGOD_LF\"*|*\"$ADGOD_CR\"*|[![:print:]]*) ;;\n"
+            + "    *) printf '%s\\n' \"$1\"; return 0;; esac\n"
             + "    printf '%s\\n' \"$1\" | LC_ALL=C awk 'NR>1{printf \"\\\\n\"} {for(i=1;i<=length($0);i++){c=substr($0,i,1); if(c==\"\\\\\") printf \"\\\\\\\\\"; else if(c==\"\\t\") printf \"\\\\t\"; else if(c==\"\\r\") printf \"\\\\r\"; else if(c ~ /[[:cntrl:]]/) printf \"?\"; else printf \"%s\", c}}'\n"
             + "}\n"
             + "adgod_storage_now() {\n"
@@ -1407,7 +1410,7 @@ public final class Cleaner {
             + "printf '== 已测量项目 TOP30（相对最大项条形，非全盘占比）==\\n'\n"
             + "sort -rn \"$T/sizes\" > \"$T/sorted\" && head -n 30 \"$T/sorted\" > \"$T/top\" || { echo '排名生成失败：扫描未完成'; exit 1; }\n"
             + "adgod_max=0\n"
-            + "while IFS=\"$(printf '\\t')\" read -r sz adgod_encoded; do\n"
+            + "while IFS=\"$ADGOD_TAB\" read -r sz adgod_encoded; do\n"
             + "    [ -n \"$sz\" ] || continue\n"
             + "    adgod_path=$(printf '%s' \"$adgod_encoded\" | base64 -d && printf '.') || { echo '排名路径解码失败：结果不完整'; adgod_failed=$((adgod_failed+1)); continue; }\n"
             + "    adgod_path=${adgod_path%.}\n"
