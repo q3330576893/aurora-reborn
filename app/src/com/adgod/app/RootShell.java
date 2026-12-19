@@ -251,11 +251,18 @@ public final class RootShell {
         String path = null;
         try { path = System.getenv("PATH"); } catch (Throwable ignored) {}
         if (path != null) {
-            String[] parts = path.split(":");
-            for (String dir : parts) {
-                if (dir == null || dir.length() == 0) continue;
-                String p = dir + "/" + name;
-                if (isExecutable(p)) return p;
+            int start = 0;
+            int len = path.length();
+            while (start <= len) {
+                int end = path.indexOf(':', start);
+                if (end < 0) end = len;
+                String dir = path.substring(start, end);
+                if (dir.length() > 0) {
+                    String p = dir + "/" + name;
+                    if (isExecutable(p)) return p;
+                }
+                if (end == len) break;
+                start = end + 1;
             }
         }
         return "";

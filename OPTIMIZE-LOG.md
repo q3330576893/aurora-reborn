@@ -4377,3 +4377,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 186 轮（2026-12-19）— 主题 E：RootShell PATH 拆分零 split
+
+### 改动
+
+1. **`resolveExecutable` 的 `PATH` 拆分由 `split(":")` 改为 `indexOf(':')` 循环**
+   - 避免为环境变量字符串分配数组。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。
