@@ -242,7 +242,7 @@ public final class Cleaner {
         return "adgod_unique_dest() { adgod_mv_dir=$1; adgod_mv_src=$2; adgod_mv_base=${adgod_mv_src##*/}; "
             + "adgod_mv_dest=\"$adgod_mv_dir/$adgod_mv_base\"; "
             + "if [ -e \"$adgod_mv_dest\" ] || [ -L \"$adgod_mv_dest\" ]; then "
-            + "adgod_mv_stamp=$(date +%Y%m%d%H%M%S); adgod_mv_seq=0; "
+            + "adgod_mv_stamp=${ADGOD_MV_STAMP:-}; [ -n \"$adgod_mv_stamp\" ] || { adgod_mv_stamp=$(date +%Y%m%d%H%M%S); ADGOD_MV_STAMP=$adgod_mv_stamp; }; adgod_mv_seq=0; "
             + "while :; do "
             + "if [ \"$adgod_mv_seq\" = 0 ]; then adgod_mv_dest=\"$adgod_mv_dir/${adgod_mv_stamp}_$adgod_mv_base\"; "
             + "else adgod_mv_dest=\"$adgod_mv_dir/${adgod_mv_stamp}_${adgod_mv_seq}_$adgod_mv_base\"; fi; "
@@ -1716,7 +1716,7 @@ public final class Cleaner {
     }
 
     private static String selectionPathGuard() {
-        return "adgod_selection_realpath() { ADGOD_REAL=$(readlink -f \"$1\" 2>/dev/null && printf '.') || return 1; ADGOD_REAL=${ADGOD_REAL%.}; ADGOD_REAL=${ADGOD_REAL%?}; [ -n \"$ADGOD_REAL\" ]; }; adgod_selection_safe() { adgod_f=$1; adgod_root=$2; adgod_root_real=$3; adgod_link=$4; case \"$adgod_f\" in \"$adgod_root\"/*) ;; *) return 1;; esac; [ -n \"$adgod_root_real\" ] || return 1; adgod_expected=\"$adgod_root_real/${adgod_f#\"$adgod_root\"/}\"; if [ \"$adgod_link\" = 1 ]; then adgod_selection_realpath \"${adgod_f%/*}\" || return 1; [ \"$ADGOD_REAL\" = \"${adgod_expected%/*}\" ]; else adgod_selection_realpath \"$adgod_f\" || return 1; [ \"$ADGOD_REAL\" = \"$adgod_expected\" ]; fi; }; ";
+        return "adgod_selection_realpath() { ADGOD_REAL=$(readlink -f \"$1\" 2>/dev/null && printf '.') || return 1; ADGOD_REAL=${ADGOD_REAL%.}; ADGOD_REAL=${ADGOD_REAL%?}; [ -n \"$ADGOD_REAL\" ]; }; adgod_selection_safe() { adgod_f=$1; adgod_root=$2; adgod_root_real=$3; adgod_link=$4; case \"$adgod_f\" in \"$adgod_root\"/*) ;; *) return 1;; esac; [ -n \"$adgod_root_real\" ] || return 1; adgod_expected=\"$adgod_root_real/${adgod_f#\"$adgod_root\"/}\"; if [ \"$adgod_link\" = 1 ]; then adgod_selection_realpath \"${adgod_f%/*}\" || return 1; [ \"$ADGOD_REAL\" = \"${adgod_expected%/*}\" ]; return; fi; if [ -L \"$adgod_f\" ]; then adgod_selection_realpath \"$adgod_f\" || return 1; [ \"$ADGOD_REAL\" = \"$adgod_expected\" ]; return; fi; adgod_sdir=${adgod_f%/*}; if [ \"${ADGOD_SDIR-__adgod_none__}\" != \"$adgod_sdir\" ]; then ADGOD_SDIR=$adgod_sdir; ADGOD_SDIR_OK=0; if adgod_selection_realpath \"$adgod_sdir\"; then ADGOD_SDIR_REAL=$ADGOD_REAL; ADGOD_SDIR_OK=1; fi; fi; [ \"$ADGOD_SDIR_OK\" = 1 ] || return 1; [ \"$ADGOD_SDIR_REAL/${adgod_f##*/}\" = \"$adgod_expected\" ]; }; ";
     }
 
     /** 规则根必须在扫描和删除两端相同；拒绝路径别名、目录根和回收站。 */

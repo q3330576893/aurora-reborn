@@ -3991,3 +3991,27 @@
 
 - 继续巡查列表/批次 worker 的 stdout 回传是否可以改为同 shell 全局变量（注意并行子进程不适用）。
 - 巡查剩余组合层固定 Dp 换算与每帧 lambda 捕获。
+
+## 第 144 轮（2026-12-19）— 主题 A：勾选删除复用父目录 realpath，重名归档复用时间戳
+
+### 调研
+
+- `deleteSelectedScript` 对每个勾选项先调 `adgod_selection_safe` → `adgod_selection_realpath` → `readlink -f`。同一目录下 N 个普通文件反复解析同一个父目录（安全判定只差 basename），每个勾选项多一次 fork+exec。
+- `uniqueMvFunction` 每次重名冲突都执行 `date +%Y%m%d%H%M%S`；guilei 归档同名文件时，同一 xargs 批次（32 项）里每个冲突项都重复 fork date。
+- 子代理调研本轮全部未产出（上游配额 403/429：jarvisai 今日配额用完、omniai 429 限流、openminds 403），记录在 `subagents/round144/`，本轮调研/编码/回归由主代理完成。
+
+### 改动
+
+- `Cleaner.java`：`selectionPathGuard` 中 `adgod_selection_safe` 保留符号链接项的逐项 `readlink -f`；普通文件（含目录）改为缓存父目录 realpath（`ADGOD_SDIR` / `ADGOD_SDIR_REAL` / `ADGOD_SDIR_OK`），同一目录只解析一次，判定改为 `父目录realpath/basename == expected`；父目录解析失败的结果也按目录缓存，避免重复 fork。
+- `Cleaner.java`：`uniqueMvFunction` 用进程内 `ADGOD_MV_STAMP` 缓存时间戳，只在该 shell 首次重名时调用 `date`；仍逐候选探测重名并递增序号，命名格式不变。
+- 新增回归：`tools/test_cleanup_perf.py` 增加 40 个 apk 勾选删除只做 2 次 readlink（根 + 共享父目录）与 guilei 3 个重名文件只做 1 次 date；`tools/test_core_logic.py` 的 readlink 断言从 3 改为 2 并断言两次只解析同一父目录。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 72、core_logic 35、ui_details 81 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；未改版本、不发包、不 push。
+
+### 后续
+
+- 继续巡查勾选删除/回收站/归档路径中每项剩余的 fork（stat、rm、du、sha256sum）与可批量化的外部命令。
+- 巡查 glass/dock 每帧路径与安全/正确性边界。

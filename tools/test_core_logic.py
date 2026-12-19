@@ -869,8 +869,10 @@ class CoreLogicTest(unittest.TestCase):
         greps = [l for l in calls if l.startswith("grep ")]
         self.assertEqual(len(greps), 1, greps)
         self.assertIn("ADGOD_SCAN_DONE", greps[0])
+        # round 144: 同一目录下的勾选项共用一次父目录 realpath，不再逐文件 readlink。
         readlinks = [l for l in calls if l.startswith("readlink ")]
-        self.assertEqual(len(readlinks), 3, readlinks)
+        self.assertEqual(len(readlinks), 2, readlinks)
+        self.assertEqual(len(set(readlinks)), 1, readlinks)
 
         big = self.java("delete", "apkclean", *([b64(device_paths[0])] * 300))
         self.assertIn('grep -Fxq "$e"', big)

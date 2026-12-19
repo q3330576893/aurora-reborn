@@ -1532,6 +1532,61 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(sum("wal_checkpoint" in l for l in sq), len(dbs), sq)
         self.assertEqual(sum("VACUUM" in l for l in sq), len(dbs), sq)
 
+    # ------------------------------------------------ round 144 parent realpath cache / mv stamp reuse
+
+    def test_round144_delete_selected_caches_parent_realpath_per_directory(self):
+        download = self.sd / "Download"
+        download.mkdir()
+        device_paths = []
+        for i in range(40):
+            p = download / f"pkg{i}.apk"
+            p.write_bytes(b"apk" * (i + 1))
+            device_paths.append(f"/storage/emulated/0/Download/pkg{i}.apk")
+        bindir, log = self.wrappers("readlink")
+        script = self.export("delete", "apkclean", *device_paths)
+        script = self.sandbox(script)
+        for i, dev in enumerate(device_paths):
+            old = base64.b64encode(dev.encode()).decode()
+            new = base64.b64encode(str(download / f"pkg{i}.apk").encode()).decode()
+            script = script.replace(old, new)
+        self.assertIn("ADGOD_SDIR_REAL/${adgod_f##*/}", script)
+        self.assertNotIn('adgod_selection_realpath "$adgod_f" || return 1; [ "$ADGOD_REAL" = "$adgod_expected" ]; fi', script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=40|", result.stdout)
+        self.assertFalse(any(download.glob("pkg*.apk")))
+        calls = log.read_text().splitlines()
+        readlinks = [l for l in calls if l.startswith("readlink ")]
+        # One root realpath + one parent-directory realpath for all 40 files.
+        self.assertEqual(len(readlinks), 2, readlinks)
+        self.assertEqual(len(set(readlinks)), 1, readlinks)
+
+    def test_round144_unique_dest_reuses_date_stamp_within_shell(self):
+        src = self.sd / "Download" / "src"
+        dst = self.sd / "Download" / "dst"
+        src.mkdir(parents=True)
+        dst.mkdir(parents=True)
+        for name in ("a.txt", "b.txt", "c.txt"):
+            (src / name).write_text("new-" + name)
+            (dst / name).write_text("old-" + name)
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/src|/storage/emulated/0/Download/dst\n")
+        script = self.export("script", "guilei")
+        self.assertIn("adgod_mv_stamp=${ADGOD_MV_STAMP:-}", script)
+        bindir, log = self.wrappers("date", date_value="20260102030405")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=3|0", result.stdout)
+        for name in ("a.txt", "b.txt", "c.txt"):
+            self.assertFalse((src / name).exists())
+            self.assertEqual((dst / name).read_text(), "old-" + name)
+        stamps = [p.name for p in dst.iterdir() if p.name.startswith("20260102030405_")]
+        self.assertEqual(len(stamps), 3, sorted(p.name for p in dst.iterdir()))
+        calls = log.read_text().splitlines()
+        dates = [l for l in calls if l.startswith("date ")]
+        # One date call for the whole batch shell, not one per colliding file.
+        self.assertEqual(len(dates), 1, dates)
+
 
 
 if __name__ == "__main__":
