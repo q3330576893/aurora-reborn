@@ -6276,3 +6276,27 @@
 ### 后续
 
 - 第 240 轮候选：`adgod_b64_fill` 输出文件单行快速读取、`selectionWorker` 预编码组读取循环、或 `MainActivity` 剩余格式化。
+
+## 第 240 轮（2026-12-19）— 主题 Cleaner：base64 无换行输出改单次 read 读取
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `adgod_b64_fill`、回收站器批量索引解码预读 `adgod_ps`、`adgod_b64_enc_fill` 在 `ADGOD_B64W=1`（GNU `base64 -w 0`）时输出文件只有一行，但仍走 `while IFS= read -r ... || [ -n ... ]` 逐行循环拼接，每次循环多一次测试与参数展开；单行时可直接 `IFS= read -r` 一次读取，失败时用 `[ -n "$var" ]` 兜底（文件末尾无换行时 read 返回非零但已赋值），空文件再置空。`ADGOD_B64W=0` 的换行输出仍保留原循环去 `\r`。
+
+### 改动
+
+- `Cleaner.java`：
+  - `adgod_b64_fill`：`ADGOD_B64W=1` 分支改为 `adgod_encoded=''; IFS= read -r adgod_encoded < "$adgod_bout" || [ -n "$adgod_encoded" ] || adgod_encoded='';`，换行分支保留原 while。
+  - 回收站索引批量解码预读 `adgod_ps`：同样按 `ADGOD_B64W` 分支，`=1` 单次 read，否则原 while。
+  - `adgod_b64_enc_fill`（selection）：同 `adgod_b64_fill` 处理，`adgod_encoded` 单次 read。
+- 测试 `tools/test_cleanup_perf.py` 新增 round240：静态断言三处单次 read 写法存在，并用 scanlist 脚本对 3 个 apk 回归编码输出与 `ADGOD_SCAN_DONE` 及路径集合。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 145、core_logic 56、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`test_module_installer.py` 通过，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 241 轮候选：`adgod_storage_enc` 单行读取失败兜底、`adgod_decode_item`/`adgod_read_var` 热点、或 `MainActivity` 剩余格式化。

@@ -3616,5 +3616,25 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(stat_calls), 2, stat_calls)
 
 
+    def test_round240_b64_output_single_read_when_nowrap(self):
+        self.write_cfg("config.md", "回收站=1\n")
+        trash_script = self.export("script", "trash1")
+        self.assertIn('IFS= read -r adgod_encoded < "$adgod_bout" || [ -n "$adgod_encoded" ] || adgod_encoded=\'\'', trash_script)
+        self.assertIn('if [ "$ADGOD_B64W" = 1 ]; then IFS= read -r adgod_ps < "$adgod_pout" || [ -n "$adgod_ps" ] || adgod_ps=\'\'; else while', trash_script)
+        scan_script = self.export("scanlist", "apkclean")
+        self.assertIn('IFS= read -r adgod_encoded < "$adgod_sbout" || [ -n "$adgod_encoded" ] || adgod_encoded=\'\'', scan_script)
+        download = self.sd / "Download"
+        download.mkdir()
+        names = set()
+        for i in range(3):
+            p = download / f"r{i}.apk"
+            p.write_bytes(b"x" * (i + 1))
+            names.add(str(p))
+        result = self.run_script(scan_script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        self.assertEqual(self.parse_scan_items(result.stdout), names)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
