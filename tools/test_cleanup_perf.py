@@ -3010,5 +3010,19 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse([l for l in log.read_text().splitlines() if l.startswith("xargs ")] if log.exists() else [])
 
 
+    def test_round215_trash_list_keeps_open_append_fds_for_index_scan(self):
+        script = self.export("trashlist")
+        self.assertIn('exec 3>> "$adgod_tl.d" && exec 4>> "$adgod_tl.m"', script)
+        self.assertIn("printf '%s\\000' \"$dest\" >&3", script)
+        self.assertIn("printf '%s\\t%s\\n' \"$adgod_d64\" \"$adgod_o64\" >&4", script)
+        self.assertIn('done < "$ADGOD_INDEX_FILE"; exec 3>&- 4>&-;', script)
+        expected = self._trash_list_fixture(70)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(items), 70, result.stdout[-300:])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

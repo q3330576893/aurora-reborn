@@ -5723,3 +5723,24 @@
 ### 后续
 
 - 第 215 轮候选：`trashListScript` 索引解析/输出、`selectionWorker` 主循环热路径、或 `MainActivity` 其他格式化。
+
+## 第 215 轮（2026-12-19）— 主题 Cleaner：回收站列表索引扫描复用追加文件描述符
+
+### 调研
+
+- 子代理 4 路（`subagents/round215/launch.sh`，openminds/jarvisai gpt-6.1-sol、omniai gpt-6/gpt-5.6-sol，reasoning max）：前两家今日配额用尽，omniai 连接重连超时；子代理不可用，主代理完成。
+- `trashListScript` 扫描索引时每个有效记录都执行 `printf ... >> "$adgod_tl.d"` 与 `>> "$adgod_tl.m"`，shell 每条重定向都会重新打开/关闭文件；回收站条目多时产生 2N 次 open/close。索引扫描期间可预先打开两个追加 FD 并复用，循环结束统一关闭。
+
+### 改动
+
+- `Cleaner.java` `trashListScript`：初始化后 `exec 3>> "$adgod_tl.d" && exec 4>> "$adgod_tl.m"`，循环内写入改为 `>&3`/`>&4`，循环结束 `exec 3>&- 4>&-`（在后续复用 FD 4 读大小文件前关闭）。
+- 测试 `tools/test_cleanup_perf.py` 新增 round215：静态断言持久 FD 初始化/写入/关闭；70 条回收站记录回归列表输出 70 项且临时文件清理干净。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 124、core_logic 53、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 216 轮候选：`selectionWorker` 主循环、`adgod_consume_index` 索引写入 FD 复用、或 `MainActivity` 其他格式化。
