@@ -6827,3 +6827,37 @@
 ### 后续
 
 - 第 261 轮（最高优先级，来自实机日志）：v3.4.9 碎片文件清理(scan) 与短视频缓存(dy) 90s 超时 -99，碎片重试 9.7s 成功、短视频仍超时；需避免全盘 find 慢路径、扫描分片/增量、超时前输出部分结果，并补超时场景回归。
+
+## 第 261 轮（2026-12-19，最高优先级实机故障）— 主题 Cleaner：碎片清理/短视频缓存避免全盘 find、分片增量与超时前部分结果
+
+### 调研
+
+- 来自老大 v3.4.9 实机日志：碎片文件清理(scan) 与短视频缓存(dy) 均超过 90000ms 被判 -99 超时失败；碎片重试 9.7s 成功，短视频仍超时。
+- 代码审查定位：
+  1. `scanScript` 对 `/storage/emulated/0/Android/data` 整棵树做 `-maxdepth 5 -path '*/cache/*'` find，`-path` 只过滤结果不阻止遍历，FUSE 上枚举全部应用数据/媒体元数据会卡满 90s（重试命中页缓存后才降到秒级）。
+  2. `videoScript` 对所有候选缓存根做一次无深度上限 find，且 `adgod_rm_list` 只有在整个列表处理完才输出统计；中途被 90s 杀掉时既无部分统计也无已完成进度。
+  3. 超时返回的 `Result.out` 已包含被终止前的 stdout，但脚本此前没有任何增量输出；UI 也只在超时分支显示超时文案，没有利用部分结果。
+- 本轮未引入外部代码，按工单要求实现扫描分片/增量、单根有界 find、超时前输出部分结果并补超时回归。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `deadlineInit(70)`：scan/dy 脚本启动即计算并导出 `ADGOD_DEADLINE`（支持环境变量覆盖），每根/每批前检查，到期置 `adgod_expired` 并优雅收尾输出“已达单次时间预算，已返回部分结果，剩余项目下次继续”，不再撞 90s 超时。
+  - 新增 `adgod_timeout`（有 timeout 用 timeout，否则直跑）与 `adgod_progress_flush`/`adgod_scan_flush` 增量累加助手；`tailFilesAccum` 直接输出累计 n/b，避免重复求和。
+  - `scanScript`：Android/data 不再全树 find，改为只枚举一级应用目录下 `cache`/`code_cache`/`files/cache`，每 16 个缓存根一批 `adgod_timeout 10 find -maxdepth 4` 并立即 `adgod_rm_list` + 累加进度；公共目录合并 find 也加 10s 超时与 `-maxdepth 4`；到期前结束。
+  - `videoScript`：改为逐缓存根 `adgod_timeout 10 find -maxdepth 8`，每个根扫描完立即处理并累加，deadline 到期停止剩余根。
+  - `rmListBatchBody`（预估/删除）与 `trashMoveBatchBody`：新增 `rmDeadlineGuardSh()`，在设置了 `ADGOD_DEADLINE` 时每批先检查 stop 文件/到期时间，到期快速退出；每批完成的 n/b 同时写入结果文件并即时打印 `PARTIAL=n|b` 进度行（无 deadline 的任务保持零额外 date 调用）。
+  - `adgod_rm_list`：预估/删除/回收站三路通过 `ADGOD_RM_TMP`/`ADGOD_RM_RES` 环境变量把结果写回 R，stdout 专用于实时 PARTIAL 进度（不再等整表结束）。
+  - 新增 `PARTIAL_PATTERN` 与 `parsePartialStats(text)`：汇总 `PARTIAL=n|b`，溢出仍走 saturatingAdd。
+- `MainActivity.kt` `runAsync`：`countStats` 且 `r.timeout` 时优先用 `parsePartialStats(body)`（无结果再回退 `parseStats`），超时文案后追加“（已处理 N 项，释放 X）”，保留原超时文案前缀；超时仍累计部分统计。
+- 测试：`tools/test_cleanup_perf.py` 新增 round261 四项：scan 仅枚举 cache 子树且拒绝 `-path '*/cache/*'` 全树 find（find 调用为公共目录 + 具体 cache 根、非 cache 文件不触碰）；scan 假时钟递增 25s 触发 deadline 仅处理公共目录后返回 `PARTIAL=1|100`/预算提示/`STAT=1|100` 且 cache 文件保留；dy 假时钟 deadline 仅处理首个缓存根后部分返回、第二根保留；dy 正常多根运行输出 PARTIAL 进度且计数和等于最终 STAT；并更新原 dy 合并 find 断言为 4 个分根 find。`tools/test_core_logic.py` 新增 `parsePartialStats`（含空/非法/溢出）与 MainActivity 部分结果文案断言，Java 夹具增加 parsepartialstats 模式。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 167、core_logic 60、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地假时钟超时回归：scan/dy 均在预算到期前正常返回部分结果与进度行，退出码 0（不再 -99）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 262 轮候选：把 deadline/PARTIAL 机制同样用于常见耗时任务（app/system/trash1/emptydir 等）与 `adgod_rmdir_list`/`adgod_mv_list`；或把 scan/dy 的 `maxdepth` 与批量根数做成可配置，继续压缩扫描面。

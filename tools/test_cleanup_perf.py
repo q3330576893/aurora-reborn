@@ -1414,7 +1414,8 @@ class CleanupPerfTest(CleanerSandboxTest):
                   self.user0 / pkg / "cache" / "v3",
                   self.user_de / pkg / "cache" / "v4"):
             self.assertFalse(p.exists())
-        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
+        # 每个存在的缓存根单独有界 find（分根增量，避免单次全树 find 超时）。
+        self.assertEqual(len(self.find_calls(log)), 4, self.find_calls(log))
 
     def test_im_wx_qq_merged_find_and_micromsg_special(self):
         # qq: two packages, all four candidate roots per package, single find.
@@ -4795,6 +4796,115 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines()
         self.assertEqual(sum(1 for l in calls if l.startswith("base64 -d")), 3, calls)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
+    def _incrementing_date_wrapper(self, start=1000, step=25):
+        import shutil
+        bindir, log = self.wrappers("date")
+        real = shutil.which("date")
+        counter = self.root / "clock"
+        counter.write_text(str(start - step))
+        wrapper = bindir / "date"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'date %s\\n' \"$*\" >> '{log}'\n"
+            "case \"$1\" in\n"
+            "  +%s)\n"
+            f"    n=$(cat '{counter}'); n=$((n+{step})); printf '%s' \"$n\" > '{counter}'; printf '%s\\n' \"$n\";;\n"
+            f"  *) exec '{real}' \"$@\";;\n"
+            "esac\n"
+        )
+        wrapper.chmod(0o755)
+        return bindir, log
+
+    def test_round261_scan_avoids_whole_android_data_tree(self):
+        script = self.export("script", "scan")
+        self.assertNotIn("-path '*/cache/*'", script)
+        self.assertIn('for adgod_ad in ', script)
+        self.assertIn('for adgod_ac in "$adgod_ad/cache" "$adgod_ad/code_cache" "$adgod_ad/files/cache"', script)
+        self.assertIn('adgod_timeout 10 find', script)
+        self.assertIn('adgod_scan_flush', script)
+        self.assertIn('adgod_deadline', script.lower())
+
+        (self.sd / ".cache").mkdir()
+        (self.sd / ".cache" / "common.tmp").write_bytes(b"c" * 40)
+        cache = self.sd / "Android" / "data" / "com.app" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "hit.tmp").write_bytes(b"h" * 60)
+        files = self.sd / "Android" / "data" / "com.app" / "files"
+        files.mkdir(parents=True)
+        (files / "keep.tmp").write_bytes(b"k" * 80)
+        self._incrementing_date_wrapper(start=1000000000, step=1)
+        bindir, log = self.wrappers("find")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|100", result.stdout)
+        self.assertFalse((self.sd / ".cache" / "common.tmp").exists())
+        self.assertFalse((cache / "hit.tmp").exists())
+        self.assertTrue((files / "keep.tmp").exists())
+        calls = self.find_calls(log)
+        self.assertEqual(len(calls), 2, calls)
+        self.assertTrue(any("Android/data/com.app/cache" in c for c in calls), calls)
+        self.assertFalse(any(c.startswith(f"find {self.sd}/Android/data ") for c in calls), calls)
+
+    def test_round261_scan_deadline_returns_partial_progress(self):
+        script = self.export("script", "scan")
+        (self.sd / ".cache").mkdir()
+        (self.sd / ".cache" / "a.tmp").write_bytes(b"a" * 100)
+        cache = self.sd / "Android" / "data" / "com.app" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "b.tmp").write_bytes(b"b" * 100)
+        bindir, log = self._incrementing_date_wrapper(start=1000, step=25)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PARTIAL=1|100", result.stdout)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", result.stdout)
+        self.assertIn("STAT=1|100", result.stdout)
+        self.assertFalse((self.sd / ".cache" / "a.tmp").exists())
+        self.assertTrue((cache / "b.tmp").exists())
+        self.assertLess(result.stdout.index("PARTIAL="), result.stdout.index("STAT="))
+
+    def test_round261_video_deadline_returns_partial_progress(self):
+        script = self.export("script", "dy")
+        pkg = "com.ss.android.ugc.aweme"
+        ext = self.sd / "Android" / "data" / pkg / "cache"
+        ext.mkdir(parents=True)
+        (ext / "v1").write_bytes(b"1" * 100)
+        internal = self.user0 / pkg / "cache"
+        internal.mkdir(parents=True)
+        (internal / "v3").write_bytes(b"3" * 300)
+        self.assertIn("-maxdepth 8", script)
+        self.assertIn("adgod_timeout 10 find", script)
+        bindir, log = self._incrementing_date_wrapper(start=1000, step=25)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PARTIAL=1|100", result.stdout)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", result.stdout)
+        self.assertIn("STAT=1|100", result.stdout)
+        self.assertFalse((ext / "v1").exists())
+        self.assertTrue((internal / "v3").exists())
+
+    def test_round261_incremental_progress_and_partial_lines(self):
+        script = self.export("script", "dy")
+        pkg = "com.ss.android.ugc.aweme"
+        base = self.sd / "Android" / "data" / pkg
+        (base / "cache").mkdir(parents=True)
+        (base / "files" / "cache").mkdir(parents=True)
+        (base / "cache" / "v1").write_bytes(b"1" * 100)
+        (base / "files" / "cache" / "v2").write_bytes(b"2" * 200)
+        (self.user0 / pkg / "cache").mkdir(parents=True)
+        (self.user0 / pkg / "cache" / "v3").write_bytes(b"3" * 300)
+        (self.user_de / pkg / "cache").mkdir(parents=True)
+        (self.user_de / pkg / "cache" / "v4").write_bytes(b"4" * 400)
+        bindir, log = self.wrappers("find")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=4|1000", result.stdout)
+        partials = [l for l in result.stdout.splitlines() if l.startswith("PARTIAL=")]
+        self.assertGreaterEqual(len(partials), 4, partials)
+        self.assertEqual(sum(int(l.split("=", 1)[1].split("|")[0]) for l in partials), 4)
+        self.assertLess(result.stdout.rindex("PARTIAL="), result.stdout.index("STAT=4|1000"))
+        self.assertEqual(result.stdout.count("已达单次时间预算"), 0)
 
 
 if __name__ == "__main__":

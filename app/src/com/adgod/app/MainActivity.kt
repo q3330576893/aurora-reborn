@@ -726,7 +726,14 @@ class AppState(private val activity: ComponentActivity) {
                 return@Thread
             }
             val body = r.combined().trim()
-            val stats = if (countStats) Cleaner.parseStats(body) else null
+            val stats = if (countStats) {
+                if (r.timeout) {
+                    val partial = Cleaner.parsePartialStats(body)
+                    if (partial[0] > 0 || partial[1] > 0) partial else Cleaner.parseStats(body)
+                } else {
+                    Cleaner.parseStats(body)
+                }
+            } else null
             val elapsed = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(0L)
             val ok = r.ok() && !r.truncated
             val status = when {
@@ -743,7 +750,8 @@ class AppState(private val activity: ComponentActivity) {
             }
             val generation = writeLogEntry(end, body)
             val summary = when {
-                r.timeout -> "$label：执行超时，请查看日志"
+                r.timeout -> "$label：执行超时，请查看日志" +
+                    (if (stats != null && (stats[0] > 0 || stats[1] > 0)) "（已处理 ${stats[0]} 项，释放 ${human(stats[1])}）" else "")
                 !r.ok() -> "$label：执行失败，请查看日志"
                 r.truncated -> "$label：输出不完整，请查看日志"
                 stats != null -> "$label：处理 ${stats[0]} 项，释放 ${human(stats[1])}"

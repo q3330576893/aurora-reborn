@@ -153,6 +153,12 @@ public class LogicHarness {
     } else if ("parsestatsnull".equals(mode)) {
       long[] r = Cleaner.parseStats(null);
       System.out.print(r[0] + "|" + r[1]);
+    } else if ("parsepartialstats".equals(mode)) {
+      long[] r = Cleaner.parsePartialStats(unb64(args[1]));
+      System.out.print(r[0] + "|" + r[1]);
+    } else if ("parsepartialstatsnull".equals(mode)) {
+      long[] r = Cleaner.parsePartialStats(null);
+      System.out.print(r[0] + "|" + r[1]);
     } else if ("val".equals(mode)) {
       System.out.print(esc((String) call("val", new Class<?>[]{String.class, String.class},
           unb64(args[1]), unb64(args[2]))));
@@ -502,6 +508,18 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(self.java("parsestatsnull"), "0|0")
         for text, expected in cases:
             self.assertEqual(self.java("parsestats", b64(text)), expected, repr(text))
+
+    def test_parse_partial_stats_progress_and_timeout_ui(self):
+        self.assertEqual(self.java("parsepartialstatsnull"), "0|0")
+        text = ("PARTIAL=3|100\nPARTIAL=2|50\n  PARTIAL=0|0 \n"
+                "STAT=5|150\nBADPARTIAL=9|9\nPARTIAL=abc|1\nPARTIAL=1|x\n")
+        self.assertEqual(self.java("parsepartialstats", b64(text)), "5|150")
+        huge = ("PARTIAL=1|9223372036854775807\nPARTIAL=1|10\n")
+        self.assertEqual(self.java("parsepartialstats", b64(huge)), f"2|{2**63 - 1}")
+        run_async = extract_fun_body(MAIN.read_text(), "runAsync")
+        self.assertIn("val partial = Cleaner.parsePartialStats(body)", run_async)
+        self.assertIn("已处理 ${stats[0]} 项，释放 ${human(stats[1])}", run_async)
+        self.assertIn("r.timeout -> \"$label：执行超时，请查看日志\"", run_async)
 
     def test_run_all_reports_child_failures_and_continues(self):
         failed_batch = self.java(

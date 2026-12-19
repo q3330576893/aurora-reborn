@@ -66,6 +66,9 @@ public final class Cleaner {
     private static final Pattern STAT_PATTERN =
             Pattern.compile("(?m)^[ \\t]*(?:STAT|EST)=([0-9]+)\\|([0-9]+)[ \\t\\r]*$");
 
+    private static final Pattern PARTIAL_PATTERN =
+            Pattern.compile("(?m)^[ \\t]*PARTIAL=([0-9]+)\\|([0-9]+)[ \\t\\r]*$");
+
     private static final String APP_DATA_BASES =
             "if [ -d /data/user/0 ]; then bases='/data/user/0 /data/user_de/0'; else bases='/data/data'; fi; ";
 
@@ -157,6 +160,22 @@ public final class Cleaner {
         long n = 0, b = 0;
         if (text == null) return new long[]{0, 0};
         Matcher m = STAT_PATTERN.matcher(text);
+        while (m.find()) {
+            try {
+                long dn = Long.parseLong(m.group(1));
+                long db = Long.parseLong(m.group(2));
+                n = saturatingAdd(n, dn);
+                b = saturatingAdd(b, db);
+            } catch (Throwable ignored) {}
+        }
+        return new long[]{n, b};
+    }
+
+    /** 汇总超时前已完成的 PARTIAL=n|b 进度行，用于超时场景展示部分结果。 */
+    public static long[] parsePartialStats(String text) {
+        long n = 0, b = 0;
+        if (text == null) return new long[]{0, 0};
+        Matcher m = PARTIAL_PATTERN.matcher(text);
         while (m.find()) {
             try {
                 long dn = Long.parseLong(m.group(1));
@@ -398,9 +417,15 @@ public final class Cleaner {
      * 读取全部大小；输出行数等于参数个数时与位置参数对齐消费；有文件消失或 stat
      * 不支持批量/选项时回退旧逐文件口径，保证字节统计与删除结果不变。
      */
+    private static String rmDeadlineGuardSh() {
+        return "[ -z \"${ADGOD_DEADLINE:-}\" ] || { if [ -e \"$ADGOD_RM_TMP/stop\" ]; then exit 0; fi; "
+            + "adgod_dl_now=$(date +%s); if [ \"$adgod_dl_now\" -ge \"$ADGOD_DEADLINE\" ]; then : > \"$ADGOD_RM_TMP/stop\" 2>/dev/null; exit 0; fi; }; ";
+    }
+
     private static String rmListBatchBody(boolean estimate) {
         if (estimate) {
-            return "adgod_on=0; adgod_ob=0; adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_n=$#; adgod_bok=0; "
+            return rmDeadlineGuardSh()
+                + "adgod_on=0; adgod_ob=0; adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_n=$#; adgod_bok=0; "
                 + "stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "
                 + "adgod_sn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_sn=$((adgod_sn+1)); done < \"$adgod_sf\"; "
                 + "case \"$adgod_sn\" in ''|*[!0-9]*) adgod_sn=0;; esac; "
@@ -411,7 +436,7 @@ public final class Cleaner {
                 + "else for f in \"$@\"; do [ -f \"$f\" ] || continue; " + SKIP_CASE
                 +   "adgod_sz=$(stat -c %s \"$f\" 2>/dev/null) || adgod_sz=$(wc -c < \"$f\" 2>/dev/null) || adgod_sz=0; "
                 +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); done; fi; "
-                + "if [ \"$adgod_on\" -gt 0 ]; then printf \"%s %s\\n\" \"$adgod_on\" \"$adgod_ob\"; fi; "
+                + "if [ \"$adgod_on\" -gt 0 ]; then printf '%s %s\\n' \"$adgod_on\" \"$adgod_ob\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|%s\\n' \"$adgod_on\" \"$adgod_ob\"; fi; "
                 + "rm -f \"$adgod_sf\" 2>/dev/null; ";
         }
         return rmListDeleteBody();
@@ -423,7 +448,8 @@ public final class Cleaner {
      * （xargs 非零）则按索引回退逐项 rm -f，字节与计数口径与旧逐文件实现一致。
      */
     private static String rmListDeleteBody() {
-        return "adgod_on=0; adgod_ob=0; adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_pf=\"$ADGOD_RM_TMP/rm.$$\"; "
+        return rmDeadlineGuardSh()
+            + "adgod_on=0; adgod_ob=0; adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_pf=\"$ADGOD_RM_TMP/rm.$$\"; "
             + "adgod_mf=\"$ADGOD_RM_TMP/meta.$$\"; adgod_n=$#; adgod_bok=0; adgod_idx=0; "
             + "stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "
             + "adgod_sn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_sn=$((adgod_sn+1)); done < \"$adgod_sf\"; "
@@ -463,7 +489,7 @@ public final class Cleaner {
             +   "adgod_sz=$(stat -c %s \"$f\" 2>/dev/null) || adgod_sz=0; "
             +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "
             +   "if rm -f -- \"$f\" 2>/dev/null; then adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); fi; done; fi; "
-            + "if [ \"$adgod_on\" -gt 0 ]; then printf \"%s %s\\n\" \"$adgod_on\" \"$adgod_ob\"; fi; "
+            + "if [ \"$adgod_on\" -gt 0 ]; then printf '%s %s\\n' \"$adgod_on\" \"$adgod_ob\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|%s\\n' \"$adgod_on\" \"$adgod_ob\"; fi; "
             + "rm -f \"$adgod_sf\" \"$adgod_pf\" \"$adgod_mf\" 2>/dev/null; ";
     }
 
@@ -473,11 +499,12 @@ public final class Cleaner {
      * 回收站模式串行执行，避免并行写索引互相覆盖。
      */
     private static String trashMoveBatchBody() {
-        return "adgod_lock_index || exit 1; adgod_index_append_open || { adgod_unlock_index; exit 1; }; adgod_on=0; adgod_batch_on=0; adgod_tb=\"$ADGOD_INDEX_DIR/.work.$$.tb\"; adgod_bl='中'; if [ \"${#adgod_bl}\" = 3 ]; then ADGOD_BYTELEN=1; else ADGOD_BYTELEN=0; fi; export ADGOD_BYTELEN; if [ \"$#\" -gt 1 ] && [ \"${ADGOD_B64W:-0}\" = 1 ] && [ \"${ADGOD_BYTELEN:-0}\" = 1 ] && : > \"$adgod_tb.in\" 2>/dev/null && : > \"$adgod_tb.mk\" 2>/dev/null; then exec 7>> \"$adgod_tb.in\"; exec 8>> \"$adgod_tb.mk\"; adgod_batch_on=1; i=0; adgod_stamp=''; adgod_groups=0; for f in \"$@\"; do adgod_ok=0; for adgod_once in 1; do [ -f \"$f\" ] || continue; "
+        return rmDeadlineGuardSh()
+            + "adgod_lock_index || exit 1; adgod_index_append_open || { adgod_unlock_index; exit 1; }; adgod_on=0; adgod_batch_on=0; adgod_tb=\"$ADGOD_INDEX_DIR/.work.$$.tb\"; adgod_bl='中'; if [ \"${#adgod_bl}\" = 3 ]; then ADGOD_BYTELEN=1; else ADGOD_BYTELEN=0; fi; export ADGOD_BYTELEN; if [ \"$#\" -gt 1 ] && [ \"${ADGOD_B64W:-0}\" = 1 ] && [ \"${ADGOD_BYTELEN:-0}\" = 1 ] && : > \"$adgod_tb.in\" 2>/dev/null && : > \"$adgod_tb.mk\" 2>/dev/null; then exec 7>> \"$adgod_tb.in\"; exec 8>> \"$adgod_tb.mk\"; adgod_batch_on=1; i=0; adgod_stamp=''; adgod_groups=0; for f in \"$@\"; do adgod_ok=0; for adgod_once in 1; do [ -f \"$f\" ] || continue; "
             + SKIP_CASE
             + "adgod_ok=1; done; if [ \"$adgod_ok\" != 1 ]; then printf '0\\n' >&8 2>/dev/null || adgod_batch_on=0; [ \"$adgod_batch_on\" = 1 ] || break; continue; fi; [ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); adgod_tbd=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; adgod_tbl=${#adgod_tbd}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); adgod_groups=$((adgod_groups + (adgod_tbl + adgod_tbpad) / 3)); printf '%s%*s' \"$adgod_tbd\" \"$adgod_tbpad\" '' >&7 2>/dev/null || { adgod_batch_on=0; break; }; adgod_tbl=${#f}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); adgod_groups=$((adgod_groups + (adgod_tbl + adgod_tbpad) / 3)); printf '%s%*s' \"$f\" \"$adgod_tbpad\" '' >&7 2>/dev/null || { adgod_batch_on=0; break; }; printf '1\\n' >&8 2>/dev/null || { adgod_batch_on=0; break; }; done; exec 7>&- 8>&-; if [ \"$adgod_batch_on\" = 1 ]; then if base64 -w 4 < \"$adgod_tb.in\" > \"$adgod_tb.raw\" 2>/dev/null; then adgod_line_count \"$adgod_tb.raw\"; adgod_ln=$ADGOD_LINE_COUNT; [ \"$adgod_ln\" = \"$adgod_groups\" ] || adgod_batch_on=0; else adgod_batch_on=0; fi; fi; fi; if [ \"$adgod_batch_on\" = 1 ]; then exec 5< \"$adgod_tb.raw\"; exec 6< \"$adgod_tb.mk\"; adgod_tb_dec() { adgod_tbl=${#1}; adgod_tbg=$(( (adgod_tbl + 2) / 3 )); adgod_tbe=''; adgod_tbok=1; while [ \"$adgod_tbg\" -gt 0 ]; do IFS= read -r adgod_bg <&5 || { adgod_tbok=0; break; }; [ \"${#adgod_bg}\" = 4 ] || { adgod_tbok=0; break; }; adgod_tbe=\"$adgod_tbe$adgod_bg\"; adgod_tbg=$((adgod_tbg-1)); done; if [ \"$adgod_tbok\" = 1 ] && [ \"$adgod_tbl\" -gt 0 ]; then adgod_brem=$((adgod_tbl % 3)); if [ \"$adgod_brem\" = 1 ]; then adgod_b64_pad1 \"$adgod_tbe\"; adgod_tbout=$ADGOD_B64_PAD; elif [ \"$adgod_brem\" = 2 ]; then adgod_b64_pad2 \"$adgod_tbe\"; adgod_tbout=$ADGOD_B64_PAD; else adgod_tbout=$adgod_tbe; fi; else adgod_tbok=0; fi; }; i=0; for f in \"$@\"; do adgod_elig=''; IFS= read -r adgod_elig <&6 || adgod_elig=''; [ \"$adgod_elig\" = 1 ] || continue; i=$((i+1)); adgod_tbd=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; adgod_tb_dec \"$adgod_tbd\"; if [ \"$adgod_tbok\" = 1 ]; then adgod_db64=$adgod_tbout; fi; adgod_tb_dec \"$f\"; if [ \"$adgod_tbok\" = 1 ]; then adgod_sb64=$adgod_tbout; else adgod_tbok=0; fi; if [ \"$adgod_tbok\" = 1 ] && adgod_trash_move_locked_b64 \"$f\" \"$adgod_tbd\" \"$adgod_db64\" \"$adgod_sb64\"; then adgod_on=$((adgod_on+1)); fi; done; exec 5<&-; exec 6<&-; else adgod_stamp=''; i=0; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
             + SKIP_CASE
-            + "[ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; if adgod_trash_move_locked \"$f\" \"$dest\"; then adgod_on=$((adgod_on+1)); fi; done; fi; rm -f \"$adgod_tb.in\" \"$adgod_tb.raw\" \"$adgod_tb.mk\" 2>/dev/null; if [ \"$adgod_on\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_on\"; fi; adgod_index_append_close; adgod_unlock_index";
+            + "[ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; if adgod_trash_move_locked \"$f\" \"$dest\"; then adgod_on=$((adgod_on+1)); fi; done; fi; rm -f \"$adgod_tb.in\" \"$adgod_tb.raw\" \"$adgod_tb.mk\" 2>/dev/null; if [ \"$adgod_on\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_on\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_on\"; fi; adgod_index_append_close; adgod_unlock_index";
     }
 
     private static String prelude(boolean trash) {
@@ -493,6 +520,9 @@ public final class Cleaner {
             + findPrintfProbeFunction()
             + tabVar()
             + "adgod_sumv() { adgod_n=0; adgod_b=0; while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; case \"$adgod_y\" in ''|*[!0-9]*) adgod_y=0;; esac; adgod_n=$((adgod_n+adgod_x)); adgod_b=$((adgod_b+adgod_y)); done < \"$1\" 2>/dev/null; ADGOD_SUM_N=$adgod_n; ADGOD_SUM_B=$adgod_b; }; "
+            + "adgod_timeout() { adgod_ts=$1; shift; if command -v timeout >/dev/null 2>&1; then timeout \"$adgod_ts\" \"$@\"; else \"$@\"; fi; }; "
+            + "adgod_progress_flush() { if [ -s \"$R\" ]; then adgod_sumv \"$R\"; n=$((n+ADGOD_SUM_N)); b=$((b+ADGOD_SUM_B)); : > \"$R\"; fi; : > \"$L\"; }; "
+            + "adgod_scan_flush() { if [ -s \"$L\" ]; then adgod_rm_list \"$L\" \"$R\"; fi; adgod_progress_flush; }; "
             + "adgod_countv() { if [ -s \"$1\" ]; then adgod_cc=$(tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c); ADGOD_COUNT=${adgod_cc##* }; else ADGOD_COUNT=0; fi; }; "
             + "adgod_sum_count() { adgod_sc=0; if [ -r \"$1\" ]; then while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; adgod_sc=$((adgod_sc+adgod_x)); done < \"$1\"; fi; ADGOD_COUNT_SUM=$adgod_sc; }; "
             + "adgod_rm_list() { adgod_l=$1; adgod_r=$2; [ -s \"$adgod_l\" ] || return 0; "
@@ -500,14 +530,14 @@ public final class Cleaner {
             +       "if [ -z \"${ADGOD_XARGS_P:-}\" ]; then if printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then ADGOD_XARGS_P=1; else ADGOD_XARGS_P=0; fi; fi; "
             +       "[ \"$ADGOD_XARGS_P\" = 1 ] && adgod_p='-P 4'; fi; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then "
-            +     "ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 $adgod_p sh -c " + q(rmListBatchBody(true))
-            +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; return 0; "
+            +     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 $adgod_p sh -c " + q(rmListBatchBody(true))
+            +     " sh < \"$adgod_l\" 2>/dev/null; return 0; "
             +   "fi; "
-            +   "if [ \"$ADGOD_TRASH\" = 1 ]; then xargs -0 -n 256 $adgod_p sh -c "
+            +   "if [ \"$ADGOD_TRASH\" = 1 ]; then ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 $adgod_p sh -c "
             +     q((trash ? trashShellFunctions() : "") + trashMoveBatchBody())
-            +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; "
-            +   "else ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 $adgod_p sh -c " + q(rmListBatchBody(false))
-            +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; fi; "
+            +     " sh < \"$adgod_l\" 2>/dev/null; "
+            +   "else ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 $adgod_p sh -c " + q(rmListBatchBody(false))
+            +     " sh < \"$adgod_l\" 2>/dev/null; fi; "
             + "}; "
             + "adgod_rmdir_list() { ADGOD_LIST_COUNT=0; adgod_l=$1; [ -s \"$adgod_l\" ] || return 0; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then xargs -0 -n 256 sh -c 'adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
@@ -1162,6 +1192,16 @@ public final class Cleaner {
              + "echo \"清理 $n 个文件, $b 字节\"; echo \"STAT=$n|$b\"";
     }
 
+    /** 扫描/清理的时间预算：环境变量可覆盖（便于超时场景回归）。 */
+    private static String deadlineInit(int budgetSec) {
+        return "ADGOD_DEADLINE=${ADGOD_DEADLINE:-$(( $(date +%s) + " + budgetSec + " ))}; export ADGOD_DEADLINE; adgod_expired=0; ";
+    }
+
+    /** 已按进度分次累加 n/b 的收尾，不再重复求和整个 R。 */
+    private static String tailFilesAccum() {
+        return "adgod_progress_flush; rm -rf \"$T\"; echo \"清理 $n 个文件, $b 字节\"; echo \"STAT=$n|$b\"";
+    }
+
     /** 路径是否落在 Android/data 的专用 cache / files/cache 子树内。 */
     private static boolean isAndroidDataCacheRoot(String p) {
         String prefix = SD + "/Android/data/";
@@ -1333,16 +1373,26 @@ public final class Cleaner {
 
     private static String scanScript() {
         StringBuilder sb = new StringBuilder();
-        sb.append(head("碎片文件清理")).append(tmpInit());
-        // 公共目录合并为一次 find：缺失目录只打印 stderr 并继续其余路径；
-        // -maxdepth/-mindepth 深度按各路径根独立计算（toybox find 语义），谓词对每个
-        // 路径一致。-mindepth 1 排除同名普通文件根，等价于旧 [ -d ] 过滤。
-        sb.append("find ");
+        sb.append(head("碎片文件清理")).append(tmpInit()).append(deadlineInit(70));
+        // 公共目录：有界深度合并为一次 find（带超时），缺失目录只报 stderr，-mindepth 1 排除同名文件根。
+        sb.append("if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; else adgod_timeout 10 find ");
         for (String d : COMMON_SCAN_DIRS) sb.append(q(d)).append(" ");
-        sb.append("-mindepth 1 -maxdepth 4 -type f ").append(SCAN_EXPR).append("-print0 >> \"$L\" 2>/dev/null; ");
-        sb.append("[ -d ").append(q(SD + "/Android/data")).append(" ] && find ").append(q(SD + "/Android/data"))
-          .append(" -maxdepth 5 -type f -path '*/cache/*' ").append(SCAN_EXPR).append(" -print0 >> \"$L\" 2>/dev/null; ");
-        sb.append("adgod_rm_list \"$L\" \"$R\"; ").append(tailFiles());
+        sb.append("-mindepth 1 -maxdepth 4 -type f ").append(SCAN_EXPR).append("-print0 >> \"$L\" 2>/dev/null; adgod_scan_flush; fi; ");
+        // Android/data 不再全树遍历：只枚举一级应用目录下的 cache/code_cache/files/cache，
+        // 每 16 个 cache 根一批 find 并立即处理/输出进度，避免全盘 find 卡死。
+        sb.append("set --; adgod_ad_stop=0; for adgod_ad in ").append(q(SD + "/Android/data")).append("/*; do ");
+        sb.append("[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; ");
+        sb.append("for adgod_ac in \"$adgod_ad/cache\" \"$adgod_ad/code_cache\" \"$adgod_ad/files/cache\"; do ");
+        sb.append("[ -d \"$adgod_ac\" ] && [ ! -L \"$adgod_ac\" ] || continue; ");
+        sb.append("if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_ad_stop=1; break; fi; ");
+        sb.append("set -- \"$@\" \"$adgod_ac\"; ");
+        sb.append("if [ \"$#\" -ge 16 ]; then adgod_timeout 10 find \"$@\" -mindepth 1 -maxdepth 4 -type f ")
+          .append(SCAN_EXPR).append("-print0 >> \"$L\" 2>/dev/null; adgod_scan_flush; set --; fi; ");
+        sb.append("done; [ \"$adgod_ad_stop\" = 1 ] && break; done; ");
+        sb.append("if [ \"$adgod_ad_stop\" != 1 ] && [ \"$#\" -gt 0 ]; then adgod_timeout 10 find \"$@\" -mindepth 1 -maxdepth 4 -type f ")
+          .append(SCAN_EXPR).append("-print0 >> \"$L\" 2>/dev/null; adgod_scan_flush; fi; ");
+        sb.append("if [ \"$adgod_expired\" = 1 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; ");
+        sb.append(tailFilesAccum());
         return sb.toString();
     }
 
@@ -1513,12 +1563,16 @@ public final class Cleaner {
                 "com.xingin.xhs"
         };
         StringBuilder sb = new StringBuilder();
-        sb.append(head("短视频缓存清理")).append(tmpInit());
+        sb.append(head("短视频缓存清理")).append(tmpInit()).append(deadlineInit(70));
         sb.append(APP_DATA_BASES);
-        // 同 imScript：全部候选路径累积为一次 find（外部路径常量 + $bases 运行期拼接）。
         appendPackageCacheDirs(sb, pkgs, false);
-        sb.append("find $adgod_dirs -mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
-        sb.append("adgod_rm_list \"$L\" \"$R\"; ").append(tailFiles());
+        // 分根增量扫描：每个缓存根单独 find（限深度+超时）并立即处理，边扫边删边出进度。
+        sb.append("adgod_vstop=0; for adgod_vd in $adgod_dirs; do [ -d \"$adgod_vd\" ] || continue; ");
+        sb.append("if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_vstop=1; break; fi; ");
+        sb.append("adgod_timeout 10 find \"$adgod_vd\" -mindepth 1 -maxdepth 8 -type f -print0 >> \"$L\" 2>/dev/null; ");
+        sb.append("adgod_scan_flush; done; ");
+        sb.append("if [ \"$adgod_expired\" = 1 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; ");
+        sb.append(tailFilesAccum());
         return sb.toString();
     }
 
