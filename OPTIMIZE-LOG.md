@@ -7192,3 +7192,31 @@
 ### 后续
 
 - 第 275 轮候选：批量/estimate 脚本的 `estimateScript` 同样把 N 份前奏拼接（预估批量可复用同一共享前奏思路）；或继续 `rmListBatchBody`/worker 载荷、`selectionFind` 整盘超时；也可转向玻璃渲染或定时后台主题轮换。
+
+## 第 275 轮（2026-12-19）— 主题 Cleaner：`adgod_rm_list` 按前奏变体特化，剔除不可达分支的 worker 载荷
+
+### 调研
+
+- `prelude(false)` 恒设 `ADGOD_TRASH=0`、`prelude(true)` 恒设 `ADGOD_TRASH=1`；脚本内没有任何地方再改写 `ADGOD_TRASH`，而 `adgod_rm_list` 仍同时内嵌两条分支的 xargs worker 字符串：
+  - 非回收站脚本（含默认 `回收站=0`、全部分析/勾选/预估脚本）内嵌 `trashCoreFunctions + trashMoveBatchBody` 约 12.7KB 的回收站移动 worker（永不可达）；
+  - 回收站脚本内嵌非回收站 `rmListBatchBody(false)` 约 12.0KB（永不可达）。
+- 另外回收站分支里 `adgod_p` 恒为空（`[ "$ADGOD_TRASH" != 1 ]` 为假），连带 `-P 4` 能力探测也是死代码。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `prelude(boolean trash)`：
+  - `adgod_rm_list` 只生成该变体可达的删除分支：回收站使用 `trashCoreFunctions() + trashMoveBatchBody()`，非回收站使用 `rmListBatchBody(false)`；预估分支保留在两边（非回收站带 `$adgod_p`，回收站不带，与旧行为一致）。
+  - 非回收站变体无条件计算 `adgod_p`/`-P 4` 探测；回收站变体不再生成该探测与 `ADGOD_TRASH` 判断。函数名、`adgod_l/adgod_r` 约定与统计/回退口径不变。
+- 测试 `tools/test_cleanup_perf.py` 新增 `test_round275_rm_list_specialized_per_trash_variant`：
+  - 静态断言两种配置的 `script`/`estimate`/`delete` 脚本不再含 `if [ "$ADGOD_TRASH"`，非回收站变体含 `adgod_mf="$ADGOD_RM_TMP/meta.$$"`/`-P 4` 不含 `adgod_trash_move_locked_b64`，回收站变体反之；单项脚本上限 46KB/86KB。
+  - 动态验证非回收站直接删除（不入回收站）、回收站入索引（V2 原路径 Base64 匹配）、预估不删除且 `STAT` 正确。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 185、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（真实 `Cleaner.java` 导出，前后对比）：`回收站=0` 每项脚本 56,290→43,568 / 57,977→45,255（-12,722 字节，约 -22%）；`回收站=1` 每项 95,988→84,003 / 97,675→85,690（-11,985 字节，约 -12%）；`trash1`/`thumbclean`/`empty` 同等幅度。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 276 轮候选：`adgod_rmdir_list`/`adgod_mv_list` 同样按模式特化（勾选/预估里 `WHITE_SKIP_CASE` 等大块仅在需要时注入）；或看 `ADGOD_EST` 在回收站变体中的可达性；也可转向玻璃渲染/定时后台/UI 主题轮换。

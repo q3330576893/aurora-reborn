@@ -5588,5 +5588,71 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue((self.sd / ".thumbnails" / "t0.png").exists())
 
 
+    def test_round275_rm_list_specialized_per_trash_variant(self):
+        # prelude(false) 恒设 ADGOD_TRASH=0、prelude(true) 恒设 ADGOD_TRASH=1，
+        # adgod_rm_list 不再同时携带两种模式的 worker（回收站移动 worker 约 12KB）。
+        import base64 as _b64
+        marker_trash = "adgod_trash_move_locked_b64"
+        marker_rm = 'adgod_mf="$ADGOD_RM_TMP/meta.$$"'
+        check = 'if [ "$ADGOD_TRASH"'
+        self.write_cfg("config.md", "回收站=0\n")
+        plain = self.export("script", "scan")
+        self.assertNotIn(check, plain)
+        self.assertNotIn(marker_trash, plain)
+        self.assertIn(marker_rm, plain)
+        self.assertIn("adgod_p='-P 4'", plain)
+        self.assertLess(len(plain), 46000)
+        self.write_cfg("config.md", "回收站=1\n")
+        trash = self.export("script", "scan")
+        self.assertNotIn(check, trash)
+        self.assertIn(marker_trash, trash)
+        self.assertNotIn(marker_rm, trash)
+        self.assertNotIn("adgod_p='-P 4'", trash)
+        self.assertLess(len(trash), 86000)
+        # 预估与勾选删除随配置分派到对应变体。
+        self.write_cfg("config.md", "回收站=0\n")
+        est = self.export("estimate", "scan")
+        self.assertNotIn(marker_trash, est)
+        self.assertIn(marker_rm, est)
+        self.assertIn("adgod_p='-P 4'", est)
+        del_plain = self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")
+        self.assertNotIn(marker_trash, del_plain)
+        self.assertIn(marker_rm, del_plain)
+        self.write_cfg("config.md", "回收站=1\n")
+        del_trash = self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")
+        self.assertIn(marker_trash, del_trash)
+        self.assertNotIn(marker_rm, del_trash)
+
+        # 行为不变：非回收站直接删除、回收站入索引、预估不删除。
+        (self.sd / "tmp").mkdir(parents=True, exist_ok=True)
+        f1 = self.sd / "tmp" / "a.tmp"
+        f1.write_bytes(b"a" * 10)
+        self.write_cfg("config.md", "回收站=0\n")
+        r1 = self.run_script(self.export("script", "scan"))
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertFalse(f1.exists())
+        self.assertIn("STAT=1|10", r1.stdout)
+        self.assertFalse((self.sd / ".adgod-trash").exists())
+
+        f2 = self.sd / "tmp" / "b.tmp"
+        f2.write_bytes(b"b" * 20)
+        self.write_cfg("config.md", "回收站=1\n")
+        r2 = self.run_script(self.export("script", "scan"))
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertFalse(f2.exists())
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 1, records)
+        self.assertEqual(_b64.b64decode(records[0].split("\t")[2]).decode(), str(f2))
+
+        f3 = self.sd / "tmp" / "c.tmp"
+        f3.write_bytes(b"c" * 30)
+        self.write_cfg("config.md", "回收站=0\n")
+        r3 = self.run_script(self.export("estimate", "scan"))
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        self.assertTrue(f3.exists())
+        self.assertIn("STAT=1|30", r3.stdout)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

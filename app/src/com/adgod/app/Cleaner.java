@@ -574,19 +574,26 @@ public final class Cleaner {
             + "adgod_scan_flush() { if [ -s \"$L\" ]; then adgod_rm_list \"$L\" \"$R\"; fi; adgod_progress_flush; }; "
             + "adgod_countv() { if [ -s \"$1\" ]; then adgod_cc=$(tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c); ADGOD_COUNT=${adgod_cc##* }; else ADGOD_COUNT=0; fi; }; "
             + "adgod_sum_count() { adgod_sc=0; if [ -r \"$1\" ]; then while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; adgod_sc=$((adgod_sc+adgod_x)); done < \"$1\"; fi; ADGOD_COUNT_SUM=$adgod_sc; }; "
+            // adgod_rm_list 按前奏变体只生成实际可达的删除分支：
+            // prelude(false) 恒设 ADGOD_TRASH=0，prelude(true) 恒设 ADGOD_TRASH=1，
+            // 另一个分支永不可达（回收站移动 worker 约 28KB），不再注入。
             + "adgod_rm_list() { adgod_l=$1; adgod_r=$2; [ -s \"$adgod_l\" ] || return 0; "
-            +   "adgod_p=''; if [ \"$ADGOD_TRASH\" != 1 ]; then "
+            +   (trash ? ""
+            :   "adgod_p=''; "
             +       "if [ -z \"${ADGOD_XARGS_P:-}\" ]; then if printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then ADGOD_XARGS_P=1; else ADGOD_XARGS_P=0; fi; fi; "
-            +       "[ \"$ADGOD_XARGS_P\" = 1 ] && adgod_p='-P 4'; fi; "
+            +       "[ \"$ADGOD_XARGS_P\" = 1 ] && adgod_p='-P 4'; ")
             +   "if [ \"$ADGOD_EST\" = 1 ]; then "
-            +     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 $adgod_p sh -c " + q(rmListBatchBody(true))
+            +     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 "
+            +     (trash ? "" : "$adgod_p ") + "sh -c " + q(rmListBatchBody(true))
             +     " sh < \"$adgod_l\" 2>/dev/null; return 0; "
             +   "fi; "
-            +   "if [ \"$ADGOD_TRASH\" = 1 ]; then ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 $adgod_p sh -c "
-            +     q((trash ? trashCoreFunctions() : "") + trashMoveBatchBody())
-            +     " sh < \"$adgod_l\" 2>/dev/null; "
-            +   "else ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 $adgod_p sh -c " + q(rmListBatchBody(false))
-            +     " sh < \"$adgod_l\" 2>/dev/null; fi; "
+            +   (trash
+            ?     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 sh -c "
+            +       q(trashCoreFunctions() + trashMoveBatchBody())
+            +       " sh < \"$adgod_l\" 2>/dev/null; "
+            :     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 $adgod_p sh -c "
+            +       q(rmListBatchBody(false))
+            +       " sh < \"$adgod_l\" 2>/dev/null; ")
             + "}; "
             + "adgod_rmdir_list() { ADGOD_LIST_COUNT=0; adgod_l=$1; [ -s \"$adgod_l\" ] || return 0; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + "adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
