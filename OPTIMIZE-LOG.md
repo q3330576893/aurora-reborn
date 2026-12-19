@@ -7150,3 +7150,16 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 274 轮（2026-12-19）— 主题 E：配置行拆分与 CR 去除单遍合并
+
+### 改动
+
+1. **`Cleaner.configLines` 改为单遍扫描**
+   - 拆行与 CR 去除合并，避免 `substring` + `String.replace` 的整串扫描与中间字符串；语义不变（保留行尾空行）。
+2. **`Cleaner.norm` 已在未提交半成品中改为无重复 `endsWith`/`substring` 扫描**
+   - 与本轮一并提交。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。

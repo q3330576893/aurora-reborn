@@ -1766,16 +1766,17 @@ public final class Cleaner {
     private static java.util.List<String> configLines(String text) {
         java.util.ArrayList<String> lines = new java.util.ArrayList<String>();
         if (text == null) return lines;
+        // 单遍扫描：拆行与去掉 CR 合并，避免 substring + replace 的整串扫描与中间字符串。
         int len = text.length();
-        int start = 0;
-        while (start <= len) {
-            int end = text.indexOf('\n', start);
-            if (end < 0) end = len;
-            String line = text.substring(start, end);
-            if (line.indexOf('\r') >= 0) line = line.replace("\r", "");
-            lines.add(line);
-            if (end == len) break;
-            start = end + 1;
+        StringBuilder cur = new StringBuilder();
+        for (int i = 0; i <= len; i++) {
+            char c = (i < len) ? text.charAt(i) : '\n';
+            if (c == '\n') {
+                lines.add(cur.toString());
+                cur.setLength(0);
+            } else if (c != '\r') {
+                cur.append(c);
+            }
         }
         return lines;
     }
@@ -1915,8 +1916,9 @@ public final class Cleaner {
 
     private static String norm(String p) {
         String s = p.trim();
-        while (s.endsWith("/") && s.length() > 1) s = s.substring(0, s.length() - 1);
-        return s;
+        int end = s.length();
+        while (end > 1 && s.charAt(end - 1) == '/') end--;
+        return end == s.length() ? s : s.substring(0, end);
     }
 
     private static String escape(String s) {
