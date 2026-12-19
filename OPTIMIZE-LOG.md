@@ -4836,3 +4836,26 @@
 ### 后续
 
 - 第 178 轮候选：`formatDuration` 同类去 `String.format`、回收站恢复/列表剩余 fork 减少、或 `LiquidDock` 绘制热路径分配。
+
+## 第 178 轮（2026-12-19）— 主题 A：纯 shell Base64 解码改为单次写入
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round178/launch.sh`）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额仍不可用；主代理完成。
+- 第 171 轮 `adgod_b64_dec` 每解出一个 4 字符组就 `printf '%b' ... >> "$adgod_bo"`，每个组都重新打开/追加输出文件；长路径（回收站索引、勾选协议、存储排名共用）会有大量 open/write 系统调用。
+
+### 改动
+
+- `Cleaner.java` `base64DecodeFunction()`：
+  - 解码循环中把各组八进制转义文本累积到 `adgod_out`（变量里是 ASCII 反斜杠+数字，不含 NUL），循环结束后一次 `printf '%b' "$adgod_out" > "$adgod_bo"` 写出全部字节；空输入也会创建空目标文件，写入失败仍返回 1。
+- 测试 `tools/test_core_logic.py`：
+  - 新增 round178：断言协议函数使用 `adgod_out` 累积和单次重定向写入、不再对 `adgod_e` 逐组追加重定向；行为上解码 4098 字节含 NUL/换行/TAB/高位字节数据并逐字节比对，另验证空输入会覆盖旧文件为空。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（core_logic 42、battery 14、cleanup_perf 102、ui_details 90、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 179 轮候选：回收站移入批量 Base64 编码、日志时间格式化复用、或 `LiquidDock` 绘制热路径分配。

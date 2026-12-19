@@ -304,7 +304,7 @@ public final class Cleaner {
     private static String base64DecodeFunction() {
         return "adgod_b64_dec() { adgod_bin=$1; adgod_bo=$2; "
             + "adgod_bca='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'; "
-            + ": > \"$adgod_bo\" 2>/dev/null || return 1; adgod_brem=$adgod_bin; "
+            + "adgod_out=''; adgod_brem=$adgod_bin; "
             + "while [ -n \"$adgod_brem\" ]; do "
             + "adgod_bg=${adgod_brem%\"${adgod_brem#????}\"}; adgod_brem=${adgod_brem#????}; "
             + "adgod_c1=${adgod_bg%\"${adgod_bg#?}\"}; adgod_bg=${adgod_bg#?}; "
@@ -325,7 +325,8 @@ public final class Cleaner {
             + "adgod_b=$(((adgod_v3-adgod_v3/4*4)*64 + adgod_v4)); "
             + "adgod_d1=$((adgod_b/64)); adgod_d2=$(((adgod_b-adgod_d1*64)/8)); adgod_d3=$((adgod_b-adgod_d1*64-adgod_d2*8)); "
             + "adgod_e=\"$adgod_e\\\\$adgod_d1$adgod_d2$adgod_d3\"; fi; fi; "
-            + "printf '%b' \"$adgod_e\" >> \"$adgod_bo\" || return 1; done; return 0; }; ";
+            + "adgod_out=\"$adgod_out$adgod_e\"; done; "
+            + "printf '%b' \"$adgod_out\" > \"$adgod_bo\" || return 1; return 0; }; ";
     }
 
     private static String tabVar() {

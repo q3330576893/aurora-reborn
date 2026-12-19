@@ -2182,6 +2182,27 @@ class CoreLogicTest(unittest.TestCase):
             self.assertEqual((outdir / f"c{i}.bin").read_bytes(), raw, i)
         self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
 
+    def test_round178_pure_shell_decoder_buffers_groups_into_one_write(self):
+        import base64 as _b64
+        import shlex
+        protocol = self.java("protocol")
+        self.assertIn("adgod_out=''; adgod_brem=$adgod_bin;", protocol)
+        self.assertIn('adgod_out="$adgod_out$adgod_e"; done;', protocol)
+        self.assertIn('printf \'%b\' "$adgod_out" > "$adgod_bo" || return 1;', protocol)
+        self.assertNotIn('printf \'%b\' "$adgod_e" >> "$adgod_bo"', protocol)
+        raw = bytes((i * 37 + 11) % 256 for i in range(4096)) + b"\n\t/\xff\x00"
+        enc = _b64.b64encode(raw).decode()
+        out = self.root / "round178-decoded.bin"
+        script = protocol + chr(10) + f"adgod_b64_dec {shlex.quote(enc)} {shlex.quote(str(out))} || exit 1" + chr(10)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out.read_bytes(), raw)
+        empty = self.root / "round178-empty.bin"
+        empty.write_bytes(b"stale")
+        result = self.run_script(protocol + chr(10) + f"adgod_b64_dec '' {shlex.quote(str(empty))} || exit 1" + chr(10))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(empty.read_bytes(), b"")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
