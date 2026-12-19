@@ -4761,3 +4761,28 @@
 ### 后续
 
 - 第 175 轮候选：`MainActivity` 其余重组热路径缓存、`Cleaner.java` 存储分析编码/格式批量化、或回收站恢复/列表剩余 fork 减少。
+
+## 第 175 轮（2026-12-19）— 主题 UI：滚动数字动画期间的无障碍语义文案缓存
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round175/launch.sh`）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额仍不可用；主代理完成。
+- `Hero` 与 `StatsRow` 读取 `rollingCount` 动画值时每帧重组；其 `Modifier.targetText(...)` 的无障碍语义仍是目标值，但每帧都重新拼字符串/`String.format`（`AppState.human(state.totalBytes)` 等），动画越久分配越多。
+
+### 改动
+
+- `MainActivity.kt`：
+  - `Hero` 新增 `remember(state.totalItems) { "${state.totalItems} 项" }` 与 `remember(state.totalBytes) { "释放 ${AppState.human(state.totalBytes)}" }`，传给 `Modifier.targetText(...)`；可见文本仍用动画值。
+  - `StatsRow` 新增 `remember(state.totalBytes) { AppState.human(state.totalBytes) }` 作为「已释放」语义值，动画帧不再重复格式化目标字节数。
+- 测试 `tools/test_ui_details.py`：
+  - 更新第 24/82 轮既有语义断言为缓存变量，保留目标文本与动画文本分离口径。
+  - 新增 round175：断言语义文案按目标值 `remember` 缓存、`targetText`/`semanticValue` 使用缓存且不再内联 `AppState.human(state.totalBytes)`。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（ui_details 88、battery 14、cleanup_perf 102、core_logic 41、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 176 轮候选：`SelectionSummary`/`TrashSummary` 语义文案缓存、`storageScan` 路径编码批量化、或回收站恢复/列表剩余 fork 减少。

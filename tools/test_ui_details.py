@@ -842,12 +842,16 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("semanticText: String = text", main)
 
         hero = extract_fun_body(main, "Hero", marker="private fun ")
-        self.assertIn('Modifier.targetText("${state.totalItems} 项")', hero)
-        self.assertIn('Modifier.targetText("释放 ${AppState.human(state.totalBytes)}")', hero)
+        self.assertIn("val itemsSemantic = remember(state.totalItems) { \"${state.totalItems} 项\" }", hero)
+        self.assertIn("val releasedSemanticText = remember(state.totalBytes) {", hero)
+        self.assertIn('"释放 ${AppState.human(state.totalBytes)}"', hero)
+        self.assertIn("Modifier.targetText(itemsSemantic)", hero)
+        self.assertIn("Modifier.targetText(releasedSemanticText)", hero)
         self.assertIn("append(items.toString())", hero)
         self.assertIn('Text("释放 ${AppState.human(released)}"', hero)
         stats = extract_fun_body(main, "StatsRow", marker="private fun ")
-        self.assertIn("semanticValue = AppState.human(state.totalBytes)", stats)
+        self.assertIn("val totalSemantic = remember(state.totalBytes) { AppState.human(state.totalBytes) }", stats)
+        self.assertIn("semanticValue = totalSemantic", stats)
         cell = extract_fun_body(main, "StatCell", marker="private fun ")
         self.assertIn('Box(modifier.targetText("$label $semanticValue"))', cell)
         self.assertIn("Text(value,", cell)
@@ -1194,7 +1198,8 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("maxItemsInEachRow = columns", stats)
         self.assertIn("verticalArrangement = Arrangement.spacedBy(10.dp)", stats)
         self.assertEqual(stats.count("Modifier.weight(1f)"), 3)
-        self.assertIn("semanticValue = AppState.human(state.totalBytes)", stats)
+        self.assertIn("val totalSemantic = remember(state.totalBytes) { AppState.human(state.totalBytes) }", stats)
+        self.assertIn("semanticValue = totalSemantic", stats)
         self.assertNotIn("screenWidthDp", stats)
         cell = extract_fun_body(main, "StatCell", marker="private fun ")
         for block in (stats, cell):
@@ -1992,7 +1997,7 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("MochiTheme.textStyles.displayMedium.copy(color = onSurface)", hero)
         self.assertIn("style = countStyle,", hero)
         self.assertNotIn("\n            Text(countText,", hero)
-        self.assertIn('Modifier.targetText("${state.totalItems} 项")', hero)
+        self.assertIn("Modifier.targetText(itemsSemantic)", hero)
         self.assertNotIn('Text(" 项"', hero)
         self.assertNotIn("verticalAlignment = Alignment.Bottom", hero)
         for forbidden in ("maxLines =", "softWrap = false", "TextOverflow.Ellipsis", "fontSize =", "substring("):
@@ -2556,6 +2561,20 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("val lastDuration = remember(state.lastMs) {", stats)
         self.assertIn('if (state.lastMs < 0) "—" else AppState.formatDuration(state.lastMs)', stats)
         self.assertIn('StatCell("上次耗时", lastDuration', stats)
+
+    def test_round175_animated_semantics_are_cached_per_target_value(self):
+        main = MAIN.read_text()
+        hero = extract_fun_body(main, "Hero", marker="private fun ")
+        self.assertIn("val itemsSemantic = remember(state.totalItems) { \"${state.totalItems} 项\" }", hero)
+        self.assertIn("val releasedSemanticText = remember(state.totalBytes) {", hero)
+        self.assertIn("Modifier.targetText(itemsSemantic)", hero)
+        self.assertIn("Modifier.targetText(releasedSemanticText)", hero)
+        self.assertNotIn('targetText("${state.totalItems} 项")', hero)
+        self.assertNotIn('targetText("释放 ${AppState.human(state.totalBytes)}")', hero)
+        stats = extract_fun_body(main, "StatsRow", marker="private fun ")
+        self.assertIn("val totalSemantic = remember(state.totalBytes) { AppState.human(state.totalBytes) }", stats)
+        self.assertIn("semanticValue = totalSemantic", stats)
+        self.assertNotIn("semanticValue = AppState.human(state.totalBytes)", stats)
 
 
 if __name__ == "__main__":

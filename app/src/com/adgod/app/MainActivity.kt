@@ -1558,6 +1558,10 @@ private fun Hero(state: AppState) {
     val intro = remember { state.claimIntro("home.hero") }
     val items = rollingCount(state.totalItems)
     val released = rollingCount(state.totalBytes)
+    val itemsSemantic = remember(state.totalItems) { "${state.totalItems} 项" }
+    val releasedSemanticText = remember(state.totalBytes) {
+        "释放 ${AppState.human(state.totalBytes)}"
+    }
     StaticCard(
         modifier = Modifier.enterRise(0, intro),
         rim = true,
@@ -1582,9 +1586,9 @@ private fun Hero(state: AppState) {
             }
             BasicText(countText,
                 style = countStyle,
-                modifier = Modifier.targetText("${state.totalItems} 项"))
+                modifier = Modifier.targetText(itemsSemantic))
             Text("释放 ${AppState.human(released)}",
-                modifier = Modifier.targetText("释放 ${AppState.human(state.totalBytes)}"),
+                modifier = Modifier.targetText(releasedSemanticText),
                 style = MochiTheme.textStyles.body, color = Cyan)
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1622,6 +1626,7 @@ private fun StatsRow(state: AppState) {
     val lastDuration = remember(state.lastMs) {
         if (state.lastMs < 0) "—" else AppState.formatDuration(state.lastMs)
     }
+    val totalSemantic = remember(state.totalBytes) { AppState.human(state.totalBytes) }
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth().enterRise(1, intro)) {
         // 110dp 文字与内边距预算，另留两处 10dp 间隔；窄屏/大字号改为纵排。
@@ -1634,7 +1639,7 @@ private fun StatsRow(state: AppState) {
         ) {
             StatCell("清理任务", "$CleanTaskCount 项", Modifier.weight(1f))
             StatCell("已释放", AppState.human(released), Modifier.weight(1f),
-                semanticValue = AppState.human(state.totalBytes))
+                semanticValue = totalSemantic)
             StatCell("上次耗时", lastDuration, Modifier.weight(1f))
         }
     }
