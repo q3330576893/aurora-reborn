@@ -7473,3 +7473,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 303 轮（2026-12-19）— 主题 E：isAndroidDataCacheRoot 尾段比较避免 startsWith
+
+### 改动
+
+- `Cleaner.isAndroidDataCacheRoot`：`cache`/`files/cache` 判定改为字符比较。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。

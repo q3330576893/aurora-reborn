@@ -1233,10 +1233,24 @@ public final class Cleaner {
         if (slash <= relStart) return false;
         int restStart = slash + 1;
         int restLen = p.length() - restStart;
-        return (restLen == 5 && p.startsWith("cache", restStart))
-                || (restLen >= 6 && p.startsWith("cache/", restStart))
-                || (restLen == 11 && p.startsWith("files/cache", restStart))
-                || (restLen >= 12 && p.startsWith("files/cache/", restStart));
+        return (restLen == 5 && p.charAt(restStart) == 'c' && p.charAt(restStart + 1) == 'a'
+                && p.charAt(restStart + 2) == 'c' && p.charAt(restStart + 3) == 'h'
+                && p.charAt(restStart + 4) == 'e')
+                || (restLen >= 6 && p.charAt(restStart) == 'c' && p.charAt(restStart + 1) == 'a'
+                && p.charAt(restStart + 2) == 'c' && p.charAt(restStart + 3) == 'h'
+                && p.charAt(restStart + 4) == 'e' && p.charAt(restStart + 5) == '/')
+                || (restLen == 11 && p.charAt(restStart) == 'f' && p.charAt(restStart + 1) == 'i'
+                && p.charAt(restStart + 2) == 'l' && p.charAt(restStart + 3) == 'e'
+                && p.charAt(restStart + 4) == 's' && p.charAt(restStart + 5) == '/'
+                && p.charAt(restStart + 6) == 'c' && p.charAt(restStart + 7) == 'a'
+                && p.charAt(restStart + 8) == 'c' && p.charAt(restStart + 9) == 'h'
+                && p.charAt(restStart + 10) == 'e')
+                || (restLen >= 12 && p.charAt(restStart) == 'f' && p.charAt(restStart + 1) == 'i'
+                && p.charAt(restStart + 2) == 'l' && p.charAt(restStart + 3) == 'e'
+                && p.charAt(restStart + 4) == 's' && p.charAt(restStart + 5) == '/'
+                && p.charAt(restStart + 6) == 'c' && p.charAt(restStart + 7) == 'a'
+                && p.charAt(restStart + 8) == 'c' && p.charAt(restStart + 9) == 'h'
+                && p.charAt(restStart + 10) == 'e' && p.charAt(restStart + 11) == '/');
     }
 
     private static int firstWildcard(String s) {
