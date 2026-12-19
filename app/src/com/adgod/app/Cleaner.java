@@ -1490,9 +1490,10 @@ public final class Cleaner {
     private static String cacheTopScan() {
         return head("应用缓存排行")
             + "echo '缓存占用 TOP30（点「处理」可勾选清理）：'; "
-            + "for base in /data/data '" + SD + "/Android/data'; do [ -d \"$base\" ] || continue; "
-            + "find \"$base\" -mindepth 2 -maxdepth 2 -type d \\( -name cache -o -name code_cache \\) -print0 2>/dev/null "
-            + "| xargs -0 -n 256 sh -c '[ $# -gt 0 ] && du -sk \"$@\" 2>/dev/null' sh; done "
+            // 两个根目录一次 find、一个 xargs 批次、一次 du；缺失的根只报 stderr 并继续。
+            + "find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "
+            + "\\( -name cache -o -name code_cache \\) -print0 2>/dev/null "
+            + "| xargs -0 -n 256 sh -c '[ $# -gt 0 ] && du -sk \"$@\" 2>/dev/null' sh "
             + "| awk -F'\\t' '$1 ~ /^[0-9]+$/ && $1+0 > 1024 {print}' "
             + "| sort -rn | head -30 | awk -F'\\t' '{printf \"%8.1f MB  %s\\n\", $1/1024, $2}'; "
             + "echo 'STAT=0|0'";
@@ -1706,8 +1707,8 @@ public final class Cleaner {
                     + "else for f in \"$@\"; do adgod_du=$(du -sk \"$f\" 2>/dev/null) || adgod_du=''; adgod_sz=${adgod_du%%[!0-9]*}; "
                     + "case \"$adgod_sz\" in ''|*[!0-9]*) continue;; esac; [ \"$adgod_sz\" -gt 1024 ] || continue; "
                     + "adgod_emit_item \"$((adgod_sz*1024))\" \"$f\" || exit 1; done; fi";
-            body = "for base in /data/data '" + SD + "/Android/data'; do [ -d \"$base\" ] || continue; "
-                    + "find \"$base\" -mindepth 2 -maxdepth 2 -type d \\( -name cache -o -name code_cache \\) -print0 2>/dev/null; done "
+            body = "find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "
+                    + "\\( -name cache -o -name code_cache \\) -print0 2>/dev/null "
                     + "| xargs -0 -n 256 sh -c " + q(worker) + " sh > \"$T/top\"; "
                     + "sort -k2,2nr \"$T/top\" | head -30; ";
         } else {

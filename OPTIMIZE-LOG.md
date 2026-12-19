@@ -3407,3 +3407,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**54 项通过**。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 54、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 125 轮（2026-12-19）— 主题 A：缓存排行单次 find 跨两个根目录
+
+### 改动
+
+1. **`cacheTopScan` 与 `scanListScript("cachetop")` 合并两个根目录的 find**
+   - 原先按 `/data/data` 与 `SD/Android/data` 循环，每个存在的根目录执行一次 `find`，分析报告因此每个根各起一次 `xargs`/`sh`/`du`。
+   - 改为单次 `find /data/data 'SD/Android/data' -mindepth 2 -maxdepth 2 ... -print0` 接一个 `xargs -0 -n 256` 批次；缺失的根目录只向 stderr 报错并继续扫描另一个根，候选与 TOP 排序口径不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 的 `test_cachetop_batched_du_and_size_filter` 改为断言 1 次 find + 1 次批量 du（原 2 次）；勾选缓存排行测试增加 find 次数断言。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**54 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 54、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android `find` 多根目录行为验证。

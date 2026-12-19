@@ -375,7 +375,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         small = self.data / "data" / "com.small.app" / "cache"
         small.mkdir(parents=True)
         (small / "tiny").write_bytes(b"z" * 100)
-        bindir, log = self.wrappers("du", "cut", "tr")
+        bindir, log = self.wrappers("du", "cut", "tr", "find")
         result = self.run_script(self.export("scanlist", "cachetop"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ADGOD_SCAN_DONE", result.stdout)
@@ -389,6 +389,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         du_calls = [l for l in calls if l.startswith("du ")]
         # Both bases stream into one xargs batch (10 dirs < 256): one du, not per dir.
         self.assertEqual(len(du_calls), 1, du_calls)
+        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
         self.assertFalse(any(l.startswith(("cut ", "tr ")) for l in calls), calls)
 
     def test_corpse_scanlist_batches_du_per_chunk(self):
@@ -1032,7 +1033,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         ext = self.sd / "Android" / "data" / "com.big.ext" / "cache"
         ext.mkdir(parents=True)
         (ext / "blob").write_bytes(b"E" * (2000 * 1024))
-        bindir, log = self.wrappers("du")
+        bindir, log = self.wrappers("du", "find")
         result = self.run_script(self.export("script", "cachetop"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=0|0", result.stdout)
@@ -1040,9 +1041,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("com.big.app", out)
         self.assertIn("com.big.ext", out)
         self.assertNotIn("com.small.app", out)
-        du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
-        # One batched du per base (/data/data and Android/data), not per dir.
-        self.assertEqual(len(du_calls), 2, du_calls)
+        calls = log.read_text().splitlines()
+        du_calls = [l for l in calls if l.startswith("du ")]
+        # One find across both bases and one batched du, not per base/dir.
+        self.assertEqual(len(du_calls), 1, du_calls)
+        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
 
     def test_thumbclean_batched_image_cache_and_mindepth(self):
         (self.sd / ".thumbnails").mkdir()
