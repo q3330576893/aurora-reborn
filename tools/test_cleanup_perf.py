@@ -2787,9 +2787,10 @@ class CleanupPerfTest(CleanerSandboxTest):
     def test_round203_delete_selected_regular_batches_rm_with_verify_pass(self):
         from test_common import CLEANER
         source = CLEANER.read_text()
-        self.assertIn("adgod_rmrec='0:0,';", source)
+        self.assertIn('String recVar = "adgod_rmrec_" + drawIdx;', source)
         self.assertIn(r'xargs -0 -n 64 rm -f -- < \"$adgod_rmfile\"', source)
-        self.assertIn("adgod_rmrec=${adgod_rmrecs%%,*}; adgod_rmrecs=${adgod_rmrecs#*,};", source)
+        self.assertIn("adgod_rmrec=$adgod_rmrec_", source)
+        self.assertNotIn("adgod_rmrecs", source)
 
         download = self.sd / "Download"
         download.mkdir()
@@ -3249,6 +3250,33 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(decoded, {str(download / n) for n in names})
         w4 = [l for l in log.read_text().splitlines() if l == "base64 -w 4"]
         self.assertEqual(len(w4), 2, w4)
+
+
+    def test_round227_delete_selected_uses_per_entry_record_vars(self):
+        download = self.sd / "Download"
+        download.mkdir()
+        names = ["a.apk", "空格 名.apk", "c.apk", "d.apk", "e.apk", "f.apk"]
+        device_paths = []
+        total = 0
+        for i, name in enumerate(names):
+            (download / name).write_bytes(b"a" * (i + 2))
+            total += i + 2
+            device_paths.append("/storage/emulated/0/Download/" + name)
+        script = self.export("delete", "apkclean", *device_paths)
+        self.assertIn("adgod_rmrec_0='0:0';", script)
+        self.assertIn("adgod_rmrec_5='0:0';", script)
+        self.assertIn("adgod_rmrec=$adgod_rmrec_0;", script)
+        self.assertIn("adgod_rmrec=$adgod_rmrec_5;", script)
+        self.assertNotIn("adgod_rmrecs", script)
+        script = self.sandbox(script)
+        for name, dev in zip(names, device_paths):
+            script = script.replace(base64.b64encode(dev.encode()).decode(),
+                                    base64.b64encode(str(download / name).encode()).decode())
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=6|{total}", result.stdout)
+        for name in names:
+            self.assertFalse((download / name).exists())
 
 
 if __name__ == "__main__":

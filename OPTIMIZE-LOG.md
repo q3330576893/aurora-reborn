@@ -5983,3 +5983,26 @@
 ### 后续
 
 - 第 227 轮候选：`adgod_rm_list` 估计分支（estimate 模式 worker 逐文件 stat/readlink）、`selectionWorker` 第二遍循环、或 `MainActivity` 剩余格式化。
+
+## 第 227 轮（2026-12-19）— 主题 Cleaner：勾选删除记录改用逐项 shell 变量，去掉字符串累积与切片
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `deleteSelectedScript` 批量删除在 shell 里用 `adgod_rmrecs="$adgod_rmrecs$adgod_rmrec"` 把每条记录的标记与大小累积成一个长字符串，第二遍复核再用 `adgod_rmrecs=${adgod_rmrecs#*,}` 反复切片；勾选项多时为 O(n²) 字符串复制。Java 生成阶段已知每项序号，可直接为每项分配独立变量（`adgod_rmrec_0..N`），两遍循环按下标直接读写。
+
+### 改动
+
+- `Cleaner.java` `deleteSelectedScript`：第一遍按 `drawIdx` 生成 `adgod_rmrec_0='0:0';` 与合格时 `adgod_rmrec_N="1:$sz";`（去掉逗号分隔）；移除 `adgod_rmrecs` 初始化、追加与切片；第二遍复核按 `verifyIdx` 读取 `adgod_rmrec=$adgod_rmrec_N`。
+- 测试：
+  - `tools/test_cleanup_perf.py` round203 静态断言更新为新生成模式并断言源码不再含 `adgod_rmrecs`。
+  - 新增 round227：断言导出脚本含 `adgod_rmrec_0='0:0';`、`adgod_rmrec_5='0:0';`、按项读取且不含 `adgod_rmrecs`；6 个勾选文件（含空格中文名）删除回归 `STAT=6|27` 且文件全部消失。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 133、core_logic 55、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 228 轮候选：`adgod_pair_b64` 的 3 次 `>> "$adgod_pin"` 合并、`adgod_rm_list` estimate 分支、或 `MainActivity` 剩余格式化。
