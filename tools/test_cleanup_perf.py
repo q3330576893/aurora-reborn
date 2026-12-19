@@ -1917,5 +1917,55 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(enc), 7, enc)
 
 
+    def test_round157_rmdir_list_counts_duplicate_entries_once(self):
+        import shlex
+        import shutil
+        cache = self.sd / ".cache"
+        first = cache / "dup"
+        second = cache / "dup2"
+        first.mkdir(parents=True)
+        second.mkdir(parents=True)
+        bindir, log = self.wrappers("find")
+        real_find = shutil.which("find")
+        wrapper = bindir / "find"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'find %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "dup=0\n"
+            "case \" $* \" in *\" -type d -empty \"*) dup=1;; esac\n"
+            f"{shlex.quote(real_find)} \"$@\" || exit $?\n"
+            f"if [ \"$dup\" = 1 ]; then {shlex.quote(real_find)} \"$@\"; fi\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("script", "empty"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|0", result.stdout)
+        self.assertFalse(first.exists())
+        self.assertFalse(second.exists())
+
+    def test_round157_rmdir_list_does_not_count_path_replaced_by_file(self):
+        import shlex
+        import shutil
+        cache = self.sd / ".cache"
+        swapped = cache / "swap"
+        removed = cache / "gone"
+        swapped.mkdir(parents=True)
+        removed.mkdir(parents=True)
+        bindir, log = self.wrappers("xargs")
+        real_xargs = shutil.which("xargs")
+        wrapper = bindir / "xargs"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'xargs %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            f"rm -rf {shlex.quote(str(swapped))}\n"
+            f": > {shlex.quote(str(swapped))}\n"
+            f"exec {shlex.quote(real_xargs)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("script", "empty"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+        self.assertTrue(swapped.is_file())
+        self.assertFalse(removed.exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

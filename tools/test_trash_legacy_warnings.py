@@ -193,5 +193,6 @@ class LegacyWarningTest(unittest.TestCase):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

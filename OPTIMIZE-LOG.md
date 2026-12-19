@@ -4322,3 +4322,29 @@
 ### 后续
 
 - 第 157 轮主题 C：批量删除/`adgod_rmdir_list` 重复条目统计口径安全复查。
+
+## 第 157 轮（2026-12-19）— 主题 C：批量 rmdir 统计口径安全复查（重复条目/被替换路径）
+
+### 调研
+
+- 子代理探测（`subagents/round157/probe.log`）：openminds gpt-6.1-sol 仍 403 配额用尽，子代理不可用，主代理完成。
+- 复查第 152 轮 `adgod_rmdir_list` 批量统计分支：批量 rmdir 后按 `[ ! -d "$d" ]` 计成功数，与旧逐项 `rmdir && count` 有两处口径偏差：
+  1. 列表含同路径重复条目时，旧实现仅第一次 rmdir 成功计 1，批量实现两个条目都见目录已消失会重复计 2；
+  2. 批内路径若被并发替换为普通文件（或其它非目录），`[ ! -d ]` 为真会误计成功，而 rmdir 实际失败，旧实现不计。
+- 另复查第 155 轮单次编码：ASCII 守卫覆盖非 ASCII/空格/通配符 dest 回退，NUL 对齐与填充改写矩阵测试通过，写前落盘语义未变，无新问题。
+
+### 改动
+
+- `Cleaner.java` 的 `adgod_rmdir_list` 批量 worker 统计阶段：
+  - 计数条件收紧为 `[ ! -e "$d" ] && [ ! -L "$d" ]`（仅路径彻底不存在才计成功，路径被替换为文件/链接不计）；
+  - 同批已计路径用换行分隔集合 `adgod_seen` 去重（`case "$adgod_seen" in *"$adgod_nl$d$adgod_nl"*)`），重复条目只计一次，与旧逐项 `rmdir` 语义一致；`adgod_nl` 每批用一次 `printf '\nx'` 生成（不增加每项 fork）。
+- 测试 `tools/test_cleanup_perf.py` 新增两条 round157：`find` 包装器重复输出空目录，断言 `STAT=2|0`（去重后 2 个）；`xargs` 包装器在批量 rmdir 前把目标目录替换成文件，断言 `STAT=1|0` 且该路径不计成功。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 87、core_logic 40、ui_details 85、security 10、trash_legacy 13 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 158 轮主题 F/G：启动/体积/电池路径（`RootEnv`、`AdgodScheduler`、`FrameMetricsRecorder`、`ScheduleReceiver`/`BootReceiver` 等）。
