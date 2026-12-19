@@ -1958,8 +1958,21 @@ public final class Cleaner {
 
     /** 逐记录处理候选（NUL 分隔，路径中的 TAB/换行不拆记录）；body 里可用 $f 与 $sz。 */
     private static String selectionWorker(String body) {
+        // 不支持 find -printf 的设备走裸路径兜底：先对整批裸记录做一次 xargs stat -c %s --，
+        // 行数与裸记录数对齐时按顺序消费，否则回退逐记录 stat（与原口径一致）。
         return "xargs -0 -n 64 sh -c " + q(selectionProtocolFunctions() + selectionRecordSplit()
-                + "for adgod_record in \"$@\"; do adgod_rec \"$adgod_record\"; " + body + "done")
+                + "adgod_rec_open=0; adgod_rec_n=0; adgod_rec_szf=\"${ADGOD_SEL_TMP:-}/.rsz.$$\"; "
+                + "if [ -n \"${ADGOD_SEL_TMP:-}\" ]; then adgod_rec_bare=\"$adgod_rec_szf.bare\"; : > \"$adgod_rec_bare\" 2>/dev/null && { "
+                +   "for adgod_record in \"$@\"; do case \"$adgod_record\" in S*) ;; *) printf '%s\\0' \"$adgod_record\" >> \"$adgod_rec_bare\"; adgod_rec_n=$((adgod_rec_n+1));; esac; done; "
+                +   "if [ \"$adgod_rec_n\" -gt 0 ]; then xargs -0 -n 64 stat -c %s -- < \"$adgod_rec_bare\" > \"$adgod_rec_szf\" 2>/dev/null; "
+                +     "adgod_rec_ln=0; while IFS= read -r adgod_szline; do adgod_rec_ln=$((adgod_rec_ln+1)); done < \"$adgod_rec_szf\"; "
+                +     "if [ \"$adgod_rec_ln\" = \"$adgod_rec_n\" ]; then exec 3< \"$adgod_rec_szf\"; adgod_rec_open=1; fi; fi; }; fi; "
+                + "for adgod_record in \"$@\"; do "
+                +   "case \"$adgod_record\" in S*) adgod_rec \"$adgod_record\";; "
+                +   "*) if [ \"$adgod_rec_open\" = 1 ]; then f=$adgod_record; IFS= read -r sz <&3 || sz=''; "
+                +      "case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
+                +      "else adgod_rec \"$adgod_record\"; fi;; esac; " + body + "done; "
+                + "if [ \"$adgod_rec_open\" = 1 ]; then exec 3<&-; fi; rm -f \"$adgod_rec_szf\" \"$adgod_rec_szf.bare\" 2>/dev/null; ")
                 + " sh < \"$L\" 2>/dev/null || exit 1; ";
     }
 

@@ -248,7 +248,62 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.parse_scan_items(result.stdout), set(map(str, paths)))
         stats = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
+        # 裸路径记录整批一次 `stat -c %s -- <args>`，不再每文件一个 stat。
+        self.assertEqual(len(stats), 1, stats)
+        self.assertTrue(stats[0].startswith("stat -c %s -- "), stats)
+
+        # round 160: 70 个裸路径候选按 xargs 64 分两批，各一次批量 stat。
+        many = self.sd / "Download"
+        expected = set()
+        sizes = {}
+        for i in range(70):
+            p = many / f"old{i:02d}.apk"
+            payload = b"x" * (i + 1)
+            p.write_bytes(payload)
+            expected.add(str(p))
+            sizes[str(p)] = len(payload)
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        got = self.parse_scan_items(result.stdout)
+        self.assertTrue(expected.issubset(got), got)
+        parsed = {base64.b64decode(line.split("\t")[2]).decode(): int(line.split("\t")[1])
+                  for line in result.stdout.splitlines() if line.startswith("ADGOD_ITEM_B64\t")}
+        for path in expected:
+            self.assertEqual(parsed[path], sizes[path])
+        stats = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
         self.assertEqual(len(stats), 2, stats)
+
+    def test_round160_selection_falls_back_when_batch_stat_misaligns(self):
+        import shlex
+        import shutil
+        download = self.sd / "Download"
+        download.mkdir()
+        paths = []
+        for i in range(3):
+            p = download / f"a{i}.apk"
+            p.write_bytes(b"apk" * (i + 1))
+            paths.append(p)
+        bindir, log = self.wrappers("stat")
+        real_find = shutil.which("find")
+        find_wrapper = bindir / "find"
+        find_wrapper.write_text("#!/bin/sh\nfor a do [ \"$a\" != \"-printf\" ] || exit 1; done\nexec "
+                                + shlex.quote(real_find) + ' "$@"\n')
+        find_wrapper.chmod(0o755)
+        real_stat = shutil.which("stat")
+        stat_wrapper = bindir / "stat"
+        stat_wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'stat %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "if [ $# -gt 4 ]; then exit 1; fi\n"
+            f"exec {shlex.quote(real_stat)} \"$@\"\n")
+        stat_wrapper.chmod(0o755)
+        result = self.run_script(self.export("scanlist", "apkclean"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), set(map(str, paths)))
+        stats = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
+        # One failed batch stat plus one per-record fallback stat per file.
+        self.assertEqual(len(stats), 4, stats)
 
     def test_selection_probe_is_cached_across_multiple_roots(self):
         self.write_cfg("scan.md", "旧文件天数=90\n截图天数=180\n")

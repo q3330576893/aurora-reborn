@@ -4397,3 +4397,28 @@
 ### 后续
 
 - 第 160 轮可继续清理引擎性能（剩余每项 fork：dbScript 属主处理、logfiles/scan 扫描提示、sortScript 等）或 UI/玻璃轮换。
+
+## 第 160 轮（2026-12-19）— 主题 A：勾选扫描裸路径兜底批量 stat
+
+### 调研
+
+- 子代理探测（`subagents/round160/probe.log`）：openminds gpt-6.1-sol 仍 403 配额用尽，子代理不可用，主代理完成。
+- `selectionWorker` 按 64 条记录一批执行扫描 body；当设备 `find` 不支持 `-printf`（`adgod_pf` 失败）时，`selectionFind` 回退为裸路径 NUL 记录，而 `adgod_rec` 对每条裸路径单独 fork 一次 `stat -c %s`，上千候选即上千次 stat。
+- `collectSizesBatchBody`/`rmListBatchBody` 已有“整批一次 stat + 行数对齐才按位置消费、否则逐项回退”的模式，这里可复用。
+
+### 改动
+
+- `Cleaner.java` 的 `selectionWorker`：
+  - 每个 xargs 64 记录批次先收集批内裸路径到 NUL 文件，调用一次 `xargs -0 -n 64 stat -c %s -- < bare` 输出全部大小；
+  - 输出行数等于裸记录数时打开 FD 3 顺序消费（每条裸记录仍配合 `[ -f ] && [ ! -L ]` 等原守卫与 `SKIP_CASE`），行数不对齐/临时文件不可写/stat 失败则回退原逐记录 `adgod_rec` 路径；
+  - 带内嵌大小（`S大小<TAB>路径`）的记录继续直接解析，不额外 stat；结束清理临时文件并关闭 FD 3。
+- 测试 `tools/test_cleanup_perf.py`：更新旧“无 find -printf 兜底”用例断言为整批 1 次 stat（并验证 70 个候选按 64/6 两批 = 2 次批量 stat、大小与路径完全一致）；新增 round160 用例模拟批量 stat 失败（>4 参数 exit 1）时回退逐记录 stat（1 次失败批量 + 3 次逐文件）且候选仍正确。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 89、battery 11、core_logic 40、ui_details 85、trash_legacy 13 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 161 轮主题 B/D：UI/玻璃每帧与重组路径复查。
