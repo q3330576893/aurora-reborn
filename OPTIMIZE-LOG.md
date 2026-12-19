@@ -6861,3 +6861,26 @@
 ### 后续
 
 - 第 262 轮候选：把 deadline/PARTIAL 机制同样用于常见耗时任务（app/system/trash1/emptydir 等）与 `adgod_rmdir_list`/`adgod_mv_list`；或把 scan/dy 的 `maxdepth` 与批量根数做成可配置，继续压缩扫描面。
+
+## 第 262 轮（2026-12-19）— 主题 Cleaner：空文件/空目录清理同样消除 Android/data 全树 find
+
+### 调研
+
+- 本轮未引入外部代码，审查实机超时同源路径：`emptyScript()` 仍对 `/storage/emulated/0/Android/data` 做整树 `-maxdepth 5 -type f -empty -path '*/cache/*'` 与 `-depth -type d -empty -path '*/cache/*'` 两次 find（`-path` 不阻止遍历），与已修复的 `scan` 属于同一类 90s 超时风险；同时公共目录 find 没有深度上限/超时保护。
+- 把 round261 的 Android/data 缓存根枚举 + 分批量有界 `adgod_timeout 10 find` 抽成共享 Java 生成器 `androidDataCacheBatches(...)`，scan 与 empty 复用：只枚举一级应用目录下 `cache`/`code_cache`/`files/cache`，每 16 个根一批；每批 maxdepth 限制文件 4/目录 6，空文件/空目录场景改为目标子树扫描，不再遍历整棵 Android/data。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `androidDataCacheBatches(String findTail, String redirect, String afterFind)`：统一生成缓存根分片枚举、预算判断与有界 find，scan 改为调用该生成器（行为不变）。
+  - `emptyScript`：文件/目录两阶段公共目录 find 加 `adgod_timeout 10` 与 `-maxdepth 4`；Android/data 两阶段改走 `androidDataCacheBatches`（文件 maxdepth 4、目录 maxdepth 6），保持 `adgod_rm_list` / `adgod_rmdir_list` 单次调用与统计口径不变。
+- `tools/test_cleanup_perf.py` 新增 round262：静态断言无全树 `-path '*/cache/*'`、共享枚举标记与深度/超时限制；构造公共缓存与 Android/data cache 下的空文件/空目录 + 非 cache 目录空文件，断言 `STAT=4|0`、cache 内清理完成、非 cache 文件保留、find 调用均带 `-maxdepth` 且不存在以 Android/data 为根的整树 find。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 168、core_logic 60、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 263 轮候选：`logFilesScript`/`thumbClean` 仍含整棵 Android/data find，可复用 `androidDataCacheBatches` 或按一级包目录白名单化；或继续审计 `scanListScript` 大目录扫描的耗时与超时部分结果。

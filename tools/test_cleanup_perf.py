@@ -4907,5 +4907,37 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(result.stdout.count("已达单次时间预算"), 0)
 
 
+    def test_round262_empty_avoids_whole_android_data_and_bounds_finds(self):
+        script = self.export("script", "empty")
+        self.assertNotIn("-path '*/cache/*'", script)
+        self.assertIn('for adgod_ac in "$adgod_ad/cache" "$adgod_ad/code_cache" "$adgod_ad/files/cache"', script)
+        self.assertIn("adgod_timeout 10 find", script)
+        self.assertIn("-mindepth 1 -maxdepth 4 -type f -empty", script)
+        self.assertIn("-mindepth 1 -maxdepth 6 -depth -type d -empty", script)
+
+        common = self.sd / ".cache"
+        (common / "sub").mkdir(parents=True)
+        (common / "empty.tmp").write_bytes(b"")
+        cache = self.sd / "Android" / "data" / "com.app" / "cache"
+        (cache / "csub").mkdir(parents=True)
+        (cache / "ce.tmp").write_bytes(b"")
+        files = self.sd / "Android" / "data" / "com.app" / "files"
+        files.mkdir(parents=True)
+        (files / "keep.tmp").write_bytes(b"")
+        bindir, log = self.wrappers("find")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=4|0", result.stdout)
+        self.assertFalse((common / "empty.tmp").exists())
+        self.assertFalse((common / "sub").exists())
+        self.assertFalse((cache / "ce.tmp").exists())
+        self.assertFalse((cache / "csub").exists())
+        self.assertTrue((files / "keep.tmp").exists())
+        calls = self.find_calls(log)
+        self.assertTrue(any("Android/data/com.app/cache" in c for c in calls), calls)
+        self.assertFalse(any(c.startswith(f"find {self.sd}/Android/data ") for c in calls), calls)
+        self.assertTrue(all("-maxdepth" in c for c in calls), calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

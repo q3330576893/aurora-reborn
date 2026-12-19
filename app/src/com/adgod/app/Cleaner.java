@@ -1371,6 +1371,22 @@ public final class Cleaner {
           + "-o -name '*.log' -o -name '*~' -o -name '.DS_Store' -o -name '*.part' "
           + "-o -name '*.crdownload' -o \\( -size -4096c -mtime +1 \\) \\) ! -path '*/.adgod.*' ";
 
+    /**
+     * 只枚举 Android/data 一级应用目录下的 cache / code_cache / files/cache，每 16 个根一批有界 find，
+     * 避免全盘遍历 Android/data；可注入 afterFind 做增量处理，设置了 ADGOD_DEADLINE 时在线检查预算。
+     */
+    private static String androidDataCacheBatches(String findTail, String redirect, String afterFind) {
+        return "set --; adgod_ad_stop=0; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
+            + "[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; "
+            + "for adgod_ac in \"$adgod_ad/cache\" \"$adgod_ad/code_cache\" \"$adgod_ad/files/cache\"; do "
+            + "[ -d \"$adgod_ac\" ] && [ ! -L \"$adgod_ac\" ] || continue; "
+            + "if [ \"${ADGOD_DEADLINE:-}\" != \"\" ] && [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_ad_stop=1; break; fi; "
+            + "set -- \"$@\" \"$adgod_ac\"; "
+            + "if [ \"$#\" -ge 16 ]; then adgod_timeout 10 find \"$@\" " + findTail + " " + redirect + "; " + afterFind + "set --; fi; "
+            + "done; [ \"$adgod_ad_stop\" = 1 ] && break; done; "
+            + "if [ \"$adgod_ad_stop\" != 1 ] && [ \"$#\" -gt 0 ]; then adgod_timeout 10 find \"$@\" " + findTail + " " + redirect + "; " + afterFind + "fi; ";
+    }
+
     private static String scanScript() {
         StringBuilder sb = new StringBuilder();
         sb.append(head("碎片文件清理")).append(tmpInit()).append(deadlineInit(70));
@@ -1380,17 +1396,8 @@ public final class Cleaner {
         sb.append("-mindepth 1 -maxdepth 4 -type f ").append(SCAN_EXPR).append("-print0 >> \"$L\" 2>/dev/null; adgod_scan_flush; fi; ");
         // Android/data 不再全树遍历：只枚举一级应用目录下的 cache/code_cache/files/cache，
         // 每 16 个 cache 根一批 find 并立即处理/输出进度，避免全盘 find 卡死。
-        sb.append("set --; adgod_ad_stop=0; for adgod_ad in ").append(q(SD + "/Android/data")).append("/*; do ");
-        sb.append("[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; ");
-        sb.append("for adgod_ac in \"$adgod_ad/cache\" \"$adgod_ad/code_cache\" \"$adgod_ad/files/cache\"; do ");
-        sb.append("[ -d \"$adgod_ac\" ] && [ ! -L \"$adgod_ac\" ] || continue; ");
-        sb.append("if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_ad_stop=1; break; fi; ");
-        sb.append("set -- \"$@\" \"$adgod_ac\"; ");
-        sb.append("if [ \"$#\" -ge 16 ]; then adgod_timeout 10 find \"$@\" -mindepth 1 -maxdepth 4 -type f ")
-          .append(SCAN_EXPR).append("-print0 >> \"$L\" 2>/dev/null; adgod_scan_flush; set --; fi; ");
-        sb.append("done; [ \"$adgod_ad_stop\" = 1 ] && break; done; ");
-        sb.append("if [ \"$adgod_ad_stop\" != 1 ] && [ \"$#\" -gt 0 ]; then adgod_timeout 10 find \"$@\" -mindepth 1 -maxdepth 4 -type f ")
-          .append(SCAN_EXPR).append("-print0 >> \"$L\" 2>/dev/null; adgod_scan_flush; fi; ");
+        sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 4 -type f " + SCAN_EXPR + "-print0",
+                ">> \"$L\" 2>/dev/null", "adgod_scan_flush; "));
         sb.append("if [ \"$adgod_expired\" = 1 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; ");
         sb.append(tailFilesAccum());
         return sb.toString();
@@ -1403,19 +1410,19 @@ public final class Cleaner {
         sb.append(head("空文件清理")).append(tmpInit()).append("d2=0; ");
         // 文件阶段：公共目录合并为一次 find（缺失目录报 stderr 后继续其余路径），
         // -mindepth 1 排除同名普通文件根，等价于旧 [ -d ] 过滤。
-        sb.append("find ");
+        sb.append("adgod_timeout 10 find ");
         for (String d : COMMON_SCAN_DIRS) sb.append(q(d)).append(" ");
-        sb.append("-mindepth 1 -type f -empty ! -name '.nomedia' ! -path '*/.adgod.*' -print0 >> \"$L\" 2>/dev/null; ");
-        sb.append("[ -d ").append(q(SD + "/Android/data")).append(" ] && find ").append(q(SD + "/Android/data"))
-          .append(" -maxdepth 5 -type f -empty ! -name '.nomedia' ! -path '*/.adgod.*' -path '*/cache/*' -print0 >> \"$L\" 2>/dev/null; ");
+        sb.append("-mindepth 1 -maxdepth 4 -type f -empty ! -name '.nomedia' ! -path '*/.adgod.*' -print0 >> \"$L\" 2>/dev/null; ");
+        sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 4 -type f -empty ! -name '.nomedia' ! -path '*/.adgod.*' -print0",
+                ">> \"$L\" 2>/dev/null", ""));
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
 
         // 空目录阶段：公共目录合并为一次 find + 一次 rmdir_list（原为每目录各一次）。
-        sb.append(": > \"$L2\"; find ");
+        sb.append(": > \"$L2\"; adgod_timeout 10 find ");
         for (String d : COMMON_SCAN_DIRS) sb.append(q(d)).append(" ");
-        sb.append("-depth -mindepth 1 -type d -empty -print0 >> \"$L2\" 2>/dev/null; ");
-        sb.append("[ -d ").append(q(SD + "/Android/data")).append(" ] && find ").append(q(SD + "/Android/data"))
-          .append(" -depth -type d -empty -path '*/cache/*' -print0 >> \"$L2\" 2>/dev/null; ");
+        sb.append("-depth -mindepth 1 -maxdepth 4 -type d -empty -print0 >> \"$L2\" 2>/dev/null; ");
+        sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 6 -depth -type d -empty -print0",
+                ">> \"$L2\" 2>/dev/null", ""));
         sb.append("adgod_rmdir_list \"$L2\"; d2=$((d2+ADGOD_LIST_COUNT)); ");
         sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; rm -rf \"$T\"; ");
         sb.append("echo \"删除空文件 $((n)) 个, 空目录 $d2 个\"; echo \"STAT=$((n+d2))|$b\"");
