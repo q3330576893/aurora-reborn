@@ -4095,3 +4095,30 @@
 
 - 回收站移入每项仍有 2 次 `base64 -w 0`（dest/orig 各一次）与一次 `mv`，可评估在保持索引字段格式下能否合并编码进程或延迟批量写索引。
 - 继续巡查 glass/dock 每帧路径与启动/电池相关项。
+
+## 第 148 轮（2026-12-19）— 主题 A：清理引擎删除路径按批 rm（xargs 每 16 项一次）
+
+### 调研
+
+- 子代理仍受上游配额限制不可用，本轮由主代理调研/编码/回归。
+- `adgod_rm_list` 的实际删除分支（trash1/scan/empty/logcat/system/app/wx/qq/dy/apkclean/thumbclean/logfiles 全部经过）在批内已用一次 `stat -c %s -- "$@"` 批量取大小，但随后仍逐文件执行 `rm -f "$f"`，每删一个文件 1 个 rm 进程。批量 64 文件 × 多 worker 时 fork 数随文件数线性增长，是清理引擎剩余最大的逐项进程来源。
+- 删除语义需要保留：`[ -f ]` 检查、`SKIP_CASE` 保护（数据库/偏好设置/相册媒体/.nomedia/回收站）、逐文件成功计数与字节合计（删除失败不计入也不中断批）。
+
+### 改动
+
+- `Cleaner.java`：`rmListBatchBody` 拆为估算分支（保持原实现与输出口径不变）与新增 `rmListDeleteBody()`：
+  - 批内 `stat` 行数对齐后，用 `for f in "$@"` + fd 3 锁步读大小，按原 `[ -f ]`/`SKIP_CASE` 过滤；合格路径写 NUL 清单 `rm.$$`、索引与大小写 `meta.$$`（索引为参数序号，纯数字安全）。
+  - 用 `xargs -0 -n 16 rm -f --` 按 16 项一批删除（xargs 自身按参数上限再切分，避免超长参数表）；xargs 返回 0 时按 `meta.$$` 记账（与旧逐文件成功口径一致）。
+  - 批内任一 rm 失败（xargs 非零）时回退：按原始参数序号遍历 `meta.$$`，已不存在的合格项直接计数，仍存在的逐项 `rm -f --` 重试后计数，失败项不计数；与旧逐文件实现语义一致。
+  - 未对齐（stat 失败/文件消失）与临时文件创建失败仍回退旧逐文件分支；新增工作文件 `rm.$$`/`meta.$$` 在同批结束时清理。
+- 测试：`tools/test_cleanup_perf.py` 新增 round148 三条回归：70 文件只做 5 次 `rm -f --`（64+6 两批 → 4+1）且字节合计精确；rm 包装器对特定文件失败时其余 20 个仍删除并正确合计、坏文件保留；`prefs.db`/`.nomedia`/含 TAB 换行的特殊文件名下只删 2 个可删文件且仅 1 次批量 rm。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 81、core_logic 37、ui_details 81、security 10、trash_legacy 12 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；估算模式、回收站模式、空文件/空目录保护回归均通过；未改版本、不发包、不 push。
+
+### 后续
+
+- `adgod_consume_index` 永久删除分支的 `du -sb` + `rm -rf` 仍是逐项 fork，可参考本轮思路做块缓冲（需保持“删除失败保留索引记录”语义）。
+- 继续巡查 glass/dock 每帧路径与安全/UI 细节。

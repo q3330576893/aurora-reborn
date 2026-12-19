@@ -370,24 +370,72 @@ public final class Cleaner {
      * 不支持批量/选项时回退旧逐文件口径，保证字节统计与删除结果不变。
      */
     private static String rmListBatchBody(boolean estimate) {
-        String fallbackSize = estimate
-            ? "adgod_sz=$(stat -c %s \"$f\" 2>/dev/null) || adgod_sz=$(wc -c < \"$f\" 2>/dev/null) || adgod_sz=0; "
-            : "adgod_sz=$(stat -c %s \"$f\" 2>/dev/null) || adgod_sz=0; ";
-        String emit = estimate
-            ? "adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz))"
-            : "if rm -f \"$f\" 2>/dev/null; then adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); fi";
-        return "adgod_on=0; adgod_ob=0; adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_n=$#; adgod_bok=0; "
+        if (estimate) {
+            return "adgod_on=0; adgod_ob=0; adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_n=$#; adgod_bok=0; "
+                + "stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "
+                + "adgod_sn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_sn=$((adgod_sn+1)); done < \"$adgod_sf\"; "
+                + "case \"$adgod_sn\" in ''|*[!0-9]*) adgod_sn=0;; esac; "
+                + "if [ \"$adgod_n\" -gt 0 ] && [ \"$adgod_sn\" = \"$adgod_n\" ]; then adgod_bok=1; fi; "
+                + "if [ \"$adgod_bok\" = 1 ]; then "
+                +   "while IFS= read -r adgod_sz; do f=$1; shift; [ -f \"$f\" ] || continue; " + SKIP_CASE
+                +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); done < \"$adgod_sf\"; "
+                + "else for f in \"$@\"; do [ -f \"$f\" ] || continue; " + SKIP_CASE
+                +   "adgod_sz=$(stat -c %s \"$f\" 2>/dev/null) || adgod_sz=$(wc -c < \"$f\" 2>/dev/null) || adgod_sz=0; "
+                +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); done; fi; "
+                + "if [ \"$adgod_on\" -gt 0 ]; then printf \"%s %s\\n\" \"$adgod_on\" \"$adgod_ob\"; fi; "
+                + "rm -f \"$adgod_sf\" 2>/dev/null; ";
+        }
+        return rmListDeleteBody();
+    }
+
+    /**
+     * 删除路径的按批执行：先一次批量 stat 对齐大小，再按 SKIP_CASE 过滤并把合格路径写入
+     * NUL 清单，每 16 项一次 `rm -f --`（xargs），去揉每文件一个 rm 进程；批内 rm 任一失败
+     * （xargs 非零）则按索引回退逐项 rm -f，字节与计数口径与旧逐文件实现一致。
+     */
+    private static String rmListDeleteBody() {
+        return "adgod_on=0; adgod_ob=0; adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_pf=\"$ADGOD_RM_TMP/rm.$$\"; "
+            + "adgod_mf=\"$ADGOD_RM_TMP/meta.$$\"; adgod_n=$#; adgod_bok=0; adgod_idx=0; "
             + "stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "
             + "adgod_sn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_sn=$((adgod_sn+1)); done < \"$adgod_sf\"; "
             + "case \"$adgod_sn\" in ''|*[!0-9]*) adgod_sn=0;; esac; "
             + "if [ \"$adgod_n\" -gt 0 ] && [ \"$adgod_sn\" = \"$adgod_n\" ]; then adgod_bok=1; fi; "
             + "if [ \"$adgod_bok\" = 1 ]; then "
-            +   "while IFS= read -r adgod_sz; do f=$1; shift; [ -f \"$f\" ] || continue; " + SKIP_CASE
-            +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; " + emit + "; done < \"$adgod_sf\"; "
-            + "else for f in \"$@\"; do [ -f \"$f\" ] || continue; " + SKIP_CASE + fallbackSize
-            +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; " + emit + "; done; fi; "
+            +   "if ! { : > \"$adgod_pf\" && : > \"$adgod_mf\"; } 2>/dev/null; then adgod_bok=0; fi; "
+            + "fi; "
+            + "if [ \"$adgod_bok\" = 1 ]; then "
+            +   "exec 3< \"$adgod_sf\"; "
+            +   "for f in \"$@\"; do "
+            +     "IFS= read -r adgod_sz <&3 || adgod_sz=0; adgod_idx=$((adgod_idx+1)); "
+            +     "[ -f \"$f\" ] || continue; " + SKIP_CASE
+            +     "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "
+            +     "if printf '%s\\000' \"$f\" >> \"$adgod_pf\" 2>/dev/null && printf '%s %s\\n' \"$adgod_idx\" \"$adgod_sz\" >> \"$adgod_mf\" 2>/dev/null; then :; "
+            +     "elif rm -f -- \"$f\" 2>/dev/null; then adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); fi; "
+            +   "done; "
+            +   "exec 3<&-; adgod_rrc=0; "
+            +   "if [ -s \"$adgod_pf\" ]; then xargs -0 -n 16 rm -f -- < \"$adgod_pf\" 2>/dev/null || adgod_rrc=1; fi; "
+            +   "if [ \"$adgod_rrc\" = 0 ]; then "
+            +     "while IFS=' ' read -r adgod_mi adgod_msz || [ -n \"$adgod_mi\" ]; do "
+            +       "case \"$adgod_msz\" in ''|*[!0-9]*) adgod_msz=0;; esac; adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_msz)); "
+            +     "done < \"$adgod_mf\"; "
+            +   "else "
+            +     "exec 3< \"$adgod_sf\"; exec 4< \"$adgod_mf\"; adgod_idx=0; adgod_mline=''; IFS= read -r adgod_mline <&4 || adgod_mline=''; "
+            +     "for f in \"$@\"; do "
+            +       "IFS= read -r adgod_sz <&3 || adgod_sz=0; adgod_idx=$((adgod_idx+1)); "
+            +       "[ -n \"$adgod_mline\" ] || continue; "
+            +       "[ \"${adgod_mline%% *}\" = \"$adgod_idx\" ] || continue; "
+            +       "adgod_msz=${adgod_mline#* }; case \"$adgod_msz\" in ''|*[!0-9]*) adgod_msz=0;; esac; "
+            +       "if { [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; } || rm -f -- \"$f\" 2>/dev/null; then adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_msz)); fi; "
+            +       "IFS= read -r adgod_mline <&4 || adgod_mline=''; "
+            +     "done; "
+            +     "exec 3<&-; exec 4<&-; "
+            +   "fi; "
+            + "else for f in \"$@\"; do [ -f \"$f\" ] || continue; " + SKIP_CASE
+            +   "adgod_sz=$(stat -c %s \"$f\" 2>/dev/null) || adgod_sz=0; "
+            +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "
+            +   "if rm -f -- \"$f\" 2>/dev/null; then adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); fi; done; fi; "
             + "if [ \"$adgod_on\" -gt 0 ]; then printf \"%s %s\\n\" \"$adgod_on\" \"$adgod_ob\"; fi; "
-            + "rm -f \"$adgod_sf\" 2>/dev/null; ";
+            + "rm -f \"$adgod_sf\" \"$adgod_pf\" \"$adgod_mf\" 2>/dev/null; ";
     }
 
     /**

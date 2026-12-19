@@ -1732,5 +1732,84 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(readlinks), 2, readlinks)
 
 
+    # ------------------------------------------------ round 148 batched rm in rm_list worker
+
+    def test_round148_rm_list_batches_rm_per_worker_batch(self):
+        cache = self.sd / ".cache"
+        cache.mkdir(parents=True)
+        total = 0
+        for i in range(70):
+            payload = b"x" * (i + 1)
+            total += len(payload)
+            (cache / f"junk{i}.tmp").write_bytes(payload)
+        bindir, log = self.wrappers("rm", "stat")
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=70|{total}", result.stdout)
+        self.assertEqual(list(cache.iterdir()), [])
+        calls = log.read_text().splitlines()
+        rm_calls = [l for l in calls if l.startswith("rm -f -- ")]
+        # 64+6 files: 4+1 batched rm invocations instead of one rm per file.
+        self.assertEqual(len(rm_calls), 5, rm_calls)
+        self.assertTrue(all(len(l.split()) > 3 for l in rm_calls), rm_calls)
+        stats = [l for l in calls if l.startswith("stat ")]
+        self.assertEqual(len(stats), 2, stats)
+
+    def test_round148_rm_list_batch_failure_falls_back_per_file(self):
+        import shlex
+        import shutil
+        cache = self.sd / ".cache"
+        cache.mkdir(parents=True)
+        total = 0
+        for i in range(20):
+            payload = b"y" * (i + 1)
+            total += len(payload)
+            (cache / f"f{i}.tmp").write_bytes(payload)
+        bad = cache / "bad.tmp"
+        bad.write_bytes(b"z" * 99)
+        bindir, log = self.wrappers("rm")
+        real_rm = shutil.which("rm")
+        wrapper = bindir / "rm"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'rm %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "for a in \"$@\"; do case \"$a\" in *bad.tmp) exit 1;; esac; done\n"
+            f"exec {shlex.quote(real_rm)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # bad.tmp stays and is not counted; the other 20 files are removed and summed.
+        self.assertEqual(result.stdout.count(f"STAT=20|{total}\n"), 1, result.stdout)
+        self.assertTrue(bad.exists())
+        self.assertEqual(len(list(cache.glob("f*.tmp"))), 0)
+        rm_calls = [l for l in log.read_text().splitlines() if l.startswith("rm -f -- ")]
+        # Two batch invocations plus per-file retries for the failed batch
+        # (at least the 5-file remainder; already-removed files are counted by stat state).
+        self.assertGreaterEqual(len(rm_calls), 7, rm_calls)
+        self.assertTrue(any(len(l.split()) > 3 for l in rm_calls), rm_calls)
+
+    def test_round148_rm_list_batch_skips_protected_and_special_names(self):
+        cache = self.sd / ".cache"
+        cache.mkdir(parents=True)
+        protected = cache / "prefs.db"
+        protected.write_bytes(b"db")
+        nomedia = cache / ".nomedia"
+        nomedia.write_bytes(b"nm")
+        weird = cache / "空格 中文\t换行\n.tmp"
+        weird.write_bytes(b"w" * 7)
+        normal = cache / "normal.tmp"
+        normal.write_bytes(b"n" * 3)
+        bindir, log = self.wrappers("rm")
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|10", result.stdout)
+        self.assertTrue(protected.exists())
+        self.assertTrue(nomedia.exists())
+        self.assertFalse(weird.exists())
+        self.assertFalse(normal.exists())
+        rm_calls = [l for l in log.read_text().splitlines() if l.startswith("rm -f -- ")]
+        self.assertEqual(len(rm_calls), 1, rm_calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
