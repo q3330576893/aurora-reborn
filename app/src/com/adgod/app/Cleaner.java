@@ -2389,6 +2389,19 @@ public final class Cleaner {
                     .append(e.getValue()).append("=$ADGOD_REAL || ")
                     .append(e.getValue()).append("=''; ");
         }
+        boolean batchStat = !trash && !dirs && !link;
+        if (batchStat && !entries.isEmpty()) {
+            // 非回收站普通文件勾选删除：先用 xargs 批量 stat 取大小，行数对齐才逐项消费，
+            // 否则回退逐文件 stat，保持字节统计与错误口径不变。
+            sb.append("adgod_sfile=\"$ADGOD_SELECTION_DIR/stats\"; adgod_sout=\"$ADGOD_SELECTION_DIR/stats.out\"; adgod_sok=0; adgod_sfd=0; adgod_sn=1; ");
+            sb.append("if : > \"$adgod_sfile\" 2>/dev/null; then ");
+            for (String[] entry : entries) {
+                sb.append("printf '%s\\000' ").append(q(entry[0])).append(" >> \"$adgod_sfile\" 2>/dev/null || adgod_sn=0; ");
+            }
+            sb.append("if [ \"$adgod_sn\" = 1 ]; then xargs -0 -n 64 stat -c %s -- < \"$adgod_sfile\" > \"$adgod_sout\" 2>/dev/null; ");
+            sb.append("adgod_sl=0; while IFS= read -r adgod_sx || [ -n \"$adgod_sx\" ]; do adgod_sl=$((adgod_sl+1)); done < \"$adgod_sout\"; ");
+            sb.append("if [ \"$adgod_sl\" = ").append(entries.size()).append(" ]; then exec 7< \"$adgod_sout\"; adgod_sok=1; adgod_sfd=1; fi; fi; fi; ");
+        }
         if (trash && !entries.isEmpty()) {
             sb.append("adgod_lock_index || exit 1; ");
             // 勾选回收站批量编码目标路径：一次 base64 -w 4 生成整批 dest 的 Base64，
@@ -2413,6 +2426,7 @@ public final class Cleaner {
         for (String[] entry : entries) {
             String path = entry[0], root = entry[1];
             String encoded = android.util.Base64.encodeToString(path.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+            if (batchStat) sb.append("adgod_bsz=''; if [ \"$adgod_sok\" = 1 ]; then IFS= read -r adgod_bsz <&7 || { adgod_bsz=''; adgod_sok=0; }; fi; ");
             sb.append("f=").append(q(path)).append("; e=").append(q(encoded)).append("; ")
                     .append("adgod_name=$f; adgod_name=${adgod_name%%\"$ADGOD_LF\"*}; adgod_name=${adgod_name%%\"$ADGOD_CR\"*}; ");
             if (setLookup) {
@@ -2439,8 +2453,13 @@ public final class Cleaner {
                 sb.append("else if adgod_trash_move_locked \"$f\" \"$dest\"; then adgod_moved=1; fi; fi; ");
                 sb.append("if [ \"$adgod_moved\" = 1 ]; then n=$((n+1)); printf '已移入回收站 %s\\n' \"$adgod_name\"; else adgod_selection_failed=1; printf '移入回收站失败 %s\\n' \"$adgod_name\" >&2; fi; ");
             } else {
-                sb.append(dirs ? "usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
-                        : "sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
+                if (batchStat) {
+                    sb.append("if [ \"$adgod_sok\" = 1 ]; then sz=$adgod_bsz; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ")
+                            .append("else sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; fi; ");
+                } else {
+                    sb.append(dirs ? "usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
+                            : "sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
+                }
                 sb.append(dirs ? "if rm -rf \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then "
                         : "if rm -f \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then ");
                 sb.append("n=$((n+1)); b=$((b+sz)); printf '已删除 %s\\n' \"$adgod_name\"; else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$adgod_name\" >&2; fi; ");
@@ -2451,6 +2470,7 @@ public final class Cleaner {
             sb.append("if [ \"$adgod_dfd\" = 1 ]; then exec 5<&-; fi; ");
             sb.append("adgod_unlock_index; ");
         }
+        if (batchStat && !entries.isEmpty()) sb.append("if [ \"$adgod_sfd\" = 1 ]; then exec 7<&-; fi; ");
         sb.append("echo \"处理 $n 项, $b 字节\"; echo \"STAT=$n|$b\"; [ \"$adgod_selection_failed\" = 0 ]");
         return sb.toString();
     }

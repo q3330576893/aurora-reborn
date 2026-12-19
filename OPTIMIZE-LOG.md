@@ -5331,3 +5331,29 @@
 ### 后续
 
 - 第 198 轮候选：`trashListScript` 批量解码/索引遍历、`deleteSelectedScript` 非回收站批量 stat、或 `MainActivity` 日志注解/格式化热路径。
+
+## 第 198 轮（2026-12-19）— 主题 Cleaner：非回收站勾选删除批量 stat 取大小
+
+### 调研
+
+- 子代理并行探测 4 路（`subagents/round198/launch.sh`）：openminds/jarvisai/jarvisai2 当日配额 403、omniai 超时；子代理不可用，主代理完成。
+- `deleteSelectedScript` 非回收站模式对每个勾选的普通文件执行一次 `stat -c %s "$f"` 再删除，批量勾选安装包/旧文件/日志/重复项时每项一个 stat 子进程。路径和大小均在脚本生成时已知且去重，可先批量取大小、按行数对齐后逐项消费，失败回退旧口径。
+
+### 改动
+
+- `Cleaner.java` `deleteSelectedScript`：
+  - 新增 `batchStat = !trash && !dirs && !link`；启用时把全部 entries 路径 NUL 写入 `$ADGOD_SELECTION_DIR/stats`，一次 `xargs -0 -n 64 stat -c %s --` 输出到 `stats.out`，循环统计输出行数，等于 entries 数才打开 FD 7 启用 `adgod_sok=1`，否则保持逐文件 stat 回退。
+  - 逐项循环开头按序从 FD 7 读取 `adgod_bsz`（读失败禁用批量），普通文件分支命中批量时直接使用大小（非数字按 0），未命中或批量禁用时仍执行原 `stat -c %s`；删除成功/失败输出与 `STAT=n|b` 累计口径不变。
+  - 循环结束后关闭 FD 7；临时文件随 `trap rm -rf "$ADGOD_SELECTION_DIR"` 清理。
+- 测试 `tools/test_cleanup_perf.py` 新增 round198：
+  - 静态断言 batchStat 条件、批量 stat 命令与 FD 7 关闭。
+  - 行为回归：5 个含空格/中文 APK 成功路径仅 1 次 stat 调用且 `STAT=5|15`；额外加入一个 missing 勾选路径使批量 stat 行数不对齐，验证自动回退逐文件 stat 且其余 5 项仍正确删除。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 110、core_logic 51、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 199 轮候选：回收站模式/目录勾选删除的批量 du/stat 或 `trashListScript`/`consume_index` 热路径，或 UI 日志格式化。
