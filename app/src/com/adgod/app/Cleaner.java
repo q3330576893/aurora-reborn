@@ -71,6 +71,10 @@ public final class Cleaner {
     /** 预编译的选择根相对路径校验正则。 */
     private static final Pattern SELECTION_CORPSE_PATTERN =
             Pattern.compile("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+");
+
+    /** 预编译的 Dex2oat 编译应用配置校验正则。 */
+    private static final Pattern DEX2_APPS_PATTERN =
+            Pattern.compile("[A-Za-z0-9._*?,-]+");
     private static final Pattern SELECTION_CACHETOP_PATTERN =
             Pattern.compile("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+/(?:cache|code_cache)");
 
@@ -1070,7 +1074,7 @@ public final class Cleaner {
         String pattern = null;
         boolean appsInvalid = false;
         if (!"app".equalsIgnoreCase(apps) && !"all".equalsIgnoreCase(apps)) {
-            if (apps.matches("[A-Za-z0-9._*?,-]+")) pattern = apps;
+            if (DEX2_APPS_PATTERN.matcher(apps).matches()) pattern = apps;
             else appsInvalid = true;
         }
         if (appsInvalid) {

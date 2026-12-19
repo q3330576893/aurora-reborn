@@ -4427,3 +4427,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 190 轮（2026-12-19）— 主题 E：Dex2oat 配置校验正则预编译
+
+### 改动
+
+1. **`dex2Script` 的编译应用配置校验由 `String.matches` 改为预编译 `DEX2_APPS_PATTERN`**
+   - 避免每次生成脚本重新编译正则，语义不变。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。
