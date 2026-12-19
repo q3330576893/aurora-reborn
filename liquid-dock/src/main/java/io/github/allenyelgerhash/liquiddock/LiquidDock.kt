@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -103,33 +104,35 @@ public fun LiquidDock(
     }
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         if (maxWidth <= 0.dp) return@BoxWithConstraints
-        val geometry = dockGeometry(maxWidth, hasAction = hasAction)
+        // Geometry and both text styles only depend on width/density/colors; cache them so a
+        // selected-index recomposition (e.g. tab switch) does not rebuild Dp/Sp/TextStyle objects.
+        val geometry = remember(maxWidth, hasAction) { dockGeometry(maxWidth, hasAction = hasAction) }
         val density = LocalDensity.current
         val foreground = colors.content
         val surfaceColor = dockContainerColor(colors)
-        val labelFontSize = with(density) { (geometry.height * 0.228f).toSp() }
-        val labelLineHeight = with(density) { (geometry.height * 0.375f).toSp() }
-        val badgeFontSize = with(density) { (geometry.height * 0.18f).toSp() }
-        val badgeLineHeight = with(density) { (geometry.height * 0.215f).toSp() }
-        // Subtle ambient halo keeps white labels crisp when the raised lens crosses pure light pages,
-        // while staying virtually imperceptible over dark/colorful video feeds.
-        val labelStyle = DockTextStyle.copy(
-            color = foreground,
-            fontSize = labelFontSize,
-            fontWeight = FontWeight.SemiBold,
-            lineHeight = labelLineHeight,
-            shadow = Shadow(
-                color = Color.Black.copy(alpha = 0.16f),
-                offset = Offset(0f, 0.5f),
-                blurRadius = 2.2f,
-            ),
-        )
-        val badgeStyle = DockTextStyle.copy(
-            color = colors.badgeContent,
-            fontSize = badgeFontSize,
-            lineHeight = badgeLineHeight,
-            fontWeight = FontWeight.SemiBold,
-        )
+        val labelStyle = remember(density, geometry.height, foreground) {
+            // Subtle ambient halo keeps white labels crisp when the raised lens crosses pure light pages,
+            // while staying virtually imperceptible over dark/colorful video feeds.
+            DockTextStyle.copy(
+                color = foreground,
+                fontSize = with(density) { (geometry.height * 0.228f).toSp() },
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = with(density) { (geometry.height * 0.375f).toSp() },
+                shadow = Shadow(
+                    color = Color.Black.copy(alpha = 0.16f),
+                    offset = Offset(0f, 0.5f),
+                    blurRadius = 2.2f,
+                ),
+            )
+        }
+        val badgeStyle = remember(density, geometry.height, colors.badgeContent) {
+            DockTextStyle.copy(
+                color = colors.badgeContent,
+                fontSize = with(density) { (geometry.height * 0.18f).toSp() },
+                lineHeight = with(density) { (geometry.height * 0.215f).toSp() },
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
         Row(
             horizontalArrangement = Arrangement.spacedBy(geometry.actionGap),
             verticalAlignment = Alignment.CenterVertically,

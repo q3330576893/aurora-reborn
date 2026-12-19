@@ -4122,3 +4122,27 @@
 
 - `adgod_consume_index` 永久删除分支的 `du -sb` + `rm -rf` 仍是逐项 fork，可参考本轮思路做块缓冲（需保持“删除失败保留索引记录”语义）。
 - 继续巡查 glass/dock 每帧路径与安全/UI 细节。
+
+## 第 149 轮（2026-12-19）— 主题 D：液态玻璃底栏重组缓存几何与文本样式
+
+### 调研
+
+- 子代理仍受上游配额限制不可用，本轮由主代理调研/编码/回归。
+- `LiquidDock` 每次因 `selectedIndex` 变化（切 Tab）重组时，都会重新调用 `dockGeometry(maxWidth, hasAction)` 构造几何对象，并重建 `labelStyle`/`badgeStyle` 两个 `TextStyle`（4 次 Dp→Sp 换算、两次 `DockTextStyle.copy`、`Shadow`/`Offset` 对象）。这些值只依赖 `maxWidth`/`hasAction`/`density`/`geometry.height`/颜色，与选中项无关。
+- 保留 `LazyColumn + 玻璃行` 与液态玻璃常开路径不变；`LiquidBottomTabs` 中的 `dimensions`/`pillHeightPx`/`restPillWidth` 已是 remember 缓存，底栏外层还缺几何与文本样式缓存。
+
+### 改动
+
+- `LiquidDock.kt`：
+  - 导入 `androidx.compose.runtime.remember`；`val geometry = remember(maxWidth, hasAction) { dockGeometry(maxWidth, hasAction = hasAction) }`。
+  - `labelStyle = remember(density, geometry.height, foreground) { ... }`、`badgeStyle = remember(density, geometry.height, colors.badgeContent) { ... }`，把字号/行高换算与 `DockTextStyle.copy` 移入缓存块，去掉每次重组的临时 `labelFontSize`/`badgeFontSize`/`badgeLineHeight` 等中间变量；样式内容与像素/Sp 值不变。
+- `tools/test_ui_details.py` 新增 round149 测试：断言 `remember` 导入、几何与两个样式的 remember 键、`DockTextStyle.copy(` 全文件仅 2 处（均在缓存块内）、旧中间变量已移除。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（ui_details 82、cleanup_perf 81、core_logic 37、security 10 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；未改版本、不发包、不 push。
+
+### 后续
+
+- 继续巡查 `LiquidDock` 每槽位点击 lambda 与 `LiquidBottomTabs` 重组范围，以及清理引擎 `adgod_consume_index` 的逐项 `du`/`rm` 与死代码清理。

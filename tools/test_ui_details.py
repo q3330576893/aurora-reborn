@@ -2453,5 +2453,18 @@ class UiDetailsTest(unittest.TestCase):
         self.assertEqual(tabs.count("geometry.pillHeight.toPx()"), 1)
 
 
+    def test_round149_liquid_dock_remembers_geometry_and_text_styles(self):
+        dock = LIQUID_DOCK.read_text()
+        self.assertIn("import androidx.compose.runtime.remember", dock)
+        self.assertIn(
+            "val geometry = remember(maxWidth, hasAction) { dockGeometry(maxWidth, hasAction = hasAction) }",
+            dock)
+        self.assertIn("val labelStyle = remember(density, geometry.height, foreground) {", dock)
+        self.assertIn("val badgeStyle = remember(density, geometry.height, colors.badgeContent) {", dock)
+        self.assertEqual(dock.count("DockTextStyle.copy("), 2)
+        self.assertNotIn("val labelFontSize =", dock)
+        self.assertNotIn("val badgeFontSize =", dock)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
