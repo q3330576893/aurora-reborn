@@ -4734,3 +4734,30 @@
 ### 后续
 
 - 第 174 轮候选：`FrameMetricsRecorder` 每帧回调分配优化、`AdgodScheduler` 排程 PendingIntent/Intent 复用、或 UI Hero/StatsRow 重组热路径缓存。
+
+## 第 174 轮（2026-12-19）— 主题 G+UI：底栏配色/选择回调与统计缓存、帧上下文热路径去净化分配
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round174/launch.sh`）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额仍不可用；主代理完成。
+- `AdgodApp` 每次重组把 `LiquidDockDefaults.colors()` 默认参数重新构造，底栏 `onSelect` 每次重组新建 lambda；`StatsRow` 每次重组重新统计 `Cleaner.TASKS.count` 并格式化上次耗时；`FrameMetricsRecorder.updateUiContext` 在 `SideEffect` 重复调用时仍先对两段字符串做 `filterNot`/trim/take 分配，再比较净化结果。
+
+### 改动
+
+- `MainActivity.kt`：
+  - 导入 `LiquidDockDefaults`；`AdgodApp` 用 `remember { LiquidDockDefaults.colors() }` 缓存底栏配色、`remember(state) { { index: Int -> state.switchTab(index) } }` 缓存选择回调，并传给 `LiquidDock`。
+  - 顶层新增 `private val CleanTaskCount = Cleaner.TASKS.count { it[2] != "analysis" }`；`StatsRow` 直接引用，并用 `remember(state.lastMs)` 缓存上次耗时格式化结果。
+- `FrameMetricsRecorder.kt`：
+  - `updateUiContext` 加 `@Synchronized` 与原始输入缓存 `lastSurfaceInput`/`lastLocationInput`，原始 surface/location 均未变时直接返回，不再做 `cleanLabel` 分配；净化值与 `uiContext` 相同的原有短路仍保留。
+- 测试：
+  - `tools/test_ui_details.py` 新增 round174：断言底栏配色/回调缓存与 StatsRow 常量、耗时缓存。
+  - `tools/test_battery_background.py` 新增 round174：断言帧上下文原始输入快路径位于 `cleanLabel` 之前且保留原短路。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（ui_details 87、battery 14、cleanup_perf 102、core_logic 41、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 175 轮候选：`MainActivity` 其余重组热路径缓存、`Cleaner.java` 存储分析编码/格式批量化、或回收站恢复/列表剩余 fork 减少。

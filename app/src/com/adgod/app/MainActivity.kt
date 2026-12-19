@@ -130,6 +130,7 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import io.github.allenyelgerhash.liquiddock.DockBottomGap
 import io.github.allenyelgerhash.liquiddock.LiquidDock
+import io.github.allenyelgerhash.liquiddock.LiquidDockDefaults
 import io.github.allenyelgerhash.liquiddock.LiquidDockTab
 import io.github.allenyelgerhash.liquiddock.dockClear
 import kotlinx.collections.immutable.persistentListOf
@@ -178,6 +179,7 @@ private val BgBottom = Color(0xFF05060B)
 private const val RULE_DOC_TITLE = "规则说明与模板"
 private const val FULL_LOG_TITLE = "日志预览（本地保存）"
 private val TabNames = listOf("清理", "优化", "分析", "设置")
+private val CleanTaskCount = Cleaner.TASKS.count { it[2] != "analysis" }
 
 // 第二项是 config.md 的键名（与界面显示名不同）。
 private val OneClickTaskConfigKeys = listOf(
@@ -1189,6 +1191,8 @@ fun AdgodApp(state: AppState) {
     val controller = remember {
         ThemeController(ColorSchemeMode.Dark, keyColor = Gold)
     }
+    val dockColors = remember { LiquidDockDefaults.colors() }
+    val dockSelect = remember(state) { { index: Int -> state.switchTab(index) } }
     MochiTheme(
         controller = controller,
         materials = remember { mochiGlassMaterials() },
@@ -1264,7 +1268,8 @@ fun AdgodApp(state: AppState) {
                 backdrop = backdrop,
                 tabs = remember { TabNames.map { LiquidDockTab(it) } },
                 selectedIndex = state.tab,
-                onSelect = { state.switchTab(it) },
+                onSelect = dockSelect,
+                colors = dockColors,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
@@ -1612,9 +1617,11 @@ private fun Hero(state: AppState) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StatsRow(state: AppState) {
-    val cleanCount = Cleaner.TASKS.count { it[2] != "analysis" }
     val intro = remember { state.claimIntro("home.stats") }
     val released = rollingCount(state.totalBytes)
+    val lastDuration = remember(state.lastMs) {
+        if (state.lastMs < 0) "—" else AppState.formatDuration(state.lastMs)
+    }
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth().enterRise(1, intro)) {
         // 110dp 文字与内边距预算，另留两处 10dp 间隔；窄屏/大字号改为纵排。
@@ -1625,12 +1632,10 @@ private fun StatsRow(state: AppState) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            StatCell("清理任务", "$cleanCount 项", Modifier.weight(1f))
+            StatCell("清理任务", "$CleanTaskCount 项", Modifier.weight(1f))
             StatCell("已释放", AppState.human(released), Modifier.weight(1f),
                 semanticValue = AppState.human(state.totalBytes))
-            StatCell("上次耗时",
-                if (state.lastMs < 0) "—" else AppState.formatDuration(state.lastMs),
-                Modifier.weight(1f))
+            StatCell("上次耗时", lastDuration, Modifier.weight(1f))
         }
     }
 }

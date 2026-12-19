@@ -2540,6 +2540,23 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("val block: GraphicsLayerScope.() -> Unit = {", button)
         self.assertEqual(button.count("val layerBlock"), 1)
 
+    def test_round174_ui_recomposition_caches_dock_colors_and_stats(self):
+        main = MAIN.read_text()
+        self.assertIn("import io.github.allenyelgerhash.liquiddock.LiquidDockDefaults", main)
+        app = extract_fun_body(main, "AdgodApp")
+        self.assertIn("val dockColors = remember { LiquidDockDefaults.colors() }", app)
+        self.assertIn("val dockSelect = remember(state) { { index: Int -> state.switchTab(index) } }", app)
+        self.assertIn("onSelect = dockSelect", app)
+        self.assertIn("colors = dockColors", app)
+        self.assertNotIn("onSelect = { state.switchTab(it) }", app)
+        self.assertIn("private val CleanTaskCount = Cleaner.TASKS.count { it[2] != \"analysis\" }", main)
+        stats = extract_fun_body(main, "StatsRow", marker="private fun ")
+        self.assertNotIn("Cleaner.TASKS.count", stats)
+        self.assertIn('StatCell("清理任务", "$CleanTaskCount 项"', stats)
+        self.assertIn("val lastDuration = remember(state.lastMs) {", stats)
+        self.assertIn('if (state.lastMs < 0) "—" else AppState.formatDuration(state.lastMs)', stats)
+        self.assertIn('StatCell("上次耗时", lastDuration', stats)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

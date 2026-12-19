@@ -44,6 +44,8 @@ internal class FrameMetricsRecorder(
     private var processingThread: HandlerThread? = null
     @Volatile private var processingHandler: Handler? = null
     private var listenerAttached = false
+    private var lastSurfaceInput: String? = null
+    private var lastLocationInput: String? = null
 
     private var totalSamples = 0L
     private var totalDeadlineMisses = 0L
@@ -160,7 +162,12 @@ internal class FrameMetricsRecorder(
     }
 
     /** Update labels on page/surface changes; this method does not publish Compose state. */
+    @Synchronized
     fun updateUiContext(surfaceType: String, uiLocation: String) {
+        // SideEffect repeats on recomposition; skip the sanitizing allocations when raw input is unchanged.
+        if (surfaceType == lastSurfaceInput && uiLocation == lastLocationInput) return
+        lastSurfaceInput = surfaceType
+        lastLocationInput = uiLocation
         val nextSurface = cleanLabel(surfaceType, UNKNOWN_SURFACE)
         val nextLocation = cleanLabel(uiLocation, UNKNOWN_LOCATION)
         val current = uiContext.get()

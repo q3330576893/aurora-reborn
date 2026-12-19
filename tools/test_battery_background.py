@@ -790,6 +790,18 @@ class BatteryBackgroundTest(unittest.TestCase):
         self.assertIn("private static int configEquals(String line)", source)
         self.assertIn("if (colon < 1 || colon > 2 || len != colon + 3) return -1;", source)
 
+    def test_round174_recorder_skips_sanitizing_when_ui_context_unchanged(self):
+        recorder = (APP_SRC / "FrameMetricsRecorder.kt").read_text()
+        self.assertIn("private var lastSurfaceInput: String? = null", recorder)
+        self.assertIn("private var lastLocationInput: String? = null", recorder)
+        self.assertIn("@Synchronized", recorder)
+        self.assertIn("if (surfaceType == lastSurfaceInput && uiLocation == lastLocationInput) return", recorder)
+        self.assertLess(
+            recorder.index("if (surfaceType == lastSurfaceInput && uiLocation == lastLocationInput) return"),
+            recorder.index("val nextSurface = cleanLabel(surfaceType, UNKNOWN_SURFACE)"),
+        )
+        self.assertIn("val current = uiContext.get()", recorder)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
