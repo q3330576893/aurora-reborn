@@ -5451,3 +5451,26 @@
 ### 后续
 
 - 第 203 轮候选：`deleteSelectedScript` 非回收站批量 rm、`trashListScript`/`trashEmptyScript` 解码热路径、或 `MainActivity` 格式化热路径。
+
+## 第 203 轮（2026-12-19）— 主题 Cleaner：非回收站勾选普通文件批量 rm + 复核回退
+
+### 调研
+
+- 子代理不可用（沿用当日配额/超时探测结论），主代理完成。
+- `deleteSelectedScript` 非回收站普通文件模式（round198 已批量 stat）仍对每个勾选项单独 `rm -f`，批量勾选安装包/重复项/日志时逐项起进程。可在第一遍复验与记大小的同时把合格路径写入 NUL 清单，整批一次 `xargs -0 -n 64 rm -f --`，第二遍按记录复核删除结果，失败项逐项回退并保持 `STAT=n|b` 与成功/失败输出口径。
+
+### 改动
+
+- `Cleaner.java` `deleteSelectedScript`：
+  - `batchStat` 时初始化 `adgod_rmb` 与 `$ADGOD_SELECTION_DIR/rmlist`，第一遍对通过复验的普通文件仅追加 NUL 路径并记录 `adgod_rmrec="1:$sz,"`（被跳过/未命中记 `0:0`）。
+  - 循环结束后 `xargs -0 -n 64 rm -f --` 整批删除，再按 entries 顺序读取记录：已消失计成功并累加对应大小，否则逐项 `rm -f --` 回退，仍失败标记 `adgod_selection_failed=1`，输出顺序与统计口径不变。
+- 测试 `tools/test_cleanup_perf.py` 新增 round203：静态断言批量 rm 与记录消费语句；行为回归 4 个含空格/中文路径的 APK，验证仅 1 次 `rm -f --` 批调用、`STAT=4|10` 与全部删除。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 115、core_logic 51、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 204 轮候选：`trashListScript`/`trashEmptyScript` 解码热路径、回收站索引消费批处理、或 `MainActivity` 格式化热路径。

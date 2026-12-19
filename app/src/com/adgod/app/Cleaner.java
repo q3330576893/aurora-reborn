@@ -2419,6 +2419,9 @@ public final class Cleaner {
         if (batchSize && !entries.isEmpty()) {
             // 非回收站勾选删除：先用 xargs 批量取大小（普通文件 stat -c %s、目录 du -sk），
             // 行数对齐才逐项消费，否则回退逐项命令，保持字节统计与错误口径不变。
+            if (batchStat) {
+                sb.append("adgod_rmb=0; adgod_rmrecs=''; adgod_rmfile=\"$ADGOD_SELECTION_DIR/rmlist\"; : > \"$adgod_rmfile\" 2>/dev/null && adgod_rmb=1; ");
+            }
             sb.append("adgod_sfile=\"$ADGOD_SELECTION_DIR/stats\"; adgod_sout=\"$ADGOD_SELECTION_DIR/stats.out\"; adgod_sok=0; adgod_sfd=0; adgod_sn=1; ");
             sb.append("if : > \"$adgod_sfile\" 2>/dev/null; then ");
             for (String[] entry : entries) {
@@ -2455,6 +2458,7 @@ public final class Cleaner {
             String path = entry[0], root = entry[1];
             String encoded = android.util.Base64.encodeToString(path.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
             if (batchSize) sb.append("adgod_bsz=''; if [ \"$adgod_sok\" = 1 ]; then IFS= read -r adgod_bsz <&7 || { adgod_bsz=''; adgod_sok=0; }; fi; ");
+            if (batchStat) sb.append("adgod_rmrec='0:0,'; ");
             sb.append("f=").append(q(path)).append("; e=").append(q(encoded)).append("; ")
                     .append("adgod_name=$f; adgod_name=${adgod_name%%\"$ADGOD_LF\"*}; adgod_name=${adgod_name%%\"$ADGOD_CR\"*}; ");
             if (setLookup) {
@@ -2480,13 +2484,18 @@ public final class Cleaner {
                 sb.append("adgod_moved=0; if [ -n \"$adgod_db64\" ]; then if adgod_trash_move_locked_b64 \"$f\" \"$dest\" \"$adgod_db64\" \"$e\"; then adgod_moved=1; fi; ");
                 sb.append("else if adgod_trash_move_locked \"$f\" \"$dest\"; then adgod_moved=1; fi; fi; ");
                 sb.append("if [ \"$adgod_moved\" = 1 ]; then n=$((n+1)); printf '已移入回收站 %s\\n' \"$adgod_name\"; else adgod_selection_failed=1; printf '移入回收站失败 %s\\n' \"$adgod_name\" >&2; fi; ");
+            } else if (batchStat) {
+                sb.append("if [ \"$adgod_sok\" = 1 ]; then sz=$adgod_bsz; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ")
+                        .append("else sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; fi; ");
+                // 普通文件先把合格路径写入 NUL 清单，整批一次 xargs rm；删后第二遍按记录验证并输出/回退。
+                sb.append("if [ \"$adgod_rmb\" = 1 ] && printf '%s\\000' \"$f\" >> \"$adgod_rmfile\" 2>/dev/null; then adgod_rmrec=\"1:$sz,\"; ")
+                        .append("else if rm -f \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then ")
+                        .append("n=$((n+1)); b=$((b+sz)); printf '已删除 %s\\n' \"$adgod_name\"; ")
+                        .append("else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$adgod_name\" >&2; fi; fi; ");
             } else {
                 if (batchDu) {
                     sb.append("if [ \"$adgod_sok\" = 1 ]; then usage=$adgod_bsz; sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); ")
                             .append("else usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); fi; ");
-                } else if (batchStat) {
-                    sb.append("if [ \"$adgod_sok\" = 1 ]; then sz=$adgod_bsz; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ")
-                            .append("else sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; fi; ");
                 } else {
                     sb.append(dirs ? "usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
                             : "sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
@@ -2496,6 +2505,17 @@ public final class Cleaner {
                 sb.append("n=$((n+1)); b=$((b+sz)); printf '已删除 %s\\n' \"$adgod_name\"; else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$adgod_name\" >&2; fi; ");
             }
             sb.append("fi; else printf '跳过不再匹配或越界的候选 %s\\n' \"$adgod_name\" >&2; fi; ");
+            if (batchStat) sb.append("adgod_rmrecs=\"$adgod_rmrecs$adgod_rmrec\"; ");
+        }
+        if (batchStat && !entries.isEmpty()) {
+            sb.append("if [ \"$adgod_rmb\" = 1 ] && [ -s \"$adgod_rmfile\" ]; then xargs -0 -n 64 rm -f -- < \"$adgod_rmfile\" 2>/dev/null; fi; ");
+            for (String[] entry : entries) {
+                sb.append("f=").append(q(entry[0])).append("; adgod_name=$f; adgod_name=${adgod_name%%\"$ADGOD_LF\"*}; adgod_name=${adgod_name%%\"$ADGOD_CR\"*}; ");
+                sb.append("adgod_rmrec=${adgod_rmrecs%%,*}; adgod_rmrecs=${adgod_rmrecs#*,}; adgod_rmark=${adgod_rmrec%%:*}; adgod_msz=${adgod_rmrec#*:}; case \"$adgod_msz\" in ''|*[!0-9]*) adgod_msz=0;; esac; ");
+                sb.append("if [ \"$adgod_rmark\" = 1 ]; then if [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then n=$((n+1)); b=$((b+adgod_msz)); printf '已删除 %s\\n' \"$adgod_name\"; ")
+                        .append("elif rm -f -- \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then n=$((n+1)); b=$((b+adgod_msz)); printf '已删除 %s\\n' \"$adgod_name\"; ")
+                        .append("else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$adgod_name\" >&2; fi; fi; ");
+            }
         }
         if (trash && !entries.isEmpty()) {
             sb.append("if [ \"$adgod_dfd\" = 1 ]; then exec 5<&-; fi; ");
