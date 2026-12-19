@@ -4401,3 +4401,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 188 轮（2026-12-19）— 主题 E：timeoutFor 预计算集合
+
+### 改动
+
+1. **`timeoutFor` 改为查询静态 `TIMEOUT_240_TASK_IDS`/`TIMEOUT_180_TASK_IDS` 集合**
+   - 原多组字符串比较；现 O(1) 查询，语义不变。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。

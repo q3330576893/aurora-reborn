@@ -263,10 +263,17 @@ public final class Cleaner {
         return ANALYSIS_TASK_IDS.contains(id);
     }
 
+    private static final java.util.Set<String> TIMEOUT_240_TASK_IDS =
+            new java.util.HashSet<String>(java.util.Arrays.asList(
+                    "dex2", "f2fs", "sjk", "dupscan", "bigfiles", "corpse", "storage",
+                    "oldfile", "dbvacuum", "cachetop", "apptop", "emptydir", "logfiles"));
+    private static final java.util.Set<String> TIMEOUT_180_TASK_IDS =
+            new java.util.HashSet<String>(java.util.Arrays.asList("app", "system", "guilei", "mover"));
+
     private static long timeoutFor(String id) {
-        if ("dex2".equals(id) || "f2fs".equals(id) || "sjk".equals(id)) return 240000L;
-        if ("app".equals(id) || "system".equals(id) || "guilei".equals(id) || "mover".equals(id)) return 180000L;
-        if ("dupscan".equals(id) || "bigfiles".equals(id) || "corpse".equals(id) || "storage".equals(id) || "oldfile".equals(id) || "dbvacuum".equals(id) || "cachetop".equals(id) || "apptop".equals(id) || "emptydir".equals(id) || "logfiles".equals(id)) return 240000L;
+        if (id == null) return 90000L;
+        if (TIMEOUT_240_TASK_IDS.contains(id)) return 240000L;
+        if (TIMEOUT_180_TASK_IDS.contains(id)) return 180000L;
         return 90000L;
     }
 
