@@ -1879,8 +1879,8 @@ public final class Cleaner {
         return head("缩略图清理") + tmpInit()
             + "find '" + SD + "/.thumbnails' '" + SD + "/DCIM/.thumbnails' "
             + "'" + SD + "/Pictures/.thumbnails' -mindepth 1 -type f -print0 2>/dev/null >> \"$L\"; "
-            + "find '" + SD + "/Android/data' -maxdepth 4 -type d -name 'image_manager_disk_cache' -print0 2>/dev/null "
-            + "| xargs -0 -n 64 sh -c '[ $# -gt 0 ] && find \"$@\" -type f -print0 2>/dev/null' sh >> \"$L\"; "
+            + "find '" + SD + "/Android/data' -maxdepth 4 -type d -name 'image_manager_disk_cache' "
+            + "-exec sh -c 'find \"$@\" -type f -print0 2>/dev/null' sh {} + >> \"$L\" 2>/dev/null; "
             + "adgod_rm_list \"$L\" \"$R\"; " + tailFiles();
     }
 

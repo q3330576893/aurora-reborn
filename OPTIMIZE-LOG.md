@@ -5635,3 +5635,24 @@
 ### 后续
 
 - 第 211 轮候选：`trashListScript`/`adgod_consume_index` 解码或循环热路径、`thumbClean` 内层 find、或 `MainActivity` 其他格式化。
+
+## 第 211 轮（2026-12-19）— 主题 Cleaner：缩略图内层 find 用 -exec {} + 批量替代 xargs 分批
+
+### 调研
+
+- 子代理沿用 round209 四路探测结论（模型暂停/额度用尽/连接超时），主代理完成。
+- `thumbClean` 先用 find 找 `image_manager_disk_cache` 目录，再 `xargs -0 -n 64 sh -c 'find "$@" -type f -print0'` 每 64 个目录起一个 sh+find。改用外层 `find ... -exec sh -c 'find "$@" ...' sh {} +`，由 find 按参数上限自行批量，去掉管道与 xargs 进程，并减少目录很多时的 shell/find 次数。
+
+### 改动
+
+- `Cleaner.java` `thumbClean`：外层发现 find 直接 `-exec sh -c 'find "$@" -type f -print0 2>/dev/null' sh {} + >> "$L" 2>/dev/null`，不再 `-print0 | xargs -0 -n 64 sh -c`。
+- 测试 `tools/test_cleanup_perf.py` 新增 round211：静态断言无旧 xargs 管道且含 `-exec ... {} +`；创建 70 个 image cache 目录回归，断言仅 3 次 find（静态+发现+1 次批量内层）且仅 1 次内层 find sh，70 个文件全部删除 `STAT=70|70`。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 121、core_logic 52、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 212 轮候选：`trashListScript` 索引解析/输出、`selectionWorker` 裸路径分支、或 `adgod_consume_index` 索引消费。

@@ -2950,5 +2950,30 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("/tmp/d1\n", result.stdout)
 
 
+    def test_round211_thumbclean_batches_image_cache_find_via_exec_plus(self):
+        script = self.export("script", "thumbclean")
+        self.assertNotIn("xargs -0 -n 64 sh -c '[ $# -gt 0 ] && find", script)
+        self.assertIn("-exec sh -c 'find \"$@\" -type f -print0 2>/dev/null' sh {} +", script)
+        import shlex
+        names = []
+        for i in range(70):
+            d = self.sd / "Android" / "data" / f"com.cache{i}" / "image_manager_disk_cache"
+            d.mkdir(parents=True)
+            f = d / f"g{i}"
+            f.write_bytes(b"x")
+            names.append(f)
+        bindir, log = self.wrappers("find", "sh")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=70|70", result.stdout)
+        for f in names:
+            self.assertFalse(f.exists())
+        calls = log.read_text().splitlines()
+        finds = [l for l in calls if l.startswith("find ")]
+        self.assertEqual(len(finds), 3, finds)
+        find_sh = [l for l in calls if l.startswith("sh ") and 'find "$@" -type f -print0' in l]
+        self.assertEqual(len(find_sh), 1, calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
