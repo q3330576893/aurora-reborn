@@ -7183,3 +7183,13 @@
 ### 验证
 
 - `tools/test_cleanup_perf.py` 182 tests OK；`tools/test_security_safety.py` 12 tests OK。
+
+## 第 277 轮（2026-12-19）— 主题 E：白名单前缀生成避免 endsWith
+
+### 改动
+
+- `Cleaner` 白名单前缀生成改为末字符比较，避免 `String.endsWith`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。

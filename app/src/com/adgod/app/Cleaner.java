@@ -1283,7 +1283,7 @@ public final class Cleaner {
         for (int i = 0; i < white.size(); i++) {
             String wl = white.get(i).toLowerCase(java.util.Locale.US);
             whiteLower[i] = wl;
-            whitePrefix[i] = wl.endsWith("/") ? wl : wl + "/";
+            whitePrefix[i] = (wl.length() > 0 && wl.charAt(wl.length() - 1) == '/') ? wl : wl + "/";
         }
         for (int i = junk.size() - 1; i >= 0; i--) {
             String d = junk.get(i);
