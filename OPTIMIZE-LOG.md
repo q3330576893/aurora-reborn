@@ -7495,3 +7495,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 305 轮（2026-12-19）— 主题 E：/data/local/tmp 前缀判定辅助方法
+
+### 改动
+
+- `Cleaner` 新增 `isDataLocalTmpPath`；`safeGlobPath`、`safeJunkPath` 与垃圾目录白名单过滤改用该方法，避免重复 `startsWith` 扫描。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

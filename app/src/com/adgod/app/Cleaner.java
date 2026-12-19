@@ -1313,7 +1313,7 @@ public final class Cleaner {
         }
         for (int i = junk.size() - 1; i >= 0; i--) {
             String d = junk.get(i);
-            if (isWhitePrepared(whiteLower, whitePrefix, d) && !d.startsWith("/data/local/tmp/")) junk.remove(i);
+            if (isWhitePrepared(whiteLower, whitePrefix, d) && !isDataLocalTmpPath(d)) junk.remove(i);
         }
         List<String> extra = readList(cfg(c, "blacklist.md", cfgCache));
         for (String e : extra) {
@@ -1906,6 +1906,16 @@ public final class Cleaner {
         return a.length() > b.length() && a.startsWith(b) && a.charAt(b.length()) == '/';
     }
 
+    /** `/data/local/tmp/` 前缀判定，避免重复 startsWith 字符串扫描。 */
+    private static boolean isDataLocalTmpPath(String s) {
+        return s.length() >= 16 && s.charAt(0) == '/' && s.charAt(1) == 'd'
+                && s.charAt(2) == 'a' && s.charAt(3) == 't' && s.charAt(4) == 'a'
+                && s.charAt(5) == '/' && s.charAt(6) == 'l' && s.charAt(7) == 'o'
+                && s.charAt(8) == 'c' && s.charAt(9) == 'a' && s.charAt(10) == 'l'
+                && s.charAt(11) == '/' && s.charAt(12) == 't' && s.charAt(13) == 'm'
+                && s.charAt(14) == 'p' && s.charAt(15) == '/';
+    }
+
     private static boolean hasUnsafePathComponents(String s) {
         int len = s.length();
         for (int i = 1; i < len; i++) {
@@ -1925,7 +1935,7 @@ public final class Cleaner {
     }
 
     private static boolean safeGlobPath(String p) {
-        if (p == null || !p.startsWith("/data/local/tmp/")) return false;
+        if (p == null || !isDataLocalTmpPath(p)) return false;
         if ((p.length() > 0 && p.charAt(p.length() - 1) == '/') || hasUnsafePathComponents(p)) return false;
         int len = p.length();
         for (int i = 0; i < len; i++) {
@@ -1957,7 +1967,7 @@ public final class Cleaner {
         if (startsWithSlashBoundary(s, SD_DOWNLOAD)
                 && !(s.equals(SD_DOWNLOAD_TMP) || startsWithSlashBoundary(s, SD_DOWNLOAD_TMP))) return false;
         return (s.length() > SD.length() && s.startsWith(SD) && s.charAt(SD.length()) == '/')
-                || s.startsWith("/data/local/tmp/");
+                || isDataLocalTmpPath(s);
     }
 
     private static boolean safeRulePath(String p) {
