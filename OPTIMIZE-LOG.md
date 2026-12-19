@@ -7161,3 +7161,34 @@
 ### 后续
 
 - 第 274 轮候选：继续 Cleaner 脚本体积/worker 载荷（`rmListBatchBody`、`adgod_rmdir_list` worker 内联函数、`selectionFind` 整盘超时），或转向定时/后台（`ScheduleReceiver` 长任务）与玻璃渲染主题轮换。
+
+## 第 274 轮（2026-12-19）— 主题 Cleaner：一键批量清理共享函数前奏（脚本体积 8.6 倍缩减）
+
+### 调研
+
+- 本地测量（真实 `Cleaner.java` 编译导出脚本）：一键清理走 `runAllOnce`，每个任务脚本都由 `scriptFor` 生成 `prelude + 任务体`，于是 N 项开启任务把约 50~96KB 的公共函数前奏（`trashCoreFunctions` + 各 `adgod_*` 函数 + 内嵌 worker 字符串）重复注入 N 份。11 项常见任务（回收站=1）合计 **1,078,852 字节**。
+- 任务之间只需要变量/退出状态隔离（已由 `( ... )` 子 shell 保证）；POSIX sh 的函数定义由子 shell 继承，因此公共前奏只需在批次开头注入一次。
+- 回收站模式的 prelude 里带 `adgod_lock_index || exit 1; adgod_unlock_index;` 能力探测：在批次顶层执行 `exit 1` 会中止整批，旧行为是每个任务子 shell 各自失败并逐项报错；共享前奏版改为记录 `adgod_batch_lock`，由每个任务子 shell 开头的守卫 `exit 1`，保持逐任务隔离与「任务失败：id（退出码 1）」展示。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 从 `scriptFor` 抽出 `scriptBody(Context, String, Map)`（单项任务体，不含前奏）；`scriptFor` 逻辑与输出逐字节不变。
+  - 新增 `batchScriptFor(Context, String[] ids, List safeIds, List skippedIds)`（包内可见，供测试）：先用 `cfgCache` 读一次 `回收站` 决定前奏变体，再按原跳过/去重规则收集任务体；空批次返回 null。
+  - `runAllOnce` 改为调用 `batchScriptFor`，不再为每个任务拼完整前奏。
+  - `preludeForBatch(trash)`：回收站模式把顶层锁探测替换为 `adgod_batch_lock` 标记；`BATCH_TASK_PREFIX` 在每个任务子 shell 开头执行锁守卫并复位 `ADGOD_EST=0; ADGOD_TAG='';`。
+  - `runAllScript(ids, skipped, scripts)` 保留原三参签名（旧测试/兼容），内部委托四参重载；四参仅在 `sharedPrelude != null` 时在批次头部注入一次前奏并给每个任务加前缀。
+- 测试：
+  - `tools/test_common.py`：Export 夹具新增 `batch` 模式调用 `Cleaner.batchScriptFor`。
+  - `tools/test_cleanup_perf.py` 新增 `test_round274_batch_script_shares_single_prelude`：15 个 id（含重复 `scan`、只读 `dupscan`、需勾选 `logfiles`/`apkclean`）批量脚本中 `adgod_sumv/adgod_rm_list/adgod_rmdir_list` 定义各 1 份、任务前缀数量 = 11、跳过提示正确、批量体积 < 逐项之和的 1/5；单项脚本仍保留完整前奏；回收站模式下批量脚本与逐项脚本在隔离树中统计与入站原路径集合一致；注入恒失败 `flock` 时整批不中止、逐项 `任务失败：scan（退出码 1）` 且不移动任何文件。
+  - `tools/test_core_logic.py` `test_round196...` 同步断言配置缓存与任务体构建迁移到 `batchScriptFor`/`scriptBody`（配置共享语义不变）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 184、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地基准（11 项任务，回收站=1，同机 7 次取中位/最优）：脚本 1,078,852 → 125,334 字节（8.61 倍）；空树整批执行 median 149.8ms → 83.5ms、best 144.3ms → 77.7ms（约 1.8 倍，主要是 dash 解析开销）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 275 轮候选：批量/estimate 脚本的 `estimateScript` 同样把 N 份前奏拼接（预估批量可复用同一共享前奏思路）；或继续 `rmListBatchBody`/worker 载荷、`selectionFind` 整盘超时；也可转向玻璃渲染或定时后台主题轮换。

@@ -2504,16 +2504,21 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn("private static String cfg(Context c, String name, java.util.Map<String, String> cfgCache)", source)
         self.assertIn("if (cfgCache.containsKey(name)) return cfgCache.get(name);", source)
         run_all = source.split("public static RootShell.Result runAllOnce", 1)[1].split("\n    }", 1)[0]
-        self.assertIn("java.util.Map<String, String> cfgCache = new java.util.HashMap<String, String>();", run_all)
-        self.assertIn("scriptFor(c, id, false, cfgCache)", run_all)
+        # 第 274 轮：一键批量脚本改用共享前奏，配置缓存与任务体构建移到 batchScriptFor。
+        self.assertIn("batchScriptFor(c, ids, safeIds, skippedIds)", run_all)
+        batch = source.split("static String batchScriptFor(Context c, String[] ids,", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("java.util.Map<String, String> cfgCache = new java.util.HashMap<String, String>();", batch)
+        self.assertIn("scriptBody(c, id, cfgCache)", batch)
         est = source.split("public static String estimateScript", 1)[1].split("\n    }", 1)[0]
         self.assertIn("scriptFor(c, id, true, cfgCache)", est)
         script_for = source.split("private static String scriptFor(Context c, String id, boolean estimate,", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("scriptBody(c, id, cfgCache)", script_for)
+        script_body = source.split("private static String scriptBody(Context c, String id,", 1)[1].split("\n    }", 1)[0]
         for call in ("trashScript(c, cfgCache)", "fstrimScript(c, cfgCache)",
                      "dex2Script(c, cfgCache)", "dbScript(c, cfgCache)",
                      "sortScript(c, \"file_sort.md\", \"文件归类\", cfgCache)",
                      "oldFile(c, cfgCache)", "dupScan(c, cfgCache)", "bigFiles(c, cfgCache)"):
-            self.assertIn(call, script_for)
+            self.assertIn(call, script_body)
         self.assertNotIn('cfg(c, "config.md")', source)
         self.assertNotIn('cfg(c, "scan.md")', source)
         scan_list = source.split("private static String scanListScript(Context c, String id, java.util.Map<String, String> cfgCache)", 1)[1].split("\n    }", 1)[0]

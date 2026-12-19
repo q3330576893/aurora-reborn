@@ -5480,5 +5480,113 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(target.exists())
 
 
+    def _batch_fixture(self):
+        (self.sd / "Download" / ".tmp").mkdir(parents=True, exist_ok=True)
+        for i in range(6):
+            (self.sd / "Download" / ".tmp" / f"p{i}.tmp").write_bytes(b"p" * (10 + i))
+        (self.sd / "tmp").mkdir(parents=True, exist_ok=True)
+        for i in range(4):
+            (self.sd / "tmp" / f"s{i}.swp").write_bytes(b"s" * (5 + i))
+        (self.sd / "Download" / "empty.log").write_bytes(b"")
+        (self.sd / ".thumbnails").mkdir(parents=True, exist_ok=True)
+        for i in range(5):
+            (self.sd / ".thumbnails" / f"t{i}.png").write_bytes(b"t" * (20 + i))
+
+    def _wipe_batch_fixture(self, keep_index=False):
+        import shutil
+        for name in ("Download", "tmp", ".thumbnails", ".adgod-trash"):
+            p = self.sd / name
+            if p.is_dir() and not p.is_symlink():
+                shutil.rmtree(p)
+            elif p.exists() or p.is_symlink():
+                p.unlink()
+        if not keep_index and self.index_dir.is_dir():
+            for p in self.index_dir.glob("*"):
+                if p.is_file() and not p.is_symlink():
+                    p.unlink()
+
+    def _sum_stats(self, text):
+        import re as _re
+        n = b = 0
+        for m in _re.finditer(r"(?m)^\s*STAT=(\d+)\|(\d+)\s*$", text):
+            n += int(m.group(1))
+            b += int(m.group(2))
+        return n, b
+
+    def test_round274_batch_script_shares_single_prelude(self):
+        # 一键批量清理：公共函数前奏只注入一次，任务体在子 shell 中继承函数定义。
+        # 旧实现每个任务都带完整前奏（约 50~96KB），13 项任务脚本约 1.2MB。
+        ids = ["trash1", "scan", "empty", "logcat", "app", "system", "wx", "qq",
+               "dy", "emptydir", "thumbclean", "logfiles", "dupscan", "apkclean", "scan"]
+        self.write_cfg("config.md", "回收站=1\n")
+        batch = self.export("batch", *ids)
+        # logfiles 属于需逐项勾选任务，通用批量入口只跳过（不执行）。
+        unique_ids = ["trash1", "scan", "empty", "logcat", "app", "system", "wx", "qq",
+                      "dy", "emptydir", "thumbclean"]
+        per_task = sum(len(self.export("script", i)) for i in unique_ids)
+        self.assertEqual(batch.count("adgod_sumv() {"), 1)
+        self.assertEqual(batch.count("adgod_rm_list() {"), 1)
+        self.assertEqual(batch.count("adgod_rmdir_list() {"), 1)
+        self.assertIn("adgod_batch_lock=1; adgod_lock_index || adgod_batch_lock=0;", batch)
+        prefix = ("[ \"${adgod_batch_lock:-1}\" != 0 ] || "
+                  "{ echo '回收站索引锁不可用，任务未执行' >&2; exit 1; }; "
+                  "ADGOD_EST=0; ADGOD_TAG=''; ")
+        self.assertEqual(batch.count(prefix), len(unique_ids), batch.count(prefix))
+        self.assertIn("已跳过只读分析及需逐项勾选的任务: logfiles、dupscan、apkclean", batch)
+        self.assertLess(len(batch) * 5, per_task, (len(batch), per_task))
+        # 单项脚本仍保留原有完整前奏（脚本逐字节不变）。
+        single = self.export("script", "scan")
+        self.assertEqual(single.count("adgod_sumv() {"), 1)
+        self.assertIn("adgod_lock_index || exit 1; adgod_unlock_index; ", single)
+        self.assertIn("ADGOD_EST=0; ADGOD_TAG=''; ", single)
+        # 非回收站模式同样只共享一份前奏。
+        self.write_cfg("config.md", "回收站=0\n")
+        batch0 = self.export("batch", "scan", "empty", "thumbclean")
+        self.assertEqual(batch0.count("adgod_rm_list() {"), 1)
+        self.assertNotIn("adgod_batch_lock=1;", batch0)
+
+        # 共享前奏的批量脚本与逐项脚本在回收站模式下结果一致。
+        self.write_cfg("config.md", "回收站=1\n")
+        mini = self.export("batch", "scan", "empty", "thumbclean", "dupscan")
+        self._batch_fixture()
+        single_n = single_b = 0
+        for task in ("scan", "empty", "thumbclean"):
+            r = self.run_script(self.export("script", task))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            n, b = self._sum_stats(r.stdout)
+            single_n += n
+            single_b += b
+        self.assertGreater(single_n, 0)
+        index = self.index_dir / "index.tsv"
+        single_orig = {l.split("\t")[2] for l in index.read_text().splitlines()
+                       if l.startswith("ADGOD_TRASH_V2\t")}
+        self.assertEqual(len(single_orig), single_n)
+        self._wipe_batch_fixture()
+        self._batch_fixture()
+        rb = self.run_script(mini)
+        self.assertEqual(rb.returncode, 0, rb.stderr)
+        self.assertEqual(self._sum_stats(rb.stdout), (single_n, single_b))
+        self.assertIn("已跳过只读分析及需逐项勾选的任务: dupscan", rb.stdout)
+        batch_orig = {l.split("\t")[2] for l in index.read_text().splitlines()
+                      if l.startswith("ADGOD_TRASH_V2\t")}
+        self.assertEqual(batch_orig, single_orig)
+        # 锁探测失败：不中止整批，逐项以退出码 1 报失败且不移任何文件。
+        self._wipe_batch_fixture()
+        self._batch_fixture()
+        bindir = self.root / "bin_noflock"
+        bindir.mkdir()
+        flock = bindir / "flock"
+        flock.write_text("#!/bin/sh\nexit 1\n")
+        flock.chmod(0o755)
+        rl = self.run_script(mini, bindir)
+        self.assertEqual(rl.returncode, 1, rl.stdout + rl.stderr)
+        self.assertIn("任务失败：scan（退出码 1）", rl.stderr)
+        self.assertIn("任务失败：thumbclean（退出码 1）", rl.stderr)
+        self.assertIn("回收站索引锁不可用，任务未执行", rl.stderr)
+        self.assertIn("批量清理结束，但有任务失败", rl.stdout)
+        self.assertTrue((self.sd / "Download" / ".tmp" / "p0.tmp").exists())
+        self.assertTrue((self.sd / ".thumbnails" / "t0.png").exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
