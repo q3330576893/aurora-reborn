@@ -7203,3 +7203,13 @@
 ### 验证
 
 - `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 279 轮（2026-12-19）— 主题 E：安全路径尾斜线判定
+
+### 改动
+
+- `safeGlobPath` / `safeJunkPath` / `safeRulePath`：尾斜线判定改为末字符比较。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
