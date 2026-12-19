@@ -3051,5 +3051,36 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(list(Path(self.restricted).glob(".adgod-selection.*")), [])
 
 
+    def test_round218_batch_base64_open_reuses_append_fd_for_input(self):
+        import shlex
+        script = self.export("scanlist", "cachetop")
+        self.assertIn('exec 7>> "$adgod_b64_batch_in"', script)
+        self.assertIn("%s%*s", script)
+        self.assertIn(">&7 2>/dev/null || { adgod_b64_batch_ok=0; break; }; done;", script)
+        self.assertIn("exec 7>&-;", script)
+        self.assertNotIn('>> "$adgod_b64_batch_in" 2>/dev/null', script)
+        self.assertNotIn("adgod_bpad=", script)
+        internal = self.data / "data"
+        paths = []
+        for i in range(5):
+            d = internal / f"com.batch{i}" / "cache"
+            d.mkdir(parents=True)
+            paths.append(d)
+        bindir, log = self.wrappers("base64", "du")
+        du = bindir / "du"
+        du.write_text(
+            "#!/bin/sh\n"
+            f"printf 'du %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "for a do case \"$a\" in -*) continue;; esac; printf '2048\\t%s\\n' \"$a\"; done\n")
+        du.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), set(map(str, paths)))
+        calls = log.read_text().splitlines()
+        b64 = [l for l in calls if l.startswith("base64 -w 4")]
+        self.assertEqual(len(b64), 1, b64)
+        self.assertEqual(list(Path(self.restricted).glob(".adgod-selection.*")), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

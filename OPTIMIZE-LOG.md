@@ -5790,3 +5790,24 @@
 ### 后续
 
 - 第 218 轮候选：`adgod_b64_batch_open`（cachetop/corpse 批量路径同样逐项 `>> $adgod_b64_batch_in`）、`selectionWorker` 第二遍循环、或 `MainActivity` 剩余格式化。
+
+## 第 218 轮（2026-12-19）— 主题 Cleaner：批处理 base64 输入复用追加 FD 与单次写入
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `selectionProtocolFunctions` 的 `adgod_b64_batch_open`（cachetop / corpse 批量 base64 路径）对每个路径执行 `printf '%s' >> "$adgod_b64_batch_in"`，有 padding 时再写一次，64 项目录批次最多 128 次 open/close。与 round217 相同的可优化模式，且 7 号 FD 在该函数内未被占用（5 号用于回读 base64 结果）。
+
+### 改动
+
+- `Cleaner.java` `adgod_b64_batch_open`：创建输入文件后 `exec 7>> "$adgod_b64_batch_in"`；循环合并为单次 `printf '%s%*s' "$adgod_bp" "$(( (3 - adgod_bl % 3) % 3 ))" '' >&7 2>/dev/null || { adgod_b64_batch_ok=0; break; }`；循环后 `exec 7>&-` 再调用 base64；去掉 `adgod_bpad` 变量。
+- 测试 `tools/test_cleanup_perf.py` 新增 round218：静态断言 FD 7 打开/写入/关闭与旧写法移除；5 个 cache 目录 cachetop 批处理回归全部输出且 base64 `-w 4` 仅 1 次，临时目录清理干净。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 126、core_logic 54、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 219 轮候选：`trash` 批量移动的 `$adgod_tb.in`/`$adgod_tb.mk` 逐项写入（同模式，可复用 FD + 合并 printf）、`selectionWorker` 第二遍循环、或 `MainActivity` 剩余格式化。
