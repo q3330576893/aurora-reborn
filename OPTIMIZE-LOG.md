@@ -4197,3 +4197,27 @@
 ### 后续
 
 - 继续巡查 `LiquidBottomTabs` 每槽位点击 lambda / semantics 块与清理引擎剩余细节；下一轮转清理引擎或代码质量主题。
+
+## 第 152 轮（2026-12-19）— 主题 A/E：空目录删除批量 rmdir，清理死 shell 助手
+
+### 调研
+
+- 子代理仍受上游配额限制不可用（round151 探测记录），本轮由主代理调研/编码/回归。
+- `adgod_rmdir_list` 非估算分支持续逐目录执行 `rmdir "$d"`（空文件清理的目录阶段、规则垃圾空子目录阶段、空文件夹预估/实际阶段都经过），每个空目录 1 个 rmdir 进程；`find -depth` 的顺序保证子目录在父目录之前，单次 rmdir 多参数按序处理语义不变。
+- 同时确认 prelude 里 `adgod_sum`、`adgod_count`、`adgod_b64` 三个 shell 辅助函数已无调用点（第 143/128 轮已把调用改为全局变量/文件入参），每段清理脚本仍携带其定义。
+
+### 改动
+
+- `Cleaner.java`：
+  - `adgod_rmdir_list` 非估算分支改为传入 `q(worker)` 的批处理：先按原 `[ -d ]`、`RMDIR_SKIP_CASE`、`WHITE_SKIP_CASE` 过滤，合格目录写 NUL 清单 `$T/rd.$$` 与参数序号表 `$T/rdm.$$`（`$T` 从 worker 第 1 个参数传入），`xargs -0 -n 16 rmdir --` 按 16 项一批删除；随后按序号表用 `[ ! -d "$d" ]` 统计真正被删除的数量（非空、权限失败、符号链接、构建期消失都仍按旧口径不计）；工作文件清单/序号表创建失败时回退旧逐目录 `rmdir`，估算分支不变。
+  - 删除 prelude 中无调用的 `adgod_sum()`、`adgod_count()`、`adgod_b64()` 定义（对应全局变量/文件入参版本保留）。
+- 测试：`tools/test_cleanup_perf.py` 更新 round 101 空目录脚本的 xargs 计数（2 → 3，含一条嵌套 `xargs -0 -n 16 rmdir --`）；新增 round152 两条回归：40 个空目录只做 3 次批量 rmdir（16+16+8）且 STAT=40|0；`.trash-storage`、`.stfolder/inner` 受保护目录保留、两个可删目录删除且 STAT=2|0。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 83、core_logic 39、ui_details 83、security 10、trash_legacy 12 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；空目录保护/白名单/上爬/估算回归均通过；未改版本、不发包、不 push。
+
+### 后续
+
+- 下一轮转 UI/玻璃或安全/测试主题；清理引擎可继续关注回收站移入每项两次 base64 与剩余逐项外部命令。

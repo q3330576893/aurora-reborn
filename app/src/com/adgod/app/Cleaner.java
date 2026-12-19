@@ -456,9 +456,7 @@ public final class Cleaner {
             + findPrintfProbeFunction()
             + tabVar()
             + "adgod_sumv() { adgod_n=0; adgod_b=0; while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; case \"$adgod_y\" in ''|*[!0-9]*) adgod_y=0;; esac; adgod_n=$((adgod_n+adgod_x)); adgod_b=$((adgod_b+adgod_y)); done < \"$1\" 2>/dev/null; ADGOD_SUM_N=$adgod_n; ADGOD_SUM_B=$adgod_b; }; "
-            + "adgod_sum() { adgod_sumv \"$1\"; echo \"$ADGOD_SUM_N $ADGOD_SUM_B\"; }; "
             + "adgod_countv() { if [ -s \"$1\" ]; then adgod_cc=$(tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c); ADGOD_COUNT=${adgod_cc##* }; else ADGOD_COUNT=0; fi; }; "
-            + "adgod_count() { adgod_countv \"$1\"; echo \"$ADGOD_COUNT\"; }; "
             + "adgod_sum_count() { adgod_sc=0; if [ -r \"$1\" ]; then while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; adgod_sc=$((adgod_sc+adgod_x)); done < \"$1\"; fi; ADGOD_COUNT_SUM=$adgod_sc; }; "
             + "adgod_rm_list() { adgod_l=$1; adgod_r=$2; [ -s \"$adgod_l\" ] || return 0; "
             +   "adgod_p=''; if [ \"$ADGOD_TRASH\" != 1 ]; then "
@@ -480,8 +478,19 @@ public final class Cleaner {
             +   "if [ \"$ADGOD_EST\" = 1 ]; then xargs -0 -n 64 sh -c 'adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
             +     "adgod_rcn=$((adgod_rcn+1)); done; if [ \"$adgod_rcn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_rcn\"; fi' sh < \"$adgod_l\" > \"$T/cnt.$$\" 2>/dev/null; "
             +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; return 0; fi; "
-            +   "xargs -0 -n 64 sh -c 'adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
-            +     "rmdir \"$d\" 2>/dev/null && adgod_rcn=$((adgod_rcn+1)); done; if [ \"$adgod_rcn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_rcn\"; fi' sh < \"$adgod_l\" > \"$T/cnt.$$\" 2>/dev/null; "
+            +   "xargs -0 -n 64 sh -c " + q("adgod_rdn=0; adgod_tmp=$1; shift; adgod_rd=\"$adgod_tmp/rd.$$\"; adgod_rm=\"$adgod_tmp/rdm.$$\"; adgod_idx=0; "
+            +     "if : > \"$adgod_rd\" 2>/dev/null && : > \"$adgod_rm\" 2>/dev/null; then "
+            +       "for d in \"$@\"; do adgod_idx=$((adgod_idx+1)); [ -d \"$d\" ] || continue; f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
+            +       "if printf '%s\\0' \"$d\" >> \"$adgod_rd\" 2>/dev/null && printf '%s\\n' \"$adgod_idx\" >> \"$adgod_rm\" 2>/dev/null; then :; "
+            +       "else rmdir \"$d\" 2>/dev/null && adgod_rdn=$((adgod_rdn+1)); fi; done; "
+            +       "if [ -s \"$adgod_rd\" ]; then xargs -0 -n 16 rmdir -- < \"$adgod_rd\" >/dev/null 2>&1; fi; "
+            +       "if [ -s \"$adgod_rm\" ]; then exec 3< \"$adgod_rm\"; adgod_next=''; IFS= read -r adgod_next <&3 || adgod_next=''; adgod_idx=0; "
+            +       "for d in \"$@\"; do adgod_idx=$((adgod_idx+1)); [ -n \"$adgod_next\" ] || break; "
+            +       "if [ \"$adgod_next\" = \"$adgod_idx\" ]; then if [ ! -d \"$d\" ]; then adgod_rdn=$((adgod_rdn+1)); fi; IFS= read -r adgod_next <&3 || adgod_next=''; fi; done; exec 3<&-; fi; "
+            +       "rm -f \"$adgod_rd\" \"$adgod_rm\" 2>/dev/null; "
+            +     "else for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE + "rmdir \"$d\" 2>/dev/null && adgod_rdn=$((adgod_rdn+1)); done; fi; "
+            +     "if [ \"$adgod_rdn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_rdn\"; fi")
+            +     " sh \"$T\" < \"$adgod_l\" > \"$T/cnt.$$\" 2>/dev/null; "
             +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; "
             + "}; "
             + "adgod_mv_list() { ADGOD_LIST_COUNT=0; adgod_l=$1; adgod_d=$2; [ -s \"$adgod_l\" ] || return 0; "
@@ -519,7 +528,6 @@ public final class Cleaner {
             + "else if [ \"$ADGOD_B64W\" = 1 ]; then adgod_encoded=$(printf '%s' \"$1\" | base64 -w 0 2>/dev/null) || return 1; "
             + "else adgod_encoded=$(printf '%s' \"$1\" | base64 2>/dev/null) || return 1; adgod_encoded=$(printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'); fi; fi; "
             + "ADGOD_B64_RESULT=$adgod_encoded; }\n"
-            + "adgod_b64() { adgod_b64_fill \"$1\" || return 1; printf '%s' \"$ADGOD_B64_RESULT\"; }\n"
             + "adgod_path_present() { [ -e \"$1\" ] || [ -L \"$1\" ]; }\n"
             + "adgod_read_var() { adgod_rv=''; adgod_rs=0; while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do "
             + "if [ \"$adgod_rs\" = 0 ]; then adgod_rv=$adgod_rl; adgod_rs=1; else adgod_rv=\"$adgod_rv\n$adgod_rl\"; fi; done < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }\n"

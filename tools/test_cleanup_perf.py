@@ -1200,7 +1200,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines()
         self.assertFalse(any(l.startswith("tr ") for l in calls), calls)
         self.assertFalse(any(l.startswith("wc -l") for l in calls), calls)
-        self.assertEqual(len([l for l in calls if l.startswith("xargs ")]), 2, calls)
+        xargs_calls = [l for l in calls if l.startswith("xargs ")]
+        # rm worker + rmdir worker + nested batched rmdir (round 152).
+        self.assertEqual(len(xargs_calls), 3, calls)
+        self.assertEqual(len([l for l in xargs_calls if l.startswith("xargs -0 -n 16 rmdir --")]), 1, calls)
 
     # ------------------------------------------------ round 93 empty dir single find pass
 
@@ -1809,6 +1812,55 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(normal.exists())
         rm_calls = [l for l in log.read_text().splitlines() if l.startswith("rm -f -- ")]
         self.assertEqual(len(rm_calls), 1, rm_calls)
+
+
+    # ------------------------------------------------ round 152 batched rmdir in rmdir_list worker
+
+    def test_round152_rmdir_list_batches_rmdir_per_worker_batch(self):
+        import shlex
+        import shutil
+        parent = self.sd / ".cache"
+        dirs = []
+        for i in range(40):
+            d = parent / f"sub{i}"
+            d.mkdir(parents=True)
+            dirs.append(d)
+        bindir, log = self.wrappers("rmdir")
+        real_rmdir = shutil.which("rmdir")
+        wrapper = bindir / "rmdir"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'rmdir %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            f"exec {shlex.quote(real_rmdir)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        self.wrappers("rmdir")
+        result = self.run_script(self.export("script", "empty"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=40|0", result.stdout)
+        for d in dirs:
+            self.assertFalse(d.exists())
+        rmdir_calls = [l for l in log.read_text().splitlines() if l.startswith("rmdir ")]
+        # 40 empty dirs: three batched rmdir invocations (16+16+8) instead of one per dir.
+        self.assertEqual(len(rmdir_calls), 3, rmdir_calls)
+        self.assertTrue(all(len(l.split()) > 4 for l in rmdir_calls), rmdir_calls)
+
+    def test_round152_rmdir_list_batch_skips_protected_and_counts_removed(self):
+        cache = self.sd / ".cache"
+        removable = cache / "gone"
+        removable.mkdir(parents=True)
+        removable2 = cache / "gone2"
+        removable2.mkdir(parents=True)
+        protected = cache / ".trash-storage"
+        protected.mkdir(parents=True)
+        protected_inside = cache / ".stfolder" / "inner"
+        protected_inside.mkdir(parents=True)
+        result = self.run_script(self.export("script", "empty"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|0", result.stdout)
+        self.assertFalse(removable.exists())
+        self.assertFalse(removable2.exists())
+        self.assertTrue(protected.exists())
+        self.assertTrue(protected_inside.exists())
 
 
 if __name__ == "__main__":
