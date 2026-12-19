@@ -312,8 +312,8 @@ public final class Cleaner {
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; "
             + "}; "
             + "adgod_rmdir_list() { adgod_l=$1; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
-            +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_c=$(xargs -0 -n 256 sh -c 'for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
-            +     "echo 1; done' sh < \"$adgod_l\" 2>/dev/null | wc -l); set -- $adgod_c; echo \"${1:-0}\"; return 0; fi; "
+            +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_c=$(xargs -0 -n 256 sh -c 'adgod_n=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
+            +     "adgod_n=$((adgod_n+1)); done; echo \"$adgod_n\"' sh < \"$adgod_l\" 2>/dev/null | adgod_sum1); set -- $adgod_c; echo \"${1:-0}\"; return 0; fi; "
             // 每个 xargs 批次只调用一次 rmdir；失败（非空/权限）时逐项回退并统计实际已移除项。
             +   "adgod_c=$(xargs -0 -n 256 sh -c 'adgod_rmdir_batch() { [ $# -gt 0 ] || { echo 0; return 0; }; "
             +     "if rmdir \"$@\" 2>/dev/null; then echo \"$#\"; return 0; fi; adgod_ok=0; for adgod_d in \"$@\"; do "

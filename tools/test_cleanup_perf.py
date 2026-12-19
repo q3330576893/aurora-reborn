@@ -945,6 +945,16 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(rmdirs), 1, rmdirs)
         self.assertEqual(len(rmdirs[0].split()), 7, rmdirs[0])
 
+    def test_empty_estimate_counts_in_worker_without_wc(self):
+        tmp = self.sd / "tmp"
+        for i in range(6):
+            (tmp / f"e{i}").mkdir(parents=True)
+        bindir, log = self.wrappers("wc")
+        result = self.run_script(self.export("estimate", "empty"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=6|0", result.stdout)
+        self.assertFalse(log.exists(), "estimate count must not spawn wc")
+
     def test_corpse_package_validation_uses_shell_without_grep_regex(self):
         base = self.data / "data"
         for name in ("com.new.app", "com.foo.bar", "com..bad", ".hidden", "nodot",

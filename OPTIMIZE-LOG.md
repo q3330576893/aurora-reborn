@@ -3811,3 +3811,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 4 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 72、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android toybox find 多路径行为验证。
+
+## 第 149 轮（2026-12-19）— 主题 A：空目录预估计数按 worker 聚合
+
+### 改动
+
+1. **`adgod_rmdir_list` 预估分支改为每个 xargs 批次输出一次计数**
+   - 原先预估模式下 worker 对每个通过过滤的空目录 `echo 1`，管道输出 N 行再由 `wc -l` 统计；空目录很多时产生大量中间行与一次额外 `wc` 进程。
+   - 改为 worker 内累计 `adgod_n`，批次结束输出一次计数，再用 shell 函数 `adgod_sum1` 汇总；跳过规则与统计口径不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_empty_estimate_counts_in_worker_without_wc`：6 个空目录输出 `STAT=6|0` 且不调用 `wc`。原有空目录删除批次测试、白名单预计算测试继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 4 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 73、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android shell 验证。
