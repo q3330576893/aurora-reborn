@@ -1418,10 +1418,27 @@ public final class Cleaner {
         }
     }
 
+    /** 配置逐行扫描：一次遍历去掉行内 CR，避免 replace+split 的正则与整份行数组分配。 */
+    private static java.util.List<String> configLines(String text) {
+        java.util.ArrayList<String> lines = new java.util.ArrayList<String>();
+        if (text == null) return lines;
+        int len = text.length();
+        int start = 0;
+        while (start <= len) {
+            int end = text.indexOf('\n', start);
+            if (end < 0) end = len;
+            String line = text.substring(start, end);
+            if (line.indexOf('\r') >= 0) line = line.replace("\r", "");
+            lines.add(line);
+            if (end == len) break;
+            start = end + 1;
+        }
+        return lines;
+    }
+
     private static String val(String text, String key) {
         if (text == null) return "";
-        String[] lines = text.replace("\r", "").split("\n");
-        for (String raw : lines) {
+        for (String raw : configLines(text)) {
             String line = raw.trim();
             if (line.startsWith("#")) continue;
             int eq = line.indexOf('=');
@@ -1444,7 +1461,7 @@ public final class Cleaner {
     private static List<String> readList(String text) {
         List<String> l = new ArrayList<String>();
         if (text == null) return l;
-        for (String raw : text.replace("\r", "").split("\n")) {
+        for (String raw : configLines(text)) {
             String s = raw.trim();
             if (s.length() == 0 || s.startsWith("#") || s.startsWith("=")) continue;
             int eq = s.indexOf('=');
@@ -1482,8 +1499,15 @@ public final class Cleaner {
 
     private static boolean hasUnsafePathComponents(String s) {
         if (s.indexOf("//") >= 0) return true;
-        for (String part : s.split("/")) {
+        int len = s.length();
+        int start = 0;
+        while (start <= len) {
+            int end = s.indexOf('/', start);
+            if (end < 0) end = len;
+            String part = s.substring(start, end);
             if (".".equals(part) || "..".equals(part)) return true;
+            if (end == len) break;
+            start = end + 1;
         }
         return false;
     }
@@ -1491,7 +1515,15 @@ public final class Cleaner {
     private static boolean safeGlobPath(String p) {
         if (p == null || !p.startsWith("/data/local/tmp/")) return false;
         if (p.endsWith("/") || hasUnsafePathComponents(p)) return false;
-        return p.matches("/data/local/tmp/[A-Za-z0-9._*?/-]+");
+        int len = p.length();
+        for (int i = 0; i < len; i++) {
+            char c = p.charAt(i);
+            boolean ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+                    || (c >= '0' && c <= '9') || c == '/' || c == '.' || c == '_'
+                    || c == '-' || c == '*' || c == '?';
+            if (!ok) return false;
+        }
+        return true;
     }
 
     private static boolean safeJunkPath(String p) {

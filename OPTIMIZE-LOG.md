@@ -5034,3 +5034,28 @@
 ### 后续
 
 - 第 186 轮候选：`Cleaner.java` 回收站恢复或选择协议剩余 fork、`LiquidDock` 绘制/组合热路径、或 `FrameMetricsRecorder` 导出热点。
+
+## 第 186 轮（2026-12-19）— 主题 Cleaner：配置解析与路径校验去正则/去整份切分
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round186/launch.sh`）：gpt-6.1-sol 配额仍不可用；主代理完成。
+- `Cleaner.val`/`readList` 每次都 `text.replace("\r","").split("\n")`：复制整份配置并走 `String.split` 正则路径；`hasUnsafePathComponents` 用 `split("/")`；`safeGlobPath` 用 `String.matches` 每次编译 Pattern。配置在脚本生成、列表读取等热路径反复解析。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `configLines(String)` 单次扫描：`indexOf('\n')` 切行，仅当行含 `\r` 时去掉，避免整份 `replace` 复制与正则切分；`val`/`readList` 复用它。
+  - `hasUnsafePathComponents` 改为 `indexOf('/')` 手动跳过段，保持 `//`、`.`、`..` 判定一致。
+  - `safeGlobPath` 改为前缀/尾部/逐字符白名单校验，等价于原 `/data/local/tmp/[A-Za-z0-9._*?/-]+`，去掉每次 `matches` 的 Pattern 编译。
+- 测试 `tools/test_cleanup_perf.py`：
+  - 新增 round186：静态断言解析/校验实现不再使用 `split/matches`；以 CRLF/全角等号配置验证 `bigfiles` 仍识别阈值 `>7M`；验证黑名单仅保留合法 `/data/local/tmp/.adgod_bad*` 并过滤 `..`/`;` 路径。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 106、core_logic 45、ui_details 94、battery 14、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 187 轮候选：`deleteSelectedScript` 回收站模式预编码/批量编码、`MainActivity` 一键配置读取、`LiquidDock` 绘制热路径。

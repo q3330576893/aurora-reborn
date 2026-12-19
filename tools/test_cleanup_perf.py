@@ -2514,6 +2514,31 @@ class CleanupPerfTest(CleanerSandboxTest):
         decoded = {_b64.b64decode(l.split("\t")[2]).decode() for l in records}
         self.assertEqual(decoded, moved)
 
+    def test_round186_config_lines_and_path_validation_avoid_regex_split(self):
+        from test_common import CLEANER
+        source = CLEANER.read_text()
+        self.assertIn("private static java.util.List<String> configLines(String text)", source)
+        val_body = source.split("private static String val(String text, String key)", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("for (String raw : configLines(text))", val_body)
+        self.assertNotIn("split(", val_body)
+        self.assertIn("private static boolean hasUnsafePathComponents(String s)", source)
+        self.assertNotIn('s.split("/")', source)
+        glob_body = source.split("private static boolean safeGlobPath(String p)", 1)[1].split("\n    }", 1)[0]
+        self.assertNotIn(".matches(", glob_body)
+        self.assertIn("char c = p.charAt(i);", glob_body)
+        self.write_cfg("scan.md", "重复最小MB=3\r\n大文件阈值MB=7\r\n旧文件天数＝9\n")
+        script = self.export("script", "bigfiles")
+        self.assertIn("-size +7M", script)
+        self.write_cfg("blacklist.md",
+                       "/storage/emulated/0/good/*\n"
+                       "/storage/emulated/0/../bad\n"
+                       "/data/local/tmp/.adgod_bad*\n"
+                       "/data/local/tmp/a;b*\n")
+        trash = self.export("script", "trash1")
+        self.assertIn("/data/local/tmp/.adgod_bad*", trash)
+        self.assertNotIn("/storage/emulated/0/../bad", trash)
+        self.assertNotIn("/data/local/tmp/a;b*", trash)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
