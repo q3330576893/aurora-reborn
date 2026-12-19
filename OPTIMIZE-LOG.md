@@ -4146,3 +4146,30 @@
 ### 后续
 
 - 继续巡查 `LiquidDock` 每槽位点击 lambda 与 `LiquidBottomTabs` 重组范围，以及清理引擎 `adgod_consume_index` 的逐项 `du`/`rm` 与死代码清理。
+
+## 第 150 轮（2026-12-19）— 主题 A：回收站永久删除批量 du + 批量 rm -rf
+
+### 调研
+
+- 子代理仍受上游配额限制不可用，本轮由主代理调研/编码/回归。
+- `adgod_consume_index` 删除分支（清空回收站 `trashEmptyScript` 与勾选永久删除 `trashSelectedScript`）对每个选中对象执行 1 次 `du -sb`（递归遍历对象树）+ 1 次 `rm -rf`，N 项 = 2N 个进程；是回收站路径最后剩下的逐项外部命令。
+- 约束：不改变索引保留语义（删除失败的对象必须留在索引里可重试）；不改变 STAT 计数/字节口径与显示名清洗；保持加锁串行；`adgod_cleanup_work` 清理新增工作文件。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `purgeSizeWorker()`：每批 32 项一次 `du -sb "$@"`，行数与参数数对齐才按位置消费，否则逐项 `du -sb` 回退；每项固定输出一行数字（失败为 0）。
+  - `adgod_consume_index` 删除模式改为两阶段：主循环里把选中且存在的对象写入工作文件 `$ADGOD_INDEX_DIR/.work.$$.purge.{d,r,m}`（NUL 分隔目标路径、原始索引行、`destBase64<TAB>显示名`），暂不写回索引（`adgod_keep=0`）；V1 旧记录若缺 Base64 先补编码，编码失败/工作文件写失败则就地回退旧的逐项 du+rm。
+  - 主循环结束后：批量 `du -sb`（xargs 每批 32）得到对齐大小；`xargs -0 -n 16 rm -rf --` 批量删除；xargs 返回 0 且大小行数对齐时逐条按序输出“已永久删除”并累加 n/b。
+  - 批内 rm 失败或大小行数不对齐时进入逐项回退：按 meta 解码目标路径，已不存在视为成功，仍存在则逐项 `rm -rf` 重试；仍失败的对象打印“删除失败，索引已保留”并把原始索引行追加回新索引，`adgod_failure=1` 保持非零退出码；未选中/不存在对象仍按原顺序保留。
+  - `adgod_cleanup_work` 增加 `.work.$$.purge.{d,r,m,s,b}` 清理。
+- 测试：`tools/test_common.py` 的 `trash_shell_helper()` 同步提取 `purgeSizeWorker()`、`escape()`、`q()`；`tools/test_core_logic.py` 新增 round150 两条回归：40 个对象清空回收站只做 2 次批量 du（32+8）与 3 次批量 rm（16+16+8）、40 条“已永久删除”且字节合计精确、索引清空与工作文件清理；勾选永久删除中 1 个对象 `rm` 必失败时其余 6 个仍删除并正确统计（STAT=6|sum）、失败对象留在索引、未选中 2 条记录保留、批内失败后逐项重试生效。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（core_logic 39、cleanup_perf 81、ui_details 82、security 10、trash_legacy 12 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；旧索引迁移警告、恢复/列表/勾选删除代理、回滚语义回归均通过；未改版本、不发包、不 push。
+
+### 后续
+
+- 继续检查 `LiquidBottomTabs`/`MainActivity` 每帧重组范围与清理引擎其余逐项 fork（如恢复路径 `mv -n` 已有批量 mkdir 跳过）；可以进入 UI/玻璃或安全/测试主题轮换。

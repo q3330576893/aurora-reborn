@@ -196,10 +196,23 @@ def trash_shell_helper() -> str:
         r"    private static String base64CanonFunction\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
+    purge = re.search(
+        r"    private static String purgeSizeWorker\(\) \{\n.*?^    \}",
+        source, re.M | re.S,
+    ).group()
+    escape_fn = re.search(
+        r"    private static String escape\(String s\) \{\n.*?^    \}",
+        source, re.M | re.S,
+    ).group()
+    q_fn = re.search(
+        r"    private static String q\(String s\) \{\n.*?^    \}",
+        source, re.M | re.S,
+    ).group()
     with tempfile.TemporaryDirectory(prefix="adgod-trash-java-") as tmp:
         java = Path(tmp) / "TrashShell.java"
         java.write_text(
-            "public class TrashShell {\n" + display + "\n" + probe + "\n" + canon + "\n" + method
+            "public class TrashShell {\n" + display + "\n" + probe + "\n" + canon + "\n" + purge
+            + "\n" + escape_fn + "\n" + q_fn + "\n" + method
             + "\npublic static void main(String[] args) {"
             + "System.out.print(trashShellFunctions());}\n}\n"
         )

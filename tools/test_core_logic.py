@@ -1987,5 +1987,117 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(len([l for l in calls if "new-parent" in l]), 1, calls)
 
 
+    # ------------------------------------------------ round 150 batched du/rm in recycle consume delete
+
+    def test_round150_trash_empty_batches_du_and_rm(self):
+        import base64 as _b64
+        import shlex
+        import shutil
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        records = []
+        total = 0
+        for i in range(40):
+            dest = trash / f"obj{i}"
+            dest.write_bytes(b"x" * (i + 1))
+            total += i + 1
+            records.append(record(dest, self.sd / f"orig{i}.txt"))
+        index.write_text("".join(records), encoding="utf-8")
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        log = self.root / "calls.log"
+        for tool in ("du", "rm"):
+            real = shutil.which(tool)
+            wrapper = bindir / tool
+            wrapper.write_text("#!/bin/sh\n"
+                               f"printf '{tool} %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+                               f"exec {shlex.quote(real)} \"$@\"\n")
+            wrapper.chmod(0o755)
+        result = self.run_script(self.sandbox(self.java("trashempty")), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=40|{total}", result.stdout)
+        self.assertEqual(result.stdout.count("已永久删除 "), 40)
+        self.assertEqual(list(trash.iterdir()), [])
+        self.assertEqual(index.read_text(encoding="utf-8"), "")
+        calls = log.read_text().splitlines()
+        du_calls = [l for l in calls if l.startswith("du ")]
+        rm_calls = [l for l in calls if l.startswith("rm -rf -- ")]
+        # 40 objects: two batched du -sb calls (32+8) and three batched rm -rf calls (16+16+8).
+        self.assertEqual(len(du_calls), 2, du_calls)
+        self.assertEqual(len(rm_calls), 3, rm_calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+    def test_round150_trash_selected_delete_keeps_failed_record_and_retries(self):
+        import base64 as _b64
+        import shlex
+        import shutil
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        records = []
+        items = []
+        total = 0
+        selected = []
+        for i in range(6):
+            dest = trash / f"obj{i}"
+            dest.write_bytes(b"y" * (i + 2))
+            orig = self.sd / f"pick{i}.txt"
+            rec = record(dest, orig)
+            records.append(rec)
+            key = (str(dest), str(orig))
+            selected.append(key)
+            items.append(key)
+        bad_dest = trash / "badobj"
+        bad_dest.write_bytes(b"b" * 99)
+        bad_orig = self.sd / "bad.txt"
+        bad_rec = record(bad_dest, bad_orig)
+        records.append(bad_rec)
+        items.append((str(bad_dest), str(bad_orig)))
+        for i in range(2):
+            dest = trash / f"keep{i}"
+            dest.write_bytes(b"k")
+            records.append(record(dest, self.sd / f"keep{i}.txt"))
+        index.write_text("".join(records), encoding="utf-8")
+        for i in range(6):
+            total += i + 2
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        log = self.root / "calls.log"
+        real_rm = shutil.which("rm")
+        wrapper = bindir / "rm"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'rm %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "for a in \"$@\"; do case \"$a\" in *badobj) exit 1;; esac; done\n"
+            f"exec {shlex.quote(real_rm)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        args = ["trashselected", "false"]
+        for dest, orig in items:
+            args.append(b64(dest + "\u001f" + orig))
+        script = self.sandbox(self.java(*args))
+        result = self.run_script(script, bindir)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"STAT=6|{total}", result.stdout)
+        self.assertTrue(any(l.startswith("删除失败，索引已保留 ") and l.endswith("bad.txt")
+                            for l in result.stderr.splitlines()), result.stderr)
+        self.assertTrue(bad_dest.exists())
+        for i in range(6):
+            self.assertFalse((trash / f"obj{i}").exists())
+        for i in range(2):
+            self.assertTrue((trash / f"keep{i}").exists())
+        remaining = [l for l in index.read_text(encoding="utf-8").splitlines() if l]
+        self.assertEqual(len(remaining), 3, remaining)
+        self.assertIn(bad_rec.strip(), remaining)
+        self.assertIn(record(trash / "keep0", self.sd / "keep0.txt").strip(), remaining)
+        self.assertIn(record(trash / "keep1", self.sd / "keep1.txt").strip(), remaining)
+        rm_calls = [l for l in log.read_text().splitlines() if l.startswith("rm ")]
+        self.assertTrue(any(len(l.split()) > 4 for l in rm_calls), rm_calls)
+        self.assertGreaterEqual(len(rm_calls), 4, rm_calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
