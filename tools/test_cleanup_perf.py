@@ -374,6 +374,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn(str(big), fast.stdout)
         self.assertIn(str(special), fast.stdout)
         self.assertFalse(log.exists(), "inline find metadata must not spawn stat")
+        self.assertIn("adgod_n=$((adgod_n+1)); adgod_b=$((adgod_b+sz))", script)
         fallback = self.run_script("ADGOD_PF=0; " + script)
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertEqual(fast.stdout, fallback.stdout)
@@ -1439,7 +1440,7 @@ class CleanupPerfTest(CleanerSandboxTest):
             d = dbs / pkg / "databases"
             d.mkdir(parents=True)
             (d / "main.db").write_bytes(b"db")
-        bindir, log = self.wrappers("sqlite3", "stat", "xargs")
+        bindir, log = self.wrappers("sqlite3", "stat", "xargs", "wc")
         sqlite3 = bindir / "sqlite3"
         sqlite3.write_text(
             "#!/bin/sh\n"
@@ -1460,13 +1461,16 @@ class CleanupPerfTest(CleanerSandboxTest):
         )
         stat.chmod(0o755)
         log.write_text("")
-        result = self.run_script(self.export("script", "dbvacuum"), bindir)
+        script = self.export("script", "dbvacuum")
+        self.assertIn("adgod_n=$((adgod_n+1)); adgod_b=$((adgod_b+freed))", script)
+        result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("VACUUM 2 个数据库，释放 600 字节", result.stdout)
         self.assertIn("STAT=2|600", result.stdout)
         self.assertIn("跳过(校验失败)", result.stdout)
         self.assertIn("com.bad", result.stdout)
         calls = log.read_text().splitlines()
+        self.assertFalse(any(l.startswith("wc ") for l in calls), calls)
         vacuumed = [l for l in calls if l.startswith("sqlite3 ") and "wal_checkpoint(TRUNCATE); VACUUM;" in l]
         self.assertEqual(len(vacuumed), 2, calls)
         self.assertFalse(any("com.bad" in l for l in vacuumed), vacuumed)
@@ -1479,7 +1483,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         de = self.user_de / "com.de.app" / "databases"
         de.mkdir(parents=True)
         (de / "main.db").write_bytes(b"db")
-        bindir, log = self.wrappers("sh", "tr", "xargs", "find")
+        bindir, log = self.wrappers("sh", "tr", "xargs", "find", "wc")
         sqlite3 = bindir / "sqlite3"
         sqlite3.write_text(
             "#!/bin/sh\n"
@@ -1504,6 +1508,23 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(any(l.startswith("xargs -0 -n 32 -P 4 sh -c ") for l in calls), calls)
         tr_calls = [l for l in calls if l.startswith("tr ")]
         self.assertFalse(any(l.startswith("tr -d") for l in tr_calls), tr_calls)
+        self.assertFalse(any(l.startswith("wc -l") for l in calls), calls)
+
+    def test_mover_batches_count_without_wc(self):
+        download = self.sd / "Download"
+        out = self.sd / "Out"
+        download.mkdir()
+        out.mkdir()
+        for i in range(300):
+            (download / f"f{i}.apk").write_bytes(b"x")
+        self.write_cfg("mounter_mover.md", "/storage/emulated/0/Download|/storage/emulated/0/Out\n")
+        bindir, log = self.wrappers("wc", "xargs")
+        result = self.run_script(self.export("script", "mover"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=300|0", result.stdout)
+        self.assertEqual(len(list(out.iterdir())), 300)
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse(any(l.startswith("wc ") for l in calls), calls)
 
     def test_delete_selected_checks_allowed_in_shell_without_per_path_grep(self):
         download = self.sd / "Download"

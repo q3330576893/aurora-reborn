@@ -3846,3 +3846,22 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 151 轮（2026-12-19）— 主题 A：数据库/归档/旧文件报告按 worker 聚合计数
+
+### 改动
+
+1. **`dbVacuum` worker 按批次聚合成功数与释放字节**
+   - 原先每个成功 VACUUM 的数据库输出一行 `1 释放字节`，再由 `adgod_sum` 逐行读取；改为 worker 内累计 `adgod_n`/`adgod_b`，批次结束输出一次 `n b`，`adgod_sum` 口径不变。
+2. **`sjk`（数据库优化）与 `adgod_mv_list`（归档移动）去掉 `wc -l` 逐行计数**
+   - 两个 xargs worker 原先每处理成功一项就 `echo 1`，管道接 `wc -l`；改为 worker 内累计 `adgod_n` 并输出一次，外层用 prelude 的 `adgod_sum1` 汇总，少一次 `wc` 进程与大量中间行。
+3. **`oldFile` 报告 worker 聚合统计写入**
+   - 原先每个旧文件执行一次 `printf "1 大小" >> "$out"`；改为 worker 内累计数量/字节后追加一行到结果文件，`adgod_sum` 汇总口径不变，stdout 报告行保持原格式。
+4. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_mover_batches_count_without_wc`（300 个文件跨多个 xargs 批次全部移动，`STAT=300|0`，不调用 `wc`）；`dbvacuum`/`sjk` 用例补充聚合脚本断言与禁止 `wc -l`；`oldfile` 用例补充聚合写入断言。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 5 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
+- `git diff --check` 通过。未做真机 Android shell 验证。

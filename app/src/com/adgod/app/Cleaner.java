@@ -325,11 +325,11 @@ public final class Cleaner {
             + "adgod_mv_list() { adgod_l=$1; adgod_d=$2; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_count \"$adgod_l\"; return 0; fi; "
             +   "adgod_c=$(xargs -0 -n 256 sh -c " + q(uniqueMvFunction()
-            +     "dst=$1; shift; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
+            +     "dst=$1; shift; adgod_n=0; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
             +     "adgod_unique_dest \"$dst\" \"$f\"; [ -n \"$ADGOD_MV_DEST\" ] || continue; "
             +     "if mv -n \"$f\" \"$ADGOD_MV_DEST\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ] "
-            +     "&& { [ -e \"$ADGOD_MV_DEST\" ] || [ -L \"$ADGOD_MV_DEST\" ]; }; then echo 1; fi; done")
-            +     " sh \"$adgod_d\" < \"$adgod_l\" 2>/dev/null | wc -l); set -- $adgod_c; echo \"${1:-0}\"; "
+            +     "&& { [ -e \"$ADGOD_MV_DEST\" ] || [ -L \"$ADGOD_MV_DEST\" ]; }; then adgod_n=$((adgod_n+1)); fi; done; echo \"$adgod_n\"")
+            +     " sh \"$adgod_d\" < \"$adgod_l\" 2>/dev/null | adgod_sum1); set -- $adgod_c; echo \"${1:-0}\"; "
             + "}; ";
     }
 
@@ -1037,9 +1037,9 @@ public final class Cleaner {
         sb.append("find $bases -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 >> \"$L\" 2>/dev/null; ");
         sb.append("total=$(adgod_count \"$L\"); ");
         sb.append("if [ \"$ADGOD_EST\" = 1 ]; then rm -rf \"$T\"; echo \"预估可优化数据库 $total 个\"; echo \"STAT=$total|0\"; else ");
-        sb.append("adgod_c=$(xargs -0 -n 32 $adgod_db_par sh -c 'sq=$1; shift; for db in \"$@\"; do [ -f \"$db\" ] || continue; own=$(stat -c %u:%g \"$db\" 2>/dev/null); ");
+        sb.append("adgod_c=$(xargs -0 -n 32 $adgod_db_par sh -c 'sq=$1; shift; adgod_n=0; for db in \"$@\"; do [ -f \"$db\" ] || continue; own=$(stat -c %u:%g \"$db\" 2>/dev/null); ");
         sb.append("if \"$sq\" \"$db\" \"").append(sql).append("\" >/dev/null 2>&1; then ");
-        sb.append("case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; echo 1; fi; done' sh \"$SQLITE\" < \"$L\" 2>/dev/null | wc -l); set -- $adgod_c; ok=${1:-0}; ");
+        sb.append("case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; adgod_n=$((adgod_n+1)); fi; done; echo \"$adgod_n\"' sh \"$SQLITE\" < \"$L\" 2>/dev/null | adgod_sum1); set -- $adgod_c; ok=${1:-0}; ");
         sb.append("rm -rf \"$T\"; echo \"扫描 $total 个库, 优化成功 $ok 个\"; echo \"STAT=$ok|0\"; fi; fi");
         return sb.toString();
     }
@@ -1461,8 +1461,9 @@ public final class Cleaner {
         String scan = cfg(c, "scan.md");
         int dlDays = valInt(scan, "旧文件天数", 90);
         int shotDays = valInt(scan, "截图天数", 180);
-        String worker = "out=$1; shift; for r in \"$@\"; do adgod_rec \"$r\"; [ -f \"$f\" ] || continue; "
-            + "printf \"%s 字节  %s\\n\" \"$sz\" \"$f\"; printf \"1 %s\\n\" \"$sz\" >> \"$out\"; done";
+        String worker = "out=$1; shift; adgod_n=0; adgod_b=0; for r in \"$@\"; do adgod_rec \"$r\"; [ -f \"$f\" ] || continue; "
+            + "printf \"%s 字节  %s\\n\" \"$sz\" \"$f\"; adgod_n=$((adgod_n+1)); adgod_b=$((adgod_b+sz)); done; "
+            + "if [ \"$adgod_n\" -gt 0 ]; then printf \"%s %s\\n\" \"$adgod_n\" \"$adgod_b\" >> \"$out\"; fi";
         return head("旧文件报告（只报告）") + tmpInit() + tabVar()
             + selectionFind(SD + "/Download", "-type f -size +10M -mtime +" + dlDays, false, false)
             + selectionFindPair(SD + "/DCIM/Screenshots", SD + "/Pictures/Screenshots", "-type f -mtime +" + shotDays, true, false)
@@ -1485,7 +1486,7 @@ public final class Cleaner {
             + "adgod_db_par=''; printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1 && adgod_db_par='-P 4'; "
             + "find /data/data -maxdepth 3 -type f -name '*.db' -print0 2>/dev/null > \"$T/dbs\"; "
             + ": > \"$T/dbv.out\"; : > \"$T/dbv_skip\"; "
-            + "xargs -0 -n 32 $adgod_db_par sh -c " + q("sq=$1; skipf=$2; shift 2; for db in \"$@\"; do [ -f \"$db\" ] || continue; "
+            + "xargs -0 -n 32 $adgod_db_par sh -c " + q("sq=$1; skipf=$2; shift 2; adgod_n=0; adgod_b=0; for db in \"$@\"; do [ -f \"$db\" ] || continue; "
             +   "case \"$db\" in *com.adgod.app*) continue;; esac; "
             +   "ok=$($sq \"$db\" 'PRAGMA integrity_check;' 2>/dev/null); "
             +   "[ \"$ok\" = ok ] || { printf '  跳过(校验失败) %s\\n' \"$db\" >> \"$skipf\"; continue; }; "
@@ -1496,7 +1497,8 @@ public final class Cleaner {
             +   "case \"$before\" in \"\"|*[!0-9]*) before=0;; esac; "
             +   "case \"$after\" in \"\"|*[!0-9]*) after=0;; esac; "
             +   "freed=0; [ \"$before\" -gt \"$after\" ] && freed=$((before-after)); "
-            +   "printf '1 %s\\n' \"$freed\"; done")
+            +   "adgod_n=$((adgod_n+1)); adgod_b=$((adgod_b+freed)); done; "
+            +   "if [ \"$adgod_n\" -gt 0 ]; then printf '%s %s\\n' \"$adgod_n\" \"$adgod_b\"; fi")
             + " sh sqlite3 \"$T/dbv_skip\" < \"$T/dbs\" >> \"$T/dbv.out\" 2>/dev/null; "
             + "set -- $(adgod_sum \"$T/dbv.out\"); n=${1:-0}; b=${2:-0}; "
             + "[ ! -s \"$T/dbv_skip\" ] || cat \"$T/dbv_skip\"; "
