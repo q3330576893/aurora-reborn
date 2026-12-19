@@ -1231,9 +1231,15 @@ public final class Cleaner {
     }
 
     private static boolean hasUnsafePathComponents(String s) {
-        if (s.indexOf("//") >= 0) return true;
-        for (String part : s.split("/")) {
-            if (".".equals(part) || "..".equals(part)) return true;
+        if (s == null || s.indexOf("//") >= 0) return true;
+        int start = 0;
+        for (int i = 0; i <= s.length(); i++) {
+            if (i == s.length() || s.charAt(i) == '/') {
+                int len = i - start;
+                if (len == 1 && s.charAt(start) == '.') return true;
+                if (len == 2 && s.charAt(start) == '.' && s.charAt(start + 1) == '.') return true;
+                start = i + 1;
+            }
         }
         return false;
     }

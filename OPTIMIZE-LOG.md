@@ -4263,3 +4263,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 177 轮（2026-12-19）— 主题 E：hasUnsafePathComponents 零分配扫描
+
+### 改动
+
+1. **`hasUnsafePathComponents` 改为单遍字符扫描**
+   - 原 `s.split("/")` 为每个路径分配字符串数组；现直接扫描字符并识别 `.`/`..` 组件与 `//`，语义不变，减少分配与 GC 压力。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。
