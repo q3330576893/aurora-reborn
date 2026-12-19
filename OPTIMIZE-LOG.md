@@ -3913,3 +3913,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 155 轮（2026-12-19）— 主题 A：应用占用排行在 shell 内格式化，去掉两处 awk
+
+### 改动
+
+1. **`appTopScan` 用 shell 整数运算格式化 MB**
+   - 原先内部/外部两段排行各接一次 `awk`（`$1/1024` + `%8.1f`）；改为每个管道接一个 shell 循环，按与 `%.1f` 一致的舍入（非半数常规舍入、恰好 .5 取偶）计算十分位，再用 `%8s` 输出，宽度与格式不变。
+   - `du`、`sort`、`head` 调用与两段输出标题不变，少启动两次 awk。
+2. **回归测试**
+   - 新增 `test_apptop_formats_in_shell_without_awk`：用固定 `du` 输出校验 `2048` KB 显示为 `   2.0 MB  /data/data/com.alpha.app`，并断言未调用 awk；原双根目录测试继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
+- `git diff --check` 通过。未做真机 Android shell 验证。

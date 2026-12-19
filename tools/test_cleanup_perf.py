@@ -1660,6 +1660,17 @@ class CleanupPerfTest(CleanerSandboxTest):
         du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
         self.assertEqual(len(du_calls), 2, du_calls)
 
+    def test_apptop_formats_in_shell_without_awk(self):
+        bindir, log = self.wrappers("du", "awk")
+        du = bindir / "du"
+        du.write_text("#!/bin/sh\nprintf '2048\\t/data/data/com.alpha.app\\n'\n")
+        du.chmod(0o755)
+        result = self.run_script(self.export("script", "apptop"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("   2.0 MB  /data/data/com.alpha.app", result.stdout)
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse(any(l.startswith("awk ") for l in calls), calls)
+
     def test_brokenlink_accumulates_across_xargs_batches_and_caps_display(self):
         for i in range(55):
             (self.sd / f"broken_{i:02d}").symlink_to(self.sd / f"missing_{i:02d}")

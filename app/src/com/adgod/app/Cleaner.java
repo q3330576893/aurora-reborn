@@ -1564,7 +1564,11 @@ public final class Cleaner {
     }
 
     private static String appTopScan() {
-        String format = "| awk '{kb=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, \"\"); printf \"%8.1f MB  %s\\n\", kb/1024, $0}'; ";
+        // 与 awk %.1f 保持同一舍入（四舍六入、恰好 .5 取偶）与宽度；在 shell 内格式化，不启动 awk。
+        String format = "| { while read -r adgod_kb adgod_rest; do case \"$adgod_kb\" in ''|*[!0-9]*) continue;; esac; "
+            + "adgod_q=$((adgod_kb*10/1024)); adgod_r=$((adgod_kb*10%1024)); "
+            + "if [ \"$adgod_r\" -gt 512 ] || { [ \"$adgod_r\" -eq 512 ] && [ $((adgod_q%2)) -eq 1 ]; }; then adgod_q=$((adgod_q+1)); fi; "
+            + "printf '%8s MB  %s\\n' \"$((adgod_q/10)).$((adgod_q%10))\" \"$adgod_rest\"; done; }; ";
         return head("应用占用排行")
             + "echo '== 内部数据 /data/data TOP20 =='; "
             + "du -sk /data/data/* 2>/dev/null | sort -rn | head -20 " + format
