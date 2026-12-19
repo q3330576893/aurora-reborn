@@ -1723,8 +1723,8 @@ public final class Cleaner {
             int bar = line.indexOf('|');
             if (bar < 0) bar = line.indexOf('｜');
             if (bar > 0) {
-                src = line.substring(0, bar).trim();
-                dst = line.substring(bar + 1).trim();
+                src = trimSubstring(line, 0, bar);
+                dst = trimSubstring(line, bar + 1, line.length());
             } else {
                 int cut = 0;
                 int len = line.length();
