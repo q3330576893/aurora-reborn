@@ -2818,5 +2818,47 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertGreater(len(rm_calls[0].split()), 3, rm_calls)
 
 
+    def test_round204_delete_selected_dirs_batches_rm_rf_with_verify_pass(self):
+        from test_common import CLEANER
+        source = CLEANER.read_text()
+        self.assertIn('String batchRmCmd = dirs ? "rm -rf" : "rm -f";', source)
+        self.assertIn(r'xargs -0 -n 64 rm -rf -- < \"$adgod_rmfile\"', source)
+        self.assertIn(r'xargs -0 -n 64 rm -f -- < \"$adgod_rmfile\"', source)
+
+        stale_names = ["com.stale.a", "com.stale.b", "com.stale.c", "com.stale.d"]
+        device_paths = []
+        total = 0
+        for i, name in enumerate(stale_names):
+            d = self.sd / "Android" / "data" / name
+            d.mkdir(parents=True)
+            payload = b"z" * (16 * (i + 1))
+            (d / "payload").write_bytes(payload)
+            total += len(payload)
+            device_paths.append("/storage/emulated/0/Android/data/" + name)
+        bindir, log = self.wrappers("rm", "du")
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'package:com.keep.app\\n'\n")
+        pm.chmod(0o755)
+        script = self.export("delete", "corpse", *device_paths)
+        script = self.sandbox(script)
+        for name, dev in zip(stale_names, device_paths):
+            actual = str(self.sd / "Android" / "data" / name)
+            script = script.replace(base64.b64encode(dev.encode()).decode(),
+                                    base64.b64encode(actual.encode()).decode())
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        import re as _re
+        match = _re.search(r"STAT=(\d+)\|(\d+)", result.stdout)
+        self.assertIsNotNone(match, result.stdout)
+        self.assertEqual(match.group(1), "4")
+        self.assertGreater(int(match.group(2)), 0)
+        self.assertEqual(result.stdout.count("已删除 "), 4, result.stdout)
+        for name in stale_names:
+            self.assertFalse((self.sd / "Android" / "data" / name).exists())
+        rm_calls = [l for l in log.read_text().splitlines() if l.startswith("rm -rf -- ")]
+        self.assertEqual(len(rm_calls), 1, rm_calls)
+        self.assertGreater(len(rm_calls[0].split()), 3, rm_calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -5474,3 +5474,26 @@
 ### 后续
 
 - 第 204 轮候选：`trashListScript`/`trashEmptyScript` 解码热路径、回收站索引消费批处理、或 `MainActivity` 格式化热路径。
+
+## 第 204 轮（2026-12-19）— 主题 Cleaner：非回收站勾选目录批量 rm -rf + 复核回退
+
+### 调研
+
+- 子代理不可用（沿用当日配额/超时探测结论），主代理完成。
+- 第 203 轮把普通文件勾选删除合并为一次 xargs rm，但 `corpse`/`cachetop` 目录任务仍逐目录 `rm -rf`；批量勾选残留目录时仍每项一个进程。可与文件路径复用同一 NUL 清单与复核记录，按任务固定选择 `rm -rf --` / `rm -f --`。
+
+### 改动
+
+- `Cleaner.java` `deleteSelectedScript`：
+  - 新增 `batchRmCmd = dirs ? "rm -rf" : "rm -f"`；rmlist 初始化与 `adgod_rmrec` 记录从 `batchStat` 扩展到 `batchSize`（普通文件与目录）。
+  - 目录批量 du 分支复用队列逻辑：合格目录写 NUL 清单并记录大小，循环结束后一次 `xargs -0 -n 64 rm -rf --`，第二遍按记录复核并逐项回退，输出与 `STAT=n|b` 口径不变；symlink 任务保留原逐项删除路径。
+- 测试 `tools/test_cleanup_perf.py` 新增 round204：静态断言双命令分支与 `batchRmCmd`；行为回归 4 个残留目录，验证仅 1 次批量 `rm -rf --`、全部删除且 `STAT=4|...`。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 116、core_logic 51、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 205 轮候选：`trashListScript` 列表热路径、`trashEmptyScript` 索引消费、或 `MainActivity` 格式化热路径。
