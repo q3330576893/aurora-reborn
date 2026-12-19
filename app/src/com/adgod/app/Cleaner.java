@@ -1957,7 +1957,11 @@ public final class Cleaner {
         for (int i = 0; i < lower.length; i++) {
             String x = lower[i];
             if (x.length() == 0) continue;
-            if (p.equals(x) || p.startsWith(prefix[i])) return true;
+            if (x.length() == p.length()) {
+                if (p.startsWith(x)) return true;
+            } else if (p.startsWith(prefix[i])) {
+                return true;
+            }
         }
         return false;
     }

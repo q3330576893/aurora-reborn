@@ -7774,3 +7774,15 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 330 轮（2026-12-19）— 主题 E：isWhitePrepared 长度快速分支
+
+### 改动
+
+- `Cleaner.isWhitePrepared`：按长度先分支，减少不必要 `startsWith` 全串扫描。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
