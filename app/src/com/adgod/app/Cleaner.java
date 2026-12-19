@@ -1892,18 +1892,21 @@ public final class Cleaner {
         } else if ("cachetop".equals(id)) {
             String worker = displayShFunction() + selectionProtocolFunctions()
                     // 批量 du：每 256 个目录一次 du -sk；含 TAB/换行/CR 的异常路径退回逐项测。
-                    + "adgod_safe=1; for f in \"$@\"; do case \"$f\" in *\"$ADGOD_TAB\"*|*\"$ADGOD_LF\"*|*\"$ADGOD_CR\"*) adgod_safe=0;; esac; done; "
+                    // 并行 worker 把输出写入各自 PID 文件，最终由 sort 多文件合并，避免同行交错。
+                    + "tdir=$1; shift; adgod_safe=1; for f in \"$@\"; do case \"$f\" in *\"$ADGOD_TAB\"*|*\"$ADGOD_LF\"*|*\"$ADGOD_CR\"*) adgod_safe=0;; esac; done; "
                     + "if [ \"$adgod_safe\" = 1 ]; then du -sk \"$@\" 2>/dev/null | { while IFS=\"$ADGOD_TAB\" read -r adgod_sz f; do "
                     + "adgod_sz=${adgod_sz%%[!0-9]*}; case \"$adgod_sz\" in ''|*[!0-9]*) continue;; esac; "
-                    + "[ \"$adgod_sz\" -gt 1024 ] || continue; adgod_emit_item \"$((adgod_sz*1024))\" \"$f\" || exit 1; done; }; "
+                    + "[ \"$adgod_sz\" -gt 1024 ] || continue; adgod_emit_item \"$((adgod_sz*1024))\" \"$f\" >> \"$tdir/top.$$\" || exit 1; done; }; "
                     + "else for f in \"$@\"; do adgod_du=$(du -sk \"$f\" 2>/dev/null) || adgod_du=''; adgod_sz=${adgod_du%%[!0-9]*}; "
                     + "case \"$adgod_sz\" in ''|*[!0-9]*) continue;; esac; [ \"$adgod_sz\" -gt 1024 ] || continue; "
-                    + "adgod_emit_item \"$((adgod_sz*1024))\" \"$f\" || exit 1; done; fi";
-            body = "find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "
+                    + "adgod_emit_item \"$((adgod_sz*1024))\" \"$f\" >> \"$tdir/top.$$\" || exit 1; done; fi";
+            body = "adgod_p=''; printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1 && adgod_p='-P 4'; "
+                    + ": > \"$T/top.base\"; "
+                    + "find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "
                     + "\\( -name cache -o -name code_cache \\) -print0 2>/dev/null "
-                    + "| xargs -0 -n 256 sh -c " + q(worker) + " sh > \"$T/top\"; "
+                    + "| xargs -0 -n 256 $adgod_p sh -c " + q(worker) + " sh \"$T\"; "
                     // 排序流直接输出前 30 行后停止：不再经过 head 进程。
-                    + "sort -k2,2nr \"$T/top\" | { adgod_rows=0; while IFS= read -r adgod_row; do "
+                    + "sort -k2,2nr \"$T\"/top.* | { adgod_rows=0; while IFS= read -r adgod_row; do "
                     + "printf '%s\\n' \"$adgod_row\"; adgod_rows=$((adgod_rows+1)); "
                     + "[ \"$adgod_rows\" -lt 30 ] || break; done; }; ";
         } else {

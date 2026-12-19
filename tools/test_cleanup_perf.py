@@ -630,7 +630,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         bindir, log = self.wrappers("head")
         script = self.export("scanlist", "cachetop")
         self.assertNotIn("head -30", script)
-        self.assertIn('sort -k2,2nr "$T/top" | { adgod_rows=0;', script)
+        self.assertIn('sort -k2,2nr "$T"/top.* | { adgod_rows=0;', script)
         self.assertIn('[ "$adgod_rows" -lt 30 ] || break', script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -640,6 +640,25 @@ class CleanupPerfTest(CleanerSandboxTest):
         head_calls = [l for l in (log.read_text().splitlines() if log.exists() else [])
                       if l.startswith("head ")]
         self.assertEqual(head_calls, [], head_calls)
+
+    def test_cachetop_scanlist_parallelizes_du_batches(self):
+        expected = {}
+        for i in range(4):
+            cache = self.data / "data" / f"com.par{i}" / "cache"
+            cache.mkdir(parents=True)
+            (cache / "blob").write_bytes(b"x" * (1100 * 1024))
+            expected[str(cache)] = int(
+                __import__("subprocess").check_output(["du", "-sk", str(cache)]).split()[0]) * 1024
+        bindir, log = self.wrappers("xargs")
+        script = self.export("scanlist", "cachetop")
+        self.assertIn('sh "$T";', script)
+        self.assertIn('>> "$tdir/top.$$"', script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        self.assertEqual(self.parse_scan_items(result.stdout), set(expected))
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertTrue(any(l.startswith("xargs -0 -n 256 -P 4 sh -c") for l in calls), calls)
 
     def test_corpse_scanlist_batches_du_per_chunk(self):
         import subprocess

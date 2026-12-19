@@ -4194,3 +4194,20 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 存储分析相关 3 项通过，退出码 0。
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 172 轮（2026-12-19）— 主题 A：缓存排行勾选扫描 du 批次 4 路并行，worker 输出按 PID 隔离后多文件排序
+
+### 改动
+
+1. **`scanListScript` 的 `cachetop` 分支 `xargs` 启用 `-P 4` 自动探测**
+   - 先 `printf 'x\n' | xargs -P 1 true` 探测，可用则 `xargs -0 -n 256 -P 4 sh -c worker sh "$T"`，把每批 256 个缓存目录的 `du -sk` 分片并行执行。
+   - worker 接收 `$T`（`tdir`）并把 `ADGOD_ITEM_B64` 行追加到各自 `$tdir/top.$$`；预建空 `top.base` 保证无缓存目录时 glob 仍有效，最终 `sort -k2,2nr "$T"/top.*` 多文件合并排序，既保持每行完整不被并行输出交错，也省去中间 cat；排序流仍按原逻辑截断前 30 行。
+2. **回归测试**
+   - 更新 `test_cachetop_scanlist_caps_rows_in_shell_without_head` 的排序断言为 `sort -k2,2nr "$T"/top.*`。
+   - 新增 `test_cachetop_scanlist_parallelizes_du_batches`：校验脚本使用 `sh "$T"` 与 `>> "$tdir/top.$$"`、输出候选完整且 `xargs` 日志包含 `xargs -0 -n 256 -P 4 sh -c`。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 缓存排行勾选扫描相关 4 项通过，退出码 0。
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。未做真机 Android shell 验证。
