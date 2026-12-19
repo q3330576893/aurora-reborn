@@ -7879,3 +7879,15 @@
 - `tools/test_security_safety.py` 12 tests OK。
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 339 轮（2026-12-19）— 主题 E：hasUnsafePathComponents 双斜线原生检测
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：双斜线检测改用 `s.indexOf("//")`，移除循环内逐字符判断。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
