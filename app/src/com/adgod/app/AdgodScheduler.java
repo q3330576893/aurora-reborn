@@ -52,6 +52,13 @@ public final class AdgodScheduler {
             {"guilei", "文件归类", "归类时间"},
     };
 
+    /** 任务 id → SCHEDULE 下标，避免 onAlarm 每次线性扫描。 */
+    private static final java.util.Map<String, Integer> SCHEDULE_INDEX =
+            new java.util.HashMap<String, Integer>();
+    static {
+        for (int i = 0; i < SCHEDULE.length; i++) SCHEDULE_INDEX.put(SCHEDULE[i][0], i);
+    }
+
     /** 每项任务的排程结果，供 UI 区分未开启、时间无效与系统排程失败。 */
     static final class RescheduleReport {
         boolean configFailed;
@@ -112,9 +119,10 @@ public final class AdgodScheduler {
      * retryAttempt 为配置读取失败后的重试序号（0=正常触发）。
      */
     static synchronized int onAlarm(Context c, String id, int retryAttempt) {
-        for (int i = 0; i < SCHEDULE.length; i++) {
-            if (!SCHEDULE[i][0].equals(id)) continue;
-            String cfg;
+        Integer found = SCHEDULE_INDEX.get(id);
+        if (found == null) return RESULT_SKIP;
+        int i = found;
+        String cfg;
             try {
                 cfg = RootEnv.readForTask(c, "config.md");
             } catch (RuntimeException e) {
@@ -136,8 +144,6 @@ public final class AdgodScheduler {
                 return RESULT_RUN_RESCHEDULE_FAILED;
             }
             return RESULT_RUN;
-        }
-        return RESULT_SKIP;
     }
 
     private static long trigger(String cfg, int index) {

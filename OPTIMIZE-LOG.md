@@ -4475,3 +4475,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 194 轮（2026-12-19）— 主题 E：AdgodScheduler onAlarm 索引预计算
+
+### 改动
+
+1. **`onAlarm` 由线性扫描 SCHEDULE 改为查询静态 `SCHEDULE_INDEX` 映射**
+   - 未知 id 早退；语义不变。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。
