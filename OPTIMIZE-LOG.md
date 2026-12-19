@@ -6699,3 +6699,30 @@
 ### 后续
 
 - 第 256 轮候选：优化 `adgod_index_drop_record_locked` / 旧索引迁移路径，或审计 `selectionWorker` 批量编码与 `adgod_index_key` 回退热点，也可把 awk 规范校验函数抽成共享 Java 片段消除两份 awk 脚本重复。
+
+## 第 256 轮（2026-12-19）— 主题 Cleaner：白名单匹配拆分词法路径与真实路径循环
+
+### 调研
+
+- 本轮未引入外部代码，主代理本地基准 `trash1`：1000 个 `.cache` 候选文件 + 100 条同目录白名单条目（均不命中候选）。
+- `WHITE_SKIP_CASE` 的规范白名单匹配对每个候选都在同一个 `for` 循环里逐条比较：先 `case "$adgod_fp"`，未命中时再对每条做 `[ "$adgod_fc" != "$adgod_fp" ]` 测试并可能比较 `$adgod_fc`，且每条都重复判断白名单根条目 `/`。多数候选没有符号链接/大小写差异（`fc == fp`），内层判断与第二条 case 完全多余。
+- 将 `/` 根保护提前用一次 `case "$adgod_wvar" in /|...` 判定；词法路径 `fp` 与真实路径 `fc` 分成两个循环，仅在 `fc != fp` 且词法未命中时才比较真实路径；每个循环内只保留一次 `case` 与 `break`。保留 `IFS`/`set -f` 保存恢复与原有大小写/符号链接防护语义。
+
+### 改动
+
+- `Cleaner.java` `WHITE_SKIP_CASE`（norm 分支）：
+  - 用一次 `case "$adgod_wvar" in /|"/$ADGOD_LF"*|*"$ADGOD_LF/$ADGOD_LF"*|*"$ADGOD_LF/")` 预先检测根保护，命中直接 `adgod_ws=1`，不再在每个白名单条目里判断 `/`。
+  - 词法路径循环改为单条件 `case "$adgod_fp" in "$adgod_protected"|"$adgod_protected"/*) adgod_ws=1; break;; esac`；仅当未命中且 `$adgod_fc != $adgod_fp` 时再运行第二个循环比较真实路径。
+- `tools/test_cleanup_perf.py`：
+  - 更新 round201 静态断言匹配拆分后的条件。
+  - 新增 round256：静态断言根保护预检测与两段循环结构；构造 70 条同目录白名单 + 大写文件名条目 + 符号链接别名条目，120 个候选删除后验证精确保护与统计/空目录清理（STAT=121|total），无 `.work.*` 残留。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 158、core_logic 59、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地基准（1000 候选 + 100 条白名单，5 轮）：最好 0.345s -> 0.208s（约 -40%），中位数 0.377s -> 0.312s（约 -17%）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 257 轮候选：继续审计白名单匹配（可按父目录/首段预分桶或把每批候选交给 awk 一次匹配），或优化 `adgod_index_drop_record_locked` / 旧索引迁移路径；也可抽取共享 awk 规范校验片段消除重复。

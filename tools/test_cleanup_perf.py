@@ -2769,7 +2769,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("isWhitePrepared(whiteLower, whitePrefix, d)", source)
         self.assertIn("isWhitePrepared(whiteLower, whitePrefix, e)", source)
         white_case = source.split("private static final String WHITE_SKIP_CASE =", 1)[1].split(";\n", 1)[0]
-        self.assertIn(r'if [ \"$adgod_fc\" != \"$adgod_fp\" ]; then case', white_case)
+        self.assertIn(r'if [ \"$adgod_ws\" = 0 ] && [ \"$adgod_fc\" != \"$adgod_fp\" ]; then ', white_case)
         self.assertNotIn(r'*) for adgod_check in', white_case)
 
 
@@ -4382,6 +4382,52 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(decoded, expected)
         calls = log.read_text().splitlines()
         self.assertEqual(sum(1 for l in calls if l.startswith("base64 -d")), 0, calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
+    def test_round256_whitelist_match_splits_lexical_and_real_paths(self):
+        from test_common import CLEANER
+        source = CLEANER.read_text()
+        white_case = source.split("private static final String WHITE_SKIP_CASE =", 1)[1].split(";\n", 1)[0]
+        self.assertIn(r'case \"$adgod_wvar\" in /|\"/$ADGOD_LF\"*', white_case)
+        self.assertIn(r'if [ \"$adgod_ws\" = 0 ]; then for adgod_protected in $adgod_wvar; do', white_case)
+        self.assertIn(r'if [ \"$adgod_ws\" = 0 ] && [ \"$adgod_fc\" != \"$adgod_fp\" ]; then ', white_case)
+        self.assertEqual(white_case.count("for adgod_protected in $adgod_wvar; do"), 2, white_case)
+
+        # 大 whitelist 下仍保护精确条目与大小写/符号链接真实路径，其余候选正常统计/删除。
+        keep = self.sd / ".thumbnails" / "Keep"
+        keep.mkdir(parents=True)
+        cache = self.sd / ".thumbnails" / "cache"
+        cache.mkdir(parents=True)
+        entries = []
+        for i in range(70):
+            p = keep / f"k{i}.tmp"
+            p.write_bytes(b"k")
+            entries.append("/storage/emulated/0/.thumbnails/Keep/k%d.tmp" % i)
+        (keep / "Upper.tmp").write_bytes(b"u")
+        entries.append("/storage/emulated/0/.thumbnails/keep/upper.tmp")
+        alias_target = self.sd / ".thumbnails" / "Aliased"
+        alias_target.mkdir(parents=True)
+        (alias_target / "via.tmp").write_bytes(b"v")
+        entries.append("/storage/emulated/0/.thumbnails/aliased/via.tmp")
+        link = self.sd / ".thumbnails" / "link-to-alias"
+        link.symlink_to(alias_target)
+        entries.append("/storage/emulated/0/.thumbnails/link-to-alias/via.tmp")
+        self.write_cfg("whitelist.md", "\n".join(entries) + "\n")
+        total = 0
+        for i in range(120):
+            size = (i % 5) + 1
+            (cache / f"f{i}.tmp").write_bytes(b"x" * size)
+            total += size
+        bindir, log = self.wrappers("readlink", "tr")
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=121|{total}", result.stdout)
+        for i in range(70):
+            self.assertTrue((keep / f"k{i}.tmp").exists())
+        self.assertTrue((keep / "Upper.tmp").exists())
+        self.assertTrue((alias_target / "via.tmp").exists())
+        self.assertFalse(cache.exists())
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
