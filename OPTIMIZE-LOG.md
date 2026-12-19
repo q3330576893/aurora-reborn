@@ -4487,3 +4487,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 195 轮（2026-12-19）— 主题 E：ScheduleReceiver titleOf 预计算映射
+
+### 改动
+
+1. **`titleOf` 改为查询静态 `TASK_TITLES` 映射**
+   - 原线性扫描 Cleaner.TASKS；现 O(1) 查询，语义不变。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。
