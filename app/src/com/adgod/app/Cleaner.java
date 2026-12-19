@@ -1461,8 +1461,7 @@ public final class Cleaner {
             + "printf \"%s 字节  %s\\n\" \"$sz\" \"$f\"; printf \"1 %s\\n\" \"$sz\" >> \"$out\"; done";
         return head("旧文件报告（只报告）") + tmpInit() + tabVar()
             + selectionFind(SD + "/Download", "-type f -size +10M -mtime +" + dlDays, false, false)
-            + selectionFind(SD + "/DCIM/Screenshots", "-type f -mtime +" + shotDays, true, false)
-            + selectionFind(SD + "/Pictures/Screenshots", "-type f -mtime +" + shotDays, true, false)
+            + selectionFindPair(SD + "/DCIM/Screenshots", SD + "/Pictures/Screenshots", "-type f -mtime +" + shotDays, true, false)
             + "xargs -0 -n 256 sh -c " + q(selectionProtocolFunctions() + selectionRecordSplit() + worker)
             + " sh \"$R\" < \"$L\" 2>/dev/null; "
             + "set -- $(adgod_sum \"$R\"); echo \"旧文件 $1 个，共 $2 字节（只报告，点「处理」可勾选删除）\"; "
@@ -1550,8 +1549,8 @@ public final class Cleaner {
             + "find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "
             + "\\( -name cache -o -name code_cache \\) -print0 2>/dev/null "
             + "| xargs -0 -n 256 sh -c '[ $# -gt 0 ] && du -sk \"$@\" 2>/dev/null' sh "
-            + "| awk -F'\\t' '$1 ~ /^[0-9]+$/ && $1+0 > 1024 {print}' "
-            + "| sort -rn | head -30 | awk -F'\\t' '{printf \"%8.1f MB  %s\\n\", $1/1024, $2}'; "
+            + "| sort -rn | awk -F'\\t' '$1 ~ /^[0-9]+$/ && $1+0 > 1024 {printf \"%8.1f MB  %s\\n\", $1/1024, $2}' "
+            + "| head -30; "
             + "echo 'STAT=0|0'";
     }
 
@@ -1704,6 +1703,17 @@ public final class Cleaner {
                 + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null " + redirect + fail + "; fi; fi; ";
     }
 
+    /** 两个根目录共用同一判定条件时合并为一次 find（两个根都存在或其一存在时继续，缺失根静默）。 */
+    private static String selectionFindPair(String root1, String root2, String predicate, boolean append, boolean strict) {
+        String redirect = (append ? ">>" : ">") + " \"$L\"";
+        String fail = strict ? " || exit 1" : "";
+        return "if [ -d " + q(root1) + " ] || [ -d " + q(root2) + " ]; then "
+                + "if adgod_pf; then find " + q(root1) + " " + q(root2) + " " + predicate
+                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null " + redirect + fail + "; "
+                + "else find " + q(root1) + " " + q(root2) + " " + predicate
+                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null " + redirect + fail + "; fi; fi; ";
+    }
+
     /** 逐记录处理候选；body 里可用 $f（路径）与 $sz（大小）。 */
     private static String selectionWorker(String body) {
         return "xargs -0 -n 256 sh -c " + q(selectionProtocolFunctions() + selectionRecordSplit() + "for r in \"$@\"; do adgod_rec \"$r\"; " + body + "done")
@@ -1723,8 +1733,7 @@ public final class Cleaner {
             String config = cfg(c, "scan.md");
             int dlDays = valInt(config, "旧文件天数", 90), shotDays = valInt(config, "截图天数", 180);
             body = selectionFind(SD + "/Download", "-type f -size +10M -mtime +" + dlDays, false)
-                    + selectionFind(SD + "/DCIM/Screenshots", "-type f -mtime +" + shotDays, true)
-                    + selectionFind(SD + "/Pictures/Screenshots", "-type f -mtime +" + shotDays, true)
+                    + selectionFindPair(SD + "/DCIM/Screenshots", SD + "/Pictures/Screenshots", "-type f -mtime +" + shotDays, true, true)
                     + selectionWorker(regular);
         } else if ("corpse".equals(id)) {
             body = "ADGOD_LF='\n'; ADGOD_CR='\r'; pm list packages --user 0 > \"$T/packages\" 2>/dev/null || exit 1; "

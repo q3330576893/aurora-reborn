@@ -378,6 +378,26 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertEqual(fast.stdout, fallback.stdout)
 
+    def test_oldfile_merges_screenshot_find_roots(self):
+        self.write_cfg("scan.md", "重复最小MB=1\n大文件阈值MB=50\n旧文件天数=1\n截图天数=1\n")
+        shots = []
+        for base in ("DCIM", "Pictures"):
+            d = self.sd / base / "Screenshots"
+            d.mkdir(parents=True)
+            p = d / f"{base}.png"
+            p.write_bytes(b"s" * 10)
+            self.age_file(p, days=5)
+            shots.append(p)
+        bindir, log = self.wrappers("find")
+        result = self.run_script(self.export("scanlist", "oldfile"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(p) for p in shots})
+        find_lines = [l for l in log.read_text().splitlines() if l.startswith("find ")]
+        merged = [l for l in find_lines if "/DCIM/Screenshots" in l or "/Pictures/Screenshots" in l]
+        self.assertEqual(len(merged), 1, merged)
+        self.assertIn("/DCIM/Screenshots", merged[0])
+        self.assertIn("/Pictures/Screenshots", merged[0])
+
     # ------------------------------------------------ round 89 rm_list inline sizes
 
     def test_rm_list_inline_sizes_skip_stat_and_fallback_agrees(self):
@@ -1262,7 +1282,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         ext = self.sd / "Android" / "data" / "com.big.ext" / "cache"
         ext.mkdir(parents=True)
         (ext / "blob").write_bytes(b"E" * (2000 * 1024))
-        bindir, log = self.wrappers("du", "find")
+        bindir, log = self.wrappers("du", "find", "awk")
         result = self.run_script(self.export("script", "cachetop"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=0|0", result.stdout)
@@ -1272,9 +1292,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("com.small.app", out)
         calls = log.read_text().splitlines()
         du_calls = [l for l in calls if l.startswith("du ")]
-        # One find across both bases and one batched du, not per base/dir.
+        # One find across both bases, one batched du, one filter/format awk.
         self.assertEqual(len(du_calls), 1, du_calls)
         self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
+        awk_calls = [l for l in calls if l.startswith("awk ")]
+        self.assertEqual(len(awk_calls), 1, awk_calls)
 
     def test_thumbclean_batched_image_cache_and_mindepth(self):
         (self.sd / ".thumbnails").mkdir()

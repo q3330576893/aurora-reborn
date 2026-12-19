@@ -3792,3 +3792,22 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 71、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 148 轮（2026-12-19）— 主题 A：合并截图 find 与 cachetop 单次 awk
+
+### 改动
+
+1. **`oldfile` 报告与勾选扫描把两组截图根合并为一次 find**
+   - 新增 `selectionFindPair`：两个根目录共用同一判定谓词时一次 `find` 传入两个路径；只要任一目录存在就执行，缺失根的错误被丢弃并继续扫描另一个根。
+   - `oldFile` 报告与 `scanListScript("oldfile")` 的 `DCIM/Screenshots`、`Pictures/Screenshots` 改为调用该辅助函数，少启动一次 find 进程。
+2. **`cacheTopScan` 过滤与格式化合并为一次 awk**
+   - 原先 `du | awk 过滤 | sort | head | awk 格式化` 启动两次 awk；改为 `du | sort -rn | awk 过滤并按同一格式输出 | head -30`，输出字段、阈值（>1024KB）与排名顺序不变。
+3. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_oldfile_merges_screenshot_find_roots`：两个截图根只产生一条 find 调用并同时包含两个路径。
+   - `test_cachetop_batched_du_and_size_filter` 增加 awk 包装计数，断言只调用一次 awk；原有过滤、排行与勾选测试继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 4 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 72、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android toybox find 多路径行为验证。
