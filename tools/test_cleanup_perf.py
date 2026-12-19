@@ -1053,7 +1053,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         wrapper.chmod(0o755)
         script = self.export("script", "storage")
         self.assertNotIn("$(adgod_storage_show", script)
-        self.assertIn('adgod_storage_show "$T/failpath" >> "$T/fail"', script)
+        self.assertIn('adgod_storage_show "$T/failpath" >&7', script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("部分结果", result.stdout)
@@ -3449,6 +3449,39 @@ class CleanupPerfTest(CleanerSandboxTest):
         items = self.parse_scan_items(result.stdout)
         self.assertEqual(len(items), 4, items)
         self.assertTrue(items.issubset(expected), items - expected)
+
+
+    def test_round235_storage_scan_reuses_append_fds_for_sizes_and_fail(self):
+        script = self.export("script", "storage")
+        self.assertIn('exec 6>> "$T/sizes"; exec 7>> "$T/fail"', script)
+        self.assertIn('printf \'%s\\t%s\\n\' "$sz" "$ADGOD_STORAGE_ENC" >&6; then', script)
+        self.assertIn("adgod_storage_show \"$T/failpath\" >&7", script)
+        self.assertIn("done\nexec 6>&- 7>&-", script)
+        self.assertEqual(script.count('>> "$T/sizes"'), 1, script)
+        self.assertEqual(script.count('>> "$T/fail"'), 1, script)
+        for name, size in (("Alpha", 10), ("Beta", 30)):
+            d = self.sd / name
+            d.mkdir()
+            (d / "f.bin").write_bytes(b"x" * size)
+        locked = self.sd / "Locked"
+        locked.mkdir()
+        import shlex
+        import shutil
+        bindir, log = self.wrappers("du")
+        real_du = shutil.which("du")
+        wrapper = bindir / "du"
+        wrapper.write_text(
+            "#!/bin/sh" + chr(10) +
+            f"printf 'du %s\\n' \"$*\" >> {shlex.quote(str(log))}" + chr(10) +
+            "for a do case \"$a\" in */Locked) exit 1;; esac; done" + chr(10) +
+            f"exec {shlex.quote(real_du)} \"$@\"" + chr(10))
+        wrapper.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("部分结果", result.stdout)
+        self.assertIn("未完成路径及原因", result.stdout)
+        self.assertIn("Locked", result.stdout)
+        self.assertIn("STAT=0|0", result.stdout)
 
 
 if __name__ == "__main__":

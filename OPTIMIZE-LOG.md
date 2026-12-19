@@ -6162,3 +6162,26 @@
 ### 后续
 
 - 第 235 轮候选：`adgod_index_append_locked` / `adgod_trash_move_locked_b64` 索引追加 FD 复用（需处理回退重写索引时 FD 失效）、`storage` 排名循环 `$T/sizes` 写入复用 FD、或白名单准备文件写入复用 FD。
+
+## 第 235 轮（2026-12-19）— 主题 Cleaner：存储分析循环复用追加 FD 写 sizes 与 fail
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `storage` 分析脚本对每个一级项目写 `$T/sizes`（成功）或 `$T/fail`（未完成原因三连写：原因、转义路径、换行），每项多次 open/close；该脚本主循环未占用 6/7 号 FD，可在 `: > sizes && : > fail` 后预开持久追加 FD，循环结束统一关闭再进入排序/读取阶段。
+
+### 改动
+
+- `Cleaner.java` storage 脚本：`exec 6>> "$T/sizes"; exec 7>> "$T/fail"`；成功写入改 `>&6`；未完成原因三处写入改 `>&7`（含 `adgod_storage_show "$T/failpath" >&7`）；主循环结束 `exec 6>&- 7>&-`。
+- 测试：
+  - `tools/test_cleanup_perf.py` 既有 storage 静态断言更新为 `>&7`。
+  - 新增 round235：静态断言 FD 6/7 打开/关闭与写入、且 `>> "$T/sizes"`/`>> "$T/fail"` 各只剩 exec 一处；用 du wrapper 让 `Locked` 目录测量失败，回归部分结果、未完成路径及原因输出与 `STAT=0|0`。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 140、core_logic 56、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 236 轮候选：白名单准备阶段 `$T/white`/`$T/white.lc` 逐项追加复用 FD、回收站索引逐条追加（需处理回退重写）、或 `MainActivity` 剩余格式化。
