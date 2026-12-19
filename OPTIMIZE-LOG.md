@@ -7030,3 +7030,31 @@
 ### 后续
 
 - 第 269 轮候选：给 `app`/`system`/`corpse`/`cachetop`/`apptop`/`bigfiles`/`oldfile` 等尚未接入 `deadlineInit` 的任务补预算与批前守卫；或审计 `dupscan` 勾选扫描的 4 分片 SHA-256 与整盘 find 的预算/超时；也可给 `scanListScript("corpse")` 的 `pm list packages`/`du` 加超时。
+
+## 第 269 轮（2026-12-19）— 主题 Cleaner：app/system/wx/qq/logcat 预算守卫与有界 find
+
+### 调研
+
+- 本轮未引入外部代码，继续审计剩余无预算清理任务：`appCacheScript`（app 180s）按包合并 find 数百个 cache/code_cache 目录、`systemCacheScript`（system 180s）合并 5 个系统目录 find、`imScript`（wx/qq 90s）按包缓存目录 find + MicroMsg 子树 find、`logcatScript`（90s）合并 crash 目录 find 与 `/data/log`、`/data/local/tmp` find、逐个 `logcat -c`，全部没有 `ADGOD_DEADLINE` 和 find 超时；`adgod_rm_list` 虽已支持预算守卫/PARTIAL，但未设置 `ADGOD_DEADLINE` 时守卫不生效。
+- 复用既有 `deadlineInit` / `adgod_timeout` / `rmDeadlineGuardSh` / `PARTIAL` 协议：为这些任务建立 70~150s 内部预算（低于各自外层 90/180s 超时），find 加超时，预算到期由 worker 写入 `$T/stop` 跳过剩余批次并在收尾输出部分结果提示。
+
+### 改动
+
+- `Cleaner.java`：
+  - `LOG_FIND` 与 `TMP_LOG_FIND` 的 find 包上 `adgod_timeout 15`（system/logcat 共用）。
+  - `appCacheScript`：加入 `deadlineInit(150)`；`pm list packages -3` 包 `adgod_timeout 10`；每 base 合并 find 包 `adgod_timeout 45`；base 循环头 `[ -e "$T/stop" ] && break;`；收尾在 `tailFiles()` 前输出预算提示。
+  - `systemCacheScript`：加入 `deadlineInit(150)`；合并 5 目录 find 包 `adgod_timeout 20`；收尾输出预算提示。
+  - `imScript`（wx/qq）：加入 `deadlineInit(70)`；缓存目录 find 包 `adgod_timeout 20`，MicroMsg 子树 find 包 `adgod_timeout 15`；收尾输出预算提示。
+  - `logcatScript`：加入 `deadlineInit(70)`；crash 目录合并 find 包 `adgod_timeout 15`；逐个 `logcat -c` 包 `adgod_timeout 10`；收尾输出预算提示。
+- `tools/test_cleanup_perf.py`：
+  - 更新 round197 的 app 回收站 `date` 断言为 3（预算起始 + worker 批前守卫 + 一次时间戳）。
+  - 新增 round269 两项：静态断言五个任务含 `ADGOD_DEADLINE`/预算提示/`adgod_timeout`，并核对 app 的 pm/find 超时与 stop 跳出、system/wx/logcat 的 find/logcat 超时；假时钟令预算在 worker 前过期，断言 app/system/wx 退出码 0、输出预算提示与 `STAT=0|0`、文件保留；正常时钟复跑断言删除成功并输出 `PARTIAL` 与正确 `STAT`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 178、core_logic 60、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 270 轮候选：给剩余分析/报告任务（`bigfiles`/`oldfile`/`dupscan`/`corpse`/`cachetop`/`apptop`/`brokenlink`）补 `deadlineInit` 与 find/du 超时（报告类可输出部分结果与说明）；或给 `apkClean`/`dex2`/`sjk` 等补预算守卫；也可审计 `adgod_rm_list` 非 deadline 路径与 `collectSizes` 的大目录超时策略。

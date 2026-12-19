@@ -78,10 +78,10 @@ public final class Cleaner {
     };
 
     private static final String LOG_FIND =
-            "[ -d /data/log ] && find /data/log -type f -mtime +0 -print0 >> \"$L\" 2>/dev/null; ";
+            "[ -d /data/log ] && adgod_timeout 15 find /data/log -type f -mtime +0 -print0 >> \"$L\" 2>/dev/null; ";
 
     private static final String TMP_LOG_FIND =
-            "[ -d /data/local/tmp ] && find /data/local/tmp -maxdepth 2 -type f "
+            "[ -d /data/local/tmp ] && adgod_timeout 15 find /data/local/tmp -maxdepth 2 -type f "
           + "\\( -name '*.log' -o -name '*.tmp' -o -name 'logcat*' \\) ! -path '*/.adgod.*' -print0 >> \"$L\" 2>/dev/null; ";
 
     // ------------------------------------------------------------- public API
@@ -1438,18 +1438,19 @@ public final class Cleaner {
 
     private static String logcatScript() {
         StringBuilder sb = new StringBuilder();
-        sb.append(head("日志缓存清理")).append(tmpInit());
+        sb.append(head("日志缓存清理")).append(tmpInit()).append(deadlineInit(70));
         sb.append(LOG_FIND);
         String[] crash = {"/data/tombstones", "/data/anr", "/data/system/dropbox"};
-        sb.append("find ");
+        sb.append("adgod_timeout 15 find ");
         for (String d : crash) sb.append(q(d)).append(" ");
         sb.append("-mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
         sb.append(TMP_LOG_FIND);
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
         sb.append("bn=0; if [ \"$ADGOD_EST\" != 1 ]; then ");
-        sb.append("for lb in main system radio events kernel crash default; do logcat -c -b \"$lb\" >/dev/null 2>&1 && bn=$((bn+1)); done; ");
-        sb.append("logcat -c >/dev/null 2>&1 && bn=$((bn+1)); fi; ");
-        sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; n=$((n+bn)); rm -rf \"$T\"; ");
+        sb.append("for lb in main system radio events kernel crash default; do adgod_timeout 10 logcat -c -b \"$lb\" >/dev/null 2>&1 && bn=$((bn+1)); done; ");
+        sb.append("adgod_timeout 10 logcat -c >/dev/null 2>&1 && bn=$((bn+1)); fi; ");
+        sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; n=$((n+bn)); ")
+          .append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; rm -rf \"$T\"; ");
         sb.append("echo \"清理日志文件 $((n-bn)) 个, 清空缓冲区 $bn 个, $b 字节\"; echo \"STAT=$n|$b\"");
         return sb.toString();
     }
@@ -1485,11 +1486,11 @@ public final class Cleaner {
 
     private static String appCacheScript() {
         StringBuilder sb = new StringBuilder();
-        sb.append(head("应用缓存清理")).append(tmpInit()).append(packageParseSh());
-        sb.append("PK=\"$T/pkgs\"; pm list packages -3 2>/dev/null > \"$T/pkgs.raw\"; adgod_pkg_lines \"$T/pkgs.raw\" > \"$PK\"; ");
+        sb.append(head("应用缓存清理")).append(tmpInit()).append(deadlineInit(150)).append(packageParseSh());
+        sb.append("PK=\"$T/pkgs\"; adgod_timeout 10 pm list packages -3 2>/dev/null > \"$T/pkgs.raw\"; adgod_pkg_lines \"$T/pkgs.raw\" > \"$PK\"; ");
         sb.append(APP_DATA_BASES);
         sb.append(": > \"$L\"; ");
-        sb.append("for base in $bases; do [ -d \"$base\" ] || continue; ");
+        sb.append("for base in $bases; do [ -e \"$T/stop\" ] && break; [ -d \"$base\" ] || continue; ");
         sb.append("if [ ! -s \"$PK\" ]; then ls -1 \"$base\" 2>/dev/null > \"$PK\"; fi; ");
         sb.append("adgod_dirs=''; ");
         sb.append("while IFS= read -r p; do [ -n \"$p\" ] || continue; ");
@@ -1500,11 +1501,12 @@ public final class Cleaner {
         sb.append("case \"$p\" in *[!A-Za-z0-9_.]*) continue;; esac; ");
         sb.append("adgod_dirs=\"$adgod_dirs $base/$p/cache $base/$p/code_cache\"; ");
         sb.append("done < \"$PK\"; ");
-        sb.append("[ -n \"$adgod_dirs\" ] && find $adgod_dirs -mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
+        sb.append("[ -n \"$adgod_dirs\" ] && adgod_timeout 45 find $adgod_dirs -mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
         // 两个 base 的候选合并到同一清单，一次性进入 adgod_rm_list：回收站模式只需
         // 一次索引锁/时间戳与较少 xargs worker，删除计数口径不变。
         sb.append("done; ");
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
+        sb.append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; ");
         sb.append(tailFiles());
         return sb.toString();
     }
@@ -1513,14 +1515,16 @@ public final class Cleaner {
 
     private static String systemCacheScript() {
         StringBuilder sb = new StringBuilder();
-        sb.append(head("系统缓存清理")).append(tmpInit());
+        sb.append(head("系统缓存清理")).append(tmpInit()).append(deadlineInit(150));
         String[] dirs = {"/cache", "/data/cache", "/data/system/dropbox", "/data/tombstones", "/data/anr"};
-        sb.append("find ");
+        sb.append("adgod_timeout 20 find ");
         for (String d : dirs) sb.append(q(d)).append(" ");
         sb.append("-mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
         sb.append(LOG_FIND);
         sb.append(TMP_LOG_FIND);
-        sb.append("adgod_rm_list \"$L\" \"$R\"; ").append(tailFiles());
+        sb.append("adgod_rm_list \"$L\" \"$R\"; ");
+        sb.append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; ");
+        sb.append(tailFiles());
         return sb.toString();
     }
 
@@ -1549,17 +1553,18 @@ public final class Cleaner {
 
     private static String imScript(String label, String[] pkgs, boolean wxSpecial) {
         StringBuilder sb = new StringBuilder();
-        sb.append(head(label + "缓存清理")).append(tmpInit());
+        sb.append(head(label + "缓存清理")).append(tmpInit()).append(deadlineInit(70));
         sb.append(APP_DATA_BASES);
         appendPackageCacheDirs(sb, pkgs, true);
-        sb.append("find $adgod_dirs -mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
+        sb.append("adgod_timeout 20 find $adgod_dirs -mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
         if (wxSpecial) {
-            sb.append("[ -d ").append(q(SD + "/tencent/MicroMsg")).append(" ] && find ")
+            sb.append("[ -d ").append(q(SD + "/tencent/MicroMsg")).append(" ] && adgod_timeout 15 find ")
               .append(q(SD + "/tencent/MicroMsg"))
               .append(" -maxdepth 5 -type f \\( -path '*/cache/*' -o -path '*/emoji/*' -o -path '*/emojis/*' -o -path '*/temp/*' \\) -print0 >> \"$L\" 2>/dev/null; ");
         }
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
-        sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; rm -rf \"$T\"; ");
+        sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; ")
+          .append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; rm -rf \"$T\"; ");
         sb.append("echo \"清理 ").append(label).append(" 缓存 $n 个文件, $b 字节（聊天库未动）\"; echo \"STAT=$n|$b\"");
         return sb.toString();
     }

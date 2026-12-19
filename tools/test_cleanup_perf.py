@@ -2658,7 +2658,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         dates = [l for l in calls if l.startswith("date ")]
         flocks = [l for l in calls if l.startswith("flock ")]
         # One merged rm_list across both bases: single timestamp and one batch index lock.
-        self.assertEqual(len(dates), 1, dates)
+        # 预算起始 + worker 批前守卫各一次 date +%s + 回收站时间戳一次。
+        self.assertEqual(len(dates), 3, dates)
+        self.assertEqual(len([l for l in dates if l == "date +%Y%m%d%H%M%S"]), 1, dates)
         self.assertEqual(len(flocks), 2, flocks)
 
 
@@ -5199,6 +5201,84 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue((src / "dup0.txt").exists())
         self.assertTrue((src2 / "later.txt").exists())
         self.assertFalse((dst2 / "later.txt").exists())
+
+
+    def test_round269_cache_tasks_deadline_and_bounded_finds(self):
+        for task in ("app", "system", "wx", "qq", "logcat"):
+            script = self.export("script", task)
+            self.assertIn("ADGOD_DEADLINE", script, task)
+            self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", script, task)
+            self.assertIn("adgod_timeout ", script, task)
+        app = self.export("script", "app")
+        self.assertIn("adgod_timeout 10 pm list packages -3", app)
+        self.assertIn("adgod_timeout 45 find $adgod_dirs", app)
+        self.assertIn('[ -e "$T/stop" ] && break;', app)
+        self.assertIn("adgod_timeout 20 find", self.export("script", "system"))
+        self.assertIn("adgod_timeout 20 find $adgod_dirs", self.export("script", "wx"))
+        self.assertIn("adgod_timeout 15 find", self.export("script", "wx"))
+        logcat = self.export("script", "logcat")
+        self.assertIn("adgod_timeout 15 find", logcat)
+        self.assertIn("adgod_timeout 10 logcat -c", logcat)
+
+    def test_round269_cache_tasks_deadline_skips_workers_and_returns_partial(self):
+        # app: 预算过期后 rm_list worker 直接跳过，文件保留。
+        f1 = self.user0 / "com.test.app" / "cache" / "f1"
+        f1.parent.mkdir(parents=True)
+        f1.write_bytes(b"a" * 10)
+        bindir, _log = self._incrementing_date_wrapper(start=1000, step=200)
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'package:com.test.app\r\n'\n")
+        pm.chmod(0o755)
+        app = self.export("script", "app")
+        result = self.run_script(app, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", result.stdout)
+        self.assertIn("STAT=0|0", result.stdout)
+        self.assertTrue(f1.exists())
+        # 正常时钟：删除并输出 PARTIAL 进度。
+        bindir3 = self.root / "bin3"
+        bindir3.mkdir()
+        pm3 = bindir3 / "pm"
+        pm3.write_text("#!/bin/sh\nprintf 'package:com.test.app\r\n'\n")
+        pm3.chmod(0o755)
+        result2 = self.run_script(app, bindir3)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        self.assertIn("PARTIAL=1|10", result2.stdout)
+        self.assertIn("STAT=1|10", result2.stdout)
+        self.assertFalse(f1.exists())
+
+        # system: 预算过期不删 dropbox 文件。
+        drop = self.data / "system" / "dropbox" / "d.bin"
+        drop.parent.mkdir(parents=True)
+        drop.write_bytes(b"d" * 20)
+        bindir4, _log4 = self._incrementing_date_wrapper(start=1000, step=300)
+        system = self.export("script", "system")
+        r3 = self.run_script(system, bindir4)
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", r3.stdout)
+        self.assertIn("STAT=0|0", r3.stdout)
+        self.assertTrue(drop.exists())
+        r4 = self.run_script(system)
+        self.assertEqual(r4.returncode, 0, r4.stderr)
+        self.assertIn("PARTIAL=1|20", r4.stdout)
+        self.assertIn("STAT=1|20", r4.stdout)
+        self.assertFalse(drop.exists())
+
+        # wx: 预算过期保留微信外部缓存文件。
+        w = self.sd / "Android" / "data" / "com.tencent.mm" / "cache" / "w1"
+        w.parent.mkdir(parents=True)
+        w.write_bytes(b"w" * 5)
+        bindir5, _log5 = self._incrementing_date_wrapper(start=1000, step=200)
+        wx = self.export("script", "wx")
+        r5 = self.run_script(wx, bindir5)
+        self.assertEqual(r5.returncode, 0, r5.stderr)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", r5.stdout)
+        self.assertIn("STAT=0|0", r5.stdout)
+        self.assertTrue(w.exists())
+        r6 = self.run_script(wx)
+        self.assertEqual(r6.returncode, 0, r6.stderr)
+        self.assertIn("STAT=1|5", r6.stdout)
+        self.assertFalse(w.exists())
 
 
 if __name__ == "__main__":
