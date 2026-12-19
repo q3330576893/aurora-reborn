@@ -2695,6 +2695,11 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("colors: LiquidDockColors = LiquidDockDefaults.defaultColors,", dock)
         self.assertNotIn("colors: LiquidDockColors = LiquidDockDefaults.colors(),", dock)
 
+    def test_round187_liquid_dock_remembers_surface_color(self):
+        dock = (REPO / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/LiquidDock.kt").read_text()
+        self.assertIn("val surfaceColor = remember(colors) { dockContainerColor(colors) }", dock)
+        self.assertNotIn("val surfaceColor = dockContainerColor(colors)", dock)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

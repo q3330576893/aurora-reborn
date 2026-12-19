@@ -2254,6 +2254,13 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
+    def test_round187_export_timestamp_formatter_is_reused_per_thread(self):
+        source = FRAME_METRICS.read_text()
+        self.assertIn("val ExportTimeFormat: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {", source)
+        self.assertIn('SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)', source)
+        self.assertIn("val startedAt = ExportTimeFormat.get().format(Date(sessionStartWallMillis))", source)
+        self.assertNotIn('val startedAt = SimpleDateFormat(', source)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

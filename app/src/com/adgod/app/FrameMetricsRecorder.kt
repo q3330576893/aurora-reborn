@@ -214,8 +214,7 @@ internal class FrameMetricsRecorder(
             )
         }
 
-        val startedAt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-            .format(Date(sessionStartWallMillis))
+        val startedAt = ExportTimeFormat.get().format(Date(sessionStartWallMillis))
         return buildString(1024 + snapshot.size * 320) {
             appendLine("[帧时间记录]")
             appendLine("started_at=" + startedAt)
@@ -341,6 +340,10 @@ internal class FrameMetricsRecorder(
         const val DEFAULT_FRAME_PERIOD_NANOS = 16_666_667L
         const val UNKNOWN_SURFACE = "unknown"
         const val UNKNOWN_LOCATION = "unknown"
+
+        val ExportTimeFormat: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        }
 
         fun nonNegative(value: Long): Long = value.coerceAtLeast(0L)
 

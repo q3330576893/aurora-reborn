@@ -5059,3 +5059,25 @@
 ### 后续
 
 - 第 187 轮候选：`deleteSelectedScript` 回收站模式预编码/批量编码、`MainActivity` 一键配置读取、`LiquidDock` 绘制热路径。
+
+## 第 187 轮（2026-12-19）— 主题 UI/FrameMetrics：底栏面色缓存与导出时间格式器复用
+
+### 调研
+
+- 子代理探测（`subagents/187/launch.sh`）：gpt-6.1-sol 配额仍不可用；主代理完成。
+- `LiquidDock` 每次因 `selectedIndex` 切换重组都会重新 `dockContainerColor(colors)`（内部复制/混合颜色），而颜色对象不可变且随参数传入；`FrameMetricsRecorder.formatForExport()` 每次导出都新建 `SimpleDateFormat`。
+
+### 改动
+
+- `LiquidDock.kt`：`surfaceColor` 改为 `remember(colors) { dockContainerColor(colors) }`，切换标签不重复计算容器面色。
+- `FrameMetricsRecorder.kt`：伴生对象新增 `ExportTimeFormat: ThreadLocal<SimpleDateFormat>`；`formatForExport` 使用 `.get().format(Date(...))`，避免每次导出重建格式器，保持原输出格式。
+- 测试：`tools/test_ui_details.py` 新增 round187 断言 `surfaceColor` 被 `remember(colors)`；`tools/test_core_logic.py` 新增 round187 断言导出时间格式器为 ThreadLocal 复用且不再每次 `SimpleDateFormat(...)`。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（core_logic 46、ui_details 95、cleanup_perf 106、battery 14、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 188 轮候选：`MainActivity` 热路径（配置/列表/绘制）、`LiquidDock` 组合与语义修饰符缓存、或 `Cleaner` 回收站恢复/永久删除脚本细节。

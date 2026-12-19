@@ -115,7 +115,7 @@ public fun LiquidDock(
         val geometry = remember(maxWidth, hasAction) { dockGeometry(maxWidth, hasAction = hasAction) }
         val density = LocalDensity.current
         val foreground = colors.content
-        val surfaceColor = dockContainerColor(colors)
+        val surfaceColor = remember(colors) { dockContainerColor(colors) }
         val labelStyle = remember(density, geometry.height, foreground) {
             // Subtle ambient halo keeps white labels crisp when the raised lens crosses pure light pages,
             // while staying virtually imperceptible over dark/colorful video feeds.
