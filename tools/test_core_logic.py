@@ -2185,6 +2185,34 @@ class CoreLogicTest(unittest.TestCase):
         self.assertNotIn('printf \'%s\\\\n\' \\"$adgod_rline\\" >> \\"$adgod_next\\"', source)
         self.assertIn('printf \'%s\\\\n\' \\"$adgod_raw\\" >&8', source)
 
+    def test_round222_consume_index_purge_reuses_append_fds_for_work_lists(self):
+        script = self.sandbox(self.java("trashempty"))
+        self.assertIn('then adgod_purge=1; exec 6>> "$adgod_pw.d"; exec 7>> "$adgod_pw.r"; exec 9>> "$adgod_pw.m"; fi', script)
+        self.assertIn('"$dest" >&6 2>/dev/null && printf', script)
+        self.assertIn('"$adgod_raw" >&7 2>/dev/null && printf', script)
+        self.assertIn('"$adgod_d64" "$adgod_name" >&9 2>/dev/null; then', script)
+        self.assertIn('if [ "$adgod_purge" = 1 ]; then exec 6>&- 7>&- 9>&-; fi', script)
+        self.assertNotIn('>> "$adgod_pw.d" 2>/dev/null', script)
+        self.assertNotIn('>> "$adgod_pw.r" 2>/dev/null', script)
+        self.assertNotIn('>> "$adgod_pw.m" 2>/dev/null', script)
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        records = []
+        total = 0
+        for i in range(10):
+            dest = trash / f"obj{i}"
+            dest.write_bytes(b"z" * (i + 2))
+            total += i + 2
+            records.append(record(dest, self.sd / f"orig{i}.txt"))
+        index.write_text("".join(records), encoding="utf-8")
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=10|{total}", result.stdout)
+        self.assertEqual(list(trash.iterdir()), [])
+        self.assertEqual(index.read_text(encoding="utf-8"), "")
+
     def test_round214_restore_rechecks_parent_safety_only_after_mkdir(self):
         from test_common import CLEANER
         source = CLEANER.read_text()
