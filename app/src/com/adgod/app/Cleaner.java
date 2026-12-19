@@ -244,12 +244,17 @@ public final class Cleaner {
         return prelude(trash) + "ADGOD_EST=0; ADGOD_TAG=''; " + body;
     }
 
+    /** 预计算的只读分析任务 id 集合，避免 isAnalysisTask 每次遍历 TASKS。 */
+    private static final java.util.Set<String> ANALYSIS_TASK_IDS = new java.util.HashSet<String>();
+    static {
+        for (String[] task : TASKS) {
+            if ("analysis".equals(task[2])) ANALYSIS_TASK_IDS.add(task[0]);
+        }
+    }
+
     public static boolean isAnalysisTask(String id) {
         if (id == null) return false;
-        for (String[] task : TASKS) {
-            if (id.equals(task[0])) return "analysis".equals(task[2]);
-        }
-        return false;
+        return ANALYSIS_TASK_IDS.contains(id);
     }
 
     private static long timeoutFor(String id) {

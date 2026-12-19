@@ -4311,3 +4311,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 181 轮（2026-12-19）— 主题 E：isAnalysisTask 预计算集合
+
+### 改动
+
+1. **`isAnalysisTask` 改为查询静态 `ANALYSIS_TASK_IDS` 集合**
+   - 原每次遍历 `TASKS`；新增 static 初始化块预计算分析任务 id 集合，查询 O(1)，语义不变。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。
