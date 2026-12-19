@@ -4227,3 +4227,15 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_core_logic.py CoreLogicTest.test_run_all_hoists_shared_prelude_once CoreLogicTest.test_run_all_reports_child_failures_and_continues`：通过，退出码 0。
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 174 轮（2026-12-19）— 主题 A/F：脏块整理 sysfs dirty_segments 读取改 shell read
+
+### 改动
+
+1. **`fstrimScript` 的 dirty_segments 读取由 `cat` 命令替换改为 shell `read`**
+   - 原 `dirty=$(cat "$f")` 每个 sysfs 文件起一个 cat 子进程；现用 `read -r dirty < "$f"` 直接读入，失败时置空，仅在非空时 break；语义与 toybox/GNU cat 一致，无效值仍按空处理并照常执行 GC。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。未做真机 Android shell 验证。

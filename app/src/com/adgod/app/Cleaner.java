@@ -914,7 +914,7 @@ public final class Cleaner {
         sb.append(head("脏块整理"));
         sb.append("if [ \"$ADGOD_EST\" = 1 ]; then echo '预估：TRIM/GC 不产生可统计文件'; echo 'STAT=0|0'; else ");
         // 脏段低于阈值时跳过 GC，避免无意义的写放大；读不到 sysfs 则照常执行
-        sb.append("dirty=''; for f in /sys/fs/f2fs/*/dirty_segments; do [ -r \"$f\" ] && dirty=$(cat \"$f\" 2>/dev/null) && break; done; ");
+        sb.append("dirty=''; for f in /sys/fs/f2fs/*/dirty_segments; do [ -r \"$f\" ] && { read -r dirty < \"$f\" 2>/dev/null || dirty=''; } && [ -n \"$dirty\" ] && break; done; ");
         sb.append("case \"$dirty\" in ''|*[!0-9]*) dirty='';; esac; ");
         sb.append("if [ -n \"$dirty\" ] && [ \"$dirty\" -lt ").append(dirtyLimit)
           .append(" ]; then echo \"脏段 $dirty 低于阈值 ").append(dirtyLimit)
