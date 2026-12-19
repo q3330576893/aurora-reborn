@@ -1749,9 +1749,9 @@ public final class Cleaner {
             + "trap 'rm -rf \"$ADGOD_LIST_TMP\"' EXIT; trap 'exit 1' HUP INT TERM; "
             + "adgod_lf=$(printf '\\n.'); adgod_lf=${adgod_lf%.}; adgod_cr=$(printf '\\r.'); adgod_cr=${adgod_cr%.}; "
             + "adgod_stage=\"$ADGOD_LIST_TMP/stage\"; adgod_safe_list=\"$ADGOD_LIST_TMP/safe\"; adgod_dusz=\"$ADGOD_LIST_TMP/sizes\"; "
-            + ": > \"$adgod_stage\"; : > \"$adgod_safe_list\"; : > \"$adgod_dusz\"; adgod_safe_n=0; "
+            + ": > \"$adgod_stage\"; : > \"$adgod_safe_list\"; : > \"$adgod_dusz\"; adgod_safe_n=0; adgod_bad=0; "
             + "while IFS= read -r adgod_raw || [ -n \"$adgod_raw\" ]; do "
-            + "adgod_parse_index_line \"$adgod_raw\" || continue; dest=$ADGOD_PARSED_DEST; orig=$ADGOD_PARSED_ORIG; "
+            + "adgod_parse_index_line \"$adgod_raw\" || { adgod_bad=$((adgod_bad+1)); continue; }; dest=$ADGOD_PARSED_DEST; orig=$ADGOD_PARSED_ORIG; "
             + "adgod_path_present \"$dest\" || continue; "
             + "adgod_db64=$ADGOD_PARSED_DEST_B64; adgod_ob64=$ADGOD_PARSED_ORIG_B64; "
             + "[ -n \"$adgod_db64\" ] || adgod_db64=$(adgod_b64 \"$dest\") || continue; "
@@ -1762,6 +1762,7 @@ public final class Cleaner {
             + "*) printf '%s\\t%s\\t%s\\n' '-' \"$adgod_db64\" \"$adgod_ob64\" >> \"$adgod_stage\"; "
             + "printf '%s\\n' \"$dest\" >> \"$adgod_safe_list\"; adgod_safe_n=$((adgod_safe_n+1));; esac; "
             + "done < \"$ADGOD_INDEX_FILE\"; "
+            + "if [ \"$adgod_bad\" -gt 0 ]; then echo \"回收站索引有 $adgod_bad 条无效记录已跳过\" >&2; fi; "
             + "if [ \"$adgod_safe_n\" -gt 0 ]; then "
             + "set --; exec 7< \"$adgod_safe_list\"; "
             + "while IFS= read -r adgod_sp; do set -- \"$@\" \"$adgod_sp\"; "
@@ -1780,7 +1781,7 @@ public final class Cleaner {
             + "sz=${adgod_duline%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; fi; "
             + "printf 'ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n' \"$sz\" \"$adgod_db64\" \"$adgod_ob64\"; "
             + "done < \"$adgod_stage\"; exec 8<&-; "
-            + "adgod_unlock_index; echo 'STAT=0|0'";
+            + "adgod_unlock_index; echo 'ADGOD_TRASH_DONE'; echo 'STAT=0|0'";
     }
 
     /** 只处理权威索引中与勾选路径对精确匹配的条目。 */

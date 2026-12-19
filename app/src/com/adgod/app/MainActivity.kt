@@ -887,8 +887,9 @@ class AppState(private val activity: ComponentActivity) {
                 try {
                     val r = RootShell.run(Cleaner.trashListScript(), 60000L)
                     val items = mutableListOf<Triple<Long, String, String>>()
+                    val complete = r.out.lineSequence().any { it == "ADGOD_TRASH_DONE" }
                     var invalidProtocol = false
-                    if (r.ok() && !r.truncated) {
+                    if (r.ok() && !r.truncated && complete) {
                         r.out.lineSequence().filter { it.startsWith("ADGOD_ITEM_B64") }.forEach { line ->
                             val p = line.split('\t', limit = 5)
                             val size = p.getOrNull(1)?.toLongOrNull()?.takeIf { it >= 0L }
@@ -905,7 +906,7 @@ class AppState(private val activity: ComponentActivity) {
                         running = false
                         trashLoading = false
                         if (request != trashOpenRevision) return@runOnUiThread
-                        if (!r.ok() || r.truncated || invalidProtocol) {
+                        if (!r.ok() || r.truncated || !complete || invalidProtocol) {
                             trashLoadError = "回收站清单读取失败或不完整，点此重试"
                             toast("回收站清单读取失败或不完整，请重试")
                             return@runOnUiThread

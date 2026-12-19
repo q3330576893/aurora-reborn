@@ -3181,3 +3181,26 @@
 ### 后续
 
 - 按轮换进入主题 C：安全与正确性，优先检查 `openTrash`/`trashListScript` 坏索引行处理与删除输出中文件名伪造 `STAT=` 统计的问题。
+
+## 第 114 轮（2026-12-19）— 主题 C：回收站清单完成标记与坏索引警告
+
+### 改动
+
+1. **`trashListScript` 增加完成标记 `ADGOD_TRASH_DONE` 与无效索引行警告**
+   - 原先清单脚本末尾只输出 `STAT=0|0`，若脚本中途异常结束但退出码为 0（或输出被截断但未标记），UI 可能把部分清单当作完整结果。
+   - 脚本结束时先输出 `ADGOD_TRASH_DONE` 再输出 `STAT=0|0`；解析索引时统计 `adgod_bad`，有坏行时向 stderr 输出“回收站索引有 N 条无效记录已跳过”。
+2. **`openTrash` 要求完成标记**
+   - 解析前检查 `ADGOD_TRASH_DONE`；标记缺失、输出截断、退出码非 0 或协议无效时统一显示“回收站清单读取失败或不完整，点此重试”，不覆盖现有清单、不打开弹窗。
+3. **回归测试**
+   - `tools/test_core_logic.py`：`trashlist` 场景新增完成标记顺序、`STAT=0|0` 结尾和坏索引 stderr 警告断言；更新静态契约 token。
+   - `tools/test_ui_details.py` 新增 `test_round114_trash_open_requires_completion_marker`。
+
+### 验证结果
+
+- `python3 tools/test_core_logic.py`：**32 项通过**；`test_ui_details`：**78 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 10、`test_cleanup_perf` 48、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android shell 与截断场景验证。
+
+### 后续
+
+- 按轮换进入主题 D：UI 细节与动效。

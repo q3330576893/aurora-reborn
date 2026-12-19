@@ -983,6 +983,12 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(fields[1], "5")
         self.assertEqual(base64.b64decode(fields[2]).decode("utf-8"), str(valid_dest))
         self.assertEqual(base64.b64decode(fields[3]).decode("utf-8"), str(valid_orig))
+        # Listing always ends with an explicit completion marker; invalid index lines
+        # are skipped with a warning instead of silently disappearing.
+        self.assertTrue(result.stdout.rstrip().endswith("STAT=0|0"), result.stdout)
+        self.assertIn("ADGOD_TRASH_DONE", result.stdout)
+        self.assertLess(result.stdout.index("ADGOD_ITEM_B64"), result.stdout.index("ADGOD_TRASH_DONE"))
+        self.assertIn("无效记录", result.stderr)
 
     def test_protocol_decode_item_and_trash_pair_guards(self):
         protocol = self.java("protocol")
@@ -1660,7 +1666,8 @@ class CoreLogicTest(unittest.TestCase):
             "if (invalidProtocol) emptyList() else parsed",
             "val p = line.split('\\t', limit = 5)",
             "if (p.size != 4 || p[0] != \"ADGOD_ITEM_B64\" || size == null || dest == null || orig == null)",
-            "if (!r.ok() || r.truncated || invalidProtocol)",
+            "val complete = r.out.lineSequence().any { it == \"ADGOD_TRASH_DONE\" }",
+            "if (!r.ok() || r.truncated || !complete || invalidProtocol)",
             "b < 1024 -> \"$b B\"",
             'b < 1024 * 1024 -> String.format(Locale.US, "%.1f KB", b / 1024.0)',
             'b < 1024L * 1024 * 1024 -> String.format(Locale.US, "%.1f MB", b / 1048576.0)',

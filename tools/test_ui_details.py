@@ -2353,6 +2353,13 @@ class UiDetailsTest(unittest.TestCase):
             self.assertIn("定时任务/通知/回收站等开关必须显式写 1", result.stdout)
             self.assertIn("安装包清理与日志文件清理需先扫描逐项勾选", result.stdout)
 
+    def test_round114_trash_open_requires_completion_marker(self):
+        opened = extract_fun_body(MAIN.read_text(), "openTrash")
+        self.assertIn('val complete = r.out.lineSequence().any { it == "ADGOD_TRASH_DONE" }', opened)
+        self.assertIn("if (r.ok() && !r.truncated && complete) {", opened)
+        self.assertIn("if (!r.ok() || r.truncated || !complete || invalidProtocol) {", opened)
+        self.assertLess(opened.index("val complete"), opened.index("trashItems.clear()"))
+
     def test_round112_row_surfaces_cache_paint_objects_outside_draw(self):
         main = MAIN.read_text()
         surface = extract_fun_body(main, "rowSurface", marker="private fun Modifier.")
