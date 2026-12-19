@@ -1837,13 +1837,10 @@ public final class Cleaner {
             char first = s.charAt(0);
             if (first == '#' || first == '=') continue;
             int eq = s.indexOf('=');
-            if (eq > 0) {
-                String key = s.substring(0, eq).trim();
-                if (key.equals("开启") || key.equals("开关")) {
-                    String v = s.substring(eq + 1).trim();
-                    if (!"1".equals(v)) break;
-                    continue;
-                }
+            if (eq > 0 && (trimmedKeyEquals(s, eq, "开启") || trimmedKeyEquals(s, eq, "开关"))) {
+                String v = s.substring(eq + 1).trim();
+                if (!"1".equals(v)) break;
+                continue;
             }
             if (first == '-') s = s.substring(1).trim();
             if (s.length() > 0) l.add(s);

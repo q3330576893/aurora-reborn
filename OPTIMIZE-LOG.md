@@ -7440,3 +7440,14 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 300 轮（2026-12-19）— 主题 E：readList 键名比较避免 substring/trim 分配
+
+### 改动
+
+- `Cleaner.readList`：`开启`/`开关` 键名比较改为 `trimmedKeyEquals`，避免键名 `substring`/`trim` 分配。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
