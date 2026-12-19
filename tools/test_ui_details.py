@@ -2657,6 +2657,34 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn('Text(if (state.running) "执行中…" else "开始一键清理")', hero)
         self.assertNotIn("minHeight = 54.dp,\n            ) {", hero)
 
+    def test_round182_duration_subminute_formats_without_formatter(self):
+        main = MAIN.read_text()
+        duration = extract_fun_body(main, "formatDuration", marker="fun ")
+        self.assertNotIn("String.format", duration)
+        self.assertIn("var frac = (elapsed % 1000L * 10L + 500L) / 1000L", duration)
+        self.assertIn("if (frac >= 10L) {", duration)
+        self.assertIn('"$whole.$frac 秒"', duration)
+        self.assertIn('seconds < 3600L -> "${seconds / 60} 分 ${seconds % 60} 秒"', duration)
+        for ms, expected in (
+            (0, "0.0 秒"), (49, "0.0 秒"), (50, "0.1 秒"), (950, "1.0 秒"),
+            (59949, "59.9 秒"), (59950, "60.0 秒"), (60000, "1 分 0 秒"),
+            (3600000, "1 小时 0 分"), (3720000, "1 小时 2 分"),
+        ):
+            elapsed = max(ms, 0)
+            seconds = elapsed // 1000
+            if seconds < 60:
+                whole = seconds
+                frac = ((elapsed % 1000) * 10 + 500) // 1000
+                if frac >= 10:
+                    whole += 1
+                    frac = 0
+                got = f"{whole}.{frac} 秒"
+            elif seconds < 3600:
+                got = f"{seconds // 60} 分 {seconds % 60} 秒"
+            else:
+                got = f"{seconds // 3600} 小时 {seconds % 3600 // 60} 分"
+            self.assertEqual(got, expected, ms)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

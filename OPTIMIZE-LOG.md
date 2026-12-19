@@ -4933,3 +4933,27 @@
 ### 后续
 
 - 第 182 轮候选：`MainActivity` 其余按钮/行 modifier 与回调 `remember`、`Cleaner.java` 回收站或选择协议剩余 fork 优化、`LiquidDock` 绘制热路径。
+
+## 第 182 轮（2026-12-19）— 主题 UI：分钟以下耗时格式化去除 String.format
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round182/launch.sh`）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额仍不可用；主代理完成。
+- `formatDuration` 在任务开始/结束日志与「上次耗时」展示中调用；分钟以下分支原先每次 `String.format(Locale.US, "%.1f 秒", ...)`。毫秒数用整数半进位即可得到相同十进制结果，且无 Formatter 分配。
+
+### 改动
+
+- `MainActivity.kt`：
+  - `formatDuration` 的 `seconds < 60L` 分支改为整数计算 `whole/f = elapsed/1000` 与 `frac = (elapsed % 1000 * 10 + 500) / 1000`，满 10 进位并向整秒进位；输出仍为 `X.Y 秒`；分钟/小时分支不变。
+- 测试：
+  - `tools/test_core_logic.py` 更新 MainActivity 源码契约 token。
+  - `tools/test_ui_details.py` 新增 round182：断言分钟以下无 `String.format`、使用整数半进位公式，并用 Python 同构实现校验 0/49/50/950/59949/59950/60000/3600000/3720000 ms 等边界。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（ui_details 93、battery 14、cleanup_perf 105、core_logic 42、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地 Java 对比新旧实现对 0..69999ms 全量及小时级边界逐项一致；未构建/未真机验收，未改版本、不发包、不 push。
+
+### 后续
+
+- 第 183 轮候选：Cleaner 回收站/勾选协议剩余 fork、UI 其余重组热路径、或 `RootShell`/排程小优化。

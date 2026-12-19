@@ -1204,7 +1204,15 @@ class AppState(private val activity: ComponentActivity) {
             val elapsed = ms.coerceAtLeast(0L)
             val seconds = elapsed / 1000L
             return when {
-                seconds < 60L -> String.format(Locale.US, "%.1f 秒", elapsed / 1000.0)
+                seconds < 60L -> {
+                    var whole = seconds
+                    var frac = (elapsed % 1000L * 10L + 500L) / 1000L
+                    if (frac >= 10L) {
+                        whole++
+                        frac = 0L
+                    }
+                    "$whole.$frac 秒"
+                }
                 seconds < 3600L -> "${seconds / 60} 分 ${seconds % 60} 秒"
                 else -> "${seconds / 3600} 小时 ${seconds % 3600 / 60} 分"
             }
