@@ -2099,5 +2099,42 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_round154_trash_empty_size_batch_misalignment_falls_back_per_item(self):
+        import shlex
+        import shutil
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        records = []
+        total = 0
+        for i in range(3):
+            dest = trash / f"obj{i}"
+            dest.write_bytes(b"m" * (i + 4))
+            total += i + 4
+            records.append(record(dest, self.sd / f"orig{i}.txt"))
+        index.write_text("".join(records), encoding="utf-8")
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        log = self.root / "calls.log"
+        real_du = shutil.which("du")
+        wrapper = bindir / "du"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'du %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "if [ $# -gt 2 ]; then exit 1; fi\n"
+            f"exec {shlex.quote(real_du)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.sandbox(self.java("trashempty")), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=3|{total}", result.stdout)
+        self.assertEqual(list(trash.iterdir()), [])
+        self.assertEqual(index.read_text(encoding="utf-8"), "")
+        du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
+        # One failed batch attempt plus one du -sb per object.
+        self.assertEqual(len(du_calls), 4, du_calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1863,5 +1863,33 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(protected_inside.exists())
 
 
+    def test_round154_rm_list_delete_falls_back_when_batch_stat_misaligns(self):
+        import shlex
+        import shutil
+        cache = self.sd / ".cache"
+        cache.mkdir(parents=True)
+        total = 0
+        for i in range(3):
+            payload = b"s" * (i + 3)
+            total += len(payload)
+            (cache / f"data{i}.tmp").write_bytes(payload)
+        bindir, log = self.wrappers("stat")
+        real_stat = shutil.which("stat")
+        wrapper = bindir / "stat"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'stat %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "if [ $# -gt 4 ]; then exit 1; fi\n"
+            f"exec {shlex.quote(real_stat)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=3|{total}", result.stdout)
+        self.assertEqual(list(cache.iterdir()), [])
+        stat_calls = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
+        # One failed batch stat plus one per-file stat fallback for each of the three files.
+        self.assertEqual(len(stat_calls), 4, stat_calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

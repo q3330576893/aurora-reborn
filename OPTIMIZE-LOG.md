@@ -4245,3 +4245,29 @@
 ### 后续
 
 - 第 154 轮转清理引擎/性能主题（关注回收站移入每项两次 base64、恢复路径每项 mv 等），之后继续 UI/安全轮换。
+
+## 第 154 轮（2026-12-19）— 主题 H：批量化回退路径回归补强
+
+### 调研
+
+- 执行老大要求的 5 路并行子代理（`subagents/round153/launch.sh`：shell 性能调研、145-152 审查、测试缺口、UI/玻璃、电池/启动，全部 openminds gpt-6.1-sol + reasoning max）：5 路全部因上游当日配额 403 失败（`subagents/round153/p*.log`/`*.status`），无产出；主代理继续并记录。
+- 回看第 148/150 轮引入的批量 rm / 批量 du+rm 代码：已有测试覆盖对齐成功路径与“rm 必失败”路径，但缺少“批量 stat 行数不对齐回退逐文件 stat + rm”与“回收站永久删除批量 du 行数不对齐回退逐项 du”两条回退路径的回归。
+
+### 改动
+
+- 仅测试补强，无生产代码改动：
+  - `tools/test_cleanup_perf.py` 新增 `test_round154_rm_list_delete_falls_back_when_batch_stat_misaligns`：stat 包装器对批量调用（>4 参数）失败、单文件调用成功，断言 3 个文件仍被删除、字节合计精确（STAT=3|sum）、统计调用 = 1 次失败批量 + 3 次逐文件。
+  - `tools/test_core_logic.py` 新增 `test_round154_trash_empty_size_batch_misalignment_falls_back_per_item`：du 包装器对批量调用（>2 参数）失败、单项调用成功，清空回收站 3 个对象仍正确统计（STAT=3|sum）、对象删除、索引清空、工作文件清理，du 调用 = 1 次失败批量 + 3 次逐项。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 84、core_logic 40、ui_details 84、security 10、trash_legacy 12 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；未改版本、不发包、不 push。
+
+### 后续（下一批 155+ 计划）
+
+- 155 主题 A：回收站移入路径（`adgod_index_append_locked` 每项两次 `base64 -w 0`）评估合并编码或批量写索引（写前落盘语义不能破坏）。
+- 156 主题 B/D：检查 `LiquidBottomTabs` 每槽位点击 lambda、`InteractiveHighlight` 每帧变换与 `MainActivity` 列表行重组。
+- 157 主题 C：安全/正确性复查（批量删除路径、索引竞态、`adgod_rmdir_list` 重复条目统计口径）。
+- 158 主题 F/G：启动/体积/电池（配置读取、导出脚本、定时器唤醒路径）。
+- 每轮继续尝试并行子代理（配额恢复即用，失败则记录）。
