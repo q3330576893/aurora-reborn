@@ -1131,9 +1131,14 @@ public final class Cleaner {
         String rules = cfg(c, confName);
         StringBuilder sb = new StringBuilder();
         sb.append(head(label)).append(tmpInit()).append("moved=0; ");
-        String[] lines = rules.split("\n");
-        for (String raw : lines) {
-            String line = raw.trim();
+        String t = rules == null ? "" : rules.replace("\r", "");
+        int n = t.length();
+        int start = 0;
+        while (start <= n) {
+            int end = t.indexOf('\n', start);
+            if (end < 0) end = n;
+            String line = t.substring(start, end).trim();
+            start = (end == n) ? n + 1 : end + 1;
             if (line.length() == 0 || line.startsWith("#")) continue;
             String src, dst;
             int bar = line.indexOf('|');
@@ -1142,10 +1147,17 @@ public final class Cleaner {
                 src = line.substring(0, bar).trim();
                 dst = line.substring(bar + 1).trim();
             } else {
-                String[] parts = line.split("\\s+", 2);
-                if (parts.length < 2) continue;
-                src = parts[0].trim();
-                dst = parts[1].trim();
+                // 用单遍扫描拆分空白，避免 split 分配。
+                int i = 0;
+                while (i < line.length() && Character.isWhitespace(line.charAt(i))) i++;
+                int firstStart = i;
+                while (i < line.length() && !Character.isWhitespace(line.charAt(i))) i++;
+                if (i == firstStart) continue;
+                int secondStart = i;
+                while (secondStart < line.length() && Character.isWhitespace(line.charAt(secondStart))) secondStart++;
+                if (secondStart >= line.length()) continue;
+                src = line.substring(firstStart, i).trim();
+                dst = line.substring(secondStart).trim();
             }
             if (!safeRulePath(src) || !safeRulePath(dst)) continue;
             String ns = norm(src), nd = norm(dst);
