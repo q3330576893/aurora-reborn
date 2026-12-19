@@ -1702,6 +1702,13 @@ class CleanupPerfTest(CleanerSandboxTest):
         bindir, log = self.wrappers("du")
         script = self.export("trashlist")
         self.assertIn("adgod_tl=\"$ADGOD_INDEX_DIR/.work.$$.tl\"", script)
+        self.assertIn('exec 7> "$adgod_tl.d"', script)
+        self.assertIn('exec 8> "$adgod_tl.m"', script)
+        self.assertIn("printf '%s\\000' \"$dest\" >&7", script)
+        self.assertIn("printf '%s\\t%s\\n' \"$adgod_d64\" \"$adgod_o64\" >&8", script)
+        self.assertIn('done < "$ADGOD_INDEX_FILE"; exec 7>&-; exec 8>&-', script)
+        self.assertNotIn('>> "$adgod_tl.d"', script)
+        self.assertNotIn('>> "$adgod_tl.m"', script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
