@@ -5306,3 +5306,28 @@
 ### 后续
 
 - 第 197 轮候选：`trashListScript`/`adgod_consume_index` 解码或批量 du 优化、`estimateScript` 预制循环常量、或 UI 文本/格式热路径。
+
+## 第 197 轮（2026-12-19）— 主题 清理引擎：应用缓存跨 base 合并候选后再统一删除
+
+### 调研
+
+- 子代理：沿用同日 `subagents/round194/launch.sh` 四路 max 探测结论（配额/余额不可用、omniai 超时），主代理完成。
+- `appCacheScript` 对 `$bases`（`/data/user/0 /data/user_de/0` 或 `/data/data`）在循环内每个 base 重置 `$L` 并单独调用 `adgod_rm_list`；回收站模式下每个 base 的 xargs 批次都会单独取时间戳/加索引锁，且多起一批 xargs 子进程。候选清单本身可安全合并（同一 find 谓词、同一 `$R` 汇总）。
+
+### 改动
+
+- `Cleaner.java` `appCacheScript`：
+  - 循环前初始化 `$L`，循环内各 base 的 `find ... >> "$L"` 追加候选；移除循环内 `adgod_rm_list`，循环结束后统一 `adgod_rm_list "$L" "$R"`。
+  - 保留每 base 的目录存在性检查、`pm`/`ls` 包列表回退、包名字符集与自身包跳过逻辑；`find` 次数仍为每 base 一次。
+- 测试 `tools/test_cleanup_perf.py` 新增 round197：
+  - 静态断言 `appCacheScript` 只有一个 `adgod_rm_list ` 调用且位于 `done;` 之后。
+  - 行为回归：两个 base 各一个缓存文件、回收站开启，fake `pm` 返回两个包名；断言 2 个文件均移入回收站，`date` 仅 1 次、`flock` 仅 2 次（prelude 初始化 + 单批删除），验证跨 base 合并为单批。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 109、core_logic 51、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 198 轮候选：`trashListScript` 批量解码/索引遍历、`deleteSelectedScript` 非回收站批量 stat、或 `MainActivity` 日志注解/格式化热路径。

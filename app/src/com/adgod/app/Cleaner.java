@@ -1221,9 +1221,10 @@ public final class Cleaner {
         sb.append(head("应用缓存清理")).append(tmpInit()).append(packageParseSh());
         sb.append("PK=\"$T/pkgs\"; pm list packages -3 2>/dev/null > \"$T/pkgs.raw\"; adgod_pkg_lines \"$T/pkgs.raw\" > \"$PK\"; ");
         sb.append(APP_DATA_BASES);
+        sb.append(": > \"$L\"; ");
         sb.append("for base in $bases; do [ -d \"$base\" ] || continue; ");
         sb.append("if [ ! -s \"$PK\" ]; then ls -1 \"$base\" 2>/dev/null > \"$PK\"; fi; ");
-        sb.append(": > \"$L\"; adgod_dirs=''; ");
+        sb.append("adgod_dirs=''; ");
         sb.append("while IFS= read -r p; do [ -n \"$p\" ] || continue; ");
         sb.append("case \"$p\" in com.adgod.app) continue;; esac; ");
         // 包名只含 [A-Za-z0-9_.]，不含 IFS 字符；非此字符集的行跳过，保证下面
@@ -1233,7 +1234,10 @@ public final class Cleaner {
         sb.append("adgod_dirs=\"$adgod_dirs $base/$p/cache $base/$p/code_cache\"; ");
         sb.append("done < \"$PK\"; ");
         sb.append("[ -n \"$adgod_dirs\" ] && find $adgod_dirs -mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
-        sb.append("adgod_rm_list \"$L\" \"$R\"; done; ");
+        // 两个 base 的候选合并到同一清单，一次性进入 adgod_rm_list：回收站模式只需
+        // 一次索引锁/时间戳与较少 xargs worker，删除计数口径不变。
+        sb.append("done; ");
+        sb.append("adgod_rm_list \"$L\" \"$R\"; ");
         sb.append(tailFiles());
         return sb.toString();
     }
