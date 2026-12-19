@@ -286,13 +286,13 @@ public final class Cleaner {
             + "adgod_rm_list() { adgod_l=$1; adgod_r=$2; [ -s \"$adgod_l\" ] || return 0; "
             +   "adgod_p=''; if [ \"$ADGOD_TRASH\" != 1 ] && printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then adgod_p='-P 4'; fi; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then "
-            +     "xargs -0 -n 64 $adgod_p sh -c " + q(selectionRecordSplit()
+            +     "xargs -0 -n 256 $adgod_p sh -c " + q(selectionRecordSplit()
             +       "for r in \"$@\"; do adgod_rec \"$r\"; [ -f \"$f\" ] || continue; "
             +       SKIP_CASE
             +       "printf \"1 %s\\n\" \"$sz\"; done")
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; return 0; "
             +   "fi; "
-            +   "xargs -0 -n 64 $adgod_p sh -c " + q((trash ? trashShellFunctions() : "")
+            +   "xargs -0 -n 256 $adgod_p sh -c " + q((trash ? trashShellFunctions() : "")
             +     selectionRecordSplit()
             +     "if [ \"$ADGOD_TRASH\" = 1 ] && ! adgod_lock_index; then exit 1; fi; "
             // 非回收站：先筛出可删文件放进位置参数，每个 xargs 批次只调用一次 rm -f；
@@ -312,10 +312,10 @@ public final class Cleaner {
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; "
             + "}; "
             + "adgod_rmdir_list() { adgod_l=$1; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
-            +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_c=$(xargs -0 -n 64 sh -c 'for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
+            +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_c=$(xargs -0 -n 256 sh -c 'for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
             +     "echo 1; done' sh < \"$adgod_l\" 2>/dev/null | wc -l); set -- $adgod_c; echo \"${1:-0}\"; return 0; fi; "
             // 每个 xargs 批次只调用一次 rmdir；失败（非空/权限）时逐项回退并统计实际已移除项。
-            +   "adgod_c=$(xargs -0 -n 64 sh -c 'adgod_rmdir_batch() { [ $# -gt 0 ] || { echo 0; return 0; }; "
+            +   "adgod_c=$(xargs -0 -n 256 sh -c 'adgod_rmdir_batch() { [ $# -gt 0 ] || { echo 0; return 0; }; "
             +     "if rmdir \"$@\" 2>/dev/null; then echo \"$#\"; return 0; fi; adgod_ok=0; for adgod_d in \"$@\"; do "
             +     "if [ ! -e \"$adgod_d\" ] && [ ! -L \"$adgod_d\" ]; then adgod_ok=$((adgod_ok+1)); "
             +     "elif rmdir \"$adgod_d\" 2>/dev/null; then adgod_ok=$((adgod_ok+1)); fi; done; echo \"$adgod_ok\"; }; "
@@ -324,7 +324,7 @@ public final class Cleaner {
             + "}; "
             + "adgod_mv_list() { adgod_l=$1; adgod_d=$2; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_count \"$adgod_l\"; return 0; fi; "
-            +   "adgod_c=$(xargs -0 -n 32 sh -c " + q(uniqueMvFunction()
+            +   "adgod_c=$(xargs -0 -n 256 sh -c " + q(uniqueMvFunction()
             +     "dst=$1; shift; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
             +     "adgod_unique_dest \"$dst\" \"$f\"; [ -n \"$ADGOD_MV_DEST\" ] || continue; "
             +     "if mv -n \"$f\" \"$ADGOD_MV_DEST\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ] "
@@ -1436,7 +1436,7 @@ public final class Cleaner {
             + "adgod_find '" + SD + "/.thumbnails' '" + SD + "/DCIM/.thumbnails' "
             + "'" + SD + "/Pictures/.thumbnails' -mindepth 1 -type f >> \"$L\"; "
             + "find '" + SD + "/Android/data' -maxdepth 4 -type d -name 'image_manager_disk_cache' -print0 2>/dev/null "
-            + "| xargs -0 -n 64 sh -c '[ $# -gt 0 ] && { if [ \"${ADGOD_PF:-0}\" = 1 ]; then find \"$@\" -type f -printf \"S%s\\t%p\\0\" 2>/dev/null; else find \"$@\" -type f -print0 2>/dev/null; fi; }' sh >> \"$L\"; "
+            + "| xargs -0 -n 256 sh -c '[ $# -gt 0 ] && { if [ \"${ADGOD_PF:-0}\" = 1 ]; then find \"$@\" -type f -printf \"S%s\\t%p\\0\" 2>/dev/null; else find \"$@\" -type f -print0 2>/dev/null; fi; }' sh >> \"$L\"; "
             + "adgod_rm_list \"$L\" \"$R\"; " + tailFiles();
     }
 
@@ -1451,7 +1451,7 @@ public final class Cleaner {
             + selectionFind(SD + "/Download", "-type f -size +10M -mtime +" + dlDays, false, false)
             + selectionFind(SD + "/DCIM/Screenshots", "-type f -mtime +" + shotDays, true, false)
             + selectionFind(SD + "/Pictures/Screenshots", "-type f -mtime +" + shotDays, true, false)
-            + "xargs -0 -n 64 sh -c " + q(selectionProtocolFunctions() + selectionRecordSplit() + worker)
+            + "xargs -0 -n 256 sh -c " + q(selectionProtocolFunctions() + selectionRecordSplit() + worker)
             + " sh \"$R\" < \"$L\" 2>/dev/null; "
             + "set -- $(adgod_sum \"$R\"); echo \"旧文件 $1 个，共 $2 字节（只报告，点「处理」可勾选删除）\"; "
             + "echo \"STAT=$1|$2\"; rm -rf \"$T\"";
@@ -1683,7 +1683,7 @@ public final class Cleaner {
 
     /** 逐记录处理候选；body 里可用 $f（路径）与 $sz（大小）。 */
     private static String selectionWorker(String body) {
-        return "xargs -0 -n 64 sh -c " + q(selectionProtocolFunctions() + selectionRecordSplit() + "for r in \"$@\"; do adgod_rec \"$r\"; " + body + "done")
+        return "xargs -0 -n 256 sh -c " + q(selectionProtocolFunctions() + selectionRecordSplit() + "for r in \"$@\"; do adgod_rec \"$r\"; " + body + "done")
                 + " sh < \"$L\" 2>/dev/null || exit 1; ";
     }
 
@@ -1764,7 +1764,7 @@ public final class Cleaner {
                     + "sort -k2,2nr \"$T/top\" | head -30; ";
         } else {
             body = "if [ -d '" + SD + "' ]; then find '" + SD + "' -type l ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 > \"$L\" 2>/dev/null || exit 1; "
-                    + "xargs -0 -n 64 sh -c " + q(selectionProtocolFunctions()
+                    + "xargs -0 -n 256 sh -c " + q(selectionProtocolFunctions()
                         + "for f in \"$@\"; do [ -L \"$f\" ] && [ ! -e \"$f\" ] || continue; adgod_emit_item 0 \"$f\" || exit 1; done")
                     + " sh < \"$L\" 2>/dev/null || exit 1; fi; ";
         }

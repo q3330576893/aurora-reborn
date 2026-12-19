@@ -3642,3 +3642,33 @@
 - `tools/test_code_quality.py` 7 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 62、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 139 轮（2026-12-19）— 主题 A：勾选/报告 worker 每批 256 条记录
+
+### 改动
+
+1. **`selectionWorker`、`oldFile` 报告 worker、`thumbClean` 内部 find 批次、`brokenLinkScan` worker 从 `-n 64` 提高到 `-n 256`**
+   - 原先每 64 条候选就启动一个 sh worker 并重复定义协议 helper；大候选集（旧文件、缩略图、失效链接等）产生较多 shell 进程。
+   - 改为每批 256 条，记录解析与输出协议不变，xargs 仍会在命令行长度上限前自动拆分。`adgod_rm_list`/`adgod_rmdir_list` 的批次在下一轮调整。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_selection_worker_batches_256_records_per_shell`：100 个候选只启动 1 个 worker shell，全部候选正确输出。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 5 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 63、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 140 轮（2026-12-19）— 主题 A：删除与空目录 worker 每批 256 条
+
+### 改动
+
+1. **`adgod_rm_list`、`adgod_rmdir_list`、`adgod_mv_list` 的 xargs 批次从 64/32 提高到 256**
+   - 减少大批量删除/移动时的 sh worker 启动次数；回收站模式少启动 worker 也少执行批次内 `date` 时间戳与 flock 加解锁次数。跳过规则、统计口径、失败回退与串行回收站语义不变。
+   - 更新 `tools/test_cleanup_perf.py` 对应断言：预估 xargs 使用 `-n 256 -P 4`；70 个回收站文件只启动 1 个 worker、只取 1 次时间戳。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**63 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 63、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android xargs 批次验证。

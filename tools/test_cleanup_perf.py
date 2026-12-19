@@ -108,7 +108,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         # whitelist entry per file (90 * 7 = 630); precomputed list is ~96.
         self.assertLessEqual(len(readlinks), 6 + 90 + 10, len(readlinks))
         self.assertLessEqual(len(trs), 6 * 3 + 90 * 2 + 10, len(trs))
-        self.assertTrue(any(l.startswith("xargs -0 -n 64 -P 4 ") for l in lines), lines[:5])
+        self.assertTrue(any(l.startswith("xargs -0 -n 256 -P 4 ") for l in lines), lines[:5])
 
     def test_trash_mode_batches_timestamp_and_skips_unused_stat(self):
         self.write_cfg("config.md", "回收站=1\n")
@@ -129,8 +129,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         lines = log.read_text().splitlines()
         dates = [l for l in lines if l.startswith("date ")]
         stats = [l for l in lines if l.startswith("stat ")]
-        # Two xargs workers of 64 files each; each worker computes one stamp.
-        self.assertEqual(len(dates), 2, dates)
+        # 70 files fit one 256-record xargs worker; it computes one stamp.
+        self.assertEqual(len(dates), 1, dates)
         self.assertEqual(len(stats), 0, stats)
 
     def test_trash_parent_safety_caches_realpaths_and_skips_mkdir(self):
@@ -564,6 +564,27 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.parse_scan_items(result.stdout), {str(p)})
         self.assertTrue(any(l.startswith("tr ") for l in log.read_text().splitlines()))
+
+    def test_selection_worker_batches_256_records_per_shell(self):
+        import shlex
+        import shutil
+        download = self.sd / "Download"
+        download.mkdir()
+        for i in range(100):
+            (download / f"f{i}.apk").write_bytes(b"apk")
+        bindir, log = self.wrappers("sh")
+        real_sh = shutil.which("sh")
+        wrappers_path = bindir / "sh"
+        wrappers_path.write_text(
+            "#!/bin/sh\nprintf '%s\\n' \"sh $*\" >> '" + str(log)
+            + "'\nexec " + shlex.quote(real_sh) + ' "$@"\n')
+        wrappers_path.chmod(0o755)
+        result = self.run_script(self.export("scanlist", "apkclean"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.parse_scan_items(result.stdout)), 100)
+        sh_calls = [l for l in log.read_text().splitlines() if l.startswith("sh ")]
+        # 100 records fit one 256-record worker instead of two 64-record workers.
+        self.assertEqual(len(sh_calls), 1, sh_calls)
 
     def test_selection_base64_fast_path_propagates_failure(self):
         import shlex
