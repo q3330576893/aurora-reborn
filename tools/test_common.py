@@ -212,6 +212,10 @@ def trash_shell_helper() -> str:
         r"    private static String restoreWorkerSh\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
+    delete_worker = re.search(
+        r"    private static String deleteWorkerSh\(\) \{\n.*?^    \}",
+        source, re.M | re.S,
+    ).group()
     escape_fn = re.search(
         r"    private static String escape\(String s\) \{\n.*?^    \}",
         source, re.M | re.S,
@@ -223,7 +227,7 @@ def trash_shell_helper() -> str:
     with tempfile.TemporaryDirectory(prefix="adgod-trash-java-") as tmp:
         java = Path(tmp) / "TrashShell.java"
         java.write_text(
-            "public class TrashShell {\nprivate static final String SD = \"/storage/emulated/0\";\n" + line_count + "\n" + display + "\n" + probe + "\n" + canon + "\n" + decode + "\n" + purge + "\n" + restore_worker
+            "public class TrashShell {\nprivate static final String SD = \"/storage/emulated/0\";\n" + line_count + "\n" + display + "\n" + probe + "\n" + canon + "\n" + decode + "\n" + purge + "\n" + restore_worker + "\n" + delete_worker
             + "\n" + escape_fn + "\n" + q_fn + "\n" + method
             + "\npublic static void main(String[] args) {"
             + "System.out.print(trashShellFunctions());}\n}\n"

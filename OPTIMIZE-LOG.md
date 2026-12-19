@@ -6591,3 +6591,31 @@
 ### 后续
 
 - 第 252 轮候选：把 `adgod_consume_index` 的 `delete`（清空/勾选删除）也接入同样的批处理解码快路径，保留现有 purge 批量 du/rm 与失败回退语义；或审计 `adgod_index_drop_record_locked` 迁移/回退路径逐条解码。
+
+## 第 252 轮（2026-12-19）— 主题 Cleaner：清空/勾选删除接入批处理解码与 worker 校验
+
+### 调研
+
+- 本轮未引入外部代码，主代理本地基准 `trashEmptyScript`：500 条 V2 索引（4 个父目录），分别测短文件名与 80 个中文字符长路径。
+- 旧 `adgod_consume_index` 删除路径仍逐条调用 `adgod_parse_index_line`，每条记录用纯 shell 逐 4 字符解码 dest/orig 两次再校验；清空/勾选删除选中记录越多，解码热点越明显。删除本身已有 round150 的批量 `du -sb` / `rm -rf --` 流程，因此只需替换逐条解码与校验阶段，保持 purge 三文件协议和失败回退不变。
+- 复用 round251 的批量解码协议：规范 V2 字段剥离 `=` 为 `A` 并追加 `AAAA` 保证 NUL 分隔，整批 `base64 -d | tr -s '\000' '\000'` 后按 256 对交给 worker；worker 用 `pair_safe` 校验并只把存在对象写入 purge NUL 清单 `.d`，按原顺序输出逐项状态（1 存在入队、2 缺失跳过、0 非法静默保留）。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `deleteWorkerSh()`：接收 NUL 分隔 `dest/orig` 路径对和 purge `.d` 文件路径，逐对 `pair_safe`、存在性检查与 sanitize 名称，存在对象写入 `.d`（`printf '%s\000'`），输出 `状态<TAB>显示名`。
+  - `adgod_consume_index` 增加删除批处理快路径：仅当 `mode=delete && purge=1`，且为 `all=1` 或已由 round248 awk marks 标记勾选时启用；预扫描校验全部选中行均为规范 V2、凑满 >=32 项后生成 `.work.$$.fb64` 并运行 batch worker 写 `.work.$$.fres`；行数对齐才启用，否则清空 `.d` 并安全回退旧逐条循环。
+  - 快路径第二遍按索引与 marks 顺序消费状态：未勾选/缺失/非法记录原样写回新索引（保持顺序），合法且存在的对象记录原始行到 `.r`、`d64<TAB>名` 到 `.m`（`.d` 已由 worker 按同序写入）；随后沿用原 purge 批量 du/rm 与失败回滚索引逻辑与文案。
+  - 原逐条循环仅在 `adgod_del_fast != 1` 时执行；既有静态断言与回退语义保持。
+- `tools/test_common.py` 的 `TrashShell` 编译夹具同步提取 `deleteWorkerSh`，保持既有源码级测试可编译。
+- `tools/test_core_logic.py` 新增 round252：断言批量解码/worker/临时文件标记；清空 76 个含空格/TAB/换行/中文/长路径对象 + 缺失 dest + 越界原路径，仅 1 次 `base64 -d`、1 次批量 `du` 与 1 次批量 `rm -rf --`，索引仅保留缺失与越界记录；勾选删除 100 条中选 40 条（含缺失与越界）验证未勾选项逐行保留、统计与索引正确；混入旧格式行时回退旧逐条循环且不使用 `base64 -d`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 155、core_logic 58、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地基准（500 项清空，3 轮取最好）：短路径 0.501s -> 0.263s（约 -47%）；80 个中文字符长路径 1.725s -> 0.779s（约 -55%）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 253 轮候选：审计 `adgod_index_drop_record_locked` / 旧索引迁移逐条解码路径，或优化 `trashSelectedScript` 勾选 key 生成/匹配与 `adgod_index_key` 回退；也可继续回收站列表/扫描脚本热点。

@@ -2553,5 +2553,149 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_round252_delete_batches_index_decode_and_worker_validation(self):
+        import shlex
+        import shutil
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        records = []
+        expected_deleted = []
+        total = 0
+        for i in range(76):
+            if i % 15 == 0:
+                rec_name = f"删除 中文 {i}\t名\n尾.bin"
+            elif i % 15 == 1:
+                rec_name = ("长" * (30 + i % 5)) + f"-{i}.dat"
+            else:
+                rec_name = f"del{i}.txt"
+            orig = self.sd / rec_name
+            dest = trash / f"obj{i}"
+            size = (i % 7) + 1
+            dest.write_bytes(b"d" * size)
+            total += size
+            records.append(record(dest, orig))
+            expected_deleted.append((dest, orig, size))
+        missing_dest = trash / "missing-obj"
+        missing_orig = self.sd / "missing-orig.txt"
+        missing_rec = record(missing_dest, missing_orig)
+        records.append(missing_rec)
+        escape_dest = trash / "escape-obj"
+        escape_dest.write_bytes(b"e" * 5)
+        escape_orig = str(self.sd) + "/x/../escape.txt"
+        escape_rec = record(escape_dest, escape_orig)
+        records.append(escape_rec)
+        index.write_text("".join(records), encoding="utf-8")
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        log = self.root / "calls.log"
+        for tool in ("base64", "du", "rm"):
+            real = shutil.which(tool)
+            wrapper = bindir / tool
+            wrapper.write_text("#!/bin/sh\n"
+                               f"printf '{tool} %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+                               f"exec {shlex.quote(real)} \"$@\"\n")
+            wrapper.chmod(0o755)
+        script = self.sandbox(self.java("trashempty"))
+        for needle in (
+            'adgod_del_fast=0',
+            'base64 -d < "$adgod_fb64"',
+            'xargs -0 -n 512 "$adgod_self" -c',
+            'adgod_dfile=$1; shift; exec 6>> "$adgod_dfile"',
+            '.work.$$.fb64',
+            '.work.$$.fres',
+        ):
+            self.assertIn(needle, script)
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=76|{total}", result.stdout)
+        self.assertEqual(result.stdout.count("已永久删除 "), 76)
+        self.assertIn(f"跳过（回收站对象不存在）{missing_orig}", result.stderr)
+        for dest, orig, _size in expected_deleted:
+            self.assertFalse(dest.exists())
+        self.assertTrue(escape_dest.exists())
+        self.assertEqual(index.read_text(encoding="utf-8"), missing_rec + escape_rec)
+        calls = log.read_text().splitlines()
+        self.assertEqual(sum(1 for l in calls if l.startswith("base64 -d")), 1, calls)
+        self.assertEqual(sum(1 for l in calls if l.startswith("du ")), 1, calls)
+        self.assertEqual(sum(1 for l in calls if l.startswith("rm -rf -- ")), 1, calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 勾选删除走批量解码快路径：未勾选项原样保留，缺失/越界勾选项保留。
+        records = []
+        selected = []
+        expected_remaining = []
+        selected_total = 0
+        for i in range(100):
+            dest = trash / f"sel{i}"
+            orig = self.sd / f"sel-orig-{i}.txt"
+            size = (i % 5) + 1
+            if i < 38:
+                dest.write_bytes(b"s" * size)
+                selected_total += size
+                selected.append((dest, orig))
+                records.append(record(dest, orig))
+            elif i == 38:
+                selected.append((dest, orig))
+                records.append(record(dest, orig))
+            elif i == 39:
+                dest.write_bytes(b"z" * 3)
+                bad_orig = str(self.sd) + "/q/../bad.txt"
+                selected.append((dest, bad_orig))
+                records.append(record(dest, bad_orig))
+            else:
+                dest.write_bytes(b"k" * 2)
+                records.append(record(dest, orig))
+                expected_remaining.append(record(dest, orig))
+        index.write_text("".join(records), encoding="utf-8")
+        args = ["trashselected", "false"]
+        for dest, orig in selected:
+            args.append(b64(self.device_path(dest) + "\u001f" + self.device_path(Path(orig))))
+        script2 = self.java(*args)
+        script2 = self.sandbox(script2)
+        for dest, orig in selected:
+            script2 = script2.replace(b64(self.device_path(dest)), b64(str(dest)))
+            script2 = script2.replace(b64(self.device_path(Path(orig))), b64(str(orig)))
+        log.write_text("")
+        result2 = self.run_script(script2, bindir)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        self.assertIn(f"STAT=38|{selected_total}", result2.stdout)
+        missing_selected = trash / "sel38"
+        self.assertFalse(missing_selected.exists())
+        keep_lines = index.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(keep_lines), 62, keep_lines[:3])
+        self.assertIn(record(missing_selected, self.sd / "sel-orig-38.txt").strip(), keep_lines)
+        self.assertIn(record(trash / "sel39", str(self.sd) + "/q/../bad.txt").strip(), keep_lines)
+        for rec in expected_remaining:
+            self.assertIn(rec.strip(), keep_lines)
+        calls2 = log.read_text().splitlines()
+        self.assertEqual(sum(1 for l in calls2 if l.startswith("base64 -d")), 1, calls2)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 混入旧格式行时回退旧逐条循环，不启用批量解码。
+        mixed = []
+        mixed_targets = []
+        for i in range(40):
+            dest = trash / f"mix{i}"
+            orig = self.sd / f"mix-orig-{i}.txt"
+            dest.write_bytes(b"m")
+            mixed.append(record(dest, orig))
+            mixed_targets.append((dest, orig))
+        legacy = f"{self.sd / 'legacy-dest.txt'}\t{self.sd / 'legacy-orig.txt'}\n"
+        index.write_text("".join(mixed) + legacy, encoding="utf-8")
+        log.write_text("")
+        result3 = self.run_script(self.sandbox(self.java("trashempty")), bindir)
+        self.assertEqual(result3.returncode, 0, result3.stderr)
+        self.assertIn("STAT=40|40", result3.stdout)
+        for dest, _orig in mixed_targets:
+            self.assertFalse(dest.exists())
+        self.assertEqual(index.read_text(encoding="utf-8"), legacy)
+        calls3 = log.read_text().splitlines()
+        self.assertEqual(sum(1 for l in calls3 if l.startswith("base64 -d")), 0, calls3)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
