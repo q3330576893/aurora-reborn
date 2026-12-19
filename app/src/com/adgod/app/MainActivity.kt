@@ -1166,11 +1166,30 @@ class AppState(private val activity: ComponentActivity) {
             return ""
         }
 
-        fun human(b: Long): String = when {
-            b < 1024 -> "$b B"
-            b < 1024 * 1024 -> String.format(Locale.US, "%.1f KB", b / 1024.0)
-            b < 1024L * 1024 * 1024 -> String.format(Locale.US, "%.1f MB", b / 1048576.0)
-            else -> String.format(Locale.US, "%.2f GB", b / 1073741824.0)
+        private const val HUMAN_EXACT_LIMIT = 9_007_199_254_740_992L
+
+        fun human(b: Long): String {
+            if (b < 1024) return "$b B"
+            // Above 2^53 doubles are no longer exact; keep the original formatter for those rare values.
+            if (b > HUMAN_EXACT_LIMIT) return String.format(Locale.US, "%.2f GB", b / 1073741824.0)
+            return when {
+                b < 1024 * 1024 -> humanScaled(b, 1024L, 10L, " KB")
+                b < 1024L * 1024 * 1024 -> humanScaled(b, 1048576L, 10L, " MB")
+                else -> humanScaled(b, 1073741824L, 100L, " GB")
+            }
+        }
+
+        private fun humanScaled(b: Long, divisor: Long, scale: Long, unit: String): String {
+            var whole = b / divisor
+            val remainder = b % divisor
+            var frac = (remainder * scale + divisor / 2) / divisor
+            if (frac >= scale) {
+                whole++
+                frac = 0
+            }
+            val digits = if (scale == 10L) frac.toString()
+                else if (frac < 10) "0$frac" else frac.toString()
+            return "$whole.$digits$unit"
         }
 
         fun formatDuration(ms: Long): String {

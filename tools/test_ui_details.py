@@ -2590,6 +2590,50 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("semanticText = semanticText", trash)
         self.assertNotIn("semanticText = if (items.isEmpty())", trash)
 
+    def test_round177_human_formats_without_formatter_on_exact_range(self):
+        main = MAIN.read_text()
+        human = extract_fun_body(main, "human", marker="fun ")
+        self.assertIn("private const val HUMAN_EXACT_LIMIT = 9_007_199_254_740_992L", main)
+        self.assertIn("if (b > HUMAN_EXACT_LIMIT) return String.format", human)
+        self.assertIn('humanScaled(b, 1024L, 10L, " KB")', human)
+        self.assertIn('humanScaled(b, 1048576L, 10L, " MB")', human)
+        self.assertIn('humanScaled(b, 1073741824L, 100L, " GB")', human)
+        self.assertNotIn("%.1f KB", human)
+        self.assertNotIn("%.1f MB", human)
+        scaled = extract_fun_body(main, "humanScaled", marker="private fun ")
+        self.assertIn("var frac = (remainder * scale + divisor / 2) / divisor", scaled)
+        self.assertIn("if (frac >= scale) {", scaled)
+        self.assertIn('if (scale == 10L) frac.toString()', scaled)
+        self.assertIn('else if (frac < 10) "0$frac" else frac.toString()', scaled)
+        self.assertIn('return "$whole.$digits$unit"', scaled)
+        # Same half-up rounding as Locale.US String.format for all exact-double byte values.
+        for b, expected in (
+            (0, "0 B"), (1023, "1023 B"), (1024, "1.0 KB"),
+            (1535, "1.5 KB"), (1024 * 1024 - 1, "1024.0 KB"),
+            (1024 * 1024, "1.0 MB"), (1048576 + 52429, "1.1 MB"),
+            (1073741824, "1.00 GB"), (1073741824 + 16106128, "1.02 GB"),
+        ):
+            if b < 1024:
+                got = f"{b} B"
+            elif b < 1024 * 1024:
+                got = self.human_scaled(b, 1024, 10, " KB")
+            elif b < 1024 * 1024 * 1024:
+                got = self.human_scaled(b, 1048576, 10, " MB")
+            else:
+                got = self.human_scaled(b, 1073741824, 100, " GB")
+            self.assertEqual(got, expected, b)
+
+    @staticmethod
+    def human_scaled(b, divisor, scale, unit):
+        whole = b // divisor
+        rem = b % divisor
+        frac = (rem * scale + divisor // 2) // divisor
+        if frac >= scale:
+            whole += 1
+            frac = 0
+        digits = str(frac) if scale == 10 else (f"0{frac}" if frac < 10 else str(frac))
+        return f"{whole}.{digits}{unit}"
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

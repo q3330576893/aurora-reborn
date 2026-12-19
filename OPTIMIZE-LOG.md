@@ -4811,3 +4811,28 @@
 ### 后续
 
 - 第 177 轮候选：`storageScan` 路径编码/格式批量化、`LiquidDock` 绘制热路径分配、或回收站恢复/删除剩余 fork 减少。
+
+## 第 177 轮（2026-12-19）— 主题 UI/启动：字节人类可读格式化去除每帧 String.format
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round177/launch.sh`）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额仍不可用；主代理完成。
+- 滚数动画期间 `AppState.human(released)` 每帧调用；原实现每次 `String.format(Locale.US, "%.1f/%.2f …")`，会反复构造 Formatter/格式化状态。字节数在 2^53 以内时除以 2 的幂可精确用整数运算并复现同样的十进制舍入；超过 2^53 才保留原格式化兜底。
+
+### 改动
+
+- `MainActivity.kt`：
+  - 新增 `HUMAN_EXACT_LIMIT = 9_007_199_254_740_992L`。
+  - `AppState.human(b)` 在 `b < 1024` 仍返回 `"$b B"`，超过上限保留原 `%.2f GB` `String.format`；其余区间改为 `humanScaled(b, divisor, scale, unit)` 整数除法/余数半进位并补零输出 `KB`/`MB`/`GB`。
+- 测试：
+  - `tools/test_core_logic.py` 更新 MainActivity 源码契约 token 为新实现。
+  - `tools/test_ui_details.py` 新增 round177：静态断言无 `%.1f KB/MB` 格式化热路径、存在 2^53 兜底与整数缩放公式，并用 Python 同构公式校验典型边界值。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（ui_details 90、battery 14、cleanup_perf 102、core_logic 41、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地用 Java 对比新旧实现对 50 万随机值（含边界）逐项一致；未构建/未真机验收，未改版本、不发包、不 push。
+
+### 后续
+
+- 第 178 轮候选：`formatDuration` 同类去 `String.format`、回收站恢复/列表剩余 fork 减少、或 `LiquidDock` 绘制热路径分配。
