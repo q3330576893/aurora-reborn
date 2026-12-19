@@ -287,9 +287,9 @@ public final class Cleaner {
             +   "adgod_p=''; if [ \"$ADGOD_TRASH\" != 1 ] && printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then adgod_p='-P 4'; fi; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then "
             +     "xargs -0 -n 256 $adgod_p sh -c " + q(selectionRecordSplit()
-            +       "for r in \"$@\"; do adgod_rec \"$r\"; [ -f \"$f\" ] || continue; "
+            +       "adgod_n=0; adgod_b=0; for r in \"$@\"; do adgod_rec \"$r\"; [ -f \"$f\" ] || continue; "
             +       SKIP_CASE
-            +       "printf \"1 %s\\n\" \"$sz\"; done")
+            +       "adgod_n=$((adgod_n+1)); adgod_b=$((adgod_b+sz)); done; echo \"$adgod_n $adgod_b\"")
             +     " sh < \"$adgod_l\" >> \"$adgod_r\" 2>/dev/null; return 0; "
             +   "fi; "
             +   "xargs -0 -n 256 $adgod_p sh -c " + q((trash ? trashShellFunctions() : "")
@@ -422,7 +422,11 @@ public final class Cleaner {
             + "    esac\n"
             + "    adgod_pair_safe \"$ADGOD_PARSED_DEST\" \"$ADGOD_PARSED_ORIG\"\n"
             + "}\n"
-            + "adgod_write_record() { adgod_d64_out=$(adgod_b64 \"$1\") && adgod_o64_out=$(adgod_b64 \"$2\") || return 1; printf 'ADGOD_TRASH_V2\\t%s\\t%s\\n' \"$adgod_d64_out\" \"$adgod_o64_out\"; }\n"
+            + "adgod_write_record() { adgod_pair=$(adgod_b64 \"$1\" && printf '%s' \"$ADGOD_TAB\" && adgod_b64 \"$2\") || return 1; "
+            + "case \"$adgod_pair\" in *\"$ADGOD_TAB\"*) ;; *) return 1;; esac; "
+            + "adgod_d64_out=${adgod_pair%%\"$ADGOD_TAB\"*}; adgod_o64_out=${adgod_pair#*\"$ADGOD_TAB\"}; "
+            + "[ -n \"$adgod_d64_out\" ] && [ -n \"$adgod_o64_out\" ] || return 1; "
+            + "printf 'ADGOD_TRASH_V2\\t%s\\t%s\\n' \"$adgod_d64_out\" \"$adgod_o64_out\"; }\n"
             + "adgod_lock_index() {\n"
             + "    [ ! -L \"$ADGOD_INDEX_DIR\" ] && [ ! -L \"$ADGOD_TRASH_DIR\" ] || return 1\n"
             + "    umask 077\n"

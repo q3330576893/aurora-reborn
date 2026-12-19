@@ -398,6 +398,17 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("/DCIM/Screenshots", merged[0])
         self.assertIn("/Pictures/Screenshots", merged[0])
 
+    def test_rm_list_estimate_aggregates_per_worker(self):
+        download = self.sd / "Download"
+        download.mkdir()
+        for i in range(1, 6):
+            (download / f"p{i}.apk").write_bytes(b"x" * i)
+        script = self.export("estimate", "apkclean")
+        self.assertIn('echo "$adgod_n $adgod_b"', script)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=5|15", result.stdout)
+
     # ------------------------------------------------ round 89 rm_list inline sizes
 
     def test_rm_list_inline_sizes_skip_stat_and_fallback_agrees(self):
@@ -763,6 +774,32 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 1 probe + 2 decode per V2 record (shell validates canonical padding
         # without re-encoding) + 2 for the legacy record's output edges.
         self.assertLessEqual(len(calls), 1 + 2 * 2 + 2, calls)
+
+    def test_trash_write_record_failure_leaves_no_partial_index_line(self):
+        import shlex
+        import shutil
+        self.write_cfg("config.md", "回收站=1\n")
+        junk = self.sd / ".thumbnails"
+        junk.mkdir()
+        p = junk / "a.tmp"
+        p.write_bytes(b"abc")
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        counter = bindir / "base64.count"
+        wrapper = bindir / "base64"
+        wrapper.write_text(
+            "#!/bin/sh\nn=0\n[ -f " + shlex.quote(str(counter))
+            + " ] && read -r n < " + shlex.quote(str(counter))
+            + "\nn=$((n+1))\nprintf '%s\\n' \"$n\" > " + shlex.quote(str(counter))
+            + "\n[ \"$n\" -lt 2 ] || exit 1\nexec "
+            + shlex.quote(shutil.which("base64")) + ' "$@"\n')
+        wrapper.chmod(0o755)
+        script = self.export("script", "trash1")
+        result = self.run_script(script, bindir)
+        self.assertIn("STAT=0|0", result.stdout)
+        self.assertTrue(p.exists(), "failed index write must not move the file")
+        index = self.index_dir / "index.tsv"
+        self.assertFalse(index.exists() and index.read_text().strip(), "no partial index line")
 
     def test_trash_list_rejects_bad_base64_without_reencode(self):
         from test_common import record

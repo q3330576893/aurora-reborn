@@ -3827,3 +3827,22 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 4 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 73、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 150 轮（2026-12-19）— 主题 A：勾选预估按 worker 聚合，索引记录单子 shell 编码
+
+### 改动
+
+1. **`adgod_rm_list` 预估分支每个 xargs 批次输出一次计数**
+   - 原先预估模式 worker 对每个可删文件输出一行 `1 大小`，再由 `adgod_sum` 逐行累加；大目录产生与文件数相同的中间行。
+   - 改为 worker 内累计 `adgod_n`/`adgod_b`，批次结束输出一次 `计数 字节数`，沿用 `adgod_sum` 汇总；跳过规则、白名单保护与统计口径不变。
+2. **`adgod_write_record` 合并两次 Base64 调用为一次命令替换**
+   - 原先分别对目标路径和原路径执行 `adgod_b64` 两次命令替换再拼接记录；改为在同一个 `$(adgod_b64 "$1" && printf TAB && adgod_b64 "$2")` 中完成，少一次子 shell。
+   - 合并后校验分隔符存在、两段均非空，任一编码失败返回非零且不输出记录；失败时不会留下半行索引（`adgod_trash_move_locked` 回滚写前记录，文件不移动）。
+3. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_rm_list_estimate_aggregates_per_worker`（5 个文件 `STAT=5|15`，脚本只输出聚合计数）和 `test_trash_write_record_failure_leaves_no_partial_index_line`（第二次 Base64 失败时文件保留、索引无残留记录）。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
+- `git diff --check` 通过。未做真机 Android shell 验证。
