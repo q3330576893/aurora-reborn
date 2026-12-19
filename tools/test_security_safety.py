@@ -211,6 +211,57 @@ class SecuritySafetyTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_round162_pair_b64_property_matrix_and_failed_append_returns_nonzero(self):
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        helper = self.trash_helper
+        overrides = (
+            f"\nADGOD_SD={shlex.quote(str(self.sd))}\n"
+            f"ADGOD_TRASH_DIR={shlex.quote(str(trash))}\n"
+            f"ADGOD_INDEX_DIR={shlex.quote(str(self.index_dir))}\n"
+        )
+        orig_variants = [
+            "", "a", "中文 路径", "line\nbreak\ttab", "x" * 120,
+            "back\\slash", "$(id)", "*?[a]", "/tmp/" + "z" * 37,
+        ]
+        cases = []
+        for length in list(range(0, 25)) + [30, 31, 32]:
+            dest = str(trash) + "/" + "y" * length
+            orig = orig_variants[length % len(orig_variants)]
+            cases.append((dest, orig))
+        # Non-ASCII / glob dest must take the two-call fallback and stay canonical.
+        cases.append((str(trash) + "/空 格", str(self.sd / "fallback.txt")))
+        cases.append((str(trash) + "/st*r", str(self.sd / "glob.txt")))
+        commands = ["adgod_lock_index || exit 1"]
+        expected = []
+        for dest, orig in cases:
+            commands.append(
+                f"adgod_index_append_locked {shlex.quote(dest)} {shlex.quote(orig)} || exit 1")
+            d64 = base64.b64encode(dest.encode()).decode()
+            o64 = base64.b64encode(orig.encode()).decode()
+            expected.append(f"ADGOD_TRASH_V2\t{d64}\t{o64}")
+        result = subprocess.run(SHELL, input=helper + overrides + "\n" + "; ".join(commands) + "\n",
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        index = self.index_dir / "index.tsv"
+        self.assertEqual(index.read_text(encoding="utf-8"), "\n".join(expected) + "\n")
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # Appending to a directory path must fail cleanly (nonzero, no partial work files).
+        bad = self.root / "bad-index"
+        bad.mkdir()
+        fail_cmd = (
+            helper + overrides
+            + f"\nADGOD_INDEX_FILE={shlex.quote(str(bad))}\n"
+            + "adgod_index_append_locked /tmp/a /tmp/b\n"
+            + "echo RC=$?\n"
+        )
+        failed = subprocess.run(SHELL, input=fail_cmd, text=True, capture_output=True)
+        self.assertEqual(failed.returncode, 0, failed.stderr)
+        self.assertIn("RC=1", failed.stdout)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
     def test_trash_permanent_delete_requires_confirmation(self):
         source = (REPO / "app/src/com/adgod/app/MainActivity.kt").read_text()
         body = re.search(r"    fun trashSelected\(restore: Boolean\) \{\n(.*?)\n    \}\n",

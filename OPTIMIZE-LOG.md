@@ -4447,3 +4447,25 @@
 ### 后续
 
 - 第 162 轮主题 C：安全/正确性复查（第 155 单次编码边界、批量统计与协议）。
+
+## 第 162 轮（2026-12-19）— 主题 C：单次编码属性矩阵与索引写入失败安全回归
+
+### 调研
+
+- 子代理探测（`subagents/round162/probe.log`）：openminds gpt-6.1-sol 仍 403 配额用尽，子代理不可用，主代理完成。
+- 复查第 150/155/156/157/160/161 轮新增批量路径：第 155 轮 `adgod_pair_b64` 的 NUL 对齐与纯 shell 切片尚无覆盖 dest 长度 mod 3 全取值、空 orig、通配符 dest、失败路径的系统属性测试；第 160 轮裸路径批量 stat 已带行数对齐回退且临时文件随 `$T` 清理；第 157 轮 rmdir 去重/存在性收紧语义与旧逐项一致；第 161 轮 mix 缓存仍保留 `animation.frame` 状态读取链路。
+- 发现需加固断言的点：`adgod_index_append_locked` 在索引文件不可写/为目录时必须非零返回且不遗留 `.work.*` 临时文件。
+
+### 改动
+
+- 仅测试补强，无生产代码改动：
+  - `tools/test_security_safety.py` 新增 round162：对 `adgod_index_append_locked` 运行 30 组 dest 长度（0..24、30..32）矩阵，orig 覆盖空串、中文/空格、换行/制表、120 字节长路径、反斜杠、`$(id)`、glob 字符，外加非 ASCII/空格/`*` dest 回退路径；逐字节比对索引内容为 Python 规范 Base64 编码，断言无 `.work.*` 残留；再以目录充当 `ADGOD_INDEX_FILE`，断言追加返回非零且无残留临时文件。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（security_safety 11、cleanup_perf 89、ui_details 86、core_logic 40、battery 11、trash_legacy 13 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 163 轮主题 F/G：启动/体积/电池下一批候选。
