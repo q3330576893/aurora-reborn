@@ -7173,3 +7173,13 @@
 ### 验证
 
 - `tools/test_cleanup_perf.py` 182 tests OK；`tools/test_core_logic.py` 60 tests OK。
+
+## 第 276 轮（2026-12-19）— 主题 E：hasUnsafePathComponents 避免子串分配
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：`.` / `..` 段判定改为长度与字符比较，避免 `substring` + `String.equals`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK；`tools/test_security_safety.py` 12 tests OK。

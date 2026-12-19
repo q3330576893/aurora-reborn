@@ -1863,8 +1863,9 @@ public final class Cleaner {
         while (start <= len) {
             int end = s.indexOf('/', start);
             if (end < 0) end = len;
-            String part = s.substring(start, end);
-            if (".".equals(part) || "..".equals(part)) return true;
+            int partLen = end - start;
+            if (partLen == 1 && s.charAt(start) == '.') return true;
+            if (partLen == 2 && s.charAt(start) == '.' && s.charAt(start + 1) == '.') return true;
             if (end == len) break;
             start = end + 1;
         }
