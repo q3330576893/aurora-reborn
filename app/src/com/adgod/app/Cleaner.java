@@ -1994,7 +1994,7 @@ public final class Cleaner {
     }
 
     private static String norm(String p) {
-        String s = p.trim();
+        String s = trimSubstring(p, 0, p.length());
         int end = s.length();
         while (end > 1 && s.charAt(end - 1) == '/') end--;
         return end == s.length() ? s : s.substring(0, end);
