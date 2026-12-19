@@ -4549,3 +4549,30 @@
 ### 后续
 
 - 第 167 轮候选：回收站索引/恢复逐条 `base64 -d` 解码热点、`adgod_mv_list` 每文件 `mv` 进程、或 UI/启动轮换主题。
+
+## 第 167 轮（2026-12-19）— 主题 A：归档移动非冲突文件批量 mv
+
+### 调研
+
+- 子代理探测 4 路（`subagents/round167/launch.sh`）：openminds Astra 余额用尽、jarvisai/jarvisai2 gpt-6.1-sol 当日配额用尽、omniai gpt-5.6-sol 不可用；主代理完成。
+- `sortScript`（文件归类/归档 guilei/mover）经 `adgod_mv_list` 按 32 文件一批执行；此前每个文件都调用 `adgod_unique_dest` 后单文件 `mv -n`，无冲突的常见场景仍是一个文件一次 mv 进程。目标：非冲突文件改为一轮批量 `mv -n`，冲突文件/移动失败文件保留原逐文件唯一命名与重试语义。
+
+### 改动
+
+- `Cleaner.java` `adgod_mv_list` 的 xargs worker：
+  - 遍历批内文件，仅把“目标目录中同名路径不存在（`-e`/`-L` 均假）”的普通文件写入 `$T/mvfast.$$`（NUL 分隔，支持换行/TAB/中文文件名），并统计数量；写临时文件失败自动放弃批路径。
+  - 非冲突文件数 >3 时，用一次内层 `xargs -0 -n 64 sh -c` 执行 `mv -n "$@" "$dst"`；worker 按文件逐个检查源已消失且目标存在来计数并输出 `数量 0`，避免把移动失败/竞态文件误计。
+  - 之后保持原逐文件循环：仍存在的文件（冲突目标、重复 basename 中未移动者、批 mv 失败者）继续 `adgod_unique_dest` + `mv -n`，冲突重命名与时间戳复用、dangling symlink 保护、失败不计数语义全部不变；结束清理 `$T/mvfast.$$`/`.c`。
+- 测试 `tools/test_cleanup_perf.py` 新增 round167：
+  - 70 个文件（含空格/中文/TAB 名）无冲突归档：`mv` 调用恰好 3 次（32+32+6 外层批次各一次批量 mv，替代 70 次），全部移动、STAT=70|0、不触发 date。
+  - 8 个非冲突（含换行文件名）+ 3 个冲突（含 dangling symlink 目标）混合归档：非冲突走批路径、冲突仍重命名保留原文件，时间戳只取一次，STAT=12|0。
+  - 模拟批量 `mv` 失败（参数 >5 失败、单文件成功）：断言 1 次失败批 + 10 次逐文件回退，全部移动且 STAT=10|0。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 97、battery 12、core_logic 40、ui_details 86、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 168 轮候选：清理引擎 rm/rmdir 内层批大小收紧（16→64）、回收站列表/恢复解码热点、或 UI/玻璃每帧路径轮换。

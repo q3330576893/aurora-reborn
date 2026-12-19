@@ -2189,5 +2189,91 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.restricted.glob(".adgod-selection.*")], [])
 
 
+    # ------------------------------------------------ round 167 batched mv for non-colliding archive files
+
+    def test_round167_mv_list_batches_non_colliding_moves(self):
+        src = self.sd / "Download" / "src"
+        dst = self.sd / "Download" / "dst"
+        src.mkdir(parents=True)
+        dst.mkdir(parents=True)
+        for i in range(70):
+            name = f"f{i:02d}.txt" if i % 7 else f"空格 中文\t{i}.txt"
+            (src / name).write_text(f"v{i}")
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/src|/storage/emulated/0/Download/dst\n")
+        bindir, log = self.wrappers("mv", "date")
+        result = self.run_script(self.export("script", "guilei"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=70|0", result.stdout)
+        self.assertEqual(list(src.iterdir()), [])
+        self.assertEqual(len(list(dst.iterdir())), 70)
+        calls = log.read_text().splitlines()
+        mv_calls = [l for l in calls if l.startswith("mv ")]
+        # 70 文件按 32 一批由外层 xargs 分成 3 批；每批一次批量 mv，不再逐文件 fork。
+        self.assertEqual(len(mv_calls), 3, mv_calls[:5])
+        self.assertTrue(all(len(l.split()) > 4 for l in mv_calls), mv_calls)
+        self.assertEqual([l for l in calls if l.startswith("date ")], [])
+
+    def test_round167_mv_list_batch_preserves_collisions_and_newline_names(self):
+        src = self.sd / "Download" / "src"
+        dst = self.sd / "Download" / "dst"
+        src.mkdir(parents=True)
+        dst.mkdir(parents=True)
+        for i in range(8):
+            (src / f"plain{i}.txt").write_text(f"new{i}")
+        (src / "line\nbreak.txt").write_text("newline")
+        for name in ("dup1.txt", "dup2.txt"):
+            (src / name).write_text("new-" + name)
+            (dst / name).write_text("old-" + name)
+        (dst / "link.txt").symlink_to(dst / "missing")
+        (src / "link.txt").write_text("new-link")
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/src|/storage/emulated/0/Download/dst\n")
+        bindir, log = self.wrappers("date", date_value="20260102030405")
+        result = self.run_script(self.export("script", "guilei"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=12|0", result.stdout)
+        self.assertEqual(list(src.iterdir()), [])
+        self.assertEqual((dst / "plain0.txt").read_text(), "new0")
+        self.assertEqual((dst / "line\nbreak.txt").read_text(), "newline")
+        self.assertEqual((dst / "dup1.txt").read_text(), "old-dup1.txt")
+        self.assertEqual((dst / "dup2.txt").read_text(), "old-dup2.txt")
+        self.assertEqual((dst / "20260102030405_dup1.txt").read_text(), "new-dup1.txt")
+        self.assertEqual((dst / "20260102030405_dup2.txt").read_text(), "new-dup2.txt")
+        self.assertTrue((dst / "link.txt").is_symlink())
+        self.assertEqual((dst / "20260102030405_link.txt").read_text(), "new-link")
+        dates = [l for l in log.read_text().splitlines() if l.startswith("date ")]
+        self.assertEqual(len(dates), 1, dates)
+
+    def test_round167_mv_list_batch_failure_falls_back_per_file(self):
+        import shlex
+        import shutil
+        src = self.sd / "Download" / "src"
+        dst = self.sd / "Download" / "dst"
+        src.mkdir(parents=True)
+        dst.mkdir(parents=True)
+        for i in range(10):
+            (src / f"f{i}.txt").write_text(f"v{i}")
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/src|/storage/emulated/0/Download/dst\n")
+        bindir, log = self.wrappers("mv")
+        real_mv = shutil.which("mv")
+        wrapper = bindir / "mv"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'mv %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "if [ $# -gt 5 ]; then exit 1; fi\n"
+            f"exec {shlex.quote(real_mv)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("script", "guilei"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=10|0", result.stdout)
+        self.assertEqual(list(src.iterdir()), [])
+        self.assertEqual(len(list(dst.iterdir())), 10)
+        mv_calls = [l for l in log.read_text().splitlines() if l.startswith("mv ")]
+        # 1 failed batch + 10 per-file fallback moves.
+        self.assertEqual(len(mv_calls), 11, mv_calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
