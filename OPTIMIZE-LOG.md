@@ -5405,3 +5405,26 @@
 ### 后续
 
 - 第 201 轮候选：`trashListScript`/`trashEmptyScript` 热路径、`corpseScan` 尺寸与 mtime 合并批处理、或 `MainActivity` 文本格式化路径。
+
+## 第 201 轮（2026-12-19）— 主题 Cleaner/白名单：Java 预计算小写前缀 + shell 单次规范路径匹配
+
+### 调研
+
+- 子代理：沿用同日 `subagents/round198/launch.sh` 四路 max 探测结论（配额/余额不可用、omniai 超时），主代理完成。
+- `trashScript` 生成阶段对每个内置垃圾/黑名单候选调用 `isWhite`，每次重新 lowercase 整份白名单并拼接 `x+"/"`；`WHITE_SKIP_CASE` 在 shell 中对每个候选文件、每条白名单规则都跑 `for check in "$adgod_fp" "$adgod_fc"`，而绝大多数文件不是符号链接且无大写，`fp == fc`，第二条 case 匹配完全重复。
+
+### 改动
+
+- `Cleaner.java`：
+  - `trashScript` 生成白名单时一次性构建 `whiteLower[]` 与 `whitePrefix[]`（小写路径 + 带 `/` 前缀），新增 `isWhitePrepared` 只对候选路径 lowercase 一次并直接前缀比较；原 `isWhite` 保留供测试/旧调用。
+  - `WHITE_SKIP_CASE` 的预计算白名单分支改为先检查 `adgod_fp`，仅当 `adgod_fc != adgod_fp` 时才检查规范路径，避免多数候选重复匹配；保留 `/` 全保护与旧版白名单兼容回退分支。
+- 测试 `tools/test_cleanup_perf.py` 新增 round201：静态断言预计算数组/helper 接入与 shell 单次规范路径检查；既有白名单预计算、大写回退、符号链接白名单行为回归全部通过。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 113、core_logic 51、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 202 轮候选：`trashListScript` 白名单读取/批量解码热路径、`deleteSelectedScript` 非回收站批量 rm、或 `MainActivity` 格式化热路径。

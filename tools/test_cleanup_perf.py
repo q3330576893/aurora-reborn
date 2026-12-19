@@ -2760,5 +2760,18 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("xargs -0 -n 256 du -sk 2>/dev/null", cachetop)
 
 
+    def test_round201_whitelist_prepared_java_and_single_canonical_case_check(self):
+        from test_common import CLEANER
+        source = CLEANER.read_text()
+        self.assertIn("private static boolean isWhitePrepared(String[] lower, String[] prefix, String path)", source)
+        self.assertIn("String[] whiteLower = new String[white.size()];", source)
+        self.assertIn("String[] whitePrefix = new String[white.size()];", source)
+        self.assertIn("isWhitePrepared(whiteLower, whitePrefix, d)", source)
+        self.assertIn("isWhitePrepared(whiteLower, whitePrefix, e)", source)
+        white_case = source.split("private static final String WHITE_SKIP_CASE =", 1)[1].split(";\n", 1)[0]
+        self.assertIn(r'if [ \"$adgod_fc\" != \"$adgod_fp\" ]; then case', white_case)
+        self.assertNotIn(r'*) for adgod_check in', white_case)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

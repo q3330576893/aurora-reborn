@@ -910,8 +910,9 @@ public final class Cleaner {
           + "adgod_ws=0; "
           + "if [ -n \"$ADGOD_WHITE_NORM\" ] && [ -r \"$ADGOD_WHITE_NORM\" ]; then "
           + "while IFS= read -r adgod_protected; do [ -n \"$adgod_protected\" ] || continue; "
-          + "case \"$adgod_protected\" in /) adgod_ws=1;; *) for adgod_check in \"$adgod_fp\" \"$adgod_fc\"; do "
-          + "case \"$adgod_check\" in \"$adgod_protected\"|\"$adgod_protected\"/*) adgod_ws=1;; esac; done;; esac; "
+          + "case \"$adgod_protected\" in /) adgod_ws=1;; *) "
+          + "case \"$adgod_fp\" in \"$adgod_protected\"|\"$adgod_protected\"/*) adgod_ws=1;; "
+          + "*) if [ \"$adgod_fc\" != \"$adgod_fp\" ]; then case \"$adgod_fc\" in \"$adgod_protected\"|\"$adgod_protected\"/*) adgod_ws=1;; esac; fi;; esac;; esac; "
           + "[ \"$adgod_ws\" = 1 ] && break; done < \"$ADGOD_WHITE_NORM\"; "
           + "else "
           + "while IFS= read -r adgod_w; do [ -n \"$adgod_w\" ] || continue; "
@@ -1036,10 +1037,18 @@ public final class Cleaner {
             String normalized = normalizeWhitePath(entry);
             if (normalized != null && !white.contains(normalized)) white.add(normalized);
         }
-        // 白名单优先：内置项与黑名单项一视同仁（宁可少删，不越界）
+        // 白名单优先：内置项与黑名单项一视同仁（宁可少删，不越界）。
+        // 脚本生成阶段把白名单统一转小写/前缀一次，避免每个候选重复 lowercase 与拼接。
+        String[] whiteLower = new String[white.size()];
+        String[] whitePrefix = new String[white.size()];
+        for (int i = 0; i < white.size(); i++) {
+            String wl = white.get(i).toLowerCase(java.util.Locale.US);
+            whiteLower[i] = wl;
+            whitePrefix[i] = wl.endsWith("/") ? wl : wl + "/";
+        }
         for (int i = junk.size() - 1; i >= 0; i--) {
             String d = junk.get(i);
-            if (isWhite(white, d) && !d.startsWith("/data/local/tmp/")) junk.remove(i);
+            if (isWhitePrepared(whiteLower, whitePrefix, d) && !d.startsWith("/data/local/tmp/")) junk.remove(i);
         }
         List<String> extra = readList(cfg(c, "blacklist.md", cfgCache));
         for (String e : extra) {
@@ -1047,7 +1056,7 @@ public final class Cleaner {
             if (e.indexOf('*') >= 0 || e.indexOf('?') >= 0) {
                 if (!safeGlobPath(e)) continue;
             }
-            if (isWhite(white, e)) continue;
+            if (isWhitePrepared(whiteLower, whitePrefix, e)) continue;
             if (!junk.contains(e)) junk.add(e);
         }
         boolean needsDedupe = trashNeedsDedupe(junk);
@@ -1545,6 +1554,17 @@ public final class Cleaner {
             if (w.length() == 0) continue;
             String x = w.toLowerCase(java.util.Locale.US);
             if (p.equals(x) || p.startsWith(x.endsWith("/") ? x : x + "/")) return true;
+        }
+        return false;
+    }
+
+    /** 已预计算小写白名单与带 "/" 前缀的版本，候选只需 lowercase 一次。 */
+    private static boolean isWhitePrepared(String[] lower, String[] prefix, String path) {
+        String p = path.toLowerCase(java.util.Locale.US);
+        for (int i = 0; i < lower.length; i++) {
+            String x = lower[i];
+            if (x.length() == 0) continue;
+            if (p.equals(x) || p.startsWith(prefix[i])) return true;
         }
         return false;
     }
