@@ -3725,3 +3725,20 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 5 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 66、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android mksh 字面量换行/回车单引号验证。
+
+## 第 144 轮（2026-12-19）— 主题 A：回收站路径解码用 shell 规范校验替代重编码 fork
+
+### 改动
+
+1. **`adgod_decode_path` 不再调用 `adgod_b64` 重编码验证**
+   - 原先解码索引中的 Base64 路径后，还要再执行一次 `$(adgod_b64 "$ADGOD_DECODED")` 与原串比较；每条 V2 索引记录要解码两个路径，列表/恢复/清空时产生额外的 `printf | base64` 子 shell 与进程。
+   - 改为纯 shell 检查：非空、只含标准 Base64 字符、长度为 4 的倍数、`=` 只在末尾且最多两个、去掉填充后的长度余数正确；再执行一次 `base64 -d` 并检查退出码与解码结果非空。保留末尾 `.` 哨兵以保住路径中的尾随换行，记录解析与安全校验不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 的 `test_trash_list_reuses_validated_base64_fields` 收紧 `base64` 调用上限（只保留探测 + 2 次解码/记录 + 旧记录输出编码）。
+   - 新增 `test_trash_list_rejects_bad_base64_without_reencode`：错误长度与非法字符的 V2 记录被跳过，只对有效记录做两次解码。`test_trash_legacy_warnings.py` 12 项继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 4 项通过；`tools/test_trash_legacy_warnings.py` 12 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 67、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android mksh `${#var}` 算术与 `base64 -d` 退出码验证。

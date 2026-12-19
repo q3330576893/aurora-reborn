@@ -695,9 +695,31 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertEqual(base64.b64decode(fields[2]).decode(), str(dest))
             self.assertEqual(base64.b64decode(fields[3]).decode(), str(orig))
         calls = log.read_text().splitlines()
-        # 1 probe + 4 per V2 record (2 decode + 2 canonical re-encode) + 2 for
-        # the legacy record's output edges; no extra output re-encode for V2.
-        self.assertLessEqual(len(calls), 1 + 4 * 2 + 2, calls)
+        # 1 probe + 2 decode per V2 record (shell validates canonical padding
+        # without re-encoding) + 2 for the legacy record's output edges.
+        self.assertLessEqual(len(calls), 1 + 2 * 2 + 2, calls)
+
+    def test_trash_list_rejects_bad_base64_without_reencode(self):
+        from test_common import record
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir()
+        self.index_dir.mkdir(parents=True)
+        dest = trash / "ok"
+        dest.write_bytes(b"x" * 5)
+        orig = self.sd / "o.bin"
+        (self.index_dir / "index.tsv").write_text(
+            record(dest, orig)
+            + "ADGOD_TRASH_V2\tYQ=\tYQ==\n"
+            + "ADGOD_TRASH_V2\t%%%\tYQ==\n")
+        bindir, log = self.wrappers("base64")
+        result = self.run_script(self.export("trashlist", "trashlist"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(out), 1, result.stdout)
+        self.assertIn("无效记录", result.stderr)
+        calls = log.read_text().splitlines()
+        # Probe + two path decodes for the one valid V2 record; no re-encode.
+        self.assertLessEqual(len(calls), 3, calls)
 
     def test_trash_list_batches_du_and_cleans_temp_dir(self):
         import shlex
