@@ -6537,3 +6537,29 @@
 ### 后续
 
 - 第 250 轮候选：`adgod_consume_index` 恢复/清空批处理仍逐条解码，可评估与列表相同的流式批量解码快路径、或审计回收站索引恢复/mkdir 与 `MainActivity` 剩余格式化热路径。
+
+## 第 250 轮（2026-12-19）— 主题 Cleaner：回收站列表快路径元数据筛选并入单次 awk
+
+### 调研
+
+- 本轮未引入外部代码，主代理本地基准 1000 条 V2 回收站列表。
+- round245 快路径在 worker 产出逐行状态后，又用一段 shell 循环重新读取原始索引与状态文件、拆分字段并重建 `.tl.m`；这相当于对 1000 条索引再跑一遍纯 shell 解析，CPU 仍占列表耗时约三成。
+- 第一遍扫描时把原始规范 Base64 字段直接写入 `.work.$$.tl.all`（与 padding 替换后的解码流并行），随后用一次 awk 同时校验状态行只含 0/1、状态行数/元数据行数都等于记录数，并按状态 1 过滤输出 `.tl.m`；awk 失败或计数不对仍走原回退路径。
+
+### 改动
+
+- `Cleaner.java` `trashListScript` 快路径：
+  - 第一遍扫描保存原始 `adgod_fd64/adgod_fo64`，新增 FD 4 写 `.work.$$.tl.all`，与 FD 5 解码流同轮写入并在循环后统一关闭；失败自动置 `adgod_fast_ok=0` 回退。
+  - 删除第二遍 shell 状态配对循环，改为单个 `awk -v nrec=...` 同时校验状态与行数并过滤生成 `.tl.m`；失败回退旧逐条循环。
+  - `adgod_cleanup_work` 增加 `.work.$$.tl.all` 清理。
+- 测试 `tools/test_cleanup_perf.py` 新增 round250：静态断言 `.tl.all`/FD4 写入/单次 awk 过滤且旧 `adgod_fast_seen` 已移除；模拟 awk 不可用时回退旧逐条循环，70 项列表仍完整输出且无 `.work.*` 残留。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 154、core_logic 57、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地基准（1000 条 V2 回收站列表，同机对比）：CPU/墙钟约 0.474/0.484s -> 0.330/0.330s（约 -30%）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 251 轮候选：`adgod_consume_index` 恢复/清空批处理仍逐条解码，可评估与列表相同的流式批量解码快路径、或审计回收站索引恢复/mkdir 与 `MainActivity` 剩余格式化热路径。

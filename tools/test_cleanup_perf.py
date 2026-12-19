@@ -4134,5 +4134,35 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertLessEqual(len(rl_calls), 6, rl_calls)
 
 
+    def test_round250_trash_list_filters_metadata_with_one_awk(self):
+        import base64 as _b64
+        import shlex
+        import shutil
+        script = self.export("trashlist")
+        self.assertIn('.work.$$.tl.all', script)
+        self.assertIn('printf \'%s\\t%s\\n\' "$adgod_fd64" "$adgod_fo64" >&4', script)
+        self.assertIn('awk -v nrec="$adgod_fast_n"', script)
+        self.assertIn('s[na]=="1"', script)
+        self.assertNotIn('adgod_fast_seen', script)
+
+        expected = self._trash_list_fixture(70)
+        bindir, log = self.wrappers("awk")
+        real_awk = shutil.which("awk")
+        wrapper = bindir / "awk"
+        wrapper.write_text(
+            "#!/bin/sh" + chr(10) +
+            f"printf 'awk %s\\n' \"$*\" >> {shlex.quote(str(log))}" + chr(10) +
+            "exit 1" + chr(10))
+        wrapper.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(items), 70, result.stdout[-300:])
+        decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in items]
+        self.assertEqual(decoded, expected)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
