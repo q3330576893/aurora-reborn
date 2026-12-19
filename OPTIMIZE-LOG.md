@@ -5833,3 +5833,25 @@
 ### 后续
 
 - 第 220 轮候选：`rmListDeleteBody` 的 `$adgod_pf`/`$adgod_mf` 逐项追加（FD 复用 + 合并写入）、`adgod_rmdir_list` 的 `$adgod_rd`/`$adgod_rm`、回收站 purge 批次 `$adgod_pw.d`/`.r`/`.m`。
+
+## 第 220 轮（2026-12-19）— 主题 Cleaner：批量删除 worker 复用追加 FD 写 rm/meta 清单
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `rmListDeleteBody` 的批量路径对每个合格文件执行 `printf '%s\000' > "$adgod_pf"` 与 `printf '%s %s\n' > "$adgod_mf"` 两条追加重定向，64 项批次最多 128 次 open/close。该阶段 3 号 FD 用于读大小、4 号仅错误回退时使用，6/7 号空闲，可预开持久追加 FD。
+
+### 改动
+
+- `Cleaner.java` `rmListDeleteBody`：
+  - 创建 `$adgod_pf`/`$adgod_mf` 成功后 `exec 6>> "$adgod_pf"; exec 7>> "$adgod_mf"`；循环内两条写入改 `>&6`/`>&7`；循环后 `exec 3<&- 6>&- 7>&-`（在 xargs rm 与回退读清单前关闭）。
+- 测试 `tools/test_cleanup_perf.py` 新增 round220：静态断言 FD 6/7 打开/写入/关闭与旧 `>>` 写法移除；70 个文件清理回归全部删除且字节汇总口径一致（70|2485）。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 128、core_logic 54、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 221 轮候选：`adgod_rmdir_list` 的 `$adgod_rd`/`$adgod_rm` 逐项追加（可复用 FD）、回收站 purge 批次 `$adgod_pw.d`/`.r`/`.m` 逐项写入、或 `adgod_mv_list` 的 `$adgod_fast` 追加。

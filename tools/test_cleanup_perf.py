@@ -3113,5 +3113,27 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_round220_rm_list_delete_reuses_append_fds_for_batch_lists(self):
+        self.write_cfg("config.md", "回收站=0\n")
+        script = self.export("script", "trash1")
+        self.assertIn('else exec 6>> "$adgod_pf"; exec 7>> "$adgod_mf"; fi;', script)
+        self.assertIn('"$f" >&6 2>/dev/null && printf', script)
+        self.assertIn('"$adgod_idx" "$adgod_sz" >&7 2>/dev/null; then :;', script)
+        self.assertIn("exec 3<&- 6>&- 7>&-; adgod_rrc=0;", script)
+        self.assertNotIn('>> "$adgod_pf" 2>/dev/null', script)
+        self.assertNotIn('>> "$adgod_mf" 2>/dev/null', script)
+        thumb = self.sd / ".thumbnails"
+        thumb.mkdir()
+        total = 0
+        for i in range(70):
+            size = i + 1
+            (thumb / f"f{i}.tmp").write_bytes(b"x" * size)
+            total += size
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=70|{total}", result.stdout)
+        self.assertEqual(list(thumb.iterdir()), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
