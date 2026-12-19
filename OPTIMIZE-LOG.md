@@ -4043,3 +4043,29 @@
 
 - `adgod_consume_index` 永久删除分支仍逐项 `du -sb`（清空/勾选删除 N 项 = N 个 du + N 个 rm），可评估在保持逐项失败语义下批量化大小统计。
 - 继续巡查 `sortScript`/`logFilesScript`/`dex2Script` 等剩余逐项外部命令与 glass/dock 每帧路径。
+
+## 第 146 轮（2026-12-19）— 主题 A/C：规范 Base64 改纯 shell 校验，恢复跳过已存在父目录 mkdir
+
+### 调研
+
+- 子代理仍不可用（上游 gpt-6.1-sol 配额 403/429，探测记录在 `subagents/round145/`），本轮由主代理调研/编码/回归。
+- 审阅回收站与勾选协议的解码路径：`adgod_decode_path` 与 `adgod_decode_item` 在 `base64 -d` 解码后，还会再执行一次 `base64 -w 0` 重新编码并逐字符比对来验证规范 Base64。回收站每次解析一条 V2 记录做 2 次解码（dest/orig），因此每条记录固定多出 2 个 `base64 -w 0` 子进程（回收站列表/恢复/清空/勾选删除全部经过）；勾选协议的 `adgod_decode_item` 同样每项多 1 个编码进程。
+- 规范化 Base64 的往返比对等价于：字符集 `[A-Za-z0-9+/=]`、长度为 4 的倍数、`=` 只允许最多 2 个且仅在尾部、带填充时最后一个数据字符的未使用低位必须为 0。该判定只需 shell 参数展开与算术，不需要 fork。
+- `adgod_consume_index` 恢复分支每项都无条件执行 `mkdir -p "${orig%/*}"`，即使父目录已存在（恢复回原目录的常见场景）也起 1 个 mkdir 进程。
+
+### 改动
+
+- `Cleaner.java` 新增 `base64CanonFunction()`（`adgod_b64_canon`）：纯 shell 规范 Base64 校验；同时注入 `trashShellFunctions()` 与 `selectionProtocolFunctions()`。
+- `adgod_decode_path` / `adgod_decode_item` 先做 `adgod_b64_canon` 校验，解码成功后直接返回，不再 `adgod_b64_fill` 往返比对；`adgod_emit_item`/`adgod_write_record`/`adgod_index_append_locked` 的真实编码路径不变。
+- `adgod_consume_index` 恢复分支改为 `{ [ -d "${orig%/*}" ] || mkdir -p "${orig%/*}" 2>/dev/null; }`，父目录已存在时不再起 mkdir；`adgod_parent_safe` 复验与 `mv -n` 失败语义不变。
+- 测试：`tools/test_common.py` 的 `trash_shell_helper()` 同步提取 `base64CanonFunction()`；`tools/test_core_logic.py` 更新 round 118 的编码调用计数（V2 行仅 2 次 decode、编码仅剩 1 次探针），新增 round146 两条回归：规范/非规范 Base64 用例矩阵与索引/勾选协议对非规范字段的拒绝、恢复 6 个已存在父目录文件 + 1 个缺失嵌套父目录只触发 1 次 mkdir（加锁目录初始化 1 次）。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 76、core_logic 37、ui_details 81、security 10、trash_legacy 12 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；旧索引迁移警告、非规范 Base64 拒绝、恢复/清空/勾选删除行为保持；未改版本、不发包、不 push。
+
+### 后续
+
+- `adgod_consume_index` 永久删除分支仍逐项 `du -sb` + `rm -rf`，可评估在块缓冲下批量 du（需保持逐项失败保留索引语义）。
+- 继续巡查 glass/dock 每帧路径（`LiquidBottomTabs` 的 layout 阶段状态读取与语义块）以及安全/UI/启动相关项。

@@ -921,10 +921,10 @@ class CoreLogicTest(unittest.TestCase):
             self.assertEqual(orig.read_text(encoding="utf-8"), "payload")
             self.assertFalse(dest.exists())
         restore_calls = [l for l in log.read_text().splitlines() if l.startswith("base64 ")]
-        # Parse canonical checks are 2 decode + 2 encode calls per V2 row (plus 1 probe);
-        # consume-all skips the old extra 2 encode calls used only for selective keys.
+        # Round 146: canonical base64 is validated in pure shell, so each V2 row costs 2 decode
+        # calls and zero encode calls (only the one-time -w 0 capability probe remains).
         self.assertEqual(sum(l.startswith("base64 -d") for l in restore_calls), 2 * count, restore_calls)
-        self.assertEqual(sum(l.startswith("base64 -w 0") for l in restore_calls), 2 * count + 1, restore_calls)
+        self.assertEqual(sum(l.startswith("base64 -w 0") for l in restore_calls), 1, restore_calls)
 
         # Trash listing must reuse the validated tokens instead of re-encoding.
         log.unlink()
@@ -941,7 +941,7 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(len(items), count, result.stdout)
         list_calls = [l for l in log.read_text().splitlines() if l.startswith("base64 ")]
         self.assertEqual(sum(l.startswith("base64 -d") for l in list_calls), 2 * count, list_calls)
-        self.assertEqual(sum(l.startswith("base64 -w 0") for l in list_calls), 2 * count + 1, list_calls)
+        self.assertEqual(sum(l.startswith("base64 -w 0") for l in list_calls), 1, list_calls)
 
     def test_trash_base64_uses_work_files_and_cleans_up_on_unlock(self):
         import shutil
@@ -1881,6 +1881,110 @@ class CoreLogicTest(unittest.TestCase):
             'else -> "${seconds / 3600} 小时 ${seconds % 3600 / 60} 分"',
         ):
             self.assertIn(token, main, token)
+
+
+    # ------------------------------------------------ round 146 pure-shell canonical base64 / restore mkdir skip
+
+    def test_round146_canonical_base64_shell_validation_matches_roundtrip(self):
+        import base64 as _b64
+
+        def noncanonical(token: str) -> str:
+            alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+            body = token.rstrip("=")
+            pad = len(token) - len(body)
+            assert pad in (1, 2) and body
+            idx = alphabet.index(body[-1])
+            step = 16 if pad == 2 else 4
+            assert idx % step == 0
+            return body[:-1] + alphabet[idx + 1] + "=" * pad
+
+        protocol = self.java("protocol")
+        cases_ok = ["YQ==", "YWI=", "YWJj", "AAAA", _b64.b64encode(b"/a/b c").decode()]
+        cases_bad = ["", "YQ", "YQ===", "====", "=AAA", "Y Q==", "YQ--", "YQ\n", "YQ==\t",
+                     "a=b=", noncanonical("YQ=="), noncanonical("YWI=")]
+        lines = [protocol]
+        for tok in cases_ok:
+            lines.append(f"adgod_b64_canon {shlex.quote(tok)}; echo \"ok:$?\"")
+        for tok in cases_bad:
+            lines.append(f"adgod_b64_canon {shlex.quote(tok)}; echo \"bad:$?\"")
+        result = self.run_script("\n".join(lines))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = result.stdout.splitlines()
+        self.assertEqual(out[:len(cases_ok)], ["ok:0"] * len(cases_ok), out)
+        self.assertEqual(out[len(cases_ok):], ["bad:1"] * len(cases_bad), out)
+
+        # A non-canonical field in a V2 index row must be rejected like the old re-encode check.
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        dest = trash / "obj-noncanon"
+        dest.write_bytes(b"payload")
+        orig = self.sd / "orig-noncanon.txt"
+        good_dest = _b64.b64encode(str(dest).encode()).decode()
+        good_orig = _b64.b64encode(str(orig).encode()).decode()
+        index.write_text(
+            f"ADGOD_TRASH_V2\t{good_dest}\t{noncanonical(good_orig)}\n",
+            encoding="utf-8")
+        listed = self.run_script(self.sandbox(self.java("trashlist")))
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertEqual(
+            [l for l in listed.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")], [])
+        restored = self.run_script(self.sandbox(self.java("trashrestore")))
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        self.assertIn("STAT=0|0", restored.stdout)
+        self.assertTrue(dest.exists())
+        self.assertFalse(orig.exists())
+
+        # Same rejection in the selection protocol decode helper.
+        noncanon_item = noncanonical(_b64.b64encode(b"/a b").decode())
+        canon_item = _b64.b64encode(b"/a b").decode()
+        sel = (protocol
+               + f"\nadgod_decode_item {shlex.quote(noncanon_item)}; echo \"itembad=$?\"\n"
+               + f"adgod_decode_item {shlex.quote(canon_item)}; echo \"itemok=$? $ADGOD_DECODED\"\n")
+        sel_result = self.run_script(sel)
+        self.assertIn("itembad=1", sel_result.stdout)
+        self.assertIn("itemok=0 /a b", sel_result.stdout)
+
+    def test_round146_restore_skips_mkdir_when_parent_exists(self):
+        import shutil
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        existing_dir = self.sd / "restore-same"
+        existing_dir.mkdir(parents=True)
+        records = []
+        for i in range(6):
+            dest = trash / f"obj{i}"
+            orig = existing_dir / f"file{i}.txt"
+            dest.write_text(f"payload-{i}", encoding="utf-8")
+            records.append(record(dest, orig))
+        missing_dest = trash / "obj-missing-parent"
+        missing_orig = self.sd / "new-parent" / "nested" / "file.txt"
+        missing_dest.write_text("nested", encoding="utf-8")
+        records.append(record(missing_dest, missing_orig))
+        index.write_text("".join(records), encoding="utf-8")
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        log = self.root / "mkdir.log"
+        real = shutil.which("mkdir")
+        wrapper = bindir / "mkdir"
+        wrapper.write_text("#!/bin/sh\n"
+                           f"printf 'mkdir %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+                           f"exec {shlex.quote(real)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.sandbox(self.java("trashrestore")), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=7|0", result.stdout)
+        for i in range(6):
+            self.assertEqual((existing_dir / f"file{i}.txt").read_text(), f"payload-{i}")
+        self.assertEqual(missing_orig.read_text(), "nested")
+        calls = [l for l in log.read_text().splitlines() if l.startswith("mkdir ")]
+        # Only the lock-directory init and the missing nested parent need mkdir;
+        # the six existing parents are skipped.
+        self.assertEqual(len(calls), 2, calls)
+        self.assertEqual(len([l for l in calls if "new-parent" in l]), 1, calls)
 
 
 if __name__ == "__main__":

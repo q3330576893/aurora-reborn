@@ -281,6 +281,25 @@ public final class Cleaner {
              + "if [ \"${#adgod_b64p}\" -eq 108 ]; then ADGOD_B64W=1; else ADGOD_B64W=0; fi; export ADGOD_B64W; fi; ";
     }
 
+    /**
+     * 纯 shell 规范 Base64 校验，等价于“解码后再编码并与原串比对”：字符集、长度为 4 的倍数、
+     * 仅尾部最多 2 个 '='、末位字符未用低位为 0；每字段省掉一次 base64 编码子进程。
+     */
+    private static String base64CanonFunction() {
+        return "adgod_b64_canon() { adgod_bc=$1; [ -n \"$adgod_bc\" ] || return 1; "
+            + "case \"$adgod_bc\" in *[!A-Za-z0-9+/=]*) return 1;; esac; "
+            + "adgod_bcn=${#adgod_bc}; [ $((adgod_bcn % 4)) -eq 0 ] || return 1; "
+            + "adgod_bcp=0; adgod_bcb=$adgod_bc; "
+            + "case \"$adgod_bc\" in *==) adgod_bcp=2; adgod_bcb=${adgod_bc%==};; *=) adgod_bcp=1; adgod_bcb=${adgod_bc%=};; esac; "
+            + "case \"$adgod_bcb\" in *=*) return 1;; esac; [ -n \"$adgod_bcb\" ] || return 1; "
+            + "if [ \"$adgod_bcp\" = 1 ] || [ \"$adgod_bcp\" = 2 ]; then "
+            + "adgod_bcl=${adgod_bcb#\"${adgod_bcb%?}\"}; "
+            + "adgod_bca='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'; "
+            + "adgod_bcpf=${adgod_bca%%\"$adgod_bcl\"*}; adgod_bci=${#adgod_bcpf}; "
+            + "if [ \"$adgod_bcp\" = 2 ]; then [ $((adgod_bci % 16)) -eq 0 ] || return 1; else [ $((adgod_bci % 4)) -eq 0 ] || return 1; fi; "
+            + "fi; return 0; }; ";
+    }
+
     private static String tabVar() {
         return "ADGOD_TAB=${ADGOD_TAB-}; [ -n \"$ADGOD_TAB\" ] || ADGOD_TAB=$(printf '\\t'); export ADGOD_TAB; ";
     }
@@ -441,6 +460,7 @@ public final class Cleaner {
             + "ADGOD_SD='/storage/emulated/0'\n"
             + "ADGOD_TAB=$(printf '\\t')\n"
             + base64Probe() + "\n"
+            + base64CanonFunction() + "\n"
             + "adgod_cleanup_work() { rm -f \"$ADGOD_INDEX_DIR/.work.$$.in\" \"$ADGOD_INDEX_DIR/.work.$$.out\" \"$ADGOD_INDEX_DIR/.work.$$.dec\" \"$ADGOD_INDEX_DIR/.work.$$.dec.out\" \"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b\" 2>/dev/null; }\n"
             + "trap 'adgod_cleanup_work' EXIT\n"
             + "adgod_b64_fill() { ADGOD_B64_RESULT=''; adgod_bin=\"$ADGOD_INDEX_DIR/.work.$$.in\"; adgod_bout=\"$ADGOD_INDEX_DIR/.work.$$.out\"; "
@@ -456,14 +476,13 @@ public final class Cleaner {
             + "adgod_read_var() { adgod_rv=''; adgod_rs=0; while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do "
             + "if [ \"$adgod_rs\" = 0 ]; then adgod_rv=$adgod_rl; adgod_rs=1; else adgod_rv=\"$adgod_rv\n$adgod_rl\"; fi; done < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }\n"
             + "adgod_decode_path() {\n"
+            + "    adgod_b64_canon \"$1\" || return 1\n"
             + "    adgod_din=\"$ADGOD_INDEX_DIR/.work.$$.dec\"\n"
             + "    if printf '%s' \"$1\" > \"$adgod_din\" 2>/dev/null; then "
             + "adgod_dout=\"$ADGOD_INDEX_DIR/.work.$$.dec.out\"; base64 -d < \"$adgod_din\" > \"$adgod_dout\" 2>/dev/null; printf '.' >> \"$adgod_dout\"; "
             + "adgod_read_var \"$adgod_dout\"; ADGOD_DECODED=${ADGOD_READ_RESULT%.}; "
             + "else ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null; printf '.'); ADGOD_DECODED=${ADGOD_DECODED%.}; fi\n"
-            + "    [ -n \"$ADGOD_DECODED\" ] || return 1\n"
-            + "    adgod_b64_fill \"$ADGOD_DECODED\" || return 1\n"
-            + "    [ \"$ADGOD_B64_RESULT\" = \"$1\" ]\n"
+            + "    [ -n \"$ADGOD_DECODED\" ]\n"
             + "}\n"
             + "adgod_root_for_path() {\n"
             + "    case \"$1\" in\n"
@@ -620,7 +639,7 @@ public final class Cleaner {
             + "                if ! adgod_path_present \"$dest\"; then echo \"跳过（回收站对象不存在）$adgod_name\" >&2\n"
             + "                elif [ \"$adgod_mode\" = restore ]; then\n"
             + "                    if adgod_path_present \"$orig\"; then echo \"跳过（原位置已有文件）$adgod_name\"\n"
-            + "                    elif adgod_parent_safe \"$orig\" && mkdir -p \"${orig%/*}\" 2>/dev/null && adgod_parent_safe \"$orig\" && mv -n \"$dest\" \"$orig\" 2>/dev/null && ! adgod_path_present \"$dest\" && adgod_path_present \"$orig\"; then\n"
+            + "                    elif adgod_parent_safe \"$orig\" && { [ -d \"${orig%/*}\" ] || mkdir -p \"${orig%/*}\" 2>/dev/null; } && adgod_parent_safe \"$orig\" && mv -n \"$dest\" \"$orig\" 2>/dev/null && ! adgod_path_present \"$dest\" && adgod_path_present \"$orig\"; then\n"
             + "                        n=$((n+1)); adgod_keep=0; echo \"已恢复 $adgod_name\"\n"
             + "                    else adgod_failure=1; echo \"恢复失败，索引已保留 $adgod_name\" >&2; fi\n"
             + "                else\n"
@@ -1695,7 +1714,7 @@ public final class Cleaner {
     }
 
     private static String selectionProtocolFunctions() {
-        return "ADGOD_CR='\r'; adgod_read_var() { adgod_rv=''; adgod_rs=0; while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do "
+        return "ADGOD_CR='\r'; " + base64CanonFunction() + "adgod_read_var() { adgod_rv=''; adgod_rs=0; while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do "
             + "if [ \"$adgod_rs\" = 0 ]; then adgod_rv=$adgod_rl; adgod_rs=1; else adgod_rv=\"$adgod_rv\n$adgod_rl\"; fi; done < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }; "
             + "adgod_b64_enc_fill() { ADGOD_B64_RESULT=''; adgod_sw=${ADGOD_SEL_WORK:-$$}; "
             + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && printf '%s' \"$1\" > \"$ADGOD_SEL_TMP/.b64.$adgod_sw.in\" 2>/dev/null; then "
@@ -1708,12 +1727,12 @@ public final class Cleaner {
             + "ADGOD_B64_RESULT=$adgod_encoded; }; "
             + "adgod_b64_enc() { adgod_b64_enc_fill \"$1\" || return 1; printf '%s' \"$ADGOD_B64_RESULT\"; }; "
             + "adgod_emit_item() { adgod_b64_enc_fill \"$2\" || return 1; adgod_encoded=$ADGOD_B64_RESULT; [ -n \"$adgod_encoded\" ] || return 1; printf 'ADGOD_ITEM_B64\\t%s\\t%s\\n' \"$1\" \"$adgod_encoded\"; }; "
-            + "adgod_decode_item() { [ -n \"$1\" ] || return 1; adgod_sw=${ADGOD_SEL_WORK:-$$}; "
+            + "adgod_decode_item() { adgod_b64_canon \"$1\" || return 1; adgod_sw=${ADGOD_SEL_WORK:-$$}; "
             + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && printf '%s' \"$1\" > \"$ADGOD_SEL_TMP/.dec.$adgod_sw.in\" 2>/dev/null; then "
             + "adgod_sdin=\"$ADGOD_SEL_TMP/.dec.$adgod_sw.in\"; adgod_sdout=\"$ADGOD_SEL_TMP/.dec.$adgod_sw.out\"; "
             + "base64 -d < \"$adgod_sdin\" > \"$adgod_sdout\" 2>/dev/null; printf '.' >> \"$adgod_sdout\"; adgod_read_var \"$adgod_sdout\"; ADGOD_DECODED=${ADGOD_READ_RESULT%.}; "
             + "else ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null; printf '.'); fi; "
-            + "ADGOD_DECODED=${ADGOD_DECODED%.}; [ -n \"$ADGOD_DECODED\" ] || return 1; adgod_b64_enc_fill \"$ADGOD_DECODED\" || return 1; [ \"$ADGOD_B64_RESULT\" = \"$1\" ]; }; ";
+            + "ADGOD_DECODED=${ADGOD_DECODED%.}; [ -n \"$ADGOD_DECODED\" ]; }; ";
     }
 
     private static String selectionTmpInit() {
