@@ -7,6 +7,7 @@ tree, syntax-check with `sh -n`, and run it with instrumented host tools.
 """
 import base64
 import os
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -1657,6 +1658,26 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=0|0", result.stdout)
         du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
         self.assertEqual(len(du_calls), 2, du_calls)
+
+    def test_brokenlink_accumulates_across_xargs_batches_and_caps_display(self):
+        for i in range(55):
+            (self.sd / f"broken_{i:02d}").symlink_to(self.sd / f"missing_{i:02d}")
+        ok = self.sd / "real_file"
+        ok.write_bytes(b"x")
+        (self.sd / "good_link").symlink_to(ok)
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        real = shutil.which("xargs")
+        (bindir / "xargs").write_text(
+            "#!/bin/sh\nexec " + shlex.quote(real) + ' -n 2 "$@"\n')
+        (bindir / "xargs").chmod(0o755)
+        result = self.run_script(self.export("script", "brokenlink"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("共 55 个失效链接", result.stdout)
+        self.assertIn("STAT=55|0", result.stdout)
+        shown = [l for l in result.stdout.splitlines() if l.startswith("失效链接: ")]
+        self.assertEqual(len(shown), 50, shown)
+        self.assertNotIn("good_link", result.stdout)
 
     def test_brokenlink_counts_only_missing_targets(self):
         broken = self.sd / "broken_link"

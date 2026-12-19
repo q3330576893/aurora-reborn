@@ -1574,11 +1574,17 @@ public final class Cleaner {
     }
 
     private static String brokenLinkScan() {
+        // xargs 可能分成多批：每批从上一次的计数文件继续累计，显示上限 50 为全局上限；
+        // 直接用 read 读取计数文件，省掉 cat 子进程，计数口径与单批一致。
         return head("失效链接扫描") + tmpInit()
             + "find '" + SD + "' -type l -print0 2>/dev/null > \"$L\"; "
-            + "xargs -0 sh -c 'out=$1; shift; n=0; for f in \"$@\"; do [ -e \"$f\" ] && continue; "
-            + "n=$((n+1)); [ \"$n\" -le 50 ] && printf \"失效链接: %s\\n\" \"$f\"; done; echo \"$n\" > \"$out\" ' sh \"$T/n\" < \"$L\" 2>/dev/null; "
-            + "n=$(cat \"$T/n\" 2>/dev/null); case \"$n\" in ''|*[!0-9]*) n=0;; esac; "
+            + "xargs -0 sh -c 'out=$1; shift; n=0; [ -f \"$out\" ] && read -r n < \"$out\" 2>/dev/null; "
+            + "[ -n \"$n\" ] || n=0; case \"$n\" in *[!0-9]*) n=0;; esac; "
+            + "for f in \"$@\"; do [ -e \"$f\" ] && continue; "
+            + "n=$((n+1)); [ \"$n\" -le 50 ] && printf \"失效链接: %s\\n\" \"$f\"; done; "
+            + "echo \"$n\" > \"$out\" ' sh \"$T/n\" < \"$L\" 2>/dev/null; "
+            + "n=0; [ -f \"$T/n\" ] && read -r n < \"$T/n\" 2>/dev/null; "
+            + "case \"$n\" in ''|*[!0-9]*) n=0;; esac; "
             + "rm -rf \"$T\"; echo \"共 $n 个失效链接（点「处理」勾选删除）\"; echo \"STAT=$n|0\"";
     }
 

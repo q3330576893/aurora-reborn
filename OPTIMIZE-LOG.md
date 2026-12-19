@@ -3883,3 +3883,17 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 153 轮（2026-12-19）— 主题 A：失效链接扫描跨批次累计计数并去掉 cat
+
+### 改动
+
+1. **`brokenLinkScan` worker 跨 xargs 批次累计**
+   - 原先每个 xargs worker 从 0 开始计数并直接覆盖 `$T/n`；输入较多被 xargs 分多批时，最终只保留最后一批数量，且显示上限 50 变成每批各 50。
+   - 改为 worker 启动时用 `read` 从计数文件继续累计，每批写回总数；展示上限按全局计数判断；外层最后读取计数文件也改用 `read`，去掉 `cat` 子进程。单批行为与输出格式不变。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过（含强制 `xargs -n 2` 的 55 条失效链接跨批累计、全局仅显示 50 条、有效链接排除）。
+- 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
+- `git diff --check` 通过。未做真机 Android shell 验证。
