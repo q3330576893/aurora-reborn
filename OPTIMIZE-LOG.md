@@ -7324,3 +7324,15 @@
 - `tools/test_core_logic.py` 60 tests OK。
 - `tools/test_security_safety.py` 12 tests OK。
 - `git diff --check` 通过。
+
+## 第 289 轮（2026-12-19）— 主题 E：Android/data 前缀常量化
+
+### 改动
+
+- `Cleaner` 新增 `ANDROID_DATA_PREFIX` 常量，`isAndroidDataCacheRoot` 不再每次拼接 `SD + "/Android/data/"`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

@@ -63,6 +63,7 @@ public final class Cleaner {
     };
 
     private static final String SD = "/storage/emulated/0";
+    private static final String ANDROID_DATA_PREFIX = SD + "/Android/data/";
     private static final Pattern STAT_PATTERN =
             Pattern.compile("(?m)^[ \\t]*(?:STAT|EST)=([0-9]+)\\|([0-9]+)[ \\t\\r]*$");
 
@@ -1218,8 +1219,8 @@ public final class Cleaner {
 
     /** 路径是否落在 Android/data 的专用 cache / files/cache 子树内。 */
     private static boolean isAndroidDataCacheRoot(String p) {
-        String prefix = SD + "/Android/data/";
-        if (!p.startsWith(prefix)) return false;
+        if (!p.startsWith(ANDROID_DATA_PREFIX)) return false;
+        String prefix = ANDROID_DATA_PREFIX;
         int relStart = prefix.length();
         int slash = p.indexOf('/', relStart);
         if (slash <= relStart) return false;
