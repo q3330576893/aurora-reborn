@@ -1084,16 +1084,21 @@ public final class Cleaner {
         if (white.isEmpty()) {
             sb.append("ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; ");
         } else {
-            sb.append(": > \"$T/white\"; ");
+            StringBuilder whiteLines = new StringBuilder();
             for (String w : white) {
                 if (w.startsWith("/") && w.indexOf('\0') < 0) {
-                    sb.append("printf '%s\\n' ").append(q(w)).append(" >> \"$T/white\"; ");
+                    whiteLines.append(' ').append(q(w));
                 }
             }
-            sb.append(": > \"$T/white.lc\"; while IFS= read -r adgod_w; do [ -n \"$adgod_w\" ] || continue; ");
-            sb.append("case \"$adgod_w\" in *[[:upper:]]*) adgod_wl=$(printf \"%s.\" \"$adgod_w\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wl=${adgod_wl%.};; *) adgod_wl=$adgod_w;; esac; printf \"%s\\n\" \"$adgod_wl\" >> \"$T/white.lc\"; ");
+            if (whiteLines.length() > 0) {
+                sb.append("printf '%s\\n'").append(whiteLines).append(" > \"$T/white\"; ");
+            } else {
+                sb.append(": > \"$T/white\"; ");
+            }
+            sb.append(": > \"$T/white.lc\"; exec 6>> \"$T/white.lc\"; while IFS= read -r adgod_w; do [ -n \"$adgod_w\" ] || continue; ");
+            sb.append("case \"$adgod_w\" in *[[:upper:]]*) adgod_wl=$(printf \"%s.\" \"$adgod_w\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wl=${adgod_wl%.};; *) adgod_wl=$adgod_w;; esac; printf \"%s\\n\" \"$adgod_wl\" >&6; ");
             sb.append("adgod_wc=$(readlink -f \"$adgod_w\" 2>/dev/null && printf \".\"); if [ -n \"$adgod_wc\" ]; then adgod_wc=${adgod_wc%.}; adgod_wc=${adgod_wc%?}; else adgod_wc=$adgod_w; fi; ");
-            sb.append("case \"$adgod_wc\" in *[[:upper:]]*) adgod_wc=$(printf \"%s.\" \"$adgod_wc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wc=${adgod_wc%.};; esac; [ \"$adgod_wc\" = \"$adgod_wl\" ] || printf \"%s\\n\" \"$adgod_wc\" >> \"$T/white.lc\"; done < \"$T/white\"; ");
+            sb.append("case \"$adgod_wc\" in *[[:upper:]]*) adgod_wc=$(printf \"%s.\" \"$adgod_wc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wc=${adgod_wc%.};; esac; [ \"$adgod_wc\" = \"$adgod_wl\" ] || printf \"%s\\n\" \"$adgod_wc\" >&6; done < \"$T/white\"; exec 6>&-; ");
             sb.append("ADGOD_WHITE_LIST=\"$T/white\"; ADGOD_WHITE_NORM=\"$T/white.lc\"; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; ");
         }
         // 全部根合并为一次 find 的多个路径参数（SD Maid SystemCrawler：共享区域只走一遍）：

@@ -3484,5 +3484,31 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=0|0", result.stdout)
 
 
+    def test_round236_whitelist_prepare_writes_files_with_one_printf_and_fd(self):
+        self.write_cfg("config.md", "回收站=0\n")
+        self.write_cfg("whitelist.md",
+                       "/storage/emulated/0/Keep\n"
+                       "/storage/emulated/0/.thumbnails/Bulk/Keep.TMP\n")
+        script = self.export("script", "trash1")
+        self.assertIn("printf '%s\\n' '/storage/emulated/0/Keep' "
+                      "'/storage/emulated/0/.thumbnails/Bulk/Keep.TMP' > \"$T/white\";", script)
+        self.assertNotIn('>> "$T/white";', script)
+        self.assertIn('exec 6>> "$T/white.lc"; while IFS= read -r adgod_w;', script)
+        self.assertIn('printf "%s\\n" "$adgod_wl" >&6;', script)
+        self.assertIn('printf "%s\\n" "$adgod_wc" >&6; done < "$T/white"; exec 6>&-;', script)
+        self.assertEqual(script.count('>> "$T/white.lc"'), 1, script)
+        bulk = self.sd / ".thumbnails" / "Bulk"
+        bulk.mkdir(parents=True)
+        keep = bulk / "keep.tmp"
+        keep.write_bytes(b"k")
+        gone = bulk / "gone.tmp"
+        gone.write_bytes(b"g")
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|1", result.stdout)
+        self.assertTrue(keep.exists())
+        self.assertFalse(gone.exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -6185,3 +6185,26 @@
 ### 后续
 
 - 第 236 轮候选：白名单准备阶段 `$T/white`/`$T/white.lc` 逐项追加复用 FD、回收站索引逐条追加（需处理回退重写）、或 `MainActivity` 剩余格式化。
+
+## 第 236 轮（2026-12-19）— 主题 Cleaner：白名单准备文件改用单次 printf 与追加 FD
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- 规则清理脚本准备白名单时，Java 生成阶段为每条白名单各生成一条 `printf '%s\n' <path> >> "$T/white"` 语句；随后 shell 循环再对每条/每个 realpath 变体用 `>> "$T/white.lc"` 追加小写化结果。白名单条目多时产生大量 open/close。两个阶段都可用单次 printf / 持久追加 FD（6 号此阶段空闲）收敛。
+
+### 改动
+
+- `Cleaner.java` 规则脚本白名单准备：
+  - Java 收集所有合格白名单条目后生成单条 `printf '%s\n' <q(w1)> <q(w2)> ... > "$T/white"`（无合格条目时保持 `: > "$T/white"`，避免 printf 空参数产生空行）。
+  - 小写化循环预开 `exec 6>> "$T/white.lc"`，两处写入改 `>&6`，循环结束 `exec 6>&-`；去掉每条 `>> "$T/white.lc"`。
+- 测试 `tools/test_cleanup_perf.py` 新增 round236：静态断言单条 printf 预热 `$T/white`、FD 6 打开/写入/关闭且 `>> "$T/white.lc"` 仅剩 exec 一处；含大写白名单条目的保护行为回归（keep 保留、gone 删除、`STAT=1|1`）。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 141、core_logic 56、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 237 轮候选：回收站索引逐条追加（`adgod_index_append_locked` / `adgod_trash_move_locked_b64`，需处理回退重写索引失效）、`adgod_index_drop_record_locked` 重写 FD、或 `MainActivity` 剩余格式化。
