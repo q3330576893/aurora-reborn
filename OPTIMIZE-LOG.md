@@ -6073,3 +6073,26 @@
 ### 后续
 
 - 第 231 轮候选：`adgod_fc` realpath 路径的小写化同样复用目录缓存、`adgod_parse_index_line` 解码临时文件复用、或 `MainActivity` 剩余格式化。
+
+## 第 231 轮（2026-12-19）— 主题 Cleaner：白名单 realpath 路径小写化复用目录缓存
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- round230 后词法路径已按目录缓存小写；但白名单比较还要用解析链接后的 `adgod_fc`，现有实现当 `adgod_fc != f`（存在符号链接父目录或大小写差异）时对整个 `adgod_fc` 再 fork 一次 `tr`。realpath 目录同样按目录缓存（`ADGOD_WDIR_REAL`），其小写结果可一并缓存，符号链接目录下每个文件无需再整路径 `tr`。
+
+### 改动
+
+- `Cleaner.java` `WHITE_SKIP_CASE`：
+  - realpath 目录缓存新增 `ADGOD_WDIR_REAL_LC`（目录小写值）；若 realpath 目录与原目录字面相同则直接复用已算出的 `adgod_fpd`，不重复 `tr`。
+  - 当 `adgod_fc` 由缓存 real 目录 + 文件名拼出时，同时生成 `adgod_fcl="$adgod_fc_dl/$adgod_fbn"`；最终判断改为 `fc==f` 用 `adgod_fp`，否则若 `adgod_fcl` 非空直接用小写缓存值，最后才回退整路径 `tr`。
+- 测试 `tools/test_cleanup_perf.py` 新增 round231：从导出脚本提取真实 `WHITE_SKIP_CASE` 片段，在符号链接父目录 + 大写真实目录（`linkdir -> RealDir`）下验证 3 个文件全部被小写白名单保护且整段仅 1 次 `tr`（旧写法 3 次）；静态断言 `ADGOD_WDIR_REAL_LC`/`adgod_fcl` 分支存在。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 137、core_logic 55、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 232 轮候选：`adgod_parse_index_line`/`adgod_decode_path` 临时解码文件复用减少 open/close、`adgod_index_key`/`adgod_pair_b64` 其它热点、或 `MainActivity` 剩余格式化。

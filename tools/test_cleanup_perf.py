@@ -3367,5 +3367,46 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertLessEqual(len(tr_calls), 8, tr_calls)
 
 
+    def test_round231_whitelist_caches_lowercase_real_directory(self):
+        script = self.export("script", "trash1")
+        start = 'if [ -n "$ADGOD_WHITE_LIST" ]; then [ -r "$ADGOD_WHITE_LIST" ] || continue; '
+        end = '[ "$adgod_ws" = 1 ] && continue; fi; '
+        i = script.index(start)
+        j = script.index(end, i) + len(end)
+        snippet = script[i:j].replace("'\\''", "'")
+        self.assertIn("ADGOD_WDIR_REAL_LC", snippet)
+        self.assertIn("adgod_fcl", snippet)
+        self.assertIn('elif [ -n "$adgod_fcl" ]; then adgod_fc=$adgod_fcl;', snippet)
+        real = self.sd / "RealDir"
+        real.mkdir()
+        link = self.sd / "linkdir"
+        link.symlink_to(real)
+        names = ["file1.tmp", "file2.tmp", "file3.tmp"]
+        for name in names:
+            (real / name).write_bytes(b"w")
+        wl = self.root / "wl.txt"
+        wl_text = "".join(str(real / n).lower() + "\n" for n in names)
+        wl.write_text(wl_text)
+        wn = self.root / "wl.norm.txt"
+        wn.write_text(wl_text)
+        paths = [str(link / n) for n in names]
+        harness = (
+            "ADGOD_LF='" + chr(10) + "'\n"
+            f"ADGOD_WHITE_LIST={wl}\n"
+            f"ADGOD_WHITE_NORM={wn}\n"
+            "adgod_wmode=''; adgod_wvar=''\n"
+            "for f in " + " ".join("'" + p + "'" for p in paths) + "; do\n"
+            + snippet
+            + "echo \"ALLOW:$f\"\n"
+            "done\n"
+        )
+        bindir, log = self.wrappers("tr")
+        result = self.run_script(harness, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "", result.stdout)
+        tr_calls = [l for l in log.read_text().splitlines() if l.startswith("tr ")]
+        self.assertEqual(len(tr_calls), 1, tr_calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
