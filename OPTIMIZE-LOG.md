@@ -7573,3 +7573,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 312 轮（2026-12-19）— 主题 E：readList 返回值避免 substring+trim 双分配
+
+### 改动
+
+- `Cleaner.readList`：值与 `-` 前缀处理改为 `trimSubstring`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

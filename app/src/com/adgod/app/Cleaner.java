@@ -1866,11 +1866,11 @@ public final class Cleaner {
             if (first == '#' || first == '=') continue;
             int eq = s.indexOf('=');
             if (eq > 0 && (trimmedKeyEquals(s, eq, "开启") || trimmedKeyEquals(s, eq, "开关"))) {
-                String v = s.substring(eq + 1).trim();
+                String v = trimSubstring(s, eq + 1, s.length());
                 if (!"1".equals(v)) break;
                 continue;
             }
-            if (first == '-') s = s.substring(1).trim();
+            if (first == '-') s = trimSubstring(s, 1, s.length());
             if (s.length() > 0) l.add(s);
         }
         return l;
