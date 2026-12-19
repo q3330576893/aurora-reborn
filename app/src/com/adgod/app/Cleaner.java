@@ -2450,7 +2450,12 @@ public final class Cleaner {
             if (segLen == 0) return true;
             if (segLen == 1 && path.charAt(start) == '.') return true;
             if (segLen == 2 && path.charAt(start) == '.' && path.charAt(start + 1) == '.') return true;
-            if (segLen == 12 && path.startsWith(".adgod-trash", start)) return true;
+            if (segLen == 12 && path.charAt(start) == '.' && path.charAt(start + 1) == 'a'
+                    && path.charAt(start + 2) == 'd' && path.charAt(start + 3) == 'g'
+                    && path.charAt(start + 4) == 'o' && path.charAt(start + 5) == 'd'
+                    && path.charAt(start + 6) == '-' && path.charAt(start + 7) == 't'
+                    && path.charAt(start + 8) == 'r' && path.charAt(start + 9) == 'a'
+                    && path.charAt(start + 10) == 's' && path.charAt(start + 11) == 'h') return true;
             if (end == len) break;
             start = end + 1;
         }
