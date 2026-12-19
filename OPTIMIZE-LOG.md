@@ -6027,3 +6027,26 @@
 ### 后续
 
 - 第 229 轮候选：`adgod_rm_list` estimate worker 其它热点、`adgod_parse_index_line`/`adgod_decode_path` 临时文件复用、或 `MainActivity` 剩余格式化。
+
+## 第 229 轮（2026-12-19）— 主题 Cleaner：疑似残留扫描与勾选复用追加 FD 写目录清单
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `corpseScan` 与 `scanListScript` 的 corpse 分支逐个遍历 `Android/data`、`Android/obb`、`/data/data` 一级目录，每命中一个疑似残留目录就 `printf ... >> "$T/found"` / `>> "$T/dirs"` 追加一次，目录多时产生 N 次 open/close；该阶段 6 号 FD 空闲（4/5 号只用于后面的 mt/szs 读取）。
+
+### 改动
+
+- `Cleaner.java`：
+  - `corpseScan`：`$T/found` 创建后 `exec 6>> "$T/found"`，循环写入改 `>&6`，双层循环结束 `exec 6>&-`（后续读取前关闭）。
+  - `scanListScript` corpse 分支：`$T/dirs` 创建后 `exec 6>> "$T/dirs"`，写入改 `>&6`，循环结束 `exec 6>&-` 再交给 xargs worker。
+- 测试 `tools/test_cleanup_perf.py` 新增 round229：静态断言两处 FD 6 打开/写入/关闭与旧 `>> ... || exit 1` 写法移除；`_corpse_fixture` 报告仍识别 3 处残留，scanlist corpse 成功标记且 3 个候选路径不变。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 135、core_logic 55、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 230 轮候选：白名单路径小写化缓存（当前每个含大写路径每文件 fork 一次 `tr`）、`adgod_rig_list` 等其它热点、或 `MainActivity` 剩余格式化。

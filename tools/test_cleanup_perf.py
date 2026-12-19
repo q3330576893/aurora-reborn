@@ -3318,5 +3318,26 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertEqual((bulk / name).read_bytes(), b"pair")
 
 
+    def test_round229_corpse_scans_reuse_append_fd_for_found_lists(self):
+        bindir, log = self._corpse_fixture()
+        script = self.export("script", "corpse")
+        scanlist = self.export("scanlist", "corpse")
+        self.assertIn('exec 6>> "$T/found";', script)
+        self.assertIn('printf \'%s\\n\' "$d" >&6 || exit 1; done; done; exec 6>&-;', script)
+        self.assertNotIn('>> "$T/found" ||', script)
+        self.assertIn('exec 6>> "$T/dirs";', scanlist)
+        self.assertIn('printf \'%s\\n\' "$f" >&6 || exit 1; done; done; exec 6>&-;', scanlist)
+        self.assertNotIn('>> "$T/dirs" ||', scanlist)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("疑似残留 3 处", result.stdout)
+        result = self.run_script(scanlist, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        expected = {str(self.sd / "Android" / "data" / n)
+                    for n in ("com.stale.one", "com.stale.two", "a.b")}
+        self.assertEqual(self.parse_scan_items(result.stdout), expected)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
