@@ -2205,7 +2205,7 @@ public final class Cleaner {
     private static String emptyDirScript() {
         // 一次 find 收集初始空目录，删除时在子壳里逐级 rmdir 父目录：
         // 同级兄弟删除完后最后一个成功上爬，等价于旧多轮 rmdir，但不再重扫全存储。
-        String worker = "adgod_edn=0; for adgod_ed in \"$@\"; do adgod_cur=$adgod_ed; "
+        String worker = rmDeadlineGuardSh() + "adgod_edn=0; for adgod_ed in \"$@\"; do adgod_cur=$adgod_ed; "
             + "while :; do "
             + "case \"$adgod_cur\" in \"$ADGOD_EMPTY_ROOT\"/*/*) ;; *) break;; esac; "
             + "adgod_protected=1; "
@@ -2219,15 +2219,16 @@ public final class Cleaner {
             + "[ \"$adgod_protected\" = 0 ] || break; "
             + "rmdir \"$adgod_cur\" 2>/dev/null || break; adgod_edn=$((adgod_edn+1)); adgod_cur=${adgod_cur%/*}; "
             + "done; done; if [ \"$adgod_edn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_edn\"; fi";
-        return head("空文件夹深度清理") + tmpInit() + "d2=0; "
+        return head("空文件夹深度清理") + tmpInit() + deadlineInit(180) + "d2=0; "
             + "ADGOD_EMPTY_ROOT=" + q(SD) + "; export ADGOD_EMPTY_ROOT; "
-            + "find '" + SD + "' -depth -mindepth 2 -type d -empty "
+            + "adgod_timeout 60 find '" + SD + "' -depth -mindepth 2 -type d -empty "
             + "! -path '*/.adgod-trash*' ! -path " + q(SD + "/Android") + " ! -path " + q(SD + "/Android/*") + " "
             + "! -path '*/DCIM*' ! -path '*/Pictures*' "
             + "! -path '*/Movies*' ! -path '*/Music*' -print0 2>/dev/null > \"$L2\"; "
             + "if [ \"$ADGOD_EST\" = 1 ]; then adgod_rmdir_list \"$L2\"; c=$ADGOD_LIST_COUNT; "
-            + "else xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$L2\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; fi; "
+            + "else ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$L2\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; fi; "
             + "d2=$((d2+c)); "
+            + "if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
             + "rm -rf \"$T\"; echo \"删除空文件夹 $d2 个\"; echo \"STAT=$d2|0\"";
     }
 

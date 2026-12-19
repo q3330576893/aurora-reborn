@@ -6935,3 +6935,24 @@
 ### 后续
 
 - 第 265 轮候选：`scanListScript`（分析/勾选扫描）大目录超时与增量输出；或给 `adgod_rmdir_list`/`adgod_mv_list` 也加上预算守卫与 PARTIAL 进度，使 emptydir/guilei/mover 同样具备超时前部分结果能力。
+
+## 第 265 轮（2026-12-19）— 主题 Cleaner：空文件夹深度清理加预算守卫与超时 find
+
+### 调研
+
+- 本轮未引入外部代码，继续处理超时同源路径：`emptyDirScript()`（timeout 240s）对整棵 `/storage/emulated/0` 做一次无超时 `find -depth -type d -empty`，大存储/慢 FUSE 下可能长时间无输出；后续 xargs rmdir worker 也无预算守卫，可能持续运行到外层超时 -99。
+- 复用 round261 `deadlineInit` + `rmDeadlineGuardSh`：给 emptydir 建立 180s 预算，find 加 60s 超时，worker 批前检查预算/stop 文件，到期快速跳过并输出部分统计与提示。
+
+### 改动
+
+- `Cleaner.java` `emptyDirScript`：head/tmpInit 后增加 `deadlineInit(180)`；整存储空目录 find 包 `adgod_timeout 60`；真实执行分支的 xargs 传入 `ADGOD_RM_TMP="$T"` 并在 worker 头部加入 `rmDeadlineGuardSh()`，到期批次直接退出；收尾检测 `$T/stop` 输出“已达单次时间预算，已返回部分结果，剩余项目下次继续”提示（统计仅计已处理批次），预估分支不变。
+- `tools/test_cleanup_perf.py` 新增 round265：静态断言 emptydir 含 `ADGOD_DEADLINE`、`adgod_timeout 60 find`、`ADGOD_RM_TMP="$T" xargs` 与预算提示；用假时钟令预算过期运行，断言退出码 0、预算提示、`STAT=0|0`、空目录保留；随后正常时钟再跑，断言 `STAT=3|0` 且父目录链清除，保持既有保护语义（原 emptydir 测试全部继续通过）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 172、core_logic 60、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 266 轮候选：给 `adgod_rmdir_list` / `adgod_mv_list` 也接入预算守卫与 PARTIAL 进度（覆盖 empty/trash1 空目录、guilei/mover 大批量移动），并评估 `scanListScript` 分析扫描的超时前部分结果。

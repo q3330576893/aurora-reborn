@@ -5039,5 +5039,28 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue((cache / "f.tmp").exists())
 
 
+    def test_round265_emptydir_bounds_find_and_deadline_skips_workers(self):
+        script = self.export("script", "emptydir")
+        self.assertIn("ADGOD_DEADLINE", script)
+        self.assertIn("adgod_timeout 60 find", script)
+        self.assertIn("ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c", script)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", script)
+
+        parent = self.sd / "Download" / "parent"
+        (parent / "one").mkdir(parents=True)
+        (parent / "two").mkdir()
+        bindir, _log = self._incrementing_date_wrapper(start=1000, step=200)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", result.stdout)
+        self.assertIn("STAT=0|0", result.stdout)
+        self.assertTrue((parent / "one").exists())
+        self.assertTrue((parent / "two").exists())
+        result2 = self.run_script(script)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        self.assertIn("STAT=3|0", result2.stdout)
+        self.assertFalse(parent.exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
