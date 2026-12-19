@@ -4221,3 +4221,27 @@
 ### 后续
 
 - 下一轮转 UI/玻璃或安全/测试主题；清理引擎可继续关注回收站移入每项两次 base64 与剩余逐项外部命令。
+
+## 第 153 轮（2026-12-19）— 主题 D：日志预览手势协程常驻、等宽样式缓存
+
+### 调研
+
+- 本轮按老大要求多开 5 路子代理（openminds gpt-6.1-sol，reasoning max，调研/审查/测试/UI/电池切片，脚本 `subagents/round153/launch.sh`），但上游 gpt-6.1-sol 当日配额仍为 403（gpt-6.3-astra 余额也用尽、omniai 超时、xingchi 客户端 403），无有效子代理产出，本轮由主代理完成并记录探测日志。
+- 审阅 `LogText`：日志运行期间每追加一行 `text` 就变化，`pointerInput(text)` 会取消并重启点击手势检测协程；`remember(text)` 每次都重建 `TextLayoutResult` 状态；`MochiTheme.textStyles.footnote.copy(...)` 每次重组新建等宽样式对象。
+
+### 改动
+
+- `MainActivity.kt`：
+  - `LogText` 用 `rememberUpdatedState(text)` 保存最新文本，手势改为 `pointerInput(Unit)` 常驻，点击命中时读取 `latestText`，日志追加不再重启手势协程。
+  - `layout` 状态改为 `remember { mutableStateOf<TextLayoutResult?>(null) }`，不再随 text 变化重建状态对象。
+  - 缓存等宽日志样式：`val baseStyle = MochiTheme.textStyles.footnote`，`val logStyle = remember(baseStyle) { baseStyle.copy(fontFamily = Monospace, lineHeight = 17.sp, color = ...) }`；补 `rememberUpdatedState` 导入。
+- `tools/test_ui_details.py` 新增 round153 回归：断言 `rememberUpdatedState(text)`、`pointerInput(Unit)`（无 `pointerInput(text)`）、布局状态无 text 键、等宽样式 remember 缓存与 `style = logStyle`。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（ui_details 84、core_logic 39、cleanup_perf 83、security 10、trash_legacy 12 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 154 轮转清理引擎/性能主题（关注回收站移入每项两次 base64、恢复路径每项 mv 等），之后继续 UI/安全轮换。

@@ -2485,5 +2485,19 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("currentOnSelect(index)", dock)
 
 
+    def test_round153_log_text_keeps_gesture_and_caches_style(self):
+        main = MAIN.read_text()
+        log_text = extract_fun_body(main, "LogText")
+        self.assertIn("val latestText by rememberUpdatedState(text)", log_text)
+        self.assertIn("pointerInput(Unit)", log_text)
+        self.assertNotIn("pointerInput(text)", log_text)
+        self.assertIn("var layout by remember { mutableStateOf<TextLayoutResult?>(null) }", log_text)
+        self.assertIn("val baseStyle = MochiTheme.textStyles.footnote", log_text)
+        self.assertIn("val logStyle = remember(baseStyle) {", log_text)
+        self.assertIn("style = logStyle", log_text)
+        self.assertNotIn("MochiTheme.textStyles.footnote.copy(", log_text)
+        self.assertIn("val current = latestText", log_text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

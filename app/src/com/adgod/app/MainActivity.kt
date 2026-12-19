@@ -76,6 +76,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
@@ -2120,26 +2121,34 @@ private fun annotatedLog(body: String) = buildAnnotatedString {
 // 保持滚动正文为单个布局节点，不为每条路径创建可点击子布局。点击按实际折行后的字形命中。
 @Composable
 private fun LogText(state: AppState, text: AnnotatedString, modifier: Modifier, fromEnd: Boolean = false) {
-    var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
+    // 日志追加会频繁更新 text：布局结果与最新文本走状态/rememberUpdatedState，
+    // 点击手势协程用 pointerInput(Unit) 常驻，避免每追加一行就重启手势检测。
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val latestText by rememberUpdatedState(text)
+    val baseStyle = MochiTheme.textStyles.footnote
+    val logStyle = remember(baseStyle) {
+        baseStyle.copy(
+            fontFamily = FontFamily.Monospace, lineHeight = 17.sp, color = Color(0xFFD6DBE6))
+    }
     BasicText(
         text = text,
         onTextLayout = { layout = it },
         modifier = modifier.fillMaxWidth().verticalScroll(
             rememberScrollState(), reverseScrolling = fromEnd, overscrollEffect = null)
-            .pointerInput(text) {
+            .pointerInput(Unit) {
                 detectTapGestures { point ->
                     val result = layout ?: return@detectTapGestures
+                    val current = latestText
                     val caret = result.getOffsetForPosition(point)
                     for (i in caret downTo caret - 1) {
-                        if (i !in text.indices || !result.getBoundingBox(i).contains(point)) continue
-                        val link = text.getStringAnnotations("path", i, i + 1).firstOrNull()
+                        if (i !in current.indices || !result.getBoundingBox(i).contains(point)) continue
+                        val link = current.getStringAnnotations("path", i, i + 1).firstOrNull()
                         if (link != null) state.browse(link.item)
                         break
                     }
                 }
             },
-        style = MochiTheme.textStyles.footnote.copy(
-            fontFamily = FontFamily.Monospace, lineHeight = 17.sp, color = Color(0xFFD6DBE6)),
+        style = logStyle,
     )
 }
 
