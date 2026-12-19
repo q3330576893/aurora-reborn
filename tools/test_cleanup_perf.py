@@ -4164,5 +4164,102 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_round251_restore_batches_index_decode_and_restores_in_worker(self):
+        import base64 as _b64
+        import shlex
+        import shutil
+        from test_common import record as _record
+        restore = self.export("trashrestore")
+        for needle in (
+            'adgod_fp_ok=1',
+            'base64 -d < "$adgod_fb64"',
+            'xargs -0 -n 512 "$adgod_self" -c',
+            'adgod_line_count "$adgod_fres"',
+            '.work.$$.fb64',
+            '.work.$$.fres',
+            'adgod_st=0;',
+        ):
+            self.assertIn(needle, restore)
+
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        records = []
+        restored = []
+        for i in range(80):
+            orig_dir = self.sd / "下载" / f"目录 {i % 4}"
+            orig_dir.mkdir(parents=True, exist_ok=True)
+            if i % 20 == 0:
+                orig = orig_dir / f"空格 中文 {i}\t名\n尾.txt"
+            elif i % 20 == 1:
+                orig = orig_dir / (("长" * (40 + i % 7)) + ".bin")
+            else:
+                orig = orig_dir / f"file {i}.txt"
+            dest = trash / f"obj{i}"
+            payload = b"p-%d" % i
+            dest.write_bytes(payload)
+            records.append(_record(dest, orig))
+            restored.append((dest, orig, payload))
+        missing_dest = trash / "missing"
+        missing_orig = self.sd / "missing-target.txt"
+        missing_rec = _record(missing_dest, missing_orig)
+        records.append(missing_rec)
+        conflict_dest = trash / "conflict"
+        conflict_orig = self.sd / "conflict.txt"
+        conflict_dest.write_bytes(b"recycled")
+        conflict_orig.write_bytes(b"existing")
+        conflict_rec = _record(conflict_dest, conflict_orig)
+        records.append(conflict_rec)
+        escape_dest = trash / "escape"
+        escape_dest.write_bytes(b"escape")
+        escape_orig = str(self.sd) + "/a/../escape.txt"
+        escape_rec = _record(escape_dest, escape_orig)
+        records.append(escape_rec)
+        index.write_text("".join(records), encoding="utf-8")
+        bindir, log = self.wrappers("base64")
+        log.write_text("")
+        result = self.run_script(restore, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=80|0", result.stdout)
+        self.assertEqual(result.stdout.count("已恢复 "), 80)
+        self.assertIn(f"跳过（回收站对象不存在）{missing_orig}", result.stderr)
+        self.assertIn(f"跳过（原位置已有文件）{conflict_orig}", result.stdout)
+        for dest, orig, payload in restored:
+            self.assertFalse(dest.exists())
+            self.assertEqual(orig.read_bytes(), payload)
+        self.assertEqual(conflict_dest.read_bytes(), b"recycled")
+        self.assertEqual(conflict_orig.read_bytes(), b"existing")
+        self.assertTrue(escape_dest.exists())
+        self.assertEqual(index.read_text(encoding="utf-8"), missing_rec + conflict_rec + escape_rec)
+        calls = log.read_text().splitlines()
+        self.assertEqual(sum(1 for l in calls if l.startswith("base64 -d")), 1, calls)
+        self.assertEqual(sum(1 for l in calls if l.startswith("base64 -w 0")), 1, calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 混入旧格式行时整索引回退旧逐条循环，不启用批量解码。
+        mixed = []
+        mixed_targets = []
+        for i in range(40):
+            dest = trash / f"mix{i}"
+            orig = self.sd / f"mix-target-{i}.txt"
+            dest.write_bytes(b"m-%d" % i)
+            mixed.append(_record(dest, orig))
+            mixed_targets.append((dest, orig, b"m-%d" % i))
+        legacy = "legacy-row\n"
+        index.write_text("".join(mixed) + legacy, encoding="utf-8")
+        log.write_text("")
+        result2 = self.run_script(restore, bindir)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        self.assertIn("STAT=40|0", result2.stdout)
+        for dest, orig, payload in mixed_targets:
+            self.assertFalse(dest.exists())
+            self.assertEqual(orig.read_bytes(), payload)
+        self.assertEqual(index.read_text(encoding="utf-8"), legacy)
+        calls2 = log.read_text().splitlines()
+        self.assertEqual(sum(1 for l in calls2 if l.startswith("base64 -d")), 0, calls2)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

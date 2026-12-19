@@ -6563,3 +6563,31 @@
 ### 后续
 
 - 第 251 轮候选：`adgod_consume_index` 恢复/清空批处理仍逐条解码，可评估与列表相同的流式批量解码快路径、或审计回收站索引恢复/mkdir 与 `MainActivity` 剩余格式化热路径。
+
+## 第 251 轮（2026-12-19）— 主题 Cleaner：回收站恢复批处理 Base64 解码与 worker 校验恢复
+
+### 调研
+
+- 本轮未引入外部代码，主代理本地基准 `trashrestore`：500 条 V2 索引分布在 4 个父目录，分别测短文件名与 80 个中文字符长路径。
+- 旧 `adgod_consume_index` 对每条 V2 记录调用两次 `adgod_decode_path`（纯 shell 逐 4 字符解码 + 写 `.work.$$.dec.out` + 读回）再逐条校验恢复。微基准 1000 次 40/100/250 字节路径纯 shell 解码约 0.25/0.63/1.94s，长路径时成为主要 CPU 开销；而外部 `base64 -d` 一次可解完整批字段流。
+- 沿用 round245 回收站列表的快路径协议：规范 Base64 字段剥离 `=` 为 `A` 并追加 `AAAA` 保证每个字段至少 3 个 NUL 分隔，整批 `base64 -d | tr -s '\000' '\000'` 后交给 `xargs -0 -n 512`（256 对）的 worker；worker 内复用 `pair_safe` / `parent_safe` 4 槽缓存做校验、mkdir 与 mv，并按原顺序输出逐项状态。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `restoreWorkerSh()`：接收 NUL 分隔的 `dest/orig` 路径对，逐对执行与原脚本一致的 `pair_safe`、存在性检查、`parent_safe` + 缺失父目录 mkdir、`mv -n` 与恢复后验证，输出 `状态<TAB>清洗后显示名`（1 恢复成功、2 对象缺失、3 原位置冲突、4 恢复失败、0 非法路径静默保留）。
+  - `adgod_consume_index` 在持锁、创建下一索引 FD 后增加恢复批处理快路径：仅当 `mode=restore && all=1` 且索引全部为规范 V2 记录、记录数 >= 32 时，一次扫描生成批量解码流（同时写入 `.work.$$.fb64`），外部 `base64 -d` 解码后通过 `xargs -0 -n 512 sh -c` worker 恢复并把状态写入 `.work.$$.fres`；行数对齐才启用快路径，否则回退原有逐条循环（旧循环与 purge/marks 逻辑保持不动）。
+  - 快路径第二遍按索引顺序读回状态，保持原有 `已恢复`、`跳过（回收站对象不存在）`、`跳过（原位置已有文件）`、`恢复失败，索引已保留` 文案、统计与退出码；未恢复记录原样写回新索引，最后原子替换索引并解锁。
+  - `adgod_cleanup_work` 增加 `.work.$$.fb64` 与 `.work.$$.fres` 清理。
+- `tools/test_cleanup_perf.py` 新增 round251：静态断言批量解码/worker/临时文件；80 条含空格/TAB/换行/中文/长路径恢复 + 缺失对象 + 原位置冲突 + 越界原路径，断言仅 1 次 `base64 -d`、统计/文案/索引保留精确正确、无 `.work.*` 残留；混入旧格式行时回退旧逐条循环且不使用 `base64 -d`。
+- `tools/test_common.py` 的 `TrashShell` 编译夹具补充 `SD` 常量与 `restoreWorkerSh` 提取，保证既有源码级测试可编译。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 155、core_logic 57、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地基准（500 项恢复，3 轮取最好）：短路径 0.902s -> 0.739s（约 -18%）；80 个中文字符长路径 2.165s -> 1.083s（约 -50%，且抖动大幅降低）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 252 轮候选：把 `adgod_consume_index` 的 `delete`（清空/勾选删除）也接入同样的批处理解码快路径，保留现有 purge 批量 du/rm 与失败回退语义；或审计 `adgod_index_drop_record_locked` 迁移/回退路径逐条解码。
