@@ -491,7 +491,7 @@ class CleanupPerfTest(CleanerSandboxTest):
             d.mkdir(parents=True)
             (d / "blob").write_bytes(b"o" * ((1100 + i * 100) * 1024))
             total += int(__import__("subprocess").check_output(["du", "-sk", str(d)]).split()[0]) * 1024
-        bindir, log = self.wrappers("du")
+        bindir, log = self.wrappers("du", "stat")
         bindir.mkdir(exist_ok=True)
         pm = bindir / "pm"
         pm.write_text("#!/bin/sh\necho package:com.new.app\n")
@@ -501,9 +501,13 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn(f"STAT=3|{total}", result.stdout)
         for name in names:
             self.assertIn("疑似残留 " + name, result.stdout)
-        du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
+        calls = log.read_text().splitlines()
+        du_calls = [l for l in calls if l.startswith("du ")]
         # Three candidates go through one xargs batch (<=256 dirs): one du call.
         self.assertEqual(len(du_calls), 1, du_calls)
+        stat_calls = [l for l in calls if l.startswith("stat ")]
+        # Modification times are also collected in one stat batch, not per dir.
+        self.assertEqual(len(stat_calls), 1, stat_calls)
 
     def test_corpse_report_falls_back_when_du_lines_short(self):
         dirs = []

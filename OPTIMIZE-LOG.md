@@ -3558,3 +3558,19 @@
 - `tools/test_security_safety.py` 9 项、`tools/test_core_logic.py` 32 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 59、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android readlink/shell 参数展开兼容性验证。
+
+## 第 134 轮（2026-12-19）— 主题 A：残留报告批量 stat 修改时间
+
+### 改动
+
+1. **`corpseScan` 报告分支把逐目录 `stat -c %y` 合并为一次 `xargs -n 256` 批量调用**
+   - 原先批量 du 后，报告循环仍对每个候选目录执行一次 `stat -c %y` 取最后修改日期。
+   - 改为先 `xargs -n 256 stat -c '%y' 2>/dev/null < corpse_dirs > corpse_mtimes` 批量收集；当 du 行数与 stat 行数都与候选数一致时，用 FD 3/4/5 同步读取三个文件（目录/大小/时间）；任一不一致（超时/不可读）时继续走原逐项 du + 逐项 stat 回退，文案与统计口径不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 的 `test_corpse_report_batches_du_across_candidates` 包装 `stat` 并断言 3 个候选只调用 1 次 stat；回退测试继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_corpse_report_batches_du_across_candidates CleanupPerfTest.test_corpse_report_falls_back_when_du_lines_short CleanupPerfTest.test_corpse_report_du_and_date_parsed_in_shell`：3 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 59、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android stat 多参数输出验证。
