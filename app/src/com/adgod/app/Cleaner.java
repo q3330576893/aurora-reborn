@@ -70,6 +70,10 @@ public final class Cleaner {
     private static final String SD_MUSIC = SD + "/Music";
     private static final String SD_DOWNLOAD = SD + "/Download";
     private static final String SD_DOWNLOAD_TMP = SD + "/Download/.tmp";
+    private static final String SD_DCIM_SCREENSHOTS = SD + "/DCIM/Screenshots";
+    private static final String SD_PICTURES_SCREENSHOTS = SD + "/Pictures/Screenshots";
+    private static final String SD_ANDROID_DATA = SD + "/Android/data";
+    private static final String SD_ANDROID_OBB = SD + "/Android/obb";
     private static final Pattern STAT_PATTERN =
             Pattern.compile("(?m)^[ \\t]*(?:STAT|EST)=([0-9]+)\\|([0-9]+)[ \\t\\r]*$");
 
@@ -1389,8 +1393,8 @@ public final class Cleaner {
         // Android/data 下所有外部 cache（规则垃圾的核心项之一）：两次循环 find 合并为
         // 一次 find 的两个 glob 路径。-mindepth 1 排除名为 cache 的普通文件根，
         // 等价于旧 [ -d ] 过滤（目录根子项深度 ≥1 不受影响）。
-        sb.append("adgod_timeout 20 find ").append(q(SD + "/Android/data")).append("/*/cache ")
-          .append(q(SD + "/Android/data")).append("/*/files/cache ")
+        sb.append("adgod_timeout 20 find ").append(q(SD_ANDROID_DATA)).append("/*/cache ")
+          .append(q(SD_ANDROID_DATA)).append("/*/files/cache ")
           .append("-mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
         if (needsDedupe) {
             sb.append("if [ -s \"$L\" ]; then LC_ALL=C sort -z -u \"$L\" > \"$T/lst.u\" 2>/dev/null ")
@@ -1434,7 +1438,7 @@ public final class Cleaner {
      * 避免全盘遍历 Android/data；可注入 afterFind 做增量处理，设置了 ADGOD_DEADLINE 时在线检查预算。
      */
     private static String androidDataCacheBatches(String findTail, String redirect, String afterFind) {
-        return "set --; adgod_ad_stop=0; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
+        return "set --; adgod_ad_stop=0; for adgod_ad in " + q(SD_ANDROID_DATA) + "/*; do "
             + "[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; "
             + "for adgod_ac in \"$adgod_ad/cache\" \"$adgod_ad/code_cache\" \"$adgod_ad/files/cache\"; do "
             + "[ -d \"$adgod_ac\" ] && [ ! -L \"$adgod_ac\" ] || continue; "
@@ -2266,7 +2270,7 @@ public final class Cleaner {
             + "adgod_timeout 10 find '" + SD + "/.thumbnails' '" + SD + "/DCIM/.thumbnails' "
             + "'" + SD + "/Pictures/.thumbnails' -mindepth 1 -maxdepth 8 -type f -print0 2>/dev/null >> \"$L\"; "
             // 不再遍历整棵 Android/data：逐个一级应用目录检查已知 image_manager_disk_cache 位置。
-            + "set --; adgod_img_stop=0; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
+            + "set --; adgod_img_stop=0; for adgod_ad in " + q(SD_ANDROID_DATA) + "/*; do "
             + "[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; "
             + "if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_img_stop=1; break; fi; "
             + "for adgod_ic in \"$adgod_ad/image_manager_disk_cache\" \"$adgod_ad/cache/image_manager_disk_cache\" \"$adgod_ad/code_cache/image_manager_disk_cache\" \"$adgod_ad/files/cache/image_manager_disk_cache\" \"$adgod_ad/files/image_manager_disk_cache\"; do "
@@ -2571,19 +2575,19 @@ public final class Cleaner {
         }
         if ("oldfile".equals(id)) {
             if (pathUnderRoot(path, SD + "/Download")) return SD + "/Download";
-            if (pathUnderRoot(path, SD + "/DCIM/Screenshots")) return SD + "/DCIM/Screenshots";
-            if (pathUnderRoot(path, SD + "/Pictures/Screenshots")) return SD + "/Pictures/Screenshots";
+            if (pathUnderRoot(path, SD_DCIM_SCREENSHOTS)) return SD_DCIM_SCREENSHOTS;
+            if (pathUnderRoot(path, SD_PICTURES_SCREENSHOTS)) return SD_PICTURES_SCREENSHOTS;
             return null;
         }
         if ("logfiles".equals(id)) {
             if (pathUnderRoot(path, SD + "/Download")) return SD + "/Download";
-            if (pathUnderRoot(path, SD + "/Android/data")) return SD + "/Android/data";
+            if (pathUnderRoot(path, SD_ANDROID_DATA)) return SD_ANDROID_DATA;
             return null;
         }
         if ("corpse".equals(id)) {
             String root;
-            if (pathUnderRoot(path, SD + "/Android/data")) root = SD + "/Android/data";
-            else if (pathUnderRoot(path, SD + "/Android/obb")) root = SD + "/Android/obb";
+            if (pathUnderRoot(path, SD_ANDROID_DATA)) root = SD_ANDROID_DATA;
+            else if (pathUnderRoot(path, SD_ANDROID_OBB)) root = SD_ANDROID_OBB;
             else if (pathUnderRoot(path, "/data/data")) root = "/data/data";
             else return null;
             String relative = path.substring(root.length() + 1);
@@ -2592,7 +2596,7 @@ public final class Cleaner {
         if ("cachetop".equals(id)) {
             String root;
             if (pathUnderRoot(path, "/data/data")) root = "/data/data";
-            else if (pathUnderRoot(path, SD + "/Android/data")) root = SD + "/Android/data";
+            else if (pathUnderRoot(path, SD_ANDROID_DATA)) root = SD_ANDROID_DATA;
             else return null;
             String relative = path.substring(root.length() + 1);
             return isCacheTopRelative(relative) ? root : null;
@@ -2623,8 +2627,8 @@ public final class Cleaner {
         String pfTail = " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null >> \"$L\" || exit 1; ";
         String bareTail = " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null >> \"$L\" || exit 1; ";
         String tail = " find \"$@\" " + predicate;
-        return "if [ -d " + q(SD + "/Android/data") + " ]; then adgod_pf_ok=0; if adgod_pf; then adgod_pf_ok=1; fi; "
-            + "set --; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
+        return "if [ -d " + q(SD_ANDROID_DATA) + " ]; then adgod_pf_ok=0; if adgod_pf; then adgod_pf_ok=1; fi; "
+            + "set --; for adgod_ad in " + q(SD_ANDROID_DATA) + "/*; do "
             + "[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; "
             + "for adgod_ac in \"$adgod_ad/cache\" \"$adgod_ad/code_cache\" \"$adgod_ad/files/cache\"; do "
             + "[ -d \"$adgod_ac\" ] && [ ! -L \"$adgod_ac\" ] || continue; "
@@ -2733,14 +2737,14 @@ public final class Cleaner {
         String regular = "[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; " + item;
         String body;
         if ("apkclean".equals(id)) {
-            body = selectionFind(SD + "/Download", "-type f \\( -iname '*.apk' -o -iname '*.apks' -o -iname '*.xapk' \\)", false)
+            body = selectionFind(SD_DOWNLOAD, "-type f \\( -iname '*.apk' -o -iname '*.apks' -o -iname '*.xapk' \\)", false)
                     + selectionWorker(regular);
         } else if ("oldfile".equals(id)) {
             String config = cfg(c, "scan.md", cfgCache);
             int dlDays = valInt(config, "旧文件天数", 90), shotDays = valInt(config, "截图天数", 180);
-            body = selectionFind(SD + "/Download", "-type f -size +10M -mtime +" + dlDays, false)
-                    + selectionFind(SD + "/DCIM/Screenshots", "-type f -mtime +" + shotDays, true)
-                    + selectionFind(SD + "/Pictures/Screenshots", "-type f -mtime +" + shotDays, true)
+            body = selectionFind(SD_DOWNLOAD, "-type f -size +10M -mtime +" + dlDays, false)
+                    + selectionFind(SD_DCIM_SCREENSHOTS, "-type f -mtime +" + shotDays, true)
+                    + selectionFind(SD_PICTURES_SCREENSHOTS, "-type f -mtime +" + shotDays, true)
                     + selectionWorker(regular);
         } else if ("corpse".equals(id)) {
             body = packageParseSh()
@@ -2776,7 +2780,7 @@ public final class Cleaner {
                     + "awk -F'\\t' '{if($1==ph){printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $2, $3} else {ph=$1}}' \"$T/hsorted\"; ";
         } else if ("logfiles".equals(id)) {
             String predicate = "-maxdepth 6 -type f \\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7";
-            body = selectionFind(SD + "/Download", predicate, false)
+            body = selectionFind(SD_DOWNLOAD, predicate, false)
                     + selectionAndroidDataCacheScan(predicate) + selectionWorker(regular);
         } else if ("cachetop".equals(id)) {
             body = "adgod_sel_timeout 20 find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "

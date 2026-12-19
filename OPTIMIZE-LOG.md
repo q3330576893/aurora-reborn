@@ -7661,3 +7661,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 320 轮（2026-12-19）— 主题 E：selectionRoot 路径常量缓存
+
+### 改动
+
+- `Cleaner` 新增 `SD_DCIM_SCREENSHOTS`、`SD_PICTURES_SCREENSHOTS`、`SD_ANDROID_DATA`、`SD_ANDROID_OBB` 常量；`selectionRoot` 复用常量避免重复拼接（`SD + "/Download"` 保留回归断言形式）。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
