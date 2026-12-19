@@ -300,10 +300,10 @@ public final class Cleaner {
             +     "i=0; adgod_stamp=''; adgod_left=$#; adgod_n=0; adgod_b=0; adgod_szlist=''; "
             +     "while [ \"$adgod_left\" -gt 0 ]; do r=$1; shift; adgod_left=$((adgod_left-1)); adgod_rec \"$r\"; [ -f \"$f\" ] || continue; " + SKIP_CASE
             +     "if [ \"$ADGOD_TRASH\" = 1 ]; then [ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; "
-            +       "if adgod_trash_move_locked \"$f\" \"$dest\"; then printf \"1 0\\n\"; fi; "
+            +       "if adgod_trash_move_locked \"$f\" \"$dest\"; then adgod_n=$((adgod_n+1)); fi; "
             +     "else set -- \"$@\" \"$f\"; adgod_n=$((adgod_n+1)); adgod_b=$((adgod_b+sz)); "
             +       "adgod_szlist=\"$adgod_szlist$sz \"; fi; done; "
-            +     "if [ \"$ADGOD_TRASH\" = 1 ]; then adgod_unlock_index; "
+            +     "if [ \"$ADGOD_TRASH\" = 1 ]; then adgod_unlock_index; [ \"$adgod_n\" = 0 ] || printf \"%s 0\\n\" \"$adgod_n\"; "
             +     "elif [ \"$adgod_n\" -gt 0 ]; then "
             +       "if rm -f \"$@\" 2>/dev/null; then printf \"%s %s\\n\" \"$adgod_n\" \"$adgod_b\"; "
             +       "else adgod_szleft=$adgod_szlist; for f in \"$@\"; do adgod_sz=${adgod_szleft%% *}; adgod_szleft=${adgod_szleft#* }; "

@@ -216,6 +216,23 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 70 files fit one 256-record xargs worker; it computes one stamp.
         self.assertEqual(len(dates), 1, dates)
         self.assertEqual(len(stats), 0, stats)
+        script = self.export("script", "trash1")
+        self.assertNotIn('printf "1 0', script)
+        self.assertIn('printf "%s 0\\n" "$adgod_n"', script)
+
+    def test_trash_mode_aggregates_counts_across_workers(self):
+        self.write_cfg("config.md", "回收站=1\n")
+        (self.sd / ".thumbnails" / "bulk").mkdir(parents=True)
+        for i in range(300):
+            (self.sd / ".thumbnails" / "bulk" / f"f{i}.tmp").write_bytes(b"z")
+        result = self.run_script(self.export("script", "trash1"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=301|0", result.stdout)
+        trash = self.sd / ".adgod-trash"
+        self.assertEqual(len([p for p in trash.iterdir() if p.is_file()]), 300)
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 300)
 
     def test_trash_parent_safety_caches_realpaths_and_skips_mkdir(self):
         self.write_cfg("config.md", "回收站=1\n")

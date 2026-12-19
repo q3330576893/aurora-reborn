@@ -3997,3 +3997,20 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 160 轮（2026-12-19）— 主题 A：回收站模式删除按 worker 聚合计数
+
+### 改动
+
+1. **`adgod_rm_list` 回收站分支每个 xargs 批次只输出一次计数**
+   - 原先每成功移入回收站一个文件就 `printf "1 0\n"`，再由外层 `adgod_sum` 逐行累加；大目录产生与文件数相同的中间行。
+   - 改为 worker 内累计成功数 `adgod_n`，批次结束输出一次 `计数 0`；`adgod_sum` 汇总口径、`STAT`、索引记录与错误处理不变；空批次不输出记录。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 回收站批次测试补充脚本不含逐项 `printf "1 0` 且使用聚合输出的断言。
+   - 新增 `test_trash_mode_aggregates_counts_across_workers`：300 个文件跨两个 256 条 worker，校验 `STAT=301|0`（含空目录）、300 个回收站对象与 300 条索引记录。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
+- `git diff --check` 通过。未做真机 Android shell 验证。
