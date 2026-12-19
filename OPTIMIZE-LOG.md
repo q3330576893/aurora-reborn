@@ -4096,3 +4096,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_bigfiles_caps_rows_in_shell_without_head CleanupPerfTest.test_bigfiles_inline_metadata_matches_fallback`：2 项通过，退出码 0。
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 166 轮（2026-12-19）— 主题 A：存储分析 TOP30 去掉 head 与中间文件，循环内按行截断
+
+### 改动
+
+1. **`storageScan` 的 `sort | head -n 30 > $T/top` 改为直接读取 `$T/sorted` 并在循环内截断**
+   - 原先排序后先由 `head -n 30` 截断写入 `$T/top`，再单独循环读取；现改为 `sort -rn "$T/sizes" > "$T/sorted" || 失败退出` 后直接循环，`adgod_rows` 统计已读行数，超过 30 行即 `break`，与旧 `head -n 30` 的“只处理前 30 条原始行（含后续解码失败行）”口径一致。
+   - 工具预检列表去掉 `head`（不再调用），保留 `timeout du base64 sort awk`。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_storage_scan_caps_top_rows_in_shell_without_head`：35 个一级目录，校验 `一级项目 35/35`、排行只输出 30 行、最小的 5 项不出现、`head` 包装器调用数为 0、脚本含 `-le 30 ] || break` 且工具预检不含 `head`。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 存储分析相关 3 项通过，退出码 0。
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。未做真机 Android shell 验证。

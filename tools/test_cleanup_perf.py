@@ -1544,6 +1544,28 @@ class CleanupPerfTest(CleanerSandboxTest):
         awks = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
         self.assertGreaterEqual(len(awks), 3, awks)
 
+    def test_storage_scan_caps_top_rows_in_shell_without_head(self):
+        for i in range(35):
+            d = self.sd / f"dir{i:02}"
+            d.mkdir()
+            (d / "f.bin").write_bytes(b"x" * (i + 1) * 1024)
+        bindir, log = self.wrappers("head")
+        script = self.export("script", "storage")
+        self.assertNotIn("head -n 30", script)
+        self.assertIn('for adgod_tool in timeout du base64 sort awk;', script)
+        self.assertIn('[ "$adgod_rows" -le 30 ] || break', script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("一级项目 35/35", result.stdout)
+        rows = [l for l in result.stdout.splitlines() if " MB " in l and " [" in l]
+        self.assertEqual(len(rows), 30, len(rows))
+        # Smallest five entries (dir00..dir04) fall outside TOP30.
+        for i in range(5):
+            self.assertNotIn(str(self.sd / f"dir{i:02}"), result.stdout)
+        head_calls = [l for l in (log.read_text().splitlines() if log.exists() else [])
+                      if l.startswith("head ")]
+        self.assertEqual(head_calls, [], head_calls)
+
     def test_dbvacuum_combines_checkpoint_and_vacuum_in_one_sqlite_call(self):
         dbs = self.data / "data"
         for i in range(2):
