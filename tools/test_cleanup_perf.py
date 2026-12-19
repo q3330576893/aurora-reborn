@@ -4483,5 +4483,180 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def _awk_wrapper_conditional(self, fail_on=None):
+        import shlex
+        import shutil
+        bindir, log = self.wrappers("awk")
+        if fail_on is None:
+            return bindir, log
+        real = shutil.which("awk")
+        wrapper = bindir / "awk"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'awk %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            f"case \"$*\" in *\"{fail_on}\"*) exit 1;; esac\n"
+            f"exec {shlex.quote(real)} \"$@\"\n"
+        )
+        wrapper.chmod(0o755)
+        return bindir, log
+
+    def test_round258_restore_second_pass_merges_with_awk_and_falls_back(self):
+        from test_common import record as _record
+        import shutil as _shutil
+        script = self.export("trashrestore")
+        for needle in (
+            '-v fres="$adgod_fres" -v mf="$adgod_mf2"',
+            'if cat "$adgod_fnext" >&8 2>/dev/null; then',
+            'print "已恢复 " name > outf',
+            'print "跳过（回收站对象不存在）" name > errf',
+            'END { print n "|" failure }',
+        ):
+            self.assertIn(needle, script)
+
+        def build():
+            _shutil.rmtree(self.sd, ignore_errors=True)
+            self.sd.mkdir(parents=True)
+            _shutil.rmtree(self.index_dir, ignore_errors=True)
+            self.index_dir.mkdir(parents=True)
+            trash = self.sd / ".adgod-trash"
+            trash.mkdir(parents=True)
+            records = []
+            kept = []
+            expected_out = []
+            expected_err = []
+            normal = []
+            conflicts = []
+            missing = []
+            for i in range(80):
+                dest = trash / f"obj{i}"
+                orig = self.sd / f"r2-{i}.txt"
+                rec = _record(dest, orig)
+                records.append(rec)
+                if i % 10 == 0:
+                    missing.append((dest, orig))
+                    kept.append(rec)
+                    expected_err.append(f"跳过（回收站对象不存在）{orig}")
+                    continue
+                dest.write_bytes(b"x" * (i + 1))
+                if i % 10 == 1:
+                    orig.write_text("conflict")
+                    conflicts.append((dest, orig))
+                    kept.append(rec)
+                    expected_out.append(f"跳过（原位置已有文件）{orig}")
+                else:
+                    normal.append((dest, orig, b"x" * (i + 1)))
+                    expected_out.append(f"已恢复 {orig}")
+            (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+            expected_out += [f"处理 {len(normal)} 项", f"STAT={len(normal)}|0"]
+            return kept, expected_out, expected_err, normal, conflicts, missing
+
+        def check(kept, expected_out, expected_err, normal, conflicts, missing):
+            self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), "".join(kept))
+            for dest, orig, content in normal:
+                self.assertTrue(orig.exists(), orig)
+                self.assertEqual(orig.read_bytes(), content)
+                self.assertFalse(dest.exists(), dest)
+            for dest, orig in conflicts:
+                self.assertEqual(orig.read_text(), "conflict")
+                self.assertTrue(dest.exists(), dest)
+            for dest, orig in missing:
+                self.assertFalse(dest.exists(), dest)
+                self.assertFalse(orig.exists(), orig)
+            self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        kept, expected_out, expected_err, normal, conflicts, missing = build()
+        bindir, log = self._awk_wrapper_conditional()
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), expected_out)
+        self.assertEqual(result.stderr.splitlines(), expected_err)
+        self.assertTrue(any(" -v fres=" in l for l in log.read_text().splitlines()))
+        check(kept, expected_out, expected_err, normal, conflicts, missing)
+
+        kept, expected_out, expected_err, normal, conflicts, missing = build()
+        bindir, log = self._awk_wrapper_conditional("-v fres=")
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), expected_out)
+        self.assertEqual(result.stderr.splitlines(), expected_err)
+        self.assertTrue(any(" -v fres=" in l for l in log.read_text().splitlines()))
+        check(kept, expected_out, expected_err, normal, conflicts, missing)
+
+    def test_round258_delete_second_pass_merges_with_awk_and_falls_back(self):
+        from test_common import record as _record
+        import shutil as _shutil
+        script = self.export("trashempty")
+        for needle in (
+            '-v fres="$adgod_fres" -v mf="$adgod_mf2" -v nextf="$adgod_fnext" -v radd=',
+            'if ! cat "$adgod_fnext" >&8 2>/dev/null; then',
+            'print d64 "\\t" name > madd',
+            'END { print fi "|" nr }',
+        ):
+            self.assertIn(needle, script)
+
+        def build():
+            _shutil.rmtree(self.sd, ignore_errors=True)
+            self.sd.mkdir(parents=True)
+            _shutil.rmtree(self.index_dir, ignore_errors=True)
+            self.index_dir.mkdir(parents=True)
+            trash = self.sd / ".adgod-trash"
+            trash.mkdir(parents=True)
+            records = []
+            kept = []
+            expected_out = []
+            expected_err = []
+            existing = []
+            missing = []
+            total = 0
+            for i in range(80):
+                dest = trash / f"del{i}"
+                orig = self.sd / f"d2-{i}.txt"
+                rec = _record(dest, orig)
+                records.append(rec)
+                if i % 10 == 0:
+                    missing.append((dest, orig))
+                    kept.append(rec)
+                    expected_err.append(f"跳过（回收站对象不存在）{orig}")
+                    continue
+                dest.write_bytes(b"x" * (i + 1))
+                existing.append((dest, orig))
+                expected_out.append(f"已永久删除 {orig}")
+                total += i + 1
+            (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+            expected_out += [f"处理 {len(existing)} 项", f"STAT={len(existing)}|{total}"]
+            return kept, expected_out, expected_err, existing, missing
+
+        def check(kept, expected_out, expected_err, existing, missing):
+            self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), "".join(kept))
+            for dest, orig in existing:
+                self.assertFalse(dest.exists(), dest)
+                self.assertFalse(orig.exists(), orig)
+            for dest, orig in missing:
+                self.assertFalse(dest.exists(), dest)
+            self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        kept, expected_out, expected_err, existing, missing = build()
+        bindir, log = self._awk_wrapper_conditional()
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), expected_out)
+        self.assertEqual(result.stderr.splitlines(), expected_err)
+        self.assertTrue(any(" -v fres=" in l for l in log.read_text().splitlines()))
+        check(kept, expected_out, expected_err, existing, missing)
+
+        kept, expected_out, expected_err, existing, missing = build()
+        bindir, log = self._awk_wrapper_conditional("-v fres=")
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), expected_out)
+        self.assertEqual(result.stderr.splitlines(), expected_err)
+        self.assertTrue(any(" -v fres=" in l for l in log.read_text().splitlines()))
+        check(kept, expected_out, expected_err, existing, missing)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

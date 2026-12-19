@@ -6749,3 +6749,29 @@
 ### 后续
 
 - 第 258 轮候选：把 `adgod_consume_index` 快路径第二遍（索引 + worker 状态回写/输出文案 shell 循环）同样迁移到 awk，或审计 `adgod_index_drop_record_locked` / 旧索引迁移逐条解码路径；也可合并两份 awk 规范校验脚本消除重复。
+
+## 第 258 轮（2026-12-19）— 主题 Cleaner：回收站恢复/清空快路径第二遍迁移到 awk
+
+### 调研
+
+- 本轮未引入外部代码，主代理本地基准 `trashRestoreScript` / `trashEmptyScript`：500 条 V2 索引，短路径与 80 个中文字符长路径。
+- 分段计时（`date +%s%N` 注入）：恢复短路径 0.60s 中 worker（xargs 批量 mv）约 0.54s、第二遍 shell 回写循环约 79ms；清空短路径 0.18s 中 worker 仅 22ms、第二遍 shell 循环 78ms、purge 阶段（du/rm/输出）103ms。第二遍 `while read index + read fres + case + printf` 对恢复和清空都是纯 shell 逐条热点（清空占比超过 40%）。
+- 将恢复/清空快路径第二遍改为一次 awk：预先把 worker 状态文件 `.fres` 与可选 marks 文件（按行）读入数组，再顺序扫描原索引；marks=0 行原样写入新索引且不消耗状态，状态 1/2/3/4 分别生成新索引保留/丢弃与中英文案（stdout/stderr 中间文件），END 输出 `n|failure`。awk 先写临时新索引/文案文件，全部成功才 `cat` 追加到原有 fd8/fd7/fd4 与对应输出流；awk 失败或结果校验不通过时回退原 shell 循环（保持 awk 异常时行为不变）。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `restoreSecondPassAwkScript()` / `deleteSecondPassAwkScript()`：读入 fres 状态与 marks 行数组，双分支生成新索引、恢复/删除逐项文案与 `n|failure`（删除分支从原行提取 `d64` 并按 purge 条件写 `.r`/`.m` 追加清单）。
+  - `adgod_consume_index` 恢复快路径第二遍与删除快路径第二遍改为 awk 合并 + 临时文件原子 `cat` 接线；awk 输出异常/状态格式非法/写入失败时回退原 while read 循环（保留原逐条语义与文案）；`adgod_cleanup_work` 增加 `.work.$$.fout/.ferr/.fnext/.fradd/.fmadd` 清理。
+  - `restoreSecondPassAwkScript`/`deleteSecondPassAwkScript` 加入 `tools/test_common.py` 的 `TrashShell` 编译夹具提取，`Export` 夹具增加 `trashempty` 导出模式。
+- `tools/test_cleanup_perf.py` 新增 round258：静态断言两套 awk 合并片段；恢复 80 条（含缺失对象、原位置冲突）断言 stdout/stderr 文案逐行精确、索引保留缺失/冲突记录、文件状态正确、merge awk 被调用；清空 80 条（含缺失对象）断言 purge 统计精确、索引仅保留缺失记录、无 `.work.*` 残留；两者均用条件失败 awk 包装器强制 merge awk 失败，验证回退循环输出/文件/索引完全一致。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 161、core_logic 59、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地 A/B 基准（500 条，交替 4 轮）：恢复短路径 min 0.573s -> 0.506s（约 -12%），80 个中文字符长路径 0.809s -> 0.530s（约 -34%）；清空短路径 0.175s -> 0.103s（约 -41%），长路径 0.483s -> 0.208s（约 -57%）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 259 轮候选：优化清空 purge 阶段输出/统计循环（500 条 `while read m + read s + echo` 约 40ms，可一次性 awk 输出），或恢复 worker 中 xargs 分批（512 对）并行度/父目录缓存；也可审计 `adgod_index_drop_record_locked` 与旧索引迁移逐条解码路径，并合并两份 awk 规范校验脚本。
