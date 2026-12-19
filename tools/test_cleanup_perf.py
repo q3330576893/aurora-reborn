@@ -163,6 +163,36 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=20|20", result.stdout)
         self.assertFalse(log.exists(), "empty whitelist needs no readlink")
 
+    def test_whitelist_precompute_skips_tr_for_lowercase_entries(self):
+        (self.sd / ".thumbnails").mkdir()
+        for i in range(10):
+            (self.sd / ".thumbnails" / f"f{i}.tmp").write_bytes(b"x")
+        self.write_cfg("whitelist.md", "/storage/emulated/0/keep\n")
+        bindir, log = self.wrappers("tr")
+        result = self.run_script(self.export("estimate", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=10|10", result.stdout)
+        self.assertFalse(log.exists(), "lowercase whitelist entries need no tr")
+
+    def test_mover_reuses_timestamp_for_multiple_collisions(self):
+        download = self.sd / "Download"
+        out = self.sd / "Out"
+        download.mkdir()
+        out.mkdir()
+        for name in ("f1.apk", "f2.apk"):
+            (download / name).write_bytes(b"new")
+            (out / name).write_bytes(b"old")
+        self.write_cfg("mounter_mover.md", "/storage/emulated/0/Download|/storage/emulated/0/Out\n")
+        bindir, log = self.wrappers("date")
+        result = self.run_script(self.export("script", "mover"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        dates = [l for l in log.read_text().splitlines() if l.startswith("date ")]
+        self.assertEqual(len(dates), 1, dates)
+        self.assertEqual((out / "f1.apk").read_bytes(), b"old")
+        self.assertEqual((out / "f2.apk").read_bytes(), b"old")
+        self.assertFalse((download / "f1.apk").exists())
+        self.assertFalse((download / "f2.apk").exists())
+
     def test_trash_mode_batches_timestamp_and_skips_unused_stat(self):
         self.write_cfg("config.md", "回收站=1\n")
         (self.sd / ".thumbnails" / "bulk").mkdir(parents=True)

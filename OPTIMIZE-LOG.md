@@ -3774,3 +3774,21 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 6 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 69、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android shell `[ -s ]` 行为验证。
+
+## 第 147 轮（2026-12-19）— 主题 A：复用重名移动时间戳，白名单预计算跳过小写 tr
+
+### 改动
+
+1. **`adgod_unique_dest` 在每个进程内缓存时间戳**
+   - 原先每次目标重名都执行一次 `date +%Y%m%d%H%M%S`；把一批同名文件归档到已有同名文件的目录时，每个文件都多 fork 一个 date。
+   - 改为仅在 `adgod_mv_stamp` 为空时取一次时间，序号仍从 0 开始并逐项检查存在性，生成的名字与冲突处理不变。
+2. **`trashScript` 白名单预计算仅对含 ASCII 大写的条目调用 `tr`**
+   - 与第 141 轮候选路径归一化对齐：全小写白名单条目不执行 `printf | tr`，直接写入归一化文件；大小写混合条目保持原归一化。
+3. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_whitelist_precompute_skips_tr_for_lowercase_entries`（全小写白名单零 `tr` 调用）和 `test_mover_reuses_timestamp_for_multiple_collisions`（两条重名文件只调用一次 `date`，旧文件不被覆盖）。原有白名单与归档相关测试继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 71、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android shell 验证。

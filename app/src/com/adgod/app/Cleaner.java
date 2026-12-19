@@ -240,7 +240,7 @@ public final class Cleaner {
         return "adgod_unique_dest() { adgod_mv_dir=$1; adgod_mv_src=$2; adgod_mv_base=${adgod_mv_src##*/}; "
             + "adgod_mv_dest=\"$adgod_mv_dir/$adgod_mv_base\"; "
             + "if [ -e \"$adgod_mv_dest\" ] || [ -L \"$adgod_mv_dest\" ]; then "
-            + "adgod_mv_stamp=$(date +%Y%m%d%H%M%S); adgod_mv_seq=0; "
+            + "[ -n \"${adgod_mv_stamp-}\" ] || adgod_mv_stamp=$(date +%Y%m%d%H%M%S); adgod_mv_seq=0; "
             + "while :; do "
             + "if [ \"$adgod_mv_seq\" = 0 ]; then adgod_mv_dest=\"$adgod_mv_dir/${adgod_mv_stamp}_$adgod_mv_base\"; "
             + "else adgod_mv_dest=\"$adgod_mv_dir/${adgod_mv_stamp}_${adgod_mv_seq}_$adgod_mv_base\"; fi; "
@@ -723,9 +723,9 @@ public final class Cleaner {
             }
         }
         sb.append(": > \"$T/white.lc\"; while IFS= read -r adgod_w; do [ -n \"$adgod_w\" ] || continue; ");
-        sb.append("adgod_wl=$(printf \"%s.\" \"$adgod_w\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wl=${adgod_wl%.}; printf \"%s\\n\" \"$adgod_wl\" >> \"$T/white.lc\"; ");
+        sb.append("case \"$adgod_w\" in *[ABCDEFGHIJKLMNOPQRSTUVWXYZ]*) adgod_wl=$(printf \"%s.\" \"$adgod_w\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wl=${adgod_wl%.};; *) adgod_wl=$adgod_w;; esac; printf \"%s\\n\" \"$adgod_wl\" >> \"$T/white.lc\"; ");
         sb.append("adgod_wc=$(readlink -f \"$adgod_w\" 2>/dev/null && printf \".\"); if [ -n \"$adgod_wc\" ]; then adgod_wc=${adgod_wc%.}; adgod_wc=${adgod_wc%?}; else adgod_wc=$adgod_w; fi; ");
-        sb.append("adgod_wc=$(printf \"%s.\" \"$adgod_wc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wc=${adgod_wc%.}; [ \"$adgod_wc\" = \"$adgod_wl\" ] || printf \"%s\\n\" \"$adgod_wc\" >> \"$T/white.lc\"; done < \"$T/white\"; ");
+        sb.append("case \"$adgod_wc\" in *[ABCDEFGHIJKLMNOPQRSTUVWXYZ]*) adgod_wc=$(printf \"%s.\" \"$adgod_wc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wc=${adgod_wc%.};; esac; [ \"$adgod_wc\" = \"$adgod_wl\" ] || printf \"%s\\n\" \"$adgod_wc\" >> \"$T/white.lc\"; done < \"$T/white\"; ");
         sb.append("ADGOD_WHITE_LIST=\"$T/white\"; ADGOD_WHITE_NORM=\"$T/white.lc\"; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; ");
         // 全部根合并为一次 find 的多个路径参数（SD Maid SystemCrawler：共享区域只走一遍）：
         // 目录根被遍历；文件根自身匹配 -type f（与旧 -maxdepth 0 回退一致）；缺失根只打印
