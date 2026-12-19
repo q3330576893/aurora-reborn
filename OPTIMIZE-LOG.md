@@ -5260,3 +5260,26 @@
 ### 后续
 
 - 第 195 轮候选：`adgod_consume_index` 删除分支批量化/减少逐项进程、`trashListScript` 批量解码 V2 索引、或 `MainActivity` 高频格式化路径。
+
+## 第 195 轮（2026-12-19）— 主题 Cleaner：勾选路径根校验去数组与字符串拼接分配
+
+### 调研
+
+- 子代理：沿用同日 `subagents/round194/launch.sh` 四路 max 探测结论（配额/余额不可用、omniai 超时），主代理完成。
+- `selectionRoot`（`deleteSelectedScript` 每勾选项调用一次，且 `MainActivity.finishScan` 每条扫描结果都经 `isSelectionPathAllowed` 调用）每次 `new String[]{...}` 建根数组，并对每个候选根执行 `root + "/"` 字符串拼接、对不需要相对路径的任务也分配 `relative` 子串。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `pathUnderRoot(String path, String root)`，用 `length` + `startsWith` + `charAt(root.length()) == '/'` 判断严格子树，不拼接 `root + "/"`。
+  - `selectionRoot` 改为按任务 `if` 分支直接返回静态常量根（`SD + "/Download"` 等为编译期常量），去掉每次调用的 `new String[]{...}` 与循环；仅 `corpse`/`cachetop` 在命中根后截取 `relative` 校验包名/cache 结构，其余任务不再分配相对路径子串。
+- 测试 `tools/test_core_logic.py` 新增 round195：断言 `pathUnderRoot` 存在且 `selectionRoot` 内无 `new String[]{`、`root + "/"` 与根数组循环；既有 `selectionroot`/`selectionallowed` 行为矩阵全部保留通过。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（core_logic 50、cleanup_perf 108、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 196 轮候选：`estimateScript`/`runAllOnce` 多任务重复读取 `config.md` 合并一次读取、`trashListScript` 批量处理优化、或 `MainActivity` 其他文本格式化热路径。
