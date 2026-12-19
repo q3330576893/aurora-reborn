@@ -2344,6 +2344,16 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(index.read_text(encoding="utf-8"), "".join(records[:39]))
 
 
+    def test_round201_trash_index_rewrite_keeps_one_output_fd_open(self):
+        script = self.java("trashrestore")
+        self.assertIn('exec 7> "$adgod_next"', script)
+        self.assertIn('printf \'%s\\n\' "$adgod_raw" >&7', script)
+        self.assertIn('printf \'%s\\n\' "$adgod_rline" >&7', script)
+        self.assertIn('done < "$ADGOD_INDEX_FILE"', script)
+        self.assertIn('exec 7>&-\n    if ! mv -f "$adgod_next"', script)
+        self.assertNotIn('>> "$adgod_next"', script)
+
+
     def test_round195_selection_root_avoids_per_call_arrays_and_concat(self):
         source = CLEANER.read_text()
         root_body = source.split("private static String selectionRoot(", 1)[1].split("\n    }", 1)[0]
