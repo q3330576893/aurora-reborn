@@ -7727,3 +7727,15 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 326 轮（2026-12-19）— 主题 E：hasUnsafeSelectionSegment 单遍扫描
+
+### 改动
+
+- `Cleaner.hasUnsafeSelectionSegment`：改为单遍字符扫描，避免 `indexOf('/')` 重复扫描。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

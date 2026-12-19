@@ -2527,24 +2527,25 @@ public final class Cleaner {
     }
 
     /** 拒绝空段、. / .. 与回收站路径段，不切分整条路径。 */
+    /** 单遍扫描路径段，避免 indexOf 重复扫描。 */
     private static boolean hasUnsafeSelectionSegment(String path) {
         int len = path.length();
-        int start = 1;
-        while (start <= len) {
-            int end = path.indexOf('/', start);
-            if (end < 0) end = len;
-            int segLen = end - start;
+        int segStart = 1;
+        for (int i = 1; i <= len; i++) {
+            char c = (i < len) ? path.charAt(i) : '/';
+            if (c != '/') continue;
+            int segLen = i - segStart;
             if (segLen == 0) return true;
-            if (segLen == 1 && path.charAt(start) == '.') return true;
-            if (segLen == 2 && path.charAt(start) == '.' && path.charAt(start + 1) == '.') return true;
-            if (segLen == 12 && path.charAt(start) == '.' && path.charAt(start + 1) == 'a'
-                    && path.charAt(start + 2) == 'd' && path.charAt(start + 3) == 'g'
-                    && path.charAt(start + 4) == 'o' && path.charAt(start + 5) == 'd'
-                    && path.charAt(start + 6) == '-' && path.charAt(start + 7) == 't'
-                    && path.charAt(start + 8) == 'r' && path.charAt(start + 9) == 'a'
-                    && path.charAt(start + 10) == 's' && path.charAt(start + 11) == 'h') return true;
-            if (end == len) break;
-            start = end + 1;
+            char first = path.charAt(segStart);
+            if (segLen == 1 && first == '.') return true;
+            if (segLen == 2 && first == '.' && path.charAt(segStart + 1) == '.') return true;
+            if (segLen == 12 && first == '.' && path.charAt(segStart + 1) == 'a'
+                    && path.charAt(segStart + 2) == 'd' && path.charAt(segStart + 3) == 'g'
+                    && path.charAt(segStart + 4) == 'o' && path.charAt(segStart + 5) == 'd'
+                    && path.charAt(segStart + 6) == '-' && path.charAt(segStart + 7) == 't'
+                    && path.charAt(segStart + 8) == 'r' && path.charAt(segStart + 9) == 'a'
+                    && path.charAt(segStart + 10) == 's' && path.charAt(segStart + 11) == 'h') return true;
+            segStart = i + 1;
         }
         return false;
     }
