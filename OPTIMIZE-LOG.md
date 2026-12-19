@@ -7347,3 +7347,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 291 轮（2026-12-19）— 主题 E：RootEnv 扩展名判定避免 endsWith
+
+### 改动
+
+- `RootEnv`：`.md` 后缀判定改为末字符比较。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

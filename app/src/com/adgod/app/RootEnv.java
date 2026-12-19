@@ -98,7 +98,8 @@ public final class RootEnv {
         for (String[] p : CONF) {
             if (p[1].equals(d) || p[0].equalsIgnoreCase(d)) return p[0];
         }
-        if (!d.endsWith(".md")) {
+        if (!(d.length() >= 3 && d.charAt(d.length() - 1) == 'd'
+                && d.charAt(d.length() - 2) == 'm' && d.charAt(d.length() - 3) == '.')) {
             for (String[] p : CONF) {
                 if (p[0].equalsIgnoreCase(d + ".md")) return p[0];
             }
