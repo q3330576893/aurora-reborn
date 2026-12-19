@@ -871,6 +871,18 @@ class CleanupPerfTest(CleanerSandboxTest):
         lines = log.read_text().splitlines()
         self.assertFalse([l for l in lines if l.startswith(("sed ", "tr "))], lines)
 
+    def test_display_sanitize_avoids_subshell_in_consume_and_delete(self):
+        scripts = [
+            self.export("trashrestore"),
+            self.export("trashempty"),
+            self.export("script", "trash1"),
+            self.export("delete", "apkclean", "/storage/emulated/0/Download/a.apk"),
+        ]
+        for name, script in zip(("trashrestore", "trashempty", "trash1", "delete"), scripts):
+            self.assertNotIn("$(adgod_disp", script, name)
+            self.assertIn("adgod_sanitize()", script, name)
+            self.assertIn("adgod_sanitize \"$", script, name)
+
     def test_dex2_pm_list_parses_without_sed_or_tr(self):
         self.write_cfg("dex2oat.md",
                        "编译模式=speed-profile\n编译应用=app\n"

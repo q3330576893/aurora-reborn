@@ -3390,3 +3390,20 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**53 项通过**。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 53、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android `pm list packages` 与 mksh 验证。
+
+## 第 124 轮（2026-12-19）— 主题 A：显示路径清洗去掉每项命令替换子 shell
+
+### 改动
+
+1. **拆分 `adgod_sanitize` 变量清洗与 `adgod_disp` 输出**
+   - 原先恢复/永久删除/勾选删除输出每个路径都用 `$(adgod_disp "$f")`，每个文件都会 fork 一个命令替换子 shell。
+   - `displayShFunction()` 新增 `adgod_sanitize()`：把路径清洗到首个换行/回车前并写入 `ADGOD_DISP`；`adgod_disp()` 保留原输出接口（内部调用 `adgod_sanitize`）。
+   - 回收站逐条消费（`adgod_consume_index`）与 `deleteSelectedScript` 改为先 `adgod_sanitize "$orig"`/`"$f"`，再在 `echo`/`printf` 中读 `"$ADGOD_DISP"`，不再产生命令替换子 shell；显示截断语义不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_display_sanitize_avoids_subshell_in_consume_and_delete`：生成的恢复/清空/回收站清理/勾选删除脚本均不含 `$(adgod_disp` 且包含 `adgod_sanitize`；原有换行/回车文件名显示回归继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**54 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 54、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android shell 验证。
