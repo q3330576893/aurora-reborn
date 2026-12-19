@@ -3758,3 +3758,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_core_logic.py CoreLogicTest.test_protocol_decode_item_and_trash_pair_guards` 通过；`tools/test_cleanup_perf.py` 相关 4 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 68、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 146 轮（2026-12-19）— 主题 A：空白名单跳过逐候选 realpath/归一化
+
+### 改动
+
+1. **`WHITE_SKIP_CASE` 在白名单文件为空时直接跳过匹配**
+   - 原先只要 `ADGOD_WHITE_LIST` 非空（规则垃圾脚本总是指向临时白名单文件），每个候选文件/空目录都会执行大小写检查和父目录 `readlink -f` 缓存解析，再循环读取空白名单文件。
+   - 改为先检查可读性（保持不可读时跳过候选的安全语义），再用 `[ -s ]` 判断文件是否非空；为空时不做路径归一化与 realpath 解析。非空白名单的匹配逻辑、缓存与保护语义不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_empty_whitelist_skips_candidate_realpath_checks`：默认空 whitelist 下 20 个候选输出 `STAT=20|20` 且 `readlink` 调用为 0；原有非空白名单大小写/父目录缓存/符号链接/空目录保护测试继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 6 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 69、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android shell `[ -s ]` 行为验证。

@@ -539,6 +539,8 @@ public final class Cleaner {
     /** 规则垃圾的所有候选统一经过白名单；同时比较词法路径与解析链接后的路径。 */
     private static final String WHITE_SKIP_CASE =
             "if [ -n \"$ADGOD_WHITE_LIST\" ]; then [ -r \"$ADGOD_WHITE_LIST\" ] || continue; "
+          // 空白名单文件没有保护项，省去逐候选的大小写归一化与父目录 realpath 解析。
+          + "if [ -s \"$ADGOD_WHITE_LIST\" ]; then "
           + "case \"$f\" in *[ABCDEFGHIJKLMNOPQRSTUVWXYZ]*) adgod_fp=$(printf \"%s.\" \"$f\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fp=${adgod_fp%.};; *) adgod_fp=$f;; esac; "
           // 同目录批量候选缓存父目录 realpath；非符号链接文件直接用父目录 realpath + 文件名。
           + "adgod_fdir=${f%/*}; [ -n \"$adgod_fdir\" ] || adgod_fdir=/; [ \"$adgod_fdir\" != \"$f\" ] || adgod_fdir=.; "
@@ -567,7 +569,7 @@ public final class Cleaner {
           + "for adgod_check in \"$adgod_fp\" \"$adgod_fc\"; do for adgod_protected in \"$adgod_w\" \"$adgod_wc\"; do "
           + "case \"$adgod_protected\" in /) adgod_ws=1;; *) case \"$adgod_check\" in \"$adgod_protected\"|\"$adgod_protected\"/*) adgod_ws=1;; esac;; esac; "
           + "done; done; [ \"$adgod_ws\" = 1 ] && break; done < \"$ADGOD_WHITE_LIST\"; fi; "
-          + "[ \"$adgod_ws\" = 1 ] && continue; fi; ";
+          + "[ \"$adgod_ws\" = 1 ] && continue; fi; fi; ";
 
     /** 空目录清理统一保护：回收站、Syncthing 标记目录、Android 17 媒体回收站（含子树）。 */
     private static final String RMDIR_SKIP_CASE =

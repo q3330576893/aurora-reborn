@@ -153,6 +153,16 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn('$(adgod_b64 "$ADGOD_DECODED")', script)
         self.assertIn("adgod_b64_valid", script)
 
+    def test_empty_whitelist_skips_candidate_realpath_checks(self):
+        (self.sd / ".thumbnails").mkdir()
+        for i in range(20):
+            (self.sd / ".thumbnails" / f"f{i}.tmp").write_bytes(b"x")
+        bindir, log = self.wrappers("readlink")
+        result = self.run_script(self.export("estimate", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=20|20", result.stdout)
+        self.assertFalse(log.exists(), "empty whitelist needs no readlink")
+
     def test_trash_mode_batches_timestamp_and_skips_unused_stat(self):
         self.write_cfg("config.md", "回收站=1\n")
         (self.sd / ".thumbnails" / "bulk").mkdir(parents=True)
