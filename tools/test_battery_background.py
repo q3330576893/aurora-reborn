@@ -463,6 +463,20 @@ public class BatteryHarness {
       System.out.println("runs=" + Cleaner.RunControl.runs);
       System.out.println("title=" + n.title);
       System.out.println("text=" + n.text);
+    } else if ("reschedule_calendar_reuse".equals(mode)) {
+      writeCfg(base, "定时任务=1\\n清理垃圾=1\\n垃圾时间=00:00\\n扫描清理=1\\n扫描时间=23:59\\n"
+          + "清理空文件=1\\n空文件时间=12:00\\n");
+      Context c = ctx(base);
+      long before = System.currentTimeMillis();
+      int n = AdgodScheduler.rescheduleAll(c);
+      long after = System.currentTimeMillis();
+      System.out.println("n=" + n);
+      System.out.println("sets=" + c.alarmManager.setCalls.size());
+      for (int i = 0; i < c.alarmManager.setCalls.size(); i++) {
+        AlarmManager.Alarm a = c.alarmManager.setCalls.get(i);
+        System.out.println("delta" + i + "=" + (a.at - before));
+        System.out.println("post" + i + "=" + (a.at >= after));
+      }
     } else if ("notifier_channel_once".equals(mode)) {
       writeCfg(base, "通知=1\\n");
       Context c = ctx(base);
@@ -541,6 +555,31 @@ class BatteryBackgroundTest(unittest.TestCase):
         self.assertEqual(reschedule.count("configValues("), 1)
         self.assertEqual(source.count("configValues(cfg)"), 2, source.count("configValues(cfg)"))
         self.assertEqual(source.count("configValue("), 1, source.count("configValue("))
+
+    def test_round158_reschedule_shares_calendar_without_day_drift(self):
+        v = self.run_harness("reschedule_calendar_reuse")
+        self.assertEqual(v["n"], "3")
+        self.assertEqual(v["sets"], "3")
+        day_ms = 24 * 60 * 60 * 1000
+        deltas = [int(v["delta" + str(i)]) for i in range(3)]
+        for i, delta in enumerate(deltas):
+            self.assertEqual(v["post" + str(i)], "true", i)
+            self.assertGreater(delta, 0, i)
+            self.assertLessEqual(delta, day_ms + 120_000, (i, delta))
+        scheduler = SCHEDULER.read_text()
+        reschedule = extract_fun_body(scheduler, "rescheduleAll", marker="int ")
+        self.assertIn("Calendar cal = Calendar.getInstance();", reschedule)
+        self.assertIn("long now = System.currentTimeMillis();", reschedule)
+        self.assertIn("long at = trigger(values, i, cal, now);", reschedule)
+        self.assertEqual(reschedule.count("Calendar.getInstance()"), 1)
+        self.assertIn("cal.setTimeInMillis(now);", scheduler)
+        self.assertIn("static long nextTrigger(String hhmm)", scheduler)
+        main = MAIN.read_text()
+        on_create = extract_fun_body(main, "onCreate", marker="override fun ")
+        self.assertIn("if (iconWarmupStarted.compareAndSet(false, true)) {", on_create)
+        self.assertIn("val iconWarmupStarted = AtomicBoolean(false)", main)
+        recorder = (APP_SRC / "FrameMetricsRecorder.kt").read_text()
+        self.assertIn("if (closed || enabled == value) return", recorder)
 
     def test_config_failure_bounded_retry_and_strict_reschedule(self):
         v = self.run_harness("config_failure_retry")

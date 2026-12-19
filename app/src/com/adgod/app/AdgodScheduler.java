@@ -64,9 +64,12 @@ public final class AdgodScheduler {
             return -1;
         }
         Map<String, String> values = configValues(cfg);
+        // 一次重排共享同一时钟与 Calendar，避免每个启用任务各建日历/各读一次系统时间。
+        Calendar cal = Calendar.getInstance();
+        long now = System.currentTimeMillis();
         int n = 0;
         for (int i = 0; i < SCHEDULE.length; i++) {
-            long at = trigger(values, i);
+            long at = trigger(values, i, cal, now);
             if (at > 0) {
                 if (schedule(c, i, at)) n++;
             } else {
@@ -99,7 +102,7 @@ public final class AdgodScheduler {
                 }
                 return RESULT_CONFIG_STOPPED;
             }
-            long at = trigger(configValues(cfg), i);
+            long at = trigger(configValues(cfg), i, Calendar.getInstance(), System.currentTimeMillis());
             if (at <= 0) {
                 schedule(c, i, at); // 取消已关闭/时间非法的任务闹钟
                 return RESULT_SKIP;
@@ -114,10 +117,10 @@ public final class AdgodScheduler {
         return RESULT_SKIP;
     }
 
-    private static long trigger(Map<String, String> cfg, int index) {
+    private static long trigger(Map<String, String> cfg, int index, Calendar cal, long now) {
         String[] task = SCHEDULE[index];
         if (!"1".equals(cfg.get("定时任务")) || !"1".equals(cfg.get(task[1]))) return -1;
-        return nextTrigger(cfg.get(task[2]));
+        return nextTrigger(cfg.get(task[2]), cal, now);
     }
 
     private static boolean schedule(Context c, int index, long at) {
@@ -165,6 +168,10 @@ public final class AdgodScheduler {
 
     /** "H:mm" → 下一次触发的毫秒时间戳；格式非法返回 -1。 */
     static long nextTrigger(String hhmm) {
+        return nextTrigger(hhmm, Calendar.getInstance(), System.currentTimeMillis());
+    }
+
+    private static long nextTrigger(String hhmm, Calendar cal, long now) {
         if (hhmm == null) return -1;
         String trimmed = hhmm.trim();
         if (!HHMM.matcher(trimmed).matches()) return -1;
@@ -172,12 +179,13 @@ public final class AdgodScheduler {
         int h = Integer.parseInt(p[0]);
         int m = Integer.parseInt(p[1]);
         if (h > 23 || m > 59) return -1;
-        Calendar cal = Calendar.getInstance();
+        // 复用 Calendar 前先按 now 重置日期，避免上一任务跨天 +1 残留到下一条。
+        cal.setTimeInMillis(now);
         cal.set(Calendar.HOUR_OF_DAY, h);
         cal.set(Calendar.MINUTE, m);
         cal.set(Calendar.SECOND, 0);
         cal.set(Calendar.MILLISECOND, 0);
-        if (cal.getTimeInMillis() <= System.currentTimeMillis()) {
+        if (cal.getTimeInMillis() <= now) {
             cal.add(Calendar.DAY_OF_YEAR, 1);
         }
         return cal.getTimeInMillis();

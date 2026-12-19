@@ -4348,3 +4348,28 @@
 ### 后续
 
 - 第 158 轮主题 F/G：启动/体积/电池路径（`RootEnv`、`AdgodScheduler`、`FrameMetricsRecorder`、`ScheduleReceiver`/`BootReceiver` 等）。
+
+## 第 158 轮（2026-12-19）— 主题 F/G：启动预热去重、排程时钟复用、帧记录空转短路
+
+### 调研
+
+- 子代理探测（`subagents/round158/probe.log`）：openminds gpt-6.1-sol 仍 403 配额用尽，子代理不可用，主代理完成。
+- 启动：`MainActivity.onCreate` 每次创建都新起 `adgod-icon-warmup` 线程读图标数据表（Activity 重建/多实例重复读资源与 CPU）。
+- 电池/定时：`AdgodScheduler.rescheduleAll` 对每个启用任务各建一个 `Calendar` 并各读一次 `System.currentTimeMillis()`（最多 12 份日历 + 12 次时钟调用，开机/时间变更/改配置每次重排都发生）。
+- 电池/帧记录：`FrameMetricsRecorder.setEnabled(false)` 在默认关闭状态下仍进入主线程同步块（含加锁与通知），启动 `AppState.init` 必然调用一次无意义切换。
+
+### 改动
+
+- `MainActivity.kt`：`MainActivity` 增加 `private companion object { val iconWarmupStarted = AtomicBoolean(false) }`，图标预热用 `compareAndSet(false, true)` 守卫，每进程只起一次线程；`AtomicBoolean` 已导入。
+- `AdgodScheduler.java`：`rescheduleAll` 共享单个 `Calendar` 与 `now`，`trigger`/`nextTrigger` 增加 `(cal, now)` 重载；复用前 `cal.setTimeInMillis(now)` 重置日期，避免前一任务跨天 +1 残留；保留 `nextTrigger(String)` 兼容入口和原格式/边界语义；`onAlarm` 同样走单次时钟参数。
+- `FrameMetricsRecorder.kt`：`setEnabled` 首行改 `if (closed || enabled == value) return`，状态未变时不刷新周期、不进出主线程同步块。
+- 测试：`tools/test_battery_background.py` 新增 `reschedule_calendar_reuse` 模式（3 个任务含 00:00/23:59/12:00，断言全部在未来 24h 内、无日期漂移）与 round158 用例（含 MainActivity 预热守卫、FrameMetrics 短路断言）。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（battery 11、cleanup_perf 87、core_logic 40、ui_details 85、trash_legacy 13 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 159 轮轮换主题：回到清理引擎性能（继续找剩余每项 fork 热点）或 UI/玻璃（底栏录制层/悬停路径）。

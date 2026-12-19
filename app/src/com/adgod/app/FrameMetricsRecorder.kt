@@ -139,7 +139,7 @@ internal class FrameMetricsRecorder(
 
     /** Enable or disable collection. Buffered samples remain available while disabled. */
     fun setEnabled(value: Boolean) {
-        if (closed) return
+        if (closed || enabled == value) return
         enabled = value
         if (value) refreshTargetPeriod()
         onMainThread {

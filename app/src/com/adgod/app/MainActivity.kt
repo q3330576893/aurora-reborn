@@ -194,6 +194,11 @@ private val OneClickTaskConfigKeys = listOf(
 class MainActivity : ComponentActivity() {
     private lateinit var appState: AppState
 
+    private companion object {
+        // 图标表预热每进程只做一次：Activity 重建/多实例时不重复起线程读资源。
+        val iconWarmupStarted = AtomicBoolean(false)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // 首帧前窗口底色与页面背景一致，避免主题默认底色闪现。
         window.setBackgroundDrawable(ColorDrawable(BgTop.toArgb()))
@@ -201,12 +206,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         RootEnv.ensureAllAsync(applicationContext)
         // 只预热图标数据表（lucide.txt + 别名）；catalog 搜索索引当前页面不用，避免额外读取。
-        Thread({
-            try {
-                MochiIonicons.exists(applicationContext, "trash")
-            } catch (_: Throwable) {
-            }
-        }, "adgod-icon-warmup").apply { isDaemon = true }.start()
+        if (iconWarmupStarted.compareAndSet(false, true)) {
+            Thread({
+                try {
+                    MochiIonicons.exists(applicationContext, "trash")
+                } catch (_: Throwable) {
+                }
+            }, "adgod-icon-warmup").apply { isDaemon = true }.start()
+        }
         appState = AppState(this)
         appState.restoreUiState(savedInstanceState)
         appState.init()
