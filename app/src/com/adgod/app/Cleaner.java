@@ -300,6 +300,34 @@ public final class Cleaner {
             + "fi; return 0; }; ";
     }
 
+    /** Pure-shell canonical Base64 decode to a file: 4-char groups, printf %b octal bytes, zero forks. */
+    private static String base64DecodeFunction() {
+        return "adgod_b64_dec() { adgod_bin=$1; adgod_bo=$2; "
+            + "adgod_bca='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'; "
+            + ": > \"$adgod_bo\" 2>/dev/null || return 1; adgod_brem=$adgod_bin; "
+            + "while [ -n \"$adgod_brem\" ]; do "
+            + "adgod_bg=${adgod_brem%\"${adgod_brem#????}\"}; adgod_brem=${adgod_brem#????}; "
+            + "adgod_c1=${adgod_bg%\"${adgod_bg#?}\"}; adgod_bg=${adgod_bg#?}; "
+            + "adgod_c2=${adgod_bg%\"${adgod_bg#?}\"}; adgod_bg=${adgod_bg#?}; "
+            + "adgod_c3=${adgod_bg%\"${adgod_bg#?}\"}; adgod_bg=${adgod_bg#?}; adgod_c4=$adgod_bg; "
+            + "adgod_p1=${adgod_bca%%\"$adgod_c1\"*}; adgod_v1=${#adgod_p1}; "
+            + "adgod_p2=${adgod_bca%%\"$adgod_c2\"*}; adgod_v2=${#adgod_p2}; adgod_v3=0; adgod_v4=0; "
+            + "[ \"$adgod_c3\" = = ] || { adgod_p3=${adgod_bca%%\"$adgod_c3\"*}; adgod_v3=${#adgod_p3}; }; "
+            + "[ \"$adgod_c4\" = = ] || { adgod_p4=${adgod_bca%%\"$adgod_c4\"*}; adgod_v4=${#adgod_p4}; }; "
+            + "adgod_e=''; adgod_b=$((adgod_v1*4 + adgod_v2/16)); "
+            + "adgod_d1=$((adgod_b/64)); adgod_d2=$(((adgod_b-adgod_d1*64)/8)); adgod_d3=$((adgod_b-adgod_d1*64-adgod_d2*8)); "
+            + "adgod_e=\"\\\\$adgod_d1$adgod_d2$adgod_d3\"; "
+            + "if [ \"$adgod_c3\" != = ]; then "
+            + "adgod_b=$(((adgod_v2-adgod_v2/16*16)*16 + adgod_v3/4)); "
+            + "adgod_d1=$((adgod_b/64)); adgod_d2=$(((adgod_b-adgod_d1*64)/8)); adgod_d3=$((adgod_b-adgod_d1*64-adgod_d2*8)); "
+            + "adgod_e=\"$adgod_e\\\\$adgod_d1$adgod_d2$adgod_d3\"; "
+            + "if [ \"$adgod_c4\" != = ]; then "
+            + "adgod_b=$(((adgod_v3-adgod_v3/4*4)*64 + adgod_v4)); "
+            + "adgod_d1=$((adgod_b/64)); adgod_d2=$(((adgod_b-adgod_d1*64)/8)); adgod_d3=$((adgod_b-adgod_d1*64-adgod_d2*8)); "
+            + "adgod_e=\"$adgod_e\\\\$adgod_d1$adgod_d2$adgod_d3\"; fi; fi; "
+            + "printf '%b' \"$adgod_e\" >> \"$adgod_bo\" || return 1; done; return 0; }; ";
+    }
+
     private static String tabVar() {
         return "ADGOD_TAB=${ADGOD_TAB-}; [ -n \"$ADGOD_TAB\" ] || ADGOD_TAB=$(printf '\\t'); export ADGOD_TAB; ";
     }
@@ -536,6 +564,7 @@ public final class Cleaner {
             + "ADGOD_TAB=$(printf '\\t')\n"
             + base64Probe() + "\n"
             + base64CanonFunction() + "\n"
+            + base64DecodeFunction() + "\n"
             + "adgod_cleanup_work() { rm -f \"$ADGOD_INDEX_DIR/.work.$$.in\" \"$ADGOD_INDEX_DIR/.work.$$.out\" \"$ADGOD_INDEX_DIR/.work.$$.dec\" \"$ADGOD_INDEX_DIR/.work.$$.dec.out\" \"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b\" \"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" \"$ADGOD_INDEX_DIR/.work.$$.purge.s\" \"$ADGOD_INDEX_DIR/.work.$$.purge.b\" 2>/dev/null; }\n"
             + "trap 'adgod_cleanup_work' EXIT\n"
             + "adgod_b64_fill() { ADGOD_B64_RESULT=''; adgod_bin=\"$ADGOD_INDEX_DIR/.work.$$.in\"; adgod_bout=\"$ADGOD_INDEX_DIR/.work.$$.out\"; "
@@ -551,9 +580,8 @@ public final class Cleaner {
             + "if [ \"$adgod_rs\" = 0 ]; then adgod_rv=$adgod_rl; adgod_rs=1; else adgod_rv=\"$adgod_rv\n$adgod_rl\"; fi; done < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }\n"
             + "adgod_decode_path() {\n"
             + "    adgod_b64_canon \"$1\" || return 1\n"
-            + "    adgod_din=\"$ADGOD_INDEX_DIR/.work.$$.dec\"\n"
-            + "    if printf '%s' \"$1\" > \"$adgod_din\" 2>/dev/null; then "
-            + "adgod_dout=\"$ADGOD_INDEX_DIR/.work.$$.dec.out\"; base64 -d < \"$adgod_din\" > \"$adgod_dout\" 2>/dev/null; printf '.' >> \"$adgod_dout\"; "
+            + "    adgod_dout=\"$ADGOD_INDEX_DIR/.work.$$.dec.out\"\n"
+            + "    if adgod_b64_dec \"$1\" \"$adgod_dout\"; then printf '.' >> \"$adgod_dout\" || return 1; "
             + "adgod_read_var \"$adgod_dout\"; ADGOD_DECODED=${ADGOD_READ_RESULT%.}; "
             + "else ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null; printf '.'); ADGOD_DECODED=${ADGOD_DECODED%.}; fi\n"
             + "    [ -n \"$ADGOD_DECODED\" ]\n"
@@ -1890,7 +1918,7 @@ public final class Cleaner {
     }
 
     private static String selectionProtocolFunctions() {
-        return "ADGOD_CR='\r'; " + base64CanonFunction() + "adgod_read_var() { adgod_rv=''; adgod_rs=0; while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do "
+        return "ADGOD_CR='\r'; " + base64CanonFunction() + base64DecodeFunction() + "adgod_read_var() { adgod_rv=''; adgod_rs=0; while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do "
             + "if [ \"$adgod_rs\" = 0 ]; then adgod_rv=$adgod_rl; adgod_rs=1; else adgod_rv=\"$adgod_rv\n$adgod_rl\"; fi; done < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }; "
             + "adgod_b64_enc_fill() { ADGOD_B64_RESULT=''; adgod_sw=${ADGOD_SEL_WORK:-$$}; "
             + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && printf '%s' \"$1\" > \"$ADGOD_SEL_TMP/.b64.$adgod_sw.in\" 2>/dev/null; then "
@@ -1925,9 +1953,9 @@ public final class Cleaner {
             + "adgod_b64_batch_close() { if [ \"$adgod_b64_batch_fd\" = 1 ]; then exec 5<&-; adgod_b64_batch_fd=0; fi; rm -f \"$adgod_b64_batch_in\" \"$adgod_b64_batch_raw\" 2>/dev/null; }; "
             + "adgod_emit_item() { adgod_path_b64 \"$2\" || return 1; adgod_encoded=$ADGOD_B64_RESULT; [ -n \"$adgod_encoded\" ] || return 1; printf 'ADGOD_ITEM_B64\\t%s\\t%s\\n' \"$1\" \"$adgod_encoded\"; }; "
             + "adgod_decode_item() { adgod_b64_canon \"$1\" || return 1; adgod_sw=${ADGOD_SEL_WORK:-$$}; "
-            + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && printf '%s' \"$1\" > \"$ADGOD_SEL_TMP/.dec.$adgod_sw.in\" 2>/dev/null; then "
-            + "adgod_sdin=\"$ADGOD_SEL_TMP/.dec.$adgod_sw.in\"; adgod_sdout=\"$ADGOD_SEL_TMP/.dec.$adgod_sw.out\"; "
-            + "base64 -d < \"$adgod_sdin\" > \"$adgod_sdout\" 2>/dev/null; printf '.' >> \"$adgod_sdout\"; adgod_read_var \"$adgod_sdout\"; ADGOD_DECODED=${ADGOD_READ_RESULT%.}; "
+            + "adgod_sdout=\"${ADGOD_SEL_TMP:-}/.dec.$adgod_sw.out\"; "
+            + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && adgod_b64_dec \"$1\" \"$adgod_sdout\"; then "
+            + "printf '.' >> \"$adgod_sdout\" || return 1; adgod_read_var \"$adgod_sdout\"; ADGOD_DECODED=${ADGOD_READ_RESULT%.}; "
             + "else ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null; printf '.'); fi; "
             + "ADGOD_DECODED=${ADGOD_DECODED%.}; [ -n \"$ADGOD_DECODED\" ]; }; ";
     }

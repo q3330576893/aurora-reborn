@@ -921,9 +921,10 @@ class CoreLogicTest(unittest.TestCase):
             self.assertEqual(orig.read_text(encoding="utf-8"), "payload")
             self.assertFalse(dest.exists())
         restore_calls = [l for l in log.read_text().splitlines() if l.startswith("base64 ")]
-        # Round 146: canonical base64 is validated in pure shell, so each V2 row costs 2 decode
-        # calls and zero encode calls (only the one-time -w 0 capability probe remains).
-        self.assertEqual(sum(l.startswith("base64 -d") for l in restore_calls), 2 * count, restore_calls)
+        # Round 171: pure-shell decoder removes both per-field base64 -d forks; only the one-time
+        # -w 0 capability probe remains.
+        self.assertIn("adgod_b64_dec()", restore_script)
+        self.assertEqual(sum(l.startswith("base64 -d") for l in restore_calls), 0, restore_calls)
         self.assertEqual(sum(l.startswith("base64 -w 0") for l in restore_calls), 1, restore_calls)
 
         # Trash listing must reuse the validated tokens instead of re-encoding.
@@ -940,7 +941,7 @@ class CoreLogicTest(unittest.TestCase):
         items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
         self.assertEqual(len(items), count, result.stdout)
         list_calls = [l for l in log.read_text().splitlines() if l.startswith("base64 ")]
-        self.assertEqual(sum(l.startswith("base64 -d") for l in list_calls), 2 * count, list_calls)
+        self.assertEqual(sum(l.startswith("base64 -d") for l in list_calls), 0, list_calls)
         self.assertEqual(sum(l.startswith("base64 -w 0") for l in list_calls), 1, list_calls)
 
     def test_trash_base64_uses_work_files_and_cleans_up_on_unlock(self):
@@ -957,7 +958,8 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn('adgod_bin="$ADGOD_INDEX_DIR/.work.$$.in"', script)
         self.assertIn('if printf \'%s\' "$1" > "$adgod_bin"', script)
         self.assertIn('base64 -w 0 < "$adgod_bin"', script)
-        self.assertIn('base64 -d < "$adgod_din" > "$adgod_dout"', script)
+        self.assertIn("adgod_b64_dec", script)
+        self.assertNotIn('base64 -d < "$adgod_din"', script)
         self.assertIn("adgod_read_var", script)
         self.assertIn('printf \'.\' >> "$adgod_dout"', script)
         self.assertIn("adgod_cleanup_work", script)
@@ -2134,6 +2136,47 @@ class CoreLogicTest(unittest.TestCase):
         # One failed batch attempt plus one du -sb per object.
         self.assertEqual(len(du_calls), 4, du_calls)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
+    # ------------------------------------------------ round 171 pure-shell base64 decoder
+
+    def test_round171_pure_shell_base64_decoder_byte_matrix(self):
+        import base64 as _b64
+        import shlex
+        import shutil
+        protocol = self.java("protocol")
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        log = self.root / "b64.log"
+        real = shutil.which("base64")
+        wrapper = bindir / "base64"
+        wrapper.write_text(
+            "#!/bin/sh" + chr(10) +
+            f"printf 'base64 %s\\n' \"$*\" >> {shlex.quote(str(log))}" + chr(10) +
+            f"exec {shlex.quote(real)} \"$@\"" + chr(10))
+        wrapper.chmod(0o755)
+        outdir = self.root / "decoded"
+        outdir.mkdir()
+        cases = [
+            b"a", b"ab", b"abc", b"abcd", b"abcde",
+            "中文/路径 空格.txt".encode(),
+            b"line\nbreak\ttab",
+            b"$(id)`quote`'\"\\end\\",
+            bytes(range(1, 128)),
+            bytes(range(128, 256)),
+            bytes(range(1, 256)),
+            b"x" * 257,
+        ]
+        script = protocol + chr(10)
+        for i, raw in enumerate(cases):
+            enc = _b64.b64encode(raw).decode()
+            out = outdir / f"c{i}.bin"
+            script += f"adgod_b64_dec {shlex.quote(enc)} {shlex.quote(str(out))} || exit 1" + chr(10)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for i, raw in enumerate(cases):
+            self.assertEqual((outdir / f"c{i}.bin").read_bytes(), raw, i)
+        self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
 
 
 if __name__ == "__main__":

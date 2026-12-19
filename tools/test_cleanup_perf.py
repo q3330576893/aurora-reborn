@@ -933,7 +933,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("scanlist", "apkclean")
         self.assertIn('ADGOD_SEL_TMP="$T"; export ADGOD_SEL_TMP;', script)
         self.assertIn('base64 -w 0 < "$adgod_sbin"', script)
-        self.assertIn('base64 -d < "$adgod_sdin"', script)
+        self.assertIn("adgod_b64_dec", script)
+        self.assertNotIn('base64 -d < "$adgod_sdin"', script)
         self.assertIn("adgod_b64_enc_fill", script)
         self.assertNotIn("$(adgod_b64_enc", script)
         self.assertIn('ADGOD_SEL_WORK=$k; export ADGOD_SEL_WORK;',

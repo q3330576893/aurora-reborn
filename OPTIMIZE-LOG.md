@@ -4656,3 +4656,31 @@
 ### 后续
 
 - 第 171 轮候选：回收站恢复/列表热点、UI Hero/StatsRow 重组分配、或启动/电池主题轮换。
+
+## 第 171 轮（2026-12-19）— 主题 A：纯 shell 规范 Base64 解码，回收站/勾选恢复零解码 fork
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round171/launch.sh`，前轮 `round170` 亦全失败）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额不可用；主代理完成。
+- 回收站列表/恢复/清空与勾选处理反复经 `adgod_decode_path` / `adgod_decode_item` 解码 V2 索引路径：每条记录 2 次 `base64 -d`（dest/orig），每个勾选候选 1 次，大批量时仍是线性 fork 热点。规范校验已纯 shell 化（第 146 轮），解码可同样在 shell 内完成。
+
+### 改动
+
+- `Cleaner.java` 新增 `base64DecodeFunction()`（`adgod_b64_dec <encoded> <outfile>`）：
+  - 按 4 字符组读取规范 Base64，字符值通过字母表前缀长度求索引（无外部进程）；
+  - 每 3 字节用内置 `printf '%b'` 的 3 位八进制转义直接写入目标文件（保持二进制/换行/TAB/UTF-8 原样），全程零 fork；`=` 填充组按 1/2/3 字节正确截断。
+  - `trashShellFunctions` 与 `selectionProtocolFunctions` 均注入该函数；`adgod_decode_path` 不再写 `.work.$$.dec` 输入文件，直接解码到 `.work.$$.dec.out` 后沿用 `adgod_read_var` 读回（保留尾部换行语义）；`adgod_decode_item` 有 `ADGOD_SEL_TMP` 时走纯 shell 解码，无 tmp 的测试/兜底分支保留原 `base64 -d`。
+- `tools/test_common.py` `trash_shell_helper()` 同步提取 `base64DecodeFunction()`。
+- 测试：
+  - 更新 `test_core_logic` round146 断言：V2 恢复/列表不再有 `base64 -d` 调用（仅保留 1 次 `-w 0` 探针），并校验脚本含 `adgod_b64_dec()`；`.work` 清理断言保留。
+  - 更新 `test_cleanup_perf` 文件背编码用例静态断言为纯 shell 解码。
+  - 新增 `test_round171_pure_shell_base64_decoder_byte_matrix`：空以外长度模 4 全覆盖、中文/UTF-8、换行/TAB、shell 元字符、1..127、128..255 全字节与 1..255 全字节及 257 字节长串，逐字节比对输出文件，断言全程 0 次 base64 外部调用。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 101、battery 12、core_logic 41、ui_details 86、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 172 轮候选：存储分析解码路径（top30）纯 shell 化或 `storageScan` 其余 fork、UI Hero/StatsRow 重组分配、启动/电池主题轮换。
