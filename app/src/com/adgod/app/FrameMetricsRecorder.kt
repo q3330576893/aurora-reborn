@@ -29,7 +29,9 @@ internal class FrameMetricsRecorder(
 ) : Closeable {
     private val capacity = maxSamples.coerceAtLeast(1)
     private val lock = Any()
-    private val samples = ArrayDeque<FrameSample>(capacity)
+    // Default-sized deque: avoids allocating a 1200-slot backing array on app startup
+    // while opt-in frame recording is disabled; capacity is still enforced below.
+    private val samples = ArrayDeque<FrameSample>()
     private val uiContext = AtomicReference(UiContext(UNKNOWN_SURFACE, UNKNOWN_LOCATION))
     private val sessionStartElapsedNanos = SystemClock.elapsedRealtimeNanos()
     private val sessionStartWallMillis = System.currentTimeMillis()
@@ -159,10 +161,14 @@ internal class FrameMetricsRecorder(
 
     /** Update labels on page/surface changes; this method does not publish Compose state. */
     fun updateUiContext(surfaceType: String, uiLocation: String) {
+        val nextSurface = cleanLabel(surfaceType, UNKNOWN_SURFACE)
+        val nextLocation = cleanLabel(uiLocation, UNKNOWN_LOCATION)
+        val current = uiContext.get()
+        if (current.surfaceType == nextSurface && current.uiLocation == nextLocation) return
         uiContext.set(
             UiContext(
-                surfaceType = cleanLabel(surfaceType, UNKNOWN_SURFACE),
-                uiLocation = cleanLabel(uiLocation, UNKNOWN_LOCATION),
+                surfaceType = nextSurface,
+                uiLocation = nextLocation,
             ),
         )
     }

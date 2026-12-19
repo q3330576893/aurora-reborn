@@ -477,6 +477,27 @@ public class BatteryHarness {
         System.out.println("delta" + i + "=" + (a.at - before));
         System.out.println("post" + i + "=" + (a.at >= after));
       }
+    } else if ("boot_coalesce".equals(mode)) {
+      writeCfg(base, "定时任务=1\\n清理垃圾=1\\n垃圾时间=03:15\\n");
+      Context c = ctx(base);
+      java.lang.reflect.Field f = BootReceiver.class.getDeclaredField("restoreInFlight");
+      f.setAccessible(true);
+      java.util.concurrent.atomic.AtomicBoolean flag =
+          (java.util.concurrent.atomic.AtomicBoolean) f.get(null);
+      flag.set(true);
+      BootReceiver skipped = new BootReceiver();
+      Intent tz = new Intent(null, null);
+      tz.setAction(Intent.ACTION_TIMEZONE_CHANGED);
+      skipped.onReceive(c, tz);
+      System.out.println("skipped_pending=" + (skipped.lastPending == null));
+      System.out.println("skipped_sets=" + c.alarmManager.setCalls.size());
+      flag.set(false);
+      BootReceiver ran = new BootReceiver();
+      ran.onReceive(c, tz);
+      boolean done = ran.lastPending != null && ran.lastPending.await(3000);
+      System.out.println("done=" + done);
+      System.out.println("sets=" + c.alarmManager.setCalls.size());
+      System.out.println("flag_after=" + flag.get());
     } else if ("notifier_channel_once".equals(mode)) {
       writeCfg(base, "通知=1\\n");
       Context c = ctx(base);
@@ -555,6 +576,25 @@ class BatteryBackgroundTest(unittest.TestCase):
         self.assertEqual(reschedule.count("configValues("), 1)
         self.assertEqual(source.count("configValues(cfg)"), 2, source.count("configValues(cfg)"))
         self.assertEqual(source.count("configValue("), 1, source.count("configValue("))
+
+    def test_round163_boot_receiver_coalesces_and_frame_recorder_lazy(self):
+        v = self.run_harness("boot_coalesce")
+        self.assertEqual(v["skipped_pending"], "true")
+        self.assertEqual(v["skipped_sets"], "0")
+        self.assertEqual(v["done"], "true")
+        self.assertEqual(v["sets"], "1")
+        self.assertEqual(v["flag_after"], "false")
+        boot = BOOT_RECEIVER.read_text()
+        self.assertIn("import java.util.concurrent.atomic.AtomicBoolean;", boot)
+        self.assertIn("private static final AtomicBoolean restoreInFlight = new AtomicBoolean(false);", boot)
+        self.assertIn("if (!restoreInFlight.compareAndSet(false, true)) return;", boot)
+        self.assertIn("restoreInFlight.set(false);", boot)
+        self.assertIn("catch (RuntimeException e) {", boot)
+        recorder = (APP_SRC / "FrameMetricsRecorder.kt").read_text()
+        self.assertIn("private val samples = ArrayDeque<FrameSample>()", recorder)
+        self.assertNotIn("ArrayDeque<FrameSample>(capacity)", recorder)
+        self.assertIn("val current = uiContext.get()", recorder)
+        self.assertIn("if (current.surfaceType == nextSurface && current.uiLocation == nextLocation) return", recorder)
 
     def test_round158_reschedule_shares_calendar_without_day_drift(self):
         v = self.run_harness("reschedule_calendar_reuse")

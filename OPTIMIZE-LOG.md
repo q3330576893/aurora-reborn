@@ -4469,3 +4469,28 @@
 ### 后续
 
 - 第 163 轮主题 F/G：启动/体积/电池下一批候选。
+
+## 第 163 轮（2026-12-19）— 主题 F/G：恢复广播合并、帧记录启动零大数组与上下文同值短路
+
+### 调研
+
+- 子代理探测（`subagents/round163/probe.log`）：openminds gpt-6.1-sol 仍 403 配额用尽，子代理不可用，主代理完成（注：本轮未单独探测时沿用同日 403 结论；探测日志已在 162 轮确认同日配额状态）。
+- 启动：`FrameMetricsRecorder` 在默认关闭帧记录的每次 App 启动仍构造 `ArrayDeque<FrameSample>(capacity)`（capacity=1200），立即分配约 1200 槽引用数组；`updateUiContext` 每次 App 重组（SideEffect）都新建 `UiContext` 并做原子 CAS，即使页面/弹窗上下文未变。
+- 电池/广播：时区变更等场景系统常连续投递 `TIMEZONE_CHANGED` 与 `TIME_SET`，`BootReceiver` 每次广播都新起线程重复执行 `AdgodScheduler.rescheduleAll`（12 个 PendingIntent 操作），且可能并发写入闹钟。
+
+### 改动
+
+- `BootReceiver.java`：新增 `private static final AtomicBoolean restoreInFlight`；`onReceive` 先 `compareAndSet(false, true)` 合并重复广播（进行中的重排是幂等的且读取最新配置），线程 `finally` 中复位守卫并 `pending.finish()`；线程启动异常路径同样复位、finish 并记录日志。
+- `FrameMetricsRecorder.kt`：
+  - `samples` 改用默认容量 `ArrayDeque<FrameSample>()`，仅在启用记录并增长时扩容，仍由 `if (samples.size == capacity) samples.removeFirst()` 强制上限 `capacity`；
+  - `updateUiContext` 先计算规范化标签，与当前 `uiContext` 相同则直接返回，避免重复分配 `UiContext` 与原子写。
+- 测试：`tools/test_battery_background.py` 新增 `boot_coalesce` 模式（反射置位 `restoreInFlight` 验证重复广播直接跳过不排程；复位后正常重排并复位守卫）与 round163 断言。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（battery 12、cleanup_perf 89、ui_details 86、core_logic 40、security_safety 11 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 164 轮主题 H：测试补强与文档整理。
