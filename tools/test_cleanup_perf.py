@@ -1290,6 +1290,39 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("批量清理结束，但有任务失败", result.stdout)
         self.assertNotIn("===== 全部完成 =====", result.stdout)
 
+    def test_round208_estimate_script_shares_prelude_and_preserves_results(self):
+        ids = ["scan", "empty", "logcat"]
+        candidate = self.sd / ".cache" / "empty.tmp"
+        candidate.parent.mkdir(parents=True)
+        candidate.write_bytes(b"")
+        log_dir = self.data / "log"
+        log_dir.mkdir(parents=True)
+        old_log = log_dir / "old.log"
+        old_log.write_bytes(b"log")
+        self.age_file(old_log)
+
+        estimate = self.export("estimate", *ids)
+        direct = [self.export("estimate", task) for task in ids]
+        direct_total = sum(len(script) for script in direct)
+        self.assertEqual(estimate.count("adgod_sumv() {"), 1)
+        self.assertEqual(estimate.count("ADGOD_EST=1; ADGOD_TAG='[分析] '; "), len(ids))
+        self.assertLess(len(estimate), direct_total // 2)
+
+        combined = self.run_script(estimate)
+        self.assertEqual(combined.returncode, 0, combined.stderr)
+        direct_stats = []
+        for script in direct:
+            result = self.run_script(script)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            direct_stats.extend(line for line in result.stdout.splitlines()
+                                if line.startswith("STAT="))
+        combined_stats = [line for line in combined.stdout.splitlines()
+                          if line.startswith("STAT=")]
+        self.assertEqual(combined_stats, direct_stats)
+        self.assertEqual(len(combined_stats), len(ids))
+        self.assertTrue(candidate.exists())
+        self.assertTrue(old_log.exists())
+
     # ------------------------------------------------ round 101 wc trim and empty dir pass merge
 
     def test_empty_script_merges_dir_lists_and_trims_counts_without_tr(self):

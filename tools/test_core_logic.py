@@ -2509,7 +2509,9 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn("java.util.Map<String, String> cfgCache = new java.util.HashMap<String, String>();", batch)
         self.assertIn("scriptBody(c, id, cfgCache)", batch)
         est = source.split("public static String estimateScript", 1)[1].split("\n    }", 1)[0]
-        self.assertIn("scriptFor(c, id, true, cfgCache)", est)
+        self.assertIn("scriptBody(c, id, cfgCache)", est)
+        self.assertIn("sb.append(prelude(false)).append('\\n');", est)
+        self.assertIn("ADGOD_EST=1; ADGOD_TAG='[分析] '; ", est)
         script_for = source.split("private static String scriptBody(Context c, String id, java.util.Map<String, String> cfgCache)", 1)[1].split("\n    }", 1)[0]
         for call in ("trashScript(c, cfgCache)", "fstrimScript(c, cfgCache)",
                      "dex2Script(c, cfgCache)", "dbScript(c, cfgCache)",

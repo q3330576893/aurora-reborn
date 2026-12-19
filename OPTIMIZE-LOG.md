@@ -7182,3 +7182,28 @@
 ### 后续
 
 - 第 275 轮候选：`estimateScript` 同样为每项注入完整前奏，可复用批次共享前奏降低预估调用体积；或继续 `selectionFind` 整盘超时、`cacheTopScan` 批量 `du` 预算；也可回到玻璃 GPU/UI 主题轮换。
+
+## 第 275 轮（newsites round 208，2026-12-19）— 主题 A/F：预估批次共享 shell 前奏
+
+### 调研
+
+- 承接 round207 的一键清理共享前奏优化，检查 `estimateScript` 仍对每个有效 id 调用 `scriptFor(..., true, ...)`，导致任务数为 N 时重复注入 N 份相同 `prelude(false)`；这是批量预估脚本体积及 shell 解析成本的线性冗余。
+- 阅读 Toybox `toys/posix/xargs.c`（本地 `research-repo-wb/toybox`，commit `887dc65`，Toybox LICENSE 为 0BSD）：其 worker 按参数/字节预算分组执行；本轮仅借鉴“共享不变运行时、保留每项隔离负载”的结构，不复制上游代码。
+- 预估仍需每任务在子 shell 重置 `ADGOD_EST`/`ADGOD_TAG`；各任务体负责自己的临时目录，子 shell 保持变量及函数修改隔离。
+
+### 改动
+
+- `Cleaner.java`：`estimateScript` 改为复用已缓存配置生成 `scriptBody()`；首个有效任务前只拼接一份 `prelude(false)`，每个任务仍用独立子 shell 和原分析标记运行；未知 id 仍跳过，空 id 输入行为不变。
+- `tools/test_common.py`：预估 harness 支持一次导出多个任务。
+- `tools/test_cleanup_perf.py`：新增 round208，验证多任务脚本只有一份公共 helper、体积不足逐项拼接的一半，预估统计与逐项输出相同，且不删除候选文件。
+- `tools/test_core_logic.py`：同步预估脚本结构断言。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery 14、cleanup 185、code quality 8、core logic 60、security 12、size/startup 3、trash legacy 13、UI 98；module installer 通过，glass render ALL PASS；`test_common.py` 无独立测试入口。
+- `tools/bench_cleanup.py` 七项基准均通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 276 轮候选：审计 `selectionFind`/缓存 top 分析等仍无有界扫描预算的引擎路径，优先处理整盘 find 超时与部分结果正确性。

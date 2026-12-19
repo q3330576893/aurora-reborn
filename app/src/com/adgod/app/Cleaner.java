@@ -183,9 +183,17 @@ public final class Cleaner {
         StringBuilder sb = new StringBuilder();
         sb.append("echo '===== adgod 预估 (").append(ids.length).append(" 项) ====='\n");
         java.util.Map<String, String> cfgCache = new java.util.HashMap<String, String>();
+        boolean preludeAdded = false;
         for (String id : ids) {
-            String s = scriptFor(c, id, true, cfgCache);
-            if (s != null) sb.append("(\n").append(s).append("\n)\n");
+            String body = scriptBody(c, id, cfgCache);
+            if (body != null) {
+                if (!preludeAdded) {
+                    sb.append(prelude(false)).append('\n');
+                    preludeAdded = true;
+                }
+                sb.append("(\nADGOD_EST=1; ADGOD_TAG='[分析] '; ")
+                  .append(body).append("\n)\n");
+            }
         }
         sb.append("echo '===== 预估完成 ====='\n");
         return sb.toString();
