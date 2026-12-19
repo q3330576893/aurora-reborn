@@ -1897,8 +1897,8 @@ public final class Cleaner {
     /** 白名单是绝对路径前缀；先消除多余斜线及 . / ..，不展开通配符。 */
     /** 词法规范化：折叠重复斜线与 "." 段，".." 不越过根；避免 NIO Path 对象分配。 */
     private static String normalizeWhitePath(String path) {
-        if (path == null || path.length() == 0 || path.charAt(0) != '/' || path.indexOf('\0') >= 0
-                || path.indexOf('\n') >= 0 || path.indexOf('\r') >= 0) return null;
+        if (path == null || path.length() == 0 || path.charAt(0) != '/' || path.contains("\u0000")
+                || path.contains("\n") || path.contains("\r")) return null;
         int len = path.length();
         java.util.ArrayList<String> stack = new java.util.ArrayList<String>();
         int i = 0;

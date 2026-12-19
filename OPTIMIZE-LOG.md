@@ -7950,3 +7950,14 @@
 - `tools/test_security_safety.py` 12 tests OK。
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 345 轮（2026-12-19）— 主题 E：normalizeWhitePath 原生字符串判定
+
+### 改动
+
+- `Cleaner.normalizeWhitePath`：NUL/换行/回车检测改用 `contains`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
