@@ -4439,3 +4439,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 191 轮（2026-12-19）— 主题 E：RootShell.quote 单遍扫描
+
+### 改动
+
+1. **`RootShell.quote` 由 `String.replace` 改为单遍 `indexOf` + `StringBuilder`**
+   - 无单引号路径直接包装，避免整串扫描与中间字符串；语义不变。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。
