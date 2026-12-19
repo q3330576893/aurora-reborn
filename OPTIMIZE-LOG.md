@@ -7752,3 +7752,14 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - `tools/test_security_safety.py` 12 tests OK。
 - `git diff --check` 通过。
+
+## 第 328 轮（2026-12-19）— 主题 E：val/readList 跳过无空白 trim
+
+### 改动
+
+- `Cleaner.val`、`readList`：输入两端无空白时直接复用原字符串，避免不必要的 `trim` 分配。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
