@@ -4100,5 +4100,39 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual((self.index_dir / "index.tsv").read_text(), "")
 
 
+    def test_round249_whitelist_prep_caches_lowercase_and_real_directory(self):
+        self.write_cfg("config.md", "回收站=0\n")
+        keep = self.sd / ".thumbnails" / "Keep"
+        keep.mkdir(parents=True)
+        cache = self.sd / ".thumbnails" / "cache"
+        cache.mkdir(parents=True)
+        total = 0
+        for i in range(50):
+            (keep / f"keep{i}.tmp").write_bytes(b"k")
+        self.write_cfg("whitelist.md", "\n".join("/storage/emulated/0/.thumbnails/Keep/keep%d.tmp" % i for i in range(50)) + "\n")
+        for i in range(200):
+            size = (i % 5) + 1
+            (cache / f"f{i}.tmp").write_bytes(b"x" * size)
+            total += size
+        script = self.export("script", "trash1")
+        self.assertIn("ADGOD_WL_DIR", script)
+        self.assertIn("ADGOD_WL_DIRLC", script)
+        self.assertIn("ADGOD_WR_DIR", script)
+        self.assertIn("ADGOD_WR_DIRLC", script)
+        self.assertIn("else adgod_wdr=''; fi; case", script)
+        bindir, log = self.wrappers("tr", "readlink")
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=201|{total}", result.stdout)
+        for i in range(50):
+            self.assertTrue((keep / f"keep{i}.tmp").exists())
+        calls = log.read_text().splitlines()
+        tr_calls = [l for l in calls if l.startswith("tr ")]
+        rl_calls = [l for l in calls if l.startswith("readlink ")]
+        self.assertLessEqual(len(tr_calls), 8, tr_calls)
+        self.assertLessEqual(len(rl_calls), 6, rl_calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

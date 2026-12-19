@@ -6511,3 +6511,29 @@
 ### 后续
 
 - 第 249 轮候选：`adgod_consume_index` 恢复/清空批处理仍逐条解码，可评估与列表相同的流式批量解码快路径、或继续审查索引迁移/回退与 `MainActivity` 剩余格式化热路径。
+
+## 第 249 轮（2026-12-19）— 主题 Cleaner：白名单准备阶段按目录缓存小写化与真实路径
+
+### 调研
+
+- 本轮未引入外部代码，主代理本地基准 `trash1`：1000 个候选文件 + 50 条同目录白名单条目。
+- 旧白名单准备循环对每条条目独立执行 `printf|tr` 小写化与 `readlink -f`（各一次命令替换/进程）；50 条同目录条目产生约 100~150 次 fork，CPU 从无白名单 0.083s 升到 0.419s，其中大部分是不必要的逐条外部进程与路径处理，而不是候选匹配本身。
+- 与候选 `WHITE_SKIP_CASE` 的目录缓存（round230/231）相同，白名单条目通常共享父目录；目录词法小写化与目录真实路径小写化都可按目录缓存，条目本身仅在文件名段含大写或条目自身为符号链接时才需要额外处理。
+
+### 改动
+
+- `Cleaner.java` `trashScript` 白名单准备循环：
+  - 拆分目录/文件名段（处理根 `/` 与顶层 `/foo` 形态），新增 `ADGOD_WL_DIR/ADGOD_WL_DIRLC` 目录词法小写缓存与 `ADGOD_WR_DIR/ADGOD_WR_DIRLC` 目录真实路径小写缓存；同目录多个条目共享一次 `tr`/`readlink -f`。
+  - 非符号链接条目由“真实目录小写 + 文件名小写”直接拼出规范化真实路径，不再逐条 `readlink -f` 整路径和整路径 `tr`；符号链接条目仍单独 `readlink -f` 并小写化，保持符号链接白名单语义；根 `/` 直接写一条 `/`。
+  - 仍使用单条 `printf` 写 `$T/white` 与 FD 6 写 `$T/white.lc`（round236 协议不变）。
+- 测试 `tools/test_cleanup_perf.py` 新增 round249：静态断言目录缓存变量与空真实路径处理；50 条同目录大写目录白名单 + 200 个候选回归，断言受保护文件保留、候选删除且 `tr` ≤8 次、`readlink` ≤6 次。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 153、core_logic 57、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地基准（1000 候选 + 50 条同目录白名单）：CPU 0.419s -> 0.224s（约 -47%）；单条白名单 0.166s -> 0.123s。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 250 轮候选：`adgod_consume_index` 恢复/清空批处理仍逐条解码，可评估与列表相同的流式批量解码快路径、或审计回收站索引恢复/mkdir 与 `MainActivity` 剩余格式化热路径。

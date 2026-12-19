@@ -1127,9 +1127,15 @@ public final class Cleaner {
                 sb.append(": > \"$T/white\"; ");
             }
             sb.append(": > \"$T/white.lc\"; exec 6>> \"$T/white.lc\"; while IFS= read -r adgod_w; do [ -n \"$adgod_w\" ] || continue; ");
-            sb.append("case \"$adgod_w\" in *[[:upper:]]*) adgod_wl=$(printf \"%s.\" \"$adgod_w\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wl=${adgod_wl%.};; *) adgod_wl=$adgod_w;; esac; printf \"%s\\n\" \"$adgod_wl\" >&6; ");
-            sb.append("adgod_wc=$(readlink -f \"$adgod_w\" 2>/dev/null && printf \".\"); if [ -n \"$adgod_wc\" ]; then adgod_wc=${adgod_wc%.}; adgod_wc=${adgod_wc%?}; else adgod_wc=$adgod_w; fi; ");
-            sb.append("case \"$adgod_wc\" in *[[:upper:]]*) adgod_wc=$(printf \"%s.\" \"$adgod_wc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wc=${adgod_wc%.};; esac; [ \"$adgod_wc\" = \"$adgod_wl\" ] || printf \"%s\\n\" \"$adgod_wc\" >&6; done < \"$T/white\"; exec 6>&-; ");
+            sb.append("if [ \"$adgod_w\" = / ]; then adgod_wl=/; adgod_wc=/; else ");
+            sb.append("case \"$adgod_w\" in /*/*) adgod_wdir=${adgod_w%/*}; adgod_wbn=${adgod_w##*/};; *) adgod_wdir=/; adgod_wbn=${adgod_w#/};; esac; ");
+            sb.append("if [ \"$adgod_wdir\" = \"${ADGOD_WL_DIR:-}\" ]; then adgod_wdl=${ADGOD_WL_DIRLC:-}; else case \"$adgod_wdir\" in *[[:upper:]]*) adgod_wdl=$(printf \"%s.\" \"$adgod_wdir\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wdl=${adgod_wdl%.};; *) adgod_wdl=$adgod_wdir;; esac; ADGOD_WL_DIR=$adgod_wdir; ADGOD_WL_DIRLC=$adgod_wdl; fi; ");
+            sb.append("case \"$adgod_wbn\" in *[[:upper:]]*) adgod_wbl=$(printf \"%s.\" \"$adgod_wbn\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wbl=${adgod_wbl%.};; *) adgod_wbl=$adgod_wbn;; esac; ");
+            sb.append("if [ \"$adgod_wdir\" = / ]; then adgod_wl=\"/$adgod_wbl\"; else adgod_wl=\"$adgod_wdl/$adgod_wbl\"; fi; ");
+            sb.append("if [ -L \"$adgod_w\" ]; then adgod_wc=$(readlink -f \"$adgod_w\" 2>/dev/null && printf \".\"); if [ -n \"$adgod_wc\" ]; then adgod_wc=${adgod_wc%.}; adgod_wc=${adgod_wc%?}; else adgod_wc=$adgod_w; fi; case \"$adgod_wc\" in *[[:upper:]]*) adgod_wc=$(printf \"%s.\" \"$adgod_wc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wc=${adgod_wc%.};; esac; ");
+            sb.append("else if [ \"$adgod_wdir\" = \"${ADGOD_WR_DIR:-}\" ]; then adgod_wrl=${ADGOD_WR_DIRLC:-}; else adgod_wdr=$(readlink -f \"$adgod_wdir\" 2>/dev/null && printf \".\"); if [ -n \"$adgod_wdr\" ]; then adgod_wdr=${adgod_wdr%.}; adgod_wdr=${adgod_wdr%?}; else adgod_wdr=''; fi; case \"$adgod_wdr\" in *[[:upper:]]*) adgod_wrl=$(printf \"%s.\" \"$adgod_wdr\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wrl=${adgod_wrl%.};; *) adgod_wrl=$adgod_wdr;; esac; ADGOD_WR_DIR=$adgod_wdir; ADGOD_WR_DIRLC=$adgod_wrl; fi; if [ -n \"$adgod_wrl\" ]; then if [ \"$adgod_wrl\" = / ]; then adgod_wc=\"/$adgod_wbl\"; else adgod_wc=\"$adgod_wrl/$adgod_wbl\"; fi; else adgod_wc=$adgod_wl; fi; fi; fi; ");
+            sb.append("printf \"%s\\n\" \"$adgod_wl\" >&6; ");
+            sb.append("[ \"$adgod_wc\" = \"$adgod_wl\" ] || printf \"%s\\n\" \"$adgod_wc\" >&6; done < \"$T/white\"; exec 6>&-; ");
             sb.append("ADGOD_WHITE_LIST=\"$T/white\"; ADGOD_WHITE_NORM=\"$T/white.lc\"; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; ");
         }
         // 全部根合并为一次 find 的多个路径参数（SD Maid SystemCrawler：共享区域只走一遍）：
