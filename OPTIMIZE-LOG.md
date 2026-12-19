@@ -3455,3 +3455,21 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**56 项通过**。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 56、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android `timeout`/`xargs` 大目录验证。
+
+## 第 128 轮（2026-12-19）— 主题 A：非回收站删除按批次合并为单次 rm
+
+### 改动
+
+1. **`adgod_rm_list` 非回收站分支每个 xargs 批次只调用一次 `rm -f`**
+   - 原先 worker 对每个可删文件执行一次 `rm -f "$f"`，文件多时产生大量 rm 子进程。
+   - 改为在 worker 内先按原有 `[ -f ]`/`SKIP_CASE` 筛选，把可删路径存入位置参数并累计数量与体积（大小用数字变量暂存），筛选结束后对整批路径执行一次 `rm -f "$@"`；成功时输出一行 `数量 字节` 供 `adgod_sum` 汇总。
+   - 批量 `rm` 失败时（权限/删除竞态）逐项回退：已缺失的文件按已删除计入原大小，其余逐个 `rm -f` 并只统计成功的项，统计口径与逐文件删除一致。回收站分支保持原逻辑。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_rm_list_batches_non_trash_rm_per_worker`：3 个文件仅 1 次批量 `rm -f`，`STAT=3|66` 且文件全部删除。
+   - 新增 `test_rm_list_batch_failure_falls_back_per_item`：批量命令被包装器判失败后逐项回退，只删除 2 个成功项，`STAT=2|32`，失败文件保留。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**58 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 58、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android mksh/toybox 验证。

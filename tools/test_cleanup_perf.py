@@ -7,6 +7,7 @@ tree, syntax-check with `sh -n`, and run it with instrumented host tools.
 """
 import base64
 import os
+import shutil
 import sys
 from pathlib import Path
 import unittest
@@ -1329,6 +1330,56 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines() if log.exists() else []
         self.assertEqual([l for l in calls if l.startswith("mktemp ")], [], calls)
         self.assertEqual([l for l in calls if l.startswith("cat ")], [], calls)
+
+    def test_rm_list_batches_non_trash_rm_per_worker(self):
+        thumbs = self.sd / ".thumbnails"
+        thumbs.mkdir()
+        sizes = [11, 22, 33]
+        for i, sz in enumerate(sizes):
+            (thumbs / f"f{i}.tmp").write_bytes(b"x" * sz)
+        bindir, log = self.wrappers("rm")
+        result = self.run_script(self.export("script", "thumbclean"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=3|{sum(sizes)}", result.stdout)
+        self.assertEqual(list(thumbs.iterdir()), [])
+        lines = log.read_text().splitlines()
+        rm_calls = [l for l in lines if l.startswith("rm -f ")]
+        # Three records fit one xargs worker: one batched rm instead of three.
+        self.assertEqual(len(rm_calls), 1, rm_calls)
+        for i in range(3):
+            self.assertIn(f"f{i}.tmp", rm_calls[0])
+
+    def test_rm_list_batch_failure_falls_back_per_item(self):
+        thumbs = self.sd / ".thumbnails"
+        thumbs.mkdir()
+        good1 = thumbs / "good1.tmp"
+        bad = thumbs / "failme.tmp"
+        good2 = thumbs / "good2.tmp"
+        good1.write_bytes(b"a" * 13)
+        bad.write_bytes(b"b" * 17)
+        good2.write_bytes(b"c" * 19)
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        log = self.root / "calls.log"
+        real_rm = shutil.which("rm")
+        rm = bindir / "rm"
+        rm.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"rm $*\" >> '{log}'\n"
+            "for a in \"$@\"; do case \"$a\" in *failme*) exit 1;; esac; done\n"
+            f"exec '{real_rm}' \"$@\"\n"
+        )
+        rm.chmod(0o755)
+        result = self.run_script(self.export("script", "thumbclean"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|32", result.stdout)
+        self.assertFalse(good1.exists())
+        self.assertFalse(good2.exists())
+        self.assertTrue(bad.exists())
+        rm_calls = [l for l in log.read_text().splitlines()
+                    if l.startswith("rm -f ")]
+        # One failed batch call, then one fallback call per eligible file.
+        self.assertEqual(len(rm_calls), 4, rm_calls)
 
 
 if __name__ == "__main__":
