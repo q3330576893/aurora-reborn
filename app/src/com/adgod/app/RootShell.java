@@ -232,9 +232,8 @@ public final class RootShell {
         Result r = execRaw("id -u", 6000L);
         if (!r.ok() || r.truncated) return false;
         String s = r.out.trim();
-        int nl = s.lastIndexOf('\n');
-        if (nl >= 0) s = s.substring(nl + 1).trim();
-        return "0".equals(s);
+        int start = s.lastIndexOf('\n') + 1;
+        return s.length() > 0 && start == s.length() - 1 && s.charAt(start) == '0';
     }
 
     /** 不走 su，只在已知目录 + PATH 里找可执行文件。 */
