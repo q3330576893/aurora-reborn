@@ -7903,3 +7903,14 @@
 - `tools/test_security_safety.py` 12 tests OK。
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 341 轮（2026-12-19）— 主题 E：白名单前缀 endsWith 原生判定
+
+### 改动
+
+- `Cleaner.trashScript`：白名单尾斜杠判定改用 `wl.endsWith("/")`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
