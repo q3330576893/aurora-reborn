@@ -164,8 +164,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         dates = [l for l in lines if l.startswith("date ")]
         stats = [l for l in lines if l.startswith("stat ")]
         flocks = [l for l in lines if l.startswith("flock ")]
-        # 70 文件在 256 批量下属同一 worker 批次，只计算一次时间戳。
-        self.assertEqual(len(dates), 1, dates)
+        # 预算起始 + worker 预算检查 + 70 文件同批只计算一次回收站时间戳。
+        self.assertEqual(len(dates), 3, dates)
         self.assertEqual(len(stats), 0, stats)
         # One outer index init lock + one lock per xargs batch (70 files = 1 batch of 256).
         self.assertEqual(len(flocks), 2, flocks)
@@ -5010,6 +5010,33 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = self.find_calls(log)
         self.assertEqual(len(calls), 3, calls)
         self.assertFalse(any(c.startswith(f"find {self.sd}/Android/data ") for c in calls), calls)
+
+
+    def test_round264_trash1_bounds_finds_and_deadline_returns_partial(self):
+        script = self.export("script", "trash1")
+        self.assertIn("ADGOD_DEADLINE", script)
+        self.assertIn("adgod_timeout 20 find", script)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", script)
+        cache = self.sd / "Android" / "data" / "com.app" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "f.tmp").write_bytes(b"x" * 100)
+        thumbs = self.sd / ".thumbnails"
+        thumbs.mkdir(parents=True)
+        (thumbs / "t.tmp").write_bytes(b"y" * 50)
+        bindir, log = self.wrappers("find")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|150", result.stdout)
+        self.assertFalse((cache / "f.tmp").exists())
+        self.assertFalse((thumbs / "t.tmp").exists())
+        # deadline 到期：worker 快速跳过删除并给出预算提示，不会撞外部超时。
+        (cache / "f.tmp").write_bytes(b"x" * 100)
+        bindir2, _log2 = self._incrementing_date_wrapper(start=1000, step=100)
+        result2 = self.run_script(script, bindir2)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", result2.stdout)
+        self.assertIn("STAT=0|0", result2.stdout)
+        self.assertTrue((cache / "f.tmp").exists())
 
 
 if __name__ == "__main__":

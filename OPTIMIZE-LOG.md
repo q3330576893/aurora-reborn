@@ -6909,3 +6909,29 @@
 ### 后续
 
 - 第 264 轮候选：审计其余 `find ... Android/data` 使用点（如 `trash1` 的 `Android/data/*/cache` 合并 find 的深度/预算、dupscan/bigfiles 全 SD 扫描的超时部分结果），以及 `scanListScript` 大目录扫描的分片与超时输出。
+
+## 第 264 轮（2026-12-19）— 主题 Cleaner：规则垃圾清理(trash1) 三段 find 加超时与预算
+
+### 调研
+
+- 本轮未引入外部代码，继续收口超时风险：`trashScript()` 默认一键清理任务（timeout 90s）的三段 find（黑名单/内置根、Android/data 下 `*/cache` 与 `*/files/cache`、垃圾目录空子目录清理）均无深度上限或超时保护，命中大目录时同样可能撞 90s -99；删除列表已有 rm_list 批处理但未启用预算。
+- 复用 round261 的 `deadlineInit` 与 rm_list `ADGOD_DEADLINE` 批前守卫/PARTIAL 输出：为 trash1 建立 70s 预算，三段 find 各用 `adgod_timeout 20`，rm_list 到期后快速停止剩余批并输出预算提示。
+
+### 改动
+
+- `Cleaner.java` `trashScript`：
+  - head/tmpInit 后加入 `deadlineInit(70)`。
+  - 黑名单/内置根 find、Android/data 外部 cache 合并 find、空子目录 find 均包一层 `adgod_timeout 20 find`。
+  - 收尾 `adgod_sumv "$R"` 后检测 `$T/stop` 输出“已达单次时间预算，已返回部分结果，剩余项目下次继续”提示，再清理临时目录与输出 STAT（保持原有统计口径）。
+- `tools/test_cleanup_perf.py`：
+  - 更新 `test_trash_mode_batches_timestamp_and_skips_unused_stat` 的 date 调用次数断言（预算起始 + worker 预算检查 + 单一回收站时间戳 = 3）。
+  - 新增 round264：静态断言 trash1 脚本包含 `ADGOD_DEADLINE`、`adgod_timeout 20 find` 与预算提示；正常清理 2 个垃圾文件 `STAT=2|150`；用假时钟令预算立即过期后运行，断言退出码 0、输出预算提示与 `STAT=0|0`、文件保留（不再 -99 且 worker 批被跳过）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 171、core_logic 60、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 265 轮候选：`scanListScript`（分析/勾选扫描）大目录超时与增量输出；或给 `adgod_rmdir_list`/`adgod_mv_list` 也加上预算守卫与 PARTIAL 进度，使 emptydir/guilei/mover 同样具备超时前部分结果能力。

@@ -1287,7 +1287,7 @@ public final class Cleaner {
         boolean needsDedupe = trashNeedsDedupe(junk);
 
         StringBuilder sb = new StringBuilder();
-        sb.append(head("规则垃圾清理")).append(tmpInit()).append("d2=0; ");
+        sb.append(head("规则垃圾清理")).append(tmpInit()).append(deadlineInit(70)).append("d2=0; ");
         if (white.isEmpty()) {
             sb.append("ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; ");
         } else {
@@ -1328,11 +1328,11 @@ public final class Cleaner {
                 findArgs.append(q(d)).append(" ");
             }
         }
-        sb.append("find ").append(findArgs).append("-type f -print0 >> \"$L\" 2>/dev/null; ");
+        sb.append("adgod_timeout 20 find ").append(findArgs).append("-type f -print0 >> \"$L\" 2>/dev/null; ");
         // Android/data 下所有外部 cache（规则垃圾的核心项之一）：两次循环 find 合并为
         // 一次 find 的两个 glob 路径。-mindepth 1 排除名为 cache 的普通文件根，
         // 等价于旧 [ -d ] 过滤（目录根子项深度 ≥1 不受影响）。
-        sb.append("find ").append(q(SD + "/Android/data")).append("/*/cache ")
+        sb.append("adgod_timeout 20 find ").append(q(SD + "/Android/data")).append("/*/cache ")
           .append(q(SD + "/Android/data")).append("/*/files/cache ")
           .append("-mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
         if (needsDedupe) {
@@ -1346,7 +1346,7 @@ public final class Cleaner {
         //（与旧行为一致）。重叠根产生的重复条目在实际删除时被 rmdir 失败天然去重，
         // 预估口径与旧逐根遍历相同（同样逐条计数）。
         if (!roots.isEmpty()) {
-            sb.append("find ");
+            sb.append("adgod_timeout 20 find ");
             for (String d : roots) sb.append(q(d)).append(" ");
             sb.append("-depth -mindepth 1 -type d -empty -print0 > \"$L2\" 2>/dev/null; ");
             if (needsDedupe) {
@@ -1359,7 +1359,8 @@ public final class Cleaner {
               .append(" sh < \"$L2\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; fi; fi; ");
             sb.append("d2=$((d2+c)); ");
         }
-        sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; n=$((n+d2)); rm -rf \"$T\"; ");
+        sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; n=$((n+d2)); ")
+          .append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; rm -rf \"$T\"; ");
         sb.append("echo \"清理 $n 项, $b 字节\"; echo \"STAT=$n|$b\"");
         return sb.toString();
     }
