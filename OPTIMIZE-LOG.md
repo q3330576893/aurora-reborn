@@ -7111,3 +7111,28 @@
 ### 后续
 
 - 第 272 轮候选：`corpseScan`/`cacheTopScan` 批量 `stat`/`du` 接入 `adgod_deadline_hit` 或整体超时（需同步测试断言）；`storageScan` 已自带 210s 单调时钟预算可复核；`selectionFind` 整盘扫描（dupscan/brokenlink）超时与候选完整性策略；或转向玻璃 GPU/UI 主题轮换。
+
+## 第 272 轮（2026-12-19）— 主题 C/G：跨 UI/定时/回收站 root 执行统一串行化
+
+### 调研
+
+- 对照 `OPTIMIZATION.md` 未闭环 P2「缺少跨 UI/定时入口的统一串行执行队列」与定时审查 P2「多个定时任务和手动任务没有共享串行/去重保护」：`RootShell.run/exec` 是所有 UI 任务、勾选扫描/删除、回收站列表/恢复/清空、定时 Receiver 与目录浏览的唯一执行入口，此前没有任何互斥；同一时刻多个闹钟或 UI 任务与闹钟可并发起 root 脚本，最坏情况是并发操作回收站索引或互相打断高 I/O 扫描。
+- `isRoot()` 是只读短探测，若也排队会因长清理卡住“检测 ROOT”反馈，因此单独绕过串行锁；其余经过 `RootShell.exec` 的任务全部串行。
+
+### 改动
+
+- `RootShell.java`：
+  - 新增公平 `ReentrantLock EXEC_LOCK` 与 `execBusy()` 状态查询；`exec(cmd, timeoutMs)` 获取锁后调用 `execRaw`，`finally` 释放锁；`isRoot()` 直接调用 `execRaw("id -u", 6000L)`。
+  - 锁只包住子进程执行，不改变各调用方自己的 `timeoutMs` 与输出/截断语义。
+- `tools/test_code_quality.py`：
+  - Harness 新增 `rootlock` 模式：两个线程用 CountDownLatch 同时发起 `RootShell.exec`；
+  - 新增 `test_root_shell_serializes_concurrent_exec`：用仅位于 PATH 的假 `su`（sleep 0.8 并回显 `-c` 命令）验证两次调用完成时间相差 >=500ms、总时长 >=1400ms（串行而非并行），两者输出均正确、结束后 `execBusy()` 为 false；并静态断言公平锁已接入 `exec`、`isRoot` 走 `execRaw`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 182、code_quality 8、core_logic 60、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 273 轮候选：给 ScheduleReceiver 长任务做前台/持久化替代（JobScheduler）探查；或继续 Cleaner：`corpseScan`/`cacheTopScan` 批量 stat/du 预算、selectionFind 整盘超时；也可回到玻璃 GPU/UI 主题轮换。

@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.nio.charset.Charset;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * root 命令执行器：一次性 su -c，不常驻 shell、不起 daemon、不联网。
@@ -192,6 +193,16 @@ public final class RootShell {
      * @param timeoutMs 超时毫秒；&lt;=0 时用默认 30s
      */
     public static Result exec(String cmd, long timeoutMs) {
+        EXEC_LOCK.lock();
+        try {
+            return execRaw(cmd, timeoutMs);
+        } finally {
+            EXEC_LOCK.unlock();
+        }
+    }
+
+    /** 实际执行体：公共入口 exec 已持有串行锁；isRoot 的只读探测直接调用以不阻塞在长任务后。 */
+    private static Result execRaw(String cmd, long timeoutMs) {
         if (cmd == null || cmd.length() == 0) {
             return new Result(Result.NO_SU, "", "命令为空");
         }
@@ -218,7 +229,7 @@ public final class RootShell {
 
     /** 是否已拿到 root：su -c "id -u" 输出 0 才算。 */
     public static boolean isRoot() {
-        Result r = exec("id -u", 6000L);
+        Result r = execRaw("id -u", 6000L);
         if (!r.ok() || r.truncated) return false;
         String s = r.out.trim();
         int nl = s.lastIndexOf('\n');
@@ -274,6 +285,16 @@ public final class RootShell {
 
     private static volatile String suCache;
     private static final Object SU_LOCK = new Object();
+
+    /**
+     * 跨 UI / 定时广播 / 回收站操作串行化：同一进程同一时刻最多一个 root 脚本。
+     * 避免定时任务与手动任务、多个闹钟并发操作回收站索引或互相干扰；
+     * 使用公平锁避免高频短任务饿死已排队的定时任务。超时由各调用方的 timeoutMs 控制。
+     */
+    private static final ReentrantLock EXEC_LOCK = new ReentrantLock(true);
+
+    /** 当前是否有 root 脚本正在执行（供回归测试与状态检查）。 */
+    static boolean execBusy() { return EXEC_LOCK.isLocked(); }
 
     // ---------------------------------------------------------------- 兼容入口
 

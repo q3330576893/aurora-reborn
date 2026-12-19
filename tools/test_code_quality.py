@@ -177,6 +177,26 @@ public class QualityHarness {
       RootShell.Result ok = new RootShell.Result(0, "out", "err");
       RootShell.Result timeout = new RootShell.Result(RootShell.Result.TIMEOUT, "", "");
       System.out.print(RootShell.quote("a'b") + "|" + ok.ok() + "|" + timeout.timeout + "|" + ok.combined());
+    } else if ("rootlock".equals(args[0])) {
+      final java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+      final long[] ends = new long[2];
+      final String[] outs = new String[2];
+      Thread[] th = new Thread[2];
+      for (int i = 0; i < 2; i++) {
+        final int k = i;
+        th[i] = new Thread(new Runnable() { public void run() {
+          try { go.await(); } catch (InterruptedException e) { return; }
+          RootShell.Result r = RootShell.exec("echo " + k, 8000L);
+          outs[k] = r.out.trim();
+          ends[k] = System.currentTimeMillis();
+        } });
+        th[i].start();
+      }
+      long t0 = System.currentTimeMillis();
+      go.countDown();
+      for (Thread t : th) { try { t.join(15000L); } catch (InterruptedException e) {} }
+      System.out.print((ends[0] - t0) + "|" + (ends[1] - t0) + "|"
+          + outs[0] + "," + outs[1] + "|" + RootShell.execBusy());
     } else if ("trigger".equals(args[0])) {
       System.out.print(AdgodScheduler.nextTrigger(args[1]));
     } else if ("script".equals(args[0])) {
@@ -318,6 +338,32 @@ class CodeQualityTest(unittest.TestCase):
         oldfile_scan = scripts[("SCANLIST", "oldfile")]
         self.assertIn("ADGOD_ITEM_B64", oldfile_scan)
         self.assertIn("ADGOD_SCAN_DONE", oldfile_scan)
+
+    def test_root_shell_serializes_concurrent_exec(self):
+        import os
+        bindir = Path(self.temp.name) / "su-bin"
+        bindir.mkdir()
+        su = bindir / "su"
+        su.write_text("#!/bin/sh\nsleep 0.8\necho \"ran:$2\"\n")
+        su.chmod(0o755)
+        env = os.environ.copy()
+        env["PATH"] = str(bindir) + ":" + env.get("PATH", "")
+        r = subprocess.run(
+            ["java", "-Dadgod.cfg.dir=" + str(self.cfg), "-cp", str(self.classes),
+             "com.adgod.app.QualityHarness", "rootlock"],
+            check=True, capture_output=True, text=True, env=env,
+        )
+        e0, e1, outs, busy = r.stdout.strip().split("|", 3)
+        self.assertEqual(sorted(outs.split(",")), ["ran:echo 0", "ran:echo 1"], r.stdout)
+        # 两次调用同时发起：串行执行时总时长约 1.6s，且两者完成时间相差约 0.8s。
+        self.assertGreaterEqual(max(int(e0), int(e1)), 1400, r.stdout)
+        self.assertGreaterEqual(abs(int(e0) - int(e1)), 500, r.stdout)
+        self.assertEqual(busy, "false")
+        source = ROOT_SHELL.read_text()
+        self.assertIn("private static final ReentrantLock EXEC_LOCK = new ReentrantLock(true);", source)
+        self.assertIn("EXEC_LOCK.lock();", source)
+        self.assertIn("private static Result execRaw(String cmd, long timeoutMs)", source)
+        self.assertIn("Result r = execRaw(\"id -u\", 6000L);", source)
 
     def test_dex2_force_recompile_flag_follows_config(self):
         self.write_cfg("dex2oat.md",
