@@ -4499,3 +4499,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 196 轮（2026-12-19）— 主题 E：Cleaner 配置解析回车符单遍剥离
+
+### 改动
+
+1. **`sortScript` / `val` / `readList` 的 `replace("\\r", "")` 改为 `stripCr`**
+   - 无回车时直接返回原串，避免整串扫描与中间字符串；语义不变。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。

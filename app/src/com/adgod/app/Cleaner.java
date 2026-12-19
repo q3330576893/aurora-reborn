@@ -1142,7 +1142,7 @@ public final class Cleaner {
         String rules = cfg(c, confName);
         StringBuilder sb = new StringBuilder();
         sb.append(head(label)).append(tmpInit()).append("moved=0; ");
-        String t = rules == null ? "" : rules.replace("\r", "");
+        String t = rules == null ? "" : stripCr(rules);
         int n = t.length();
         int start = 0;
         while (start <= n) {
@@ -1204,7 +1204,7 @@ public final class Cleaner {
 
     private static String val(String text, String key) {
         if (text == null) return "";
-        String t = text.replace("\r", "");
+        String t = stripCr(text);
         int n = t.length();
         int start = 0;
         while (start <= n) {
@@ -1238,7 +1238,7 @@ public final class Cleaner {
     private static List<String> readList(String text) {
         List<String> l = new ArrayList<String>();
         if (text == null) return l;
-        String t = text.replace("\r", "");
+        String t = stripCr(text);
         int n = t.length();
         int start = 0;
         while (start <= n) {
@@ -1355,6 +1355,22 @@ public final class Cleaner {
         int end = s.length();
         while (end > 1 && s.charAt(end - 1) == '/') end--;
         return end == s.length() ? s : s.substring(0, end);
+    }
+
+    /** 去掉所有回车符；无回车时直接返回原串，避免 String.replace 的整串分配。 */
+    private static String stripCr(String text) {
+        if (text == null) return null;
+        int cr = text.indexOf('\r');
+        if (cr < 0) return text;
+        StringBuilder sb = new StringBuilder(text.length());
+        int start = 0;
+        while (cr >= 0) {
+            sb.append(text, start, cr);
+            start = cr + 1;
+            cr = text.indexOf('\r', start);
+        }
+        sb.append(text, start, text.length());
+        return sb.toString();
     }
 
     private static String escape(String s) {
