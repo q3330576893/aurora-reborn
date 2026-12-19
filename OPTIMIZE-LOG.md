@@ -5679,3 +5679,26 @@
 ### 后续
 
 - 第 213 轮候选：`trashListScript` 索引解析/输出、`adgod_consume_index` 恢复批量 mkdir、或 `MainActivity` 剩余格式化路径。
+
+## 第 213 轮（2026-12-19）— 主题 Cleaner：失效链接扫描用 find -exec {} + 替代落盘清单与 xargs
+
+### 调研
+
+- 子代理沿用 round209 四路探测结论（模型暂停/额度用尽/连接超时），主代理完成。
+- `brokenLinkScan` 先把全部 symlink 路径 `find ... -print0 > "$L"` 落盘，再 `xargs -0 -n 64 sh -c worker` 每 64 项起一个 sh 汇总数量/前 50 条显示。路径无需保存，可直接由 find `-exec sh -c '...' sh "$T/n" "$T/shown" {} +` 传入，去掉清单文件写入、xargs 进程与 64 项分批外壳。
+
+### 改动
+
+- `Cleaner.java` `brokenLinkScan`：改为 `find <SD> -type l -exec sh -c <worker> sh "$T/n" "$T/shown" {} + 2>/dev/null`；worker 内保持相同的 total/shown 汇总、前 50 条显示与换行/回车清洗逻辑；不再创建 `$L` 清单。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 round213：断言失效链接扫描片段含 find `-exec ... {} +` 且无 xargs；7 个失效链接回归无误触发 xargs。
+  - 既有 brokenlink 测试适配无 xargs 调用时可能不生成日志的情况（仍覆盖显示上限、清洗、无 cat/awk）。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 123、core_logic 52、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 214 轮候选：`trashListScript` 索引输出/解码、`selectionWorker` 循环热路径、或 `MainActivity` 其他格式化。

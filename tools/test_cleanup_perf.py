@@ -691,7 +691,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         result = self.run_script(self.export("script", "brokenlink"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=7|0", result.stdout)
-        calls = log.read_text().splitlines()
+        calls = log.read_text().splitlines() if log.exists() else []
         self.assertFalse([l for l in calls if l.startswith("cat ")], calls)
         self.assertFalse([l for l in calls if l.startswith("awk ")], calls)
         script = self.export("script", "brokenlink")
@@ -2990,6 +2990,24 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(self.parse_scan_items(result.stdout), {str(p)})
         stat_calls = [l for l in log.read_text().splitlines() if l.startswith("stat ")] if log.exists() else []
         self.assertEqual(stat_calls, [])
+
+
+    def test_round213_brokenlink_scan_uses_find_exec_plus_without_xargs(self):
+        script = self.export("script", "brokenlink")
+        broken = script.split("失效链接扫描 ==", 1)[1]
+        self.assertIn("-type l -exec sh -c ", broken)
+        self.assertIn(' sh "$T/n" "$T/shown" {} + 2>/dev/null;', broken)
+        self.assertNotIn("xargs ", broken)
+        links = self.sd / "links"
+        links.mkdir()
+        for i in range(7):
+            (links / f"link{i}").symlink_to(self.sd / f"missing{i}")
+        bindir, log = self.wrappers("xargs")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("共 7 个失效链接", result.stdout)
+        self.assertIn("STAT=7|0", result.stdout)
+        self.assertFalse([l for l in log.read_text().splitlines() if l.startswith("xargs ")] if log.exists() else [])
 
 
 if __name__ == "__main__":
