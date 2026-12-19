@@ -1584,19 +1584,24 @@ class CleanupPerfTest(CleanerSandboxTest):
 
     def test_storage_scan_escapes_special_paths_via_slow_path(self):
         names = {"odd\\name": "odd\\\\name", "tab\tname": "tab\\tname",
-                 "line\nname": "line\\nname"}
+                 "line\nname": "line\\nname", "dbl\\\\name": "dbl\\\\\\\\name",
+                 "ctrl\x01name": "ctrl?name"}
         for name in names:
             d = self.sd / name
             d.mkdir()
             (d / "f.bin").write_bytes(b"x" * 100)
         bindir, log = self.wrappers("awk")
-        result = self.run_script(self.export("script", "storage"), bindir)
+        script = self.export("script", "storage")
+        self.assertNotIn("awk ", script)
+        self.assertIn("for adgod_tool in timeout du base64 sort;", script)
+        result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("一级项目 3/3", result.stdout)
+        self.assertIn("一级项目 5/5", result.stdout)
         for display in names.values():
             self.assertIn(display, result.stdout)
-        awks = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
-        self.assertGreaterEqual(len(awks), 3, awks)
+        awks = [l for l in (log.read_text().splitlines() if log.exists() else [])
+                if l.startswith("awk ")]
+        self.assertEqual(awks, [], awks)
 
     def test_storage_scan_caps_top_rows_in_shell_without_head(self):
         for i in range(35):
@@ -1606,7 +1611,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         bindir, log = self.wrappers("head")
         script = self.export("script", "storage")
         self.assertNotIn("head -n 30", script)
-        self.assertIn('for adgod_tool in timeout du base64 sort awk;', script)
+        self.assertIn('for adgod_tool in timeout du base64 sort;', script)
         self.assertIn('[ "$adgod_rows" -le 30 ] || break', script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)

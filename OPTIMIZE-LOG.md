@@ -4176,3 +4176,21 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过，退出码 0。
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 171 轮（2026-12-19）— 主题 A：存储分析特殊路径转义改为纯 shell 逐字符处理，彻底去掉 awk 依赖
+
+### 改动
+
+1. **`storageScan` 的 `adgod_storage_show` 慢路径由 `awk` 改为 shell 循环转义**
+   - 原先异常路径（含反斜杠/TAB/换行/CR/控制字符）通过 `printf | awk` 逐字符转义；现改为纯 shell 循环：用 `${s%"${s#?}"}` 取首字符，依次把反斜杠写为 `\\`、TAB 为 `\t`、LF 为 `\n`、CR 为 `\r`、其余 `[[:cntrl:]]` 写为 `?`，普通可打印路径仍走快速路径直接输出。
+   - 快速路径的非打印检测修正为 `*[[:cntrl:]]*`（`[![:print:]]` 在 dash 等部分 sh 上不能正确取反），因此仅含控制字符或连续反斜杠的路径也能正确进入慢路径转义。
+   - 工具预检列表去掉 `awk`（`for adgod_tool in timeout du base64 sort`），存储分析不再要求设备存在 `awk`。
+2. **回归测试**
+   - 更新 `test_storage_scan_escapes_special_paths_via_slow_path`：覆盖单/双反斜杠、TAB、LF、控制字符 `\x01`，断言转义结果正确且 `awk` 调用数为 0、脚本不含 `awk` 与旧工具预检。
+   - 更新 `test_storage_scan_caps_top_rows_in_shell_without_head` 的工具预检断言为 `timeout du base64 sort`。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 存储分析相关 3 项通过，退出码 0。
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。未做真机 Android shell 验证。
