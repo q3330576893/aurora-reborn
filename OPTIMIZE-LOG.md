@@ -7672,3 +7672,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 321 轮（2026-12-19）— 主题 E：hasUnsafePathComponents 合并双斜线扫描
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：将双斜线检测合并进分段扫描单遍循环。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

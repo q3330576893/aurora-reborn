@@ -1946,11 +1946,9 @@ public final class Cleaner {
 
     private static boolean hasUnsafePathComponents(String s) {
         int len = s.length();
-        for (int i = 1; i < len; i++) {
-            if (s.charAt(i) == '/' && s.charAt(i - 1) == '/') return true;
-        }
         int segStart = 0;
         for (int i = 0; i <= len; i++) {
+            if (i < len && i > 0 && s.charAt(i) == '/' && s.charAt(i - 1) == '/') return true;
             if (i == len || s.charAt(i) == '/') {
                 int segLen = i - segStart;
                 if (segLen == 1 && s.charAt(segStart) == '.') return true;
