@@ -2483,69 +2483,90 @@ public final class Cleaner {
             sb.append("if [ \"$adgod_ln\" = \"$adgod_dgroups\" ]; then exec 5< \"$adgod_draw\"; adgod_dfd=1; adgod_dbatch=1; fi; ");
             sb.append("fi; fi; fi; ");
         }
-        int drawIdx = 0;
-        for (String[] entry : entries) {
-            String path = entry[0], root = entry[1];
-            String recVar = "adgod_rmrec_" + drawIdx;
-            drawIdx++;
-            String encoded = android.util.Base64.encodeToString(path.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
-            if (batchSize) sb.append("adgod_bsz=''; if [ \"$adgod_sok\" = 1 ]; then IFS= read -r adgod_bsz <&7 || { adgod_bsz=''; adgod_sok=0; }; fi; ");
-            if (batchSize) sb.append(recVar).append("='0:0'; ");
-            sb.append("f=").append(q(path)).append("; e=").append(q(encoded)).append("; ")
-                    .append("adgod_name=$f; adgod_name=${adgod_name%%\"$ADGOD_LF\"*}; adgod_name=${adgod_name%%\"$ADGOD_CR\"*}; ");
-            sb.append("adgod_hit=0; IFS= read -r adgod_hit <&4 || adgod_hit=0; ");
-            sb.append("if [ \"$adgod_hit\" = 1 ] && adgod_selection_safe \"$f\" ")
-                    .append(q(root)).append(" \"$").append(rootVars.get(root)).append("\" ")
-                    .append(link ? "1" : "0").append("; then ");
-            sb.append(link ? "if [ -L \"$f\" ] && [ ! -e \"$f\" ]; then "
-                    : dirs ? "if [ -d \"$f\" ] && [ ! -L \"$f\" ]; then "
-                    : "if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then ");
-            if (trash) {
-                // 回收站模式 STAT 字节数不计入（只计项数），省掉逐项 stat/du。
-                sb.append("i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; adgod_db64=''; ");
-                sb.append("if [ \"$adgod_dbatch\" = 1 ]; then adgod_dl=${#dest}; adgod_dg=$(( (adgod_dl + 2) / 3 )); adgod_de=''; adgod_dok=1; ");
-                sb.append("while [ \"$adgod_dg\" -gt 0 ]; do IFS= read -r adgod_bg <&5 || { adgod_dok=0; break; }; [ \"${#adgod_bg}\" = 4 ] || { adgod_dok=0; break; }; adgod_de=\"$adgod_de$adgod_bg\"; adgod_dg=$((adgod_dg-1)); done; ");
-                sb.append("if [ \"$adgod_dok\" = 1 ] && [ \"$adgod_dl\" -gt 0 ]; then adgod_drem=$((adgod_dl % 3)); ");
-                sb.append("if [ \"$adgod_drem\" = 1 ]; then adgod_b64_pad1 \"$adgod_de\"; adgod_db64=$ADGOD_B64_PAD; ");
-                sb.append("elif [ \"$adgod_drem\" = 2 ]; then adgod_b64_pad2 \"$adgod_de\"; adgod_db64=$ADGOD_B64_PAD; ");
-                sb.append("else adgod_db64=$adgod_de; fi; else adgod_dbatch=0; fi; fi; ");
-                sb.append("adgod_moved=0; if [ -n \"$adgod_db64\" ]; then if adgod_trash_move_locked_b64 \"$f\" \"$dest\" \"$adgod_db64\" \"$e\"; then adgod_moved=1; fi; ");
-                sb.append("else if adgod_trash_move_locked \"$f\" \"$dest\"; then adgod_moved=1; fi; fi; ");
-                sb.append("if [ \"$adgod_moved\" = 1 ]; then n=$((n+1)); printf '已移入回收站 %s\\n' \"$adgod_name\"; else adgod_selection_failed=1; printf '移入回收站失败 %s\\n' \"$adgod_name\" >&2; fi; ");
-            } else if (batchSize) {
-                if (batchDu) {
-                    sb.append("if [ \"$adgod_sok\" = 1 ]; then usage=$adgod_bsz; sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); ")
-                            .append("else usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); fi; ");
-                } else {
-                    sb.append("if [ \"$adgod_sok\" = 1 ]; then sz=$adgod_bsz; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ")
-                            .append("else sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; fi; ");
-                }
-                // 普通文件/目录先把合格路径写入 NUL 清单，整批一次 xargs rm；删后第二遍按记录验证并输出/回退。
-                sb.append("if [ \"$adgod_rmb\" = 1 ] && printf '%s\\000' \"$f\" >&6 2>/dev/null; then ").append(recVar).append("=\"1:$sz\"; ")
-                        .append("else if ").append(batchRmCmd).append(" \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then ")
-                        .append("n=$((n+1)); b=$((b+sz)); printf '已删除 %s\\n' \"$adgod_name\"; ")
-                        .append("else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$adgod_name\" >&2; fi; fi; ");
-            } else {
-                sb.append("sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
-                sb.append("if rm -f \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then ");
-                sb.append("n=$((n+1)); b=$((b+sz)); printf '已删除 %s\\n' \"$adgod_name\"; else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$adgod_name\" >&2; fi; ");
-            }
-            sb.append("fi; else printf '跳过不再匹配或越界的候选 %s\\n' \"$adgod_name\" >&2; fi; ");
-        }
-        if (!entries.isEmpty()) sb.append("exec 4<&-; ");
         if (batchSize && !entries.isEmpty()) {
-            sb.append("if [ \"$adgod_rmb\" = 1 ]; then exec 6>&-; fi; ");
+            sb.append("adgod_meta=\"$ADGOD_SELECTION_DIR/meta\"; if [ \"$adgod_rmb\" = 1 ]; then if : > \"$adgod_meta\" 2>/dev/null && exec 3>> \"$adgod_meta\"; then :; else adgod_rmb=0; exec 6>&-; fi; fi; ");
+            sb.append(base64DecodeFunction());
+            sb.append("adgod_read_var() { adgod_rv=''; adgod_rs=0; while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do if [ \"$adgod_rs\" = 0 ]; then adgod_rv=$adgod_rl; adgod_rs=1; else adgod_rv=\"$adgod_rv\\n$adgod_rl\"; fi; done < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }; ");
+        }
+        // 逐项逻辑只生成一份函数体，勾选项只做数据赋值 + 函数调用，脚本体积不随条目线性膨胀。
+        sb.append("adgod_sname() { adgod_name=$1; adgod_name=${adgod_name%%\"$ADGOD_LF\"*}; adgod_name=${adgod_name%%\"$ADGOD_CR\"*}; }; ");
+        sb.append("adgod_del_item() { adgod_sname \"$f\"; ");
+        if (batchSize) sb.append("adgod_bsz=''; if [ \"$adgod_sok\" = 1 ]; then IFS= read -r adgod_bsz <&7 || { adgod_bsz=''; adgod_sok=0; }; fi; ");
+        sb.append("adgod_hit=0; IFS= read -r adgod_hit <&4 || adgod_hit=0; ");
+        sb.append("if [ \"$adgod_hit\" = 1 ] && adgod_selection_safe \"$f\" \"$adgod_eroot\" \"$adgod_ereal\" ")
+                .append(link ? "1" : "0").append("; then ");
+        sb.append(link ? "if [ -L \"$f\" ] && [ ! -e \"$f\" ]; then "
+                : dirs ? "if [ -d \"$f\" ] && [ ! -L \"$f\" ]; then "
+                : "if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then ");
+        if (trash) {
+            // 回收站模式 STAT 字节数不计入（只计项数），省掉逐项 stat/du。
+            sb.append("i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; adgod_db64=''; ");
+            sb.append("if [ \"$adgod_dbatch\" = 1 ]; then adgod_dl=${#dest}; adgod_dg=$(( (adgod_dl + 2) / 3 )); adgod_de=''; adgod_dok=1; ");
+            sb.append("while [ \"$adgod_dg\" -gt 0 ]; do IFS= read -r adgod_bg <&5 || { adgod_dok=0; break; }; [ \"${#adgod_bg}\" = 4 ] || { adgod_dok=0; break; }; adgod_de=\"$adgod_de$adgod_bg\"; adgod_dg=$((adgod_dg-1)); done; ");
+            sb.append("if [ \"$adgod_dok\" = 1 ] && [ \"$adgod_dl\" -gt 0 ]; then adgod_drem=$((adgod_dl % 3)); ");
+            sb.append("if [ \"$adgod_drem\" = 1 ]; then adgod_b64_pad1 \"$adgod_de\"; adgod_db64=$ADGOD_B64_PAD; ");
+            sb.append("elif [ \"$adgod_drem\" = 2 ]; then adgod_b64_pad2 \"$adgod_de\"; adgod_db64=$ADGOD_B64_PAD; ");
+            sb.append("else adgod_db64=$adgod_de; fi; else adgod_dbatch=0; fi; fi; ");
+            sb.append("adgod_moved=0; if [ -n \"$adgod_db64\" ]; then if adgod_trash_move_locked_b64 \"$f\" \"$dest\" \"$adgod_db64\" \"$e\"; then adgod_moved=1; fi; ");
+            sb.append("else if adgod_trash_move_locked \"$f\" \"$dest\"; then adgod_moved=1; fi; fi; ");
+            sb.append("if [ \"$adgod_moved\" = 1 ]; then n=$((n+1)); printf '已移入回收站 %s\\n' \"$adgod_name\"; else adgod_selection_failed=1; printf '移入回收站失败 %s\\n' \"$adgod_name\" >&2; fi; ");
+        } else if (batchSize) {
+            if (batchDu) {
+                sb.append("if [ \"$adgod_sok\" = 1 ]; then usage=$adgod_bsz; sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); ")
+                        .append("else usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); fi; ");
+            } else {
+                sb.append("if [ \"$adgod_sok\" = 1 ]; then sz=$adgod_bsz; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ")
+                        .append("else sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; fi; ");
+            }
+            // 合格路径写入 NUL 清单并记入元数据（编码路径/大小/显示名），整批 xargs rm 后再按元数据验证输出。
+            sb.append("if [ \"$adgod_rmb\" = 1 ] && printf '%s\\000' \"$f\" >&6 2>/dev/null && printf '%s\\t%s\\t%s\\n' \"$e\" \"$sz\" \"$adgod_name\" >&3 2>/dev/null; then :; ")
+                    .append("else if ").append(batchRmCmd).append(" \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then ")
+                    .append("n=$((n+1)); b=$((b+sz)); printf '已删除 %s\\n' \"$adgod_name\"; ")
+                    .append("else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$adgod_name\" >&2; fi; fi; ");
+        } else {
+            sb.append("sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; ");
+            sb.append("if rm -f \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then ");
+            sb.append("n=$((n+1)); b=$((b+sz)); printf '已删除 %s\\n' \"$adgod_name\"; else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$adgod_name\" >&2; fi; ");
+        }
+        sb.append("fi; else printf '跳过不再匹配或越界的候选 %s\\n' \"$adgod_name\" >&2; fi; }; ");
+        if (!entries.isEmpty()) {
+            for (String[] entry : entries) {
+                String path = entry[0], root = entry[1];
+                String encoded = android.util.Base64.encodeToString(path.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                sb.append("f=").append(q(path)).append("; e=").append(q(encoded))
+                        .append("; adgod_eroot=").append(q(root))
+                        .append("; adgod_ereal=$").append(rootVars.get(root))
+                        .append("; adgod_del_item; ");
+            }
+            sb.append("exec 4<&-; ");
+        }
+        if (batchSize && !entries.isEmpty()) {
+            sb.append("if [ \"$adgod_rmb\" = 1 ]; then exec 3>&-; exec 6>&-; fi; ");
             if (dirs) sb.append("if [ \"$adgod_rmb\" = 1 ] && [ -s \"$adgod_rmfile\" ]; then xargs -0 -n 64 rm -rf -- < \"$adgod_rmfile\" 2>/dev/null; fi; ");
             else sb.append("if [ \"$adgod_rmb\" = 1 ] && [ -s \"$adgod_rmfile\" ]; then xargs -0 -n 64 rm -f -- < \"$adgod_rmfile\" 2>/dev/null; fi; ");
-            int verifyIdx = 0;
-            for (String[] entry : entries) {
-                sb.append("f=").append(q(entry[0])).append("; adgod_name=$f; adgod_name=${adgod_name%%\"$ADGOD_LF\"*}; adgod_name=${adgod_name%%\"$ADGOD_CR\"*}; ");
-                sb.append("adgod_rmrec=$adgod_rmrec_").append(verifyIdx).append("; adgod_rmark=${adgod_rmrec%%:*}; adgod_msz=${adgod_rmrec#*:}; case \"$adgod_msz\" in ''|*[!0-9]*) adgod_msz=0;; esac; ");
-                verifyIdx++;
-                sb.append("if [ \"$adgod_rmark\" = 1 ]; then if [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then n=$((n+1)); b=$((b+adgod_msz)); printf '已删除 %s\\n' \"$adgod_name\"; ")
-                        .append("elif ").append(batchRmCmd).append(" -- \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then n=$((n+1)); b=$((b+adgod_msz)); printf '已删除 %s\\n' \"$adgod_name\"; ")
-                        .append("else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$adgod_name\" >&2; fi; fi; ");
-            }
+            // 验证阶段：批量检查/补删 rmlist 中的路径得到逐行 0/1 结果，再与元数据按序配对；
+            // 结果行数不对齐时（罕见）才逐条解码复核。
+            sb.append("adgod_rmres=\"$ADGOD_SELECTION_DIR/rmres\"; ");
+            sb.append("if [ -s \"$adgod_rmfile\" ] && [ -s \"$adgod_meta\" ]; then ");
+            sb.append("xargs -0 -n 64 sh -c ").append(q("for adgod_rf do if [ ! -e \"$adgod_rf\" ] && [ ! -L \"$adgod_rf\" ]; then printf \"1\\n\"; elif " + batchRmCmd + " -- \"$adgod_rf\" 2>/dev/null && [ ! -e \"$adgod_rf\" ] && [ ! -L \"$adgod_rf\" ]; then printf \"1\\n\"; else printf \"0\\n\"; fi; done")).append(" sh < \"$adgod_rmfile\" > \"$adgod_rmres\" 2>/dev/null; ");
+            sb.append("adgod_line_count \"$adgod_rmres\"; adgod_rn=$ADGOD_LINE_COUNT; adgod_line_count \"$adgod_meta\"; adgod_mn=$ADGOD_LINE_COUNT; ");
+            sb.append("if [ \"$adgod_rn\" = \"$adgod_mn\" ]; then exec 7< \"$adgod_rmres\"; ");
+            sb.append("while IFS= read -r adgod_line || [ -n \"$adgod_line\" ]; do IFS= read -r adgod_rf <&7 || adgod_rf=0; ");
+            sb.append("adgod_rest=${adgod_line#*\"$ADGOD_TAB\"}; adgod_msz=${adgod_rest%%\"$ADGOD_TAB\"*}; adgod_name=${adgod_rest#*\"$ADGOD_TAB\"}; ");
+            sb.append("case \"$adgod_msz\" in ''|*[!0-9]*) adgod_msz=0;; esac; ");
+            sb.append("if [ \"$adgod_rf\" = 1 ]; then n=$((n+1)); b=$((b+adgod_msz)); printf '已删除 %s\\n' \"$adgod_name\"; else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$adgod_name\" >&2; fi; ");
+            sb.append("done < \"$adgod_meta\"; exec 7<&-; ");
+            sb.append("else ");
+            sb.append("while IFS= read -r adgod_line || [ -n \"$adgod_line\" ]; do ");
+            sb.append("adgod_b64=${adgod_line%%\"$ADGOD_TAB\"*}; adgod_rest=${adgod_line#*\"$ADGOD_TAB\"}; adgod_msz=${adgod_rest%%\"$ADGOD_TAB\"*}; adgod_name=${adgod_rest#*\"$ADGOD_TAB\"}; ");
+            sb.append("case \"$adgod_msz\" in ''|*[!0-9]*) adgod_msz=0;; esac; ");
+            sb.append("adgod_fpath=''; if adgod_b64_dec \"$adgod_b64\" \"$ADGOD_SELECTION_DIR/dec\" 1; then adgod_read_var \"$ADGOD_SELECTION_DIR/dec\"; adgod_fpath=${ADGOD_READ_RESULT%.}; fi; ");
+            sb.append("if [ -n \"$adgod_fpath\" ] && [ ! -e \"$adgod_fpath\" ] && [ ! -L \"$adgod_fpath\" ]; then n=$((n+1)); b=$((b+adgod_msz)); printf '已删除 %s\\n' \"$adgod_name\"; ")
+                    .append("elif [ -n \"$adgod_fpath\" ] && ").append(batchRmCmd).append(" -- \"$adgod_fpath\" 2>/dev/null && [ ! -e \"$adgod_fpath\" ] && [ ! -L \"$adgod_fpath\" ]; then n=$((n+1)); b=$((b+adgod_msz)); printf '已删除 %s\\n' \"$adgod_name\"; ")
+                    .append("else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$adgod_name\" >&2; fi; ");
+            sb.append("done < \"$adgod_meta\"; ");
+            sb.append("fi; ");
+            sb.append("fi; ");
         }
         if (trash && !entries.isEmpty()) {
             sb.append("if [ \"$adgod_dfd\" = 1 ]; then exec 5<&-; fi; ");

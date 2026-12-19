@@ -848,7 +848,7 @@ class CoreLogicTest(unittest.TestCase):
         bindir.mkdir(exist_ok=True)
         log = self.root / "calls.log"
         self.assertIn("adgod_root_real_0=$ADGOD_REAL", script)
-        self.assertIn('"$adgod_root_real_0"', script)
+        self.assertIn("adgod_ereal=$adgod_root_real_0", script)
         real_grep = shutil.which("grep")
         wrapper = bindir / "grep"
         wrapper.write_text("#!/bin/sh\n"

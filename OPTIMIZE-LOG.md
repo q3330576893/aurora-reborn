@@ -6352,3 +6352,32 @@
 ### 后续
 
 - 第 243 轮候选：`adgod_b64_dec` / `adgod_parse_index_line` 热路径、`adgod_pair_b64` 单次 printf 写输入、或 `MainActivity` 剩余格式化。
+
+## 第 243 轮（2026-12-19）— 主题 Cleaner：勾选删除脚本函数化与批量校验（脚本体积 5.2 倍缩减）
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- 实测 1000 项勾选删除：生成的 shell 脚本达 1.89MB（每项约 1.77KB，两段逐项展开代码：首轮删除 0.9KB + 复核 0.63KB + 参数），脚本仅 6 行但单行巨大；扫描 2000 个 apk 约 0.5s，而 1000 项删除约 1.59s，其中大量耗时来自脚本传输/解析与逐项重复语句。
+- 方案：逐项逻辑只生成一份 shell 函数体 `adgod_del_item()`，勾选项退化为数据赋值 + 函数调用（约 190B/项）；复核阶段把"是否已删/补删"交给一次 xargs 批量 worker 对 rmlist 逐路径输出 0/1，再与元数据文件按序配对，行数不对齐时才逐条纯 shell 解码复核（保留罕见失败的精确口径）。
+
+### 改动
+
+- `Cleaner.java` `deleteSelectedScript`：
+  - 新增 `adgod_sname()`、`adgod_del_item()`（一次性生成，按 trash/batchSize/link 模式注入原逻辑体），逐项仅 `f=...; e=...; adgod_eroot=...; adgod_ereal=$adgod_root_real_N; adgod_del_item;`。
+  - 普通/目录批量大小模式下新增元数据文件 `$ADGOD_SELECTION_DIR/meta`（3 号 FD 追加，行格式 `编码路径<TAB>大小<TAB>显示名`）；首轮把合格路径写入 NUL 清单同时写元数据。
+  - 复核阶段：批量 `xargs -0 -n 64 sh -c` 检查/补删 rmlist 路径输出逐行 1/0 到 `rmres`；`adgod_line_count` 比对行数一致时双 FD 按序消费 meta+rmres 输出 `已删除/删除失败` 与 STAT；行数不一致（如校验批次不可用）回退纯 shell 解码 meta 编码路径逐条复核，`base64DecodeFunction`/`adgod_read_var` 仅在该分支用到（非回收站 prelude 补充定义）。
+  - 修正一处语法：`then :; else` 补分号。
+- 测试：
+  - `tools/test_cleanup_perf.py` 更新 round203/227/233 旧断言为函数化+元数据+批量校验标记；新增 round243：200 项脚本长度 <170KB 且无 `adgod_rmrec`、批量 rm 失败时 worker 逐条补删并正确 STAT、校验 xargs 不可用时走解码复核分支仍正确。
+  - `tools/test_core_logic.py` `"$adgod_root_real_0"` 断言改为 `adgod_ereal=$adgod_root_real_0`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 148、core_logic 56、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 基准：1000 项删除脚本 1,890,060 → 364,689 字节；本地 dash 删除 1000 项 1.59s → 0.70~1.32s（含 2000 候选扫描）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 244 轮候选：回收站清空/恢复逐项展开检查、`adgod_parse_index_line` 热点、`MainActivity` 剩余格式化、清理扫描 worker 剩余每项子进程。

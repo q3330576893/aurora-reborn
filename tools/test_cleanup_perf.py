@@ -2787,10 +2787,11 @@ class CleanupPerfTest(CleanerSandboxTest):
     def test_round203_delete_selected_regular_batches_rm_with_verify_pass(self):
         from test_common import CLEANER
         source = CLEANER.read_text()
-        self.assertIn('String recVar = "adgod_rmrec_" + drawIdx;', source)
+        self.assertIn(r'adgod_meta=\"$ADGOD_SELECTION_DIR/meta\"', source)
+        self.assertIn("adgod_del_item", source)
         self.assertIn(r'xargs -0 -n 64 rm -f -- < \"$adgod_rmfile\"', source)
-        self.assertIn("adgod_rmrec=$adgod_rmrec_", source)
-        self.assertNotIn("adgod_rmrecs", source)
+        self.assertIn(r'adgod_b64_dec \"$adgod_b64\" \"$ADGOD_SELECTION_DIR/dec\" 1', source)
+        self.assertNotIn("adgod_rmrec", source)
 
         download = self.sd / "Download"
         download.mkdir()
@@ -3263,11 +3264,10 @@ class CleanupPerfTest(CleanerSandboxTest):
             total += i + 2
             device_paths.append("/storage/emulated/0/Download/" + name)
         script = self.export("delete", "apkclean", *device_paths)
-        self.assertIn("adgod_rmrec_0='0:0';", script)
-        self.assertIn("adgod_rmrec_5='0:0';", script)
-        self.assertIn("adgod_rmrec=$adgod_rmrec_0;", script)
-        self.assertIn("adgod_rmrec=$adgod_rmrec_5;", script)
-        self.assertNotIn("adgod_rmrecs", script)
+        self.assertIn("adgod_del_item() {", script)
+        self.assertIn("adgod_ereal=$adgod_root_real_0", script)
+        self.assertIn("printf '%s\\t%s\\t%s\\n' \"$e\" \"$sz\" \"$adgod_name\" >&3", script)
+        self.assertNotIn("adgod_rmrec", script)
         script = self.sandbox(script)
         for name, dev in zip(names, device_paths):
             script = script.replace(base64.b64encode(dev.encode()).decode(),
@@ -3421,7 +3421,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("delete", "apkclean", *device_paths)
         self.assertIn('if : > "$adgod_rmfile" 2>/dev/null; then exec 6>> "$adgod_rmfile"; adgod_rmb=1; fi;', script)
         self.assertIn('"$f" >&6 2>/dev/null; then', script)
-        self.assertIn('if [ "$adgod_rmb" = 1 ]; then exec 6>&-; fi;', script)
+        self.assertIn('if [ "$adgod_rmb" = 1 ]; then exec 3>&-; exec 6>&-; fi;', script)
         self.assertNotIn('>> "$adgod_rmfile" 2>/dev/null', script)
         script = self.sandbox(script)
         for name, dev in zip(names, device_paths):
@@ -3822,6 +3822,81 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls2 = log2.read_text().splitlines()
         self.assertEqual(len([l for l in calls2 if l.startswith("grep ")]), 1, calls2)
         self.assertEqual(len([l for l in calls2 if l.startswith("awk ")]), 2, calls2)
+
+
+    def test_round243_delete_selected_function_driven_script_and_batch_verify(self):
+        import shlex
+        import shutil
+        # 静态：逐项逻辑只生成一份函数体，脚本体积不随条目线性膨胀
+        many = [f"/storage/emulated/0/Download/m{i}.apk" for i in range(200)]
+        big_script = self.export("delete", "apkclean", *many)
+        self.assertIn("adgod_del_item() {", big_script)
+        self.assertIn("adgod_sname() {", big_script)
+        self.assertNotIn("adgod_rmrec", big_script)
+        self.assertLess(len(big_script), 170000, len(big_script))
+
+        # 批量 rm 失败时，验证批次逐条补删并正确统计
+        download = self.sd / "Download"
+        download.mkdir()
+        names = [f"r{i}.apk" for i in range(6)]
+        device_paths = []
+        total = 0
+        for i, name in enumerate(names):
+            (download / name).write_bytes(b"a" * (i + 2))
+            total += i + 2
+            device_paths.append("/storage/emulated/0/Download/" + name)
+        bindir, log = self.wrappers("rm")
+        real_rm = shutil.which("rm")
+        wrapper = bindir / "rm"
+        wrapper.write_text(
+            "#!/bin/sh" + chr(10) +
+            f"printf 'rm %s\\n' \"$*\" >> {shlex.quote(str(log))}" + chr(10) +
+            "if [ \"$2\" = \"--\" ] && [ $# -gt 3 ]; then exit 1; fi" + chr(10) +
+            f"exec {shlex.quote(real_rm)} \"$@\"" + chr(10))
+        wrapper.chmod(0o755)
+        log.write_text("")
+        script = self.export("delete", "apkclean", *device_paths)
+        script = self.sandbox(script)
+        for name, dev in zip(names, device_paths):
+            script = script.replace(base64.b64encode(dev.encode()).decode(),
+                                    base64.b64encode(str(download / name).encode()).decode())
+        self.assertIn("adgod_rmres=\"$ADGOD_SELECTION_DIR/rmres\"", script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=6|{total}", result.stdout)
+        self.assertEqual(result.stdout.count("已删除 "), 6, result.stdout[-400:])
+        self.assertFalse(any(download.glob("r*.apk")))
+
+        # 校验批次 xargs 不可用时，逐条解码复核路径仍正确
+        download2 = self.sd / "Download" / "fb"
+        download2.mkdir(parents=True)
+        names2 = [f"f{i}.apk" for i in range(4)]
+        devs2 = []
+        total2 = 0
+        for i, name in enumerate(names2):
+            (download2 / name).write_bytes(b"b" * (i + 3))
+            total2 += i + 3
+            devs2.append("/storage/emulated/0/Download/fb/" + name)
+        bindir2, log2 = self.wrappers("xargs")
+        real_xargs = shutil.which("xargs")
+        xw = bindir2 / "xargs"
+        xw.write_text(
+            "#!/bin/sh" + chr(10) +
+            f"printf 'xargs %s\\n' \"$*\" >> {shlex.quote(str(log2))}" + chr(10) +
+            "for a do case \"$a\" in *adgod_rf*) exit 1;; esac; done" + chr(10) +
+            f"exec {shlex.quote(real_xargs)} \"$@\"" + chr(10))
+        xw.chmod(0o755)
+        log2.write_text("")
+        script2 = self.export("delete", "apkclean", *devs2)
+        script2 = self.sandbox(script2)
+        for name, dev in zip(names2, devs2):
+            script2 = script2.replace(base64.b64encode(dev.encode()).decode(),
+                                      base64.b64encode(str(download2 / name).encode()).decode())
+        result2 = self.run_script(script2, bindir2)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        self.assertIn(f"STAT=4|{total2}", result2.stdout)
+        self.assertEqual(result2.stdout.count("已删除 "), 4, result2.stdout[-400:])
+        self.assertFalse(any(download2.glob("f*.apk")))
 
 
 if __name__ == "__main__":
