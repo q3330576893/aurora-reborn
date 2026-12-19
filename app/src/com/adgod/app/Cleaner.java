@@ -106,15 +106,18 @@ public final class Cleaner {
         List<String> safeIds = new ArrayList<String>();
         List<String> skippedIds = new ArrayList<String>();
         List<String> scripts = new ArrayList<String>();
+        java.util.Set<String> safeSet = new java.util.HashSet<String>();
+        java.util.Set<String> skippedSet = new java.util.HashSet<String>();
         java.util.Map<String, String> cfgCache = new java.util.HashMap<String, String>();
         for (String id : ids) {
             if (isSelectable(id) || isAnalysisTask(id)) {
-                if (!skippedIds.contains(id)) skippedIds.add(id);
+                if (skippedSet.add(id)) skippedIds.add(id);
                 continue;
             }
-            if (safeIds.contains(id)) continue;
+            if (safeSet.contains(id)) continue;
             String script = scriptFor(c, id, false, cfgCache);
             if (script != null) {
+                safeSet.add(id);
                 safeIds.add(id);
                 scripts.add(script);
             }

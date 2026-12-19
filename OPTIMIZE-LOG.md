@@ -7639,3 +7639,14 @@
 
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - `git diff --check` 通过。
+
+## 第 318 轮（2026-12-19）— 主题 E：runAllOnce 去重改用 HashSet
+
+### 改动
+
+- `Cleaner.runAllOnce`：安全/跳过任务 ID 去重改用 `HashSet`，避免 `ArrayList.contains`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
