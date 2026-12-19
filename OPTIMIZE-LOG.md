@@ -6801,3 +6801,29 @@
 ### 后续
 
 - 第 260 轮候选：恢复 worker 阶段 500 条约 0.50s 主要是 xargs 每 512 对一批串行 `mv`，可评估并行分片（保序分片状态文件）或降低每条 mv 开销；也可审计 `adgod_index_drop_record_locked`/旧索引迁移逐条解码并合并两份 awk 规范校验脚本。
+
+## 第 260 轮（2026-12-19）— 主题 Cleaner：恢复批处理按 128 条分片并发执行并保序合并
+
+### 调研
+
+- 本轮未引入外部代码，主代理本地基准 `trashRestoreScript`：500 条 V2 索引，短路径与 80 个中文字符长路径。
+- 分段计时显示恢复短路径 0.50s 中 worker（xargs 串行 500 次 `mv`）约 0.50s，第二遍已压缩到 ms 级；恢复的大头是单进程串行 `mv` 队列。
+- 将批量解码预扫描按每 128 条规范记录切成连续分片解码流（`out.0`、`out.1`…），各分片独立 `base64 -d | tr | xargs -0 -n 512 worker` 后台并发执行（每批最多 4 路），结果写分片状态文件后按分片序号顺序合并，既并发又严格保持原索引顺序；分片文件全部进入 `adgod_cleanup_work` 清理。分片写入在 awk 内切换文件时关闭上一分片，避免 fd 泄漏。
+
+### 改动
+
+- `Cleaner.java`：
+  - `batchDecodeAwkScript` 增加可选 `chunkv` 参数：非空时按 `int(n/chunkv)` 写 `out.<c>`，切换分片时 `close` 旧文件；恢复快路径传入 `-v chunkv=128`，删除快路径保持单流不变。
+  - `adgod_consume_index` 恢复快路径改为分片并发 worker（每批 4 个后台子进程 + `wait`），再按序 `cat "$adgod_fres.$i" >> "$adgod_fres"` 合并并校验总行数；失败/行数不齐仍回退旧逐条循环；新增 `adgod_chunks` 初始化与分片临时文件清理。
+  - `adgod_cleanup_work` 增加 `.work.$$.fb64.*` / `.work.$$.fres.*` 清理。
+- `tools/test_cleanup_perf.py`：更新 round251 的静态断言为分片形式；新增 round260 静态断言与 300 条恢复（跨 3 个分片，含缺失对象、原位置冲突与中文路径），断言 3 次 `base64 -d`、逐项文案/顺序、索引保留、文件状态与无 `.work.*` 残留；`tools/test_common.py` 提取新 awk 方法。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 163、core_logic 59、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地 A/B 基准（500 条，交替 4 轮，主机平均负载约 3.7）：恢复短路径 min 1.426s -> 0.693s（约 -51%），80 个中文字符长路径 1.651s -> 0.776s（约 -53%）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 261 轮（最高优先级，来自实机日志）：v3.4.9 碎片文件清理(scan) 与短视频缓存(dy) 90s 超时 -99，碎片重试 9.7s 成功、短视频仍超时；需避免全盘 find 慢路径、扫描分片/增量、超时前输出部分结果，并补超时场景回归。

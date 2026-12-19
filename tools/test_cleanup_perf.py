@@ -4173,7 +4173,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         restore = self.export("trashrestore")
         for needle in (
             'adgod_fp_ok=1',
-            'base64 -d < "$adgod_fb64"',
+            'base64 -d < "$adgod_fb64.$adgod_ci"',
             'xargs -0 -n 512 "$adgod_self" -c',
             'adgod_line_count "$adgod_fres"',
             '.work.$$.fb64',
@@ -4729,6 +4729,72 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(result.stderr.splitlines(), expected_err)
         self.assertTrue(any(" -v outf=" in l for l in log.read_text().splitlines()))
         check(kept, existing, missing)
+
+    def test_round260_restore_splits_chunks_concurrently_in_order(self):
+        from test_common import record as _record
+        restore = self.export("trashrestore")
+        for needle in (
+            '-v chunkv=128',
+            'adgod_chunks=$(( (adgod_fast_n + 127) / 128 ))',
+            '( base64 -d < "$adgod_fb64.$adgod_ci" 2>/dev/null | tr -s \'\\000\' \'\\000\' | xargs -0 -n 512',
+            'adgod_cj=$((adgod_cj+1))',
+            'while [ "$adgod_ci" -lt "$adgod_chunks" ]; do cat "$adgod_fres.$adgod_ci" >> "$adgod_fres" 2>/dev/null; adgod_ci=$((adgod_ci+1)); done',
+            'adgod_chunks=0',
+        ):
+            self.assertIn(needle, restore)
+
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        records = []
+        kept = []
+        expected_out = []
+        expected_err = []
+        normal = []
+        conflicts = []
+        missing = []
+        for i in range(300):
+            dest = trash / f"c{i}"
+            orig = self.sd / (("中" * 40) if i % 17 == 0 else "dir") / f"chunk-{i}.txt"
+            rec = _record(dest, orig)
+            records.append(rec)
+            if i % 50 == 0:
+                missing.append((dest, orig))
+                kept.append(rec)
+                expected_err.append(f"跳过（回收站对象不存在）{orig}")
+                continue
+            dest.write_bytes(b"c%d" % i)
+            if i % 50 == 1:
+                orig.parent.mkdir(parents=True, exist_ok=True)
+                orig.write_bytes(b"keep")
+                conflicts.append((dest, orig))
+                kept.append(rec)
+                expected_out.append(f"跳过（原位置已有文件）{orig}")
+            else:
+                normal.append((dest, orig, b"c%d" % i))
+                expected_out.append(f"已恢复 {orig}")
+        index.write_text("".join(records), encoding="utf-8")
+        expected_out += [f"处理 {len(normal)} 项", f"STAT={len(normal)}|0"]
+        bindir, log = self.wrappers("base64")
+        log.write_text("")
+        result = self.run_script(restore, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), expected_out)
+        self.assertEqual(result.stderr.splitlines(), expected_err)
+        self.assertEqual(index.read_text(encoding="utf-8"), "".join(kept))
+        for dest, orig, payload in normal:
+            self.assertFalse(dest.exists(), dest)
+            self.assertEqual(orig.read_bytes(), payload)
+        for dest, orig in conflicts:
+            self.assertEqual(orig.read_bytes(), b"keep")
+            self.assertTrue(dest.exists(), dest)
+        for dest, orig in missing:
+            self.assertFalse(dest.exists(), dest)
+            self.assertFalse(orig.exists(), orig)
+        calls = log.read_text().splitlines()
+        self.assertEqual(sum(1 for l in calls if l.startswith("base64 -d")), 3, calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
 if __name__ == "__main__":
