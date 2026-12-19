@@ -408,6 +408,16 @@ class CleanupPerfTest(CleanerSandboxTest):
         stat_calls = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
         self.assertEqual(len(stat_calls), 1, stat_calls)
 
+    def test_round204_collect_sizes_scans_batch_stat_output_once(self):
+        source = (Path(__file__).resolve().parents[1] / "app/src/com/adgod/app/Cleaner.java").read_text()
+        body = source.split("private static String collectSizesBatchBody()", 1)[1].split(
+            "private static String hashShards(", 1
+        )[0]
+        self.assertIn("adgod_szlist", body)
+        self.assertIn(r"case \"$adgod_line\" in ''|*[!0-9]*)", body)
+        self.assertEqual(body.count(r"done < \"$adgod_szf\""), 1)
+        self.assertIn(r"for f in \"$@\"; do s=${adgod_szlist%% *};", body)
+
     def test_bigfiles_fallback_stat_misaligned_falls_back_per_file(self):
         import shlex
         import shutil
