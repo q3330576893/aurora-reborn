@@ -3950,5 +3950,75 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(w4), 2, w4)
 
 
+    def test_round245_trash_list_batches_index_decode_and_validation(self):
+        import base64 as _b64
+        from test_common import record as _record
+        script = self.export("trashlist")
+        for needle in (
+            'adgod_fast_n=$((adgod_fast_n+1))',
+            '[ "$adgod_fast_n" -ge 64 ]',
+            'base64 -d < "$adgod_tl.b64" > "$adgod_tl.bin"',
+            "tr -s '\\000' '\\000' < \"$adgod_tl.bin\" | xargs -0 -n 256 \"$adgod_self\" -c",
+            'adgod_pair_safe \"$adgod_pd\" \"$adgod_po\" && adgod_path_present \"$adgod_pd\"',
+            '.work.$$.tl.b64',
+            '.work.$$.tl.bin',
+            '.work.$$.tl.st',
+            '.work.$$.tl.cnt',
+        ):
+            self.assertIn(needle, script)
+
+        # 300 条 V2 索引：5 条对象缺失，其余 295 条含特殊字符，一次批量解码+校验
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        records = []
+        expected = []
+        for i in range(300):
+            dest = trash / f"obj{i}"
+            orig = self.sd / f"orig 中文 {i}\t名\n尾.txt"
+            records.append(_record(dest, orig))
+            if i % 60 != 0:
+                dest.write_bytes(b"x" * (i + 1))
+                expected.append((str(dest), i + 1))
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        bindir, log = self.wrappers("base64", "du")
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(items), 295, len(items))
+        decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(decoded, expected)
+        calls = log.read_text().splitlines()
+        self.assertEqual(sum(1 for l in calls if l.startswith("base64 -d")), 1, calls[:4])
+        self.assertEqual(sum(1 for l in calls if l.startswith("base64 -w 0")), 1, calls[:4])
+        du_calls = [l for l in calls if l.startswith("du ")]
+        self.assertEqual(len(du_calls), 2, du_calls[:4])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 非 V2 或非规范 Base64 记录触发整索引回退旧逐条循环，非法行跳过、其余正常列出
+        mixed = []
+        mixed_expected = []
+        for i in range(65):
+            dest = trash / f"m{i}"
+            orig = self.sd / f"mo{i}.txt"
+            dest.write_bytes(b"y" * (i + 1))
+            mixed.append(_record(dest, orig))
+            mixed_expected.append((str(dest), i + 1))
+        mixed.append("legacy-not-v2-record\n")
+        (self.index_dir / "index.tsv").write_text("".join(mixed), encoding="utf-8")
+        bindir2, log2 = self.wrappers("base64")
+        log2.write_text("")
+        result2 = self.run_script(script, bindir2)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        decoded2 = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                    for l in result2.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(decoded2, mixed_expected)
+        calls2 = log2.read_text().splitlines()
+        self.assertEqual(sum(1 for l in calls2 if l.startswith("base64 -d")), 0, calls2[:4])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

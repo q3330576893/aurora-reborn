@@ -6406,3 +6406,31 @@
 ### 后续
 
 - 第 245 轮候选：trashListScript 索引快速解析热点、`adgod_b64_dec`/`adgod_consume_index` 逐条开销、或 `MainActivity` 剩余格式化。
+
+## 第 245 轮（2026-12-19）— 主题 Cleaner：回收站列表大索引批量解码与校验
+
+### 调研
+
+- 本轮未引入外部代码，主代理在本地用真实 `Cleaner.java` 生成脚本做基准与拆分测量。
+- 1000 条 V2 回收站索引：旧 `trashListScript` 逐条 `adgod_parse_index_line` 在纯 shell 里分别解码 dest 与 orig 两个 Base64 字段（`adgod_b64_dec` 每字段约 0.44ms，`adgod_read_var` 约 0.16ms），1000 条列表约 0.95s，列表本身几乎全部耗在逐字段 shell 循环解码。
+- 纯 shell 解码器微基准：把 64 字符表查找改成 64 分支 `case`、把字符提取改成定长后缀、把输出改命令替换都无稳定收益（系统负载噪声下甚至更慢）；本轮不折腾解码算法。
+- 批量解码思路：把每条 V2 路径的规范 Base64 尾部 `=` 临时替换为 `A`（规范校验已保证补位低位为 0），每个字段后追加 `AAAA`（解码为 3 个 NUL 分隔字节），拼成一条无 padding 的连续 Base64 流；一次 `base64 -d` 得到全部路径，`tr -s` 压缩连续 NUL 后用 `xargs -0` 按 256 个参数交给当前 shell 的 worker 分批校验 `adgod_pair_safe` 与存在性。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `trashListWorkerSh()`：worker 自带 `adgod_path_present`/`adgod_root_for_path`/`adgod_pair_safe` 定义与沙箱可映射的 SD/回收站常量；每批记录参数个数到 `.tl.cnt`，按 decode 顺序成对校验路径安全性并检查回收对象存在，输出逐条 0/1 状态到 `.tl.st`、仍存在的对象路径 NUL 清单到 `.tl.d`。
+  - `trashListScript` 大索引（>=64 条且全部为合法 V2、规范 Base64）快路径：第一遍 shell 循环校验 V2 字段结构、规范 Base64 并向 `.tl.b64` 写入替换 padding 后的连续流；一次 `base64 -d` + `tr -s` + `xargs` worker 批量校验；校验参数总数严格等于 `2*n`（内部 NUL 等异常会触发回退）；第二遍按原索引行与状态行锁步重建 `.tl.m`，继续复用原有批量 `du -sb` 与输出循环。
+  - 非 V2/旧式记录、非规范 Base64、读不到当前 shell 可执行路径、解码或校验异常，以及小索引（<64 条）全部回退原逐条循环，旧行为与静态协议保持不变。
+  - `adgod_cleanup_work` 增加 `.work.$$.tl.b64/.bin/.st/.cnt` 临时文件清理。
+- 测试 `tools/test_cleanup_perf.py` 新增 round245：静态断言快路径/worker/清理接线；300 条索引（5 条对象缺失、路径含中文空格 TAB 换行）验证 1 次 `base64 -d`、2 批 `du`、输出顺序与大小完全一致且无 `.work.*` 残留；含非 V2 行的 65 条混合索引验证整索引回退旧循环、跳过非法行且不调用 `base64 -d`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 150、core_logic 56、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地基准（1000 条 V2 索引，同机多次取最小）：列表脚本 0.95s -> 0.50~0.57s（约 1.7~1.9 倍）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 246 轮候选：把批量解码/校验快路径扩展到 `adgod_consume_index`（恢复/清空/勾选删除）逐条 Base64 解码热点、或 `adgod_parse_index_line` 迁移/回退路径、或 `MainActivity` 剩余格式化。
