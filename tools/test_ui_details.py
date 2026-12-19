@@ -579,19 +579,20 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("缩放 0.94↔1.04", main)
         self.assertNotIn("Modifier.blur", pulse)
 
-        # 6) 勾选摘要与回收站摘要：数量与字节都走 rollingCount。
+        # 6) 勾选摘要与回收站摘要：数量与字节都走 rollingCount（下沉到叶子 Note）。
         summary = extract_fun_body(main, "SelectionSummary", marker="private fun ")
         self.assertIn("derivedStateOf { checked.values.fold(0L) { sum, item -> Cleaner.saturatingAdd(sum, item.bytes) } }", summary)
-        self.assertIn("val count = rollingCount(checked.size.toLong())", summary)
-        self.assertIn("val rolledTotal = rollingCount(total)", summary)
-        self.assertIn("已勾选 $count 项 · ${AppState.human(rolledTotal)}", summary)
-        self.assertEqual(len(re.findall(r"\brollingCount\s*\(", summary)), 2)
+        self.assertEqual(len(re.findall(r"\brollingCount\s*\(", summary)), 0)
+        self.assertIn("RollingSummaryNote(", summary)
         trash_summary = extract_fun_body(main, "TrashSummary", marker="private fun ")
         self.assertIn("derivedStateOf { items.indices.count", trash_summary)
-        self.assertIn("val count = rollingCount(checkedCount.toLong())", trash_summary)
-        self.assertIn("val rolledTotal = rollingCount(total)", trash_summary)
-        self.assertIn("已勾选 $count 项 · ${AppState.human(rolledTotal)}", trash_summary)
-        self.assertEqual(len(re.findall(r"\brollingCount\s*\(", trash_summary)), 2)
+        self.assertEqual(len(re.findall(r"\brollingCount\s*\(", trash_summary)), 0)
+        self.assertIn("RollingSummaryNote(", trash_summary)
+        note = extract_fun_body(main, "RollingSummaryNote", marker="private fun ")
+        self.assertIn("val count = rollingCount(checkedCount.toLong())", note)
+        self.assertIn("val rolledTotal = rollingCount(totalBytes)", note)
+        self.assertIn("已勾选 $count 项 · ${AppState.human(rolledTotal)}", note)
+        self.assertEqual(len(re.findall(r"\brollingCount\s*\(", note)), 2)
 
         # 7) 静态玻璃高光也覆盖日志卡、任务说明卡和设置页信息卡（不增加布局层级）。
         log_card = extract_fun_body(main, "LogCard", marker="private fun ")
@@ -865,6 +866,11 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn('Box(modifier.targetText("$label $semanticValue"))', cell)
         self.assertIn("Text(value,", cell)
 
+        summary_note = extract_fun_body(main, "RollingSummaryNote", marker="private fun ")
+        self.assertIn("if (empty) emptyNote", summary_note)
+        self.assertIn("已勾选 $count 项", summary_note)
+        self.assertIn("val count = rollingCount(checkedCount.toLong())", summary_note)
+        self.assertIn("val rolledTotal = rollingCount(totalBytes)", summary_note)
         for name, empty_target, target_count in (
             ("SelectionSummary", 'if (rows.isEmpty()) "正在扫描…"', "${checked.size}"),
             ("TrashSummary", "if (items.isEmpty()) emptyNote", "$checkedCount"),
@@ -876,8 +882,9 @@ class UiDetailsTest(unittest.TestCase):
             self.assertIn("AppState.human(total)", semantic)
             for intermediate in ("$count", "rolledTotal", "rollingCount("):
                 self.assertNotIn(intermediate, semantic)
+            self.assertIn("RollingSummaryNote(", body)
             self.assertIn("semanticText = semanticText", body)
-            self.assertIn("已勾选 $count 项", body)
+            self.assertNotIn("rollingCount(", body)
             self.assertIn("GlassProgressBar(fraction", body)
 
         mark = extract_fun_body(main, "CheckMark", marker="private fun ")
@@ -2603,6 +2610,9 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("else \"共 ${items.size} 项 · 已勾选 $checkedCount 项 · ${AppState.human(total)}\"", trash)
         self.assertIn("semanticText = semanticText", trash)
         self.assertNotIn("semanticText = if (items.isEmpty())", trash)
+        note = extract_fun_body(main, "RollingSummaryNote", marker="private fun ")
+        self.assertIn("semanticText = semanticText", note)
+        self.assertNotIn("semanticText = if", note)
 
     def test_round177_human_formats_without_formatter_on_exact_range(self):
         main = MAIN.read_text()
@@ -2726,6 +2736,17 @@ class UiDetailsTest(unittest.TestCase):
         for leaf in ("RollingHeroCount", "RollingReleasedText", "RollingBytesStatCell"):
             body = extract_fun_body(main, leaf, marker="private fun ")
             self.assertIn("rollingCount(target)", body)
+
+    def test_round189_summary_roll_animation_recomposes_leaf_note_only(self):
+        main = MAIN.read_text()
+        for name in ("SelectionSummary", "TrashSummary"):
+            body = extract_fun_body(main, name, marker="private fun ")
+            self.assertNotIn("rollingCount(", body)
+            self.assertIn("RollingSummaryNote(", body)
+        note = extract_fun_body(main, "RollingSummaryNote", marker="private fun ")
+        self.assertIn("val count = rollingCount(checkedCount.toLong())", note)
+        self.assertIn("val rolledTotal = rollingCount(totalBytes)", note)
+        self.assertIn('else "共 $totalItems 项 · 已勾选 $count 项 · ${AppState.human(rolledTotal)}"', note)
 
 
 if __name__ == "__main__":

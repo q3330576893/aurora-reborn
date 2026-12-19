@@ -5109,3 +5109,28 @@
 ### 后续
 
 - 第 189 轮候选：`SelectionSummary`/`TrashSummary` 的滚动数字同样下沉叶子以减少每帧重组，或 `LiquidDock` 其余热路径 / Cleaner 回收站脚本优化。
+
+## 第 189 轮（2026-12-19）— 主题 UI 重组域：弹窗摘要滚动数字下沉叶子
+
+### 调研
+
+- 子代理并行探测 4 路（`subagents/round189/launch.sh`）：openminds Astra 余额用尽、jarvisai/jarvisai2 gpt-6.1-sol 当日配额用尽、omniai gpt-5.6-sol 超时无响应；子代理不可用，主代理完成。
+- 承接第 188 轮：`SelectionSummary`/`TrashSummary` 直接在父 Composable 内读取 `rollingCount(...)`，勾选/删除触发的滚动动画期间，父级连同标题、进度条一起每帧重组；把动画值读取下沉到只渲染摘要文本的叶子，可把每帧重组限制在该叶子。
+
+### 改动
+
+- `MainActivity.kt`：
+  - 新增 `RollingSummaryNote(empty, emptyNote, totalItems, checkedCount, totalBytes, semanticText)`，内部读取 `rollingCount(checkedCount.toLong())` 与 `rollingCount(totalBytes)` 并调用 `DialogNote`；空态文本与语义文本由父级传入。
+  - `SelectionSummary`、`TrashSummary` 移除自身 `rollingCount` 调用，保留 `derivedStateOf` 统计与 `semanticText` 缓存，改为调用 `RollingSummaryNote`。
+- 测试 `tools/test_ui_details.py`：
+  - 更新 round16 断言到新的叶子归属（父级不再直接调用 `rollingCount`，叶子各 2 次）。
+  - 新增 round189：断言两个摘要父级不含 `rollingCount(`、均调用 `RollingSummaryNote(`，叶子生成正确文本与语义参数。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（ui_details 97、cleanup_perf 106、core_logic 46、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 190 轮候选：`SelectionSummary`/`TrashSummary` 的 `checked.size`/`checked.values` 仍在父级读取导致勾选变化整块重组，可进一步缓存/下沉；或 `Cleaner` 回收站恢复/永久删除脚本细节、`LiquidDock` 热路径。

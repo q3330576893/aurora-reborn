@@ -2632,22 +2632,42 @@ private fun GlassProgressBar(fraction: Float, modifier: Modifier = Modifier) {
     )
 }
 
+// 弹窗摘要的滚动数字同样下沉叶子：勾选/删除动画期间只重组这一行文本。
+@Composable
+private fun RollingSummaryNote(
+    empty: Boolean,
+    emptyNote: String,
+    totalItems: Int,
+    checkedCount: Int,
+    totalBytes: Long,
+    semanticText: String,
+) {
+    val count = rollingCount(checkedCount.toLong())
+    val rolledTotal = rollingCount(totalBytes)
+    DialogNote(
+        if (empty) emptyNote
+        else "共 $totalItems 项 · 已勾选 $count 项 · ${AppState.human(rolledTotal)}",
+        semanticText = semanticText,
+    )
+}
+
 @Composable
 private fun SelectionSummary(batch: ScanSelection, rows: List<ScanItem>) {
     val checked = batch.checked
     val total by remember(batch) {
         derivedStateOf { checked.values.fold(0L) { sum, item -> Cleaner.saturatingAdd(sum, item.bytes) } }
     }
-    val count = rollingCount(checked.size.toLong())
-    val rolledTotal = rollingCount(total)
     val semanticText = remember(rows, checked.size, total) {
         if (rows.isEmpty()) "正在扫描…"
         else "共 ${rows.size} 项 · 已勾选 ${checked.size} 项 · ${AppState.human(total)}"
     }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        DialogNote(
-            if (rows.isEmpty()) "正在扫描…"
-            else "共 ${rows.size} 项 · 已勾选 $count 项 · ${AppState.human(rolledTotal)}",
+        RollingSummaryNote(
+            empty = rows.isEmpty(),
+            emptyNote = "正在扫描…",
+            totalItems = rows.size,
+            checkedCount = checked.size,
+            totalBytes = total,
             semanticText = semanticText,
         )
         if (rows.isNotEmpty()) {
@@ -3543,17 +3563,18 @@ private fun TrashSummary(state: AppState) {
     val checkedCount by remember(state) {
         derivedStateOf { items.indices.count { state.trashChecked.getOrElse(it) { false } } }
     }
-    val count = rollingCount(checkedCount.toLong())
-    val rolledTotal = rollingCount(total)
     val emptyNote = "回收站为空。提示：回收站默认关闭，删除将直接执行；可在配置文件中开启「回收站」，开启后删除文件先移入此处。"
     val semanticText = remember(items, checkedCount, total) {
         if (items.isEmpty()) emptyNote
         else "共 ${items.size} 项 · 已勾选 $checkedCount 项 · ${AppState.human(total)}"
     }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        DialogNote(
-            if (items.isEmpty()) emptyNote
-            else "共 ${items.size} 项 · 已勾选 $count 项 · ${AppState.human(rolledTotal)}",
+        RollingSummaryNote(
+            empty = items.isEmpty(),
+            emptyNote = emptyNote,
+            totalItems = items.size,
+            checkedCount = checkedCount,
+            totalBytes = total,
             semanticText = semanticText,
         )
         if (items.isNotEmpty()) {
