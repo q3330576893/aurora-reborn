@@ -604,6 +604,11 @@ public final class Cleaner {
     }
 
     private static String trashShellFunctions() {
+        return trashCoreFunctions() + trashConsumeFunction();
+    }
+
+    /** 回收站核心：路径校验、Base64 编码、索引锁/追加与移动；回收站各入口与移动 worker 共用。 */
+    private static String trashCoreFunctions() {
         return lineCountSh() + displayShFunction()
             + "ADGOD_TRASH_DIR='/storage/emulated/0/.adgod-trash'\n"
             + "ADGOD_INDEX_DIR='/data/data/com.adgod.app/files/.adgod-recycle'\n"
@@ -835,8 +840,12 @@ public final class Cleaner {
             + "    adgod_lock_index || return 1\n"
             + "    adgod_trash_move_locked \"$adgod_src\" \"$adgod_target\"; adgod_mv_rc=$?\n"
             + "    adgod_unlock_index; return $adgod_mv_rc\n"
-            + "}\n"
-            + "adgod_consume_index() {\n"
+            + "}\n";
+    }
+
+    /** 回收站消费（列表恢复/删除/清空）：只被回收站弹窗脚本使用，规则垃圾移动 worker 不需要。 */
+    private static String trashConsumeFunction() {
+        return "adgod_consume_index() {\n"
             + "    adgod_mode=$1; adgod_all=$2; n=0; b=0; adgod_failure=0\n"
             + "    adgod_use_fast=${adgod_fast_select:-0}; adgod_fast_select=0\n"
             + "    adgod_lock_index || { echo '回收站索引加锁失败' >&2; return 1; }\n"
