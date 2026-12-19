@@ -5591,3 +5591,24 @@
 ### 后续
 
 - 第 209 轮候选：`trashListScript` 索引解码/输出、`MainActivity.writeLogEntry` 追加句柄复用、或 Cleaner 其他批量路径。
+
+## 第 209 轮（2026-12-19）— 主题 Cleaner：数据库瘦身合并 WAL checkpoint 与 VACUUM 调用
+
+### 调研
+
+- 子代理 4 路（`subagents/round209/launch.sh`，分别 openminds gpt-6.3-astra、jarvisai gpt-6-astra、omniai gpt-5.6-sol、omniai gpt-6.3-astra，reasoning max）：gpt-6.3-astra 已暂停、jarvisai Astra 额度用尽、omniai 两路连接重连超时；子代理不可用，主代理完成。
+- `dbVacuum` 对每个数据库依次启动 3 个 sqlite3 进程：`integrity_check`、`PRAGMA wal_checkpoint(TRUNCATE)`、`VACUUM`。integrity_check 失败必须跳过 VACUUM，因此保留独立；checkpoint 与 VACUUM 可放在同一 sqlite3 会话内顺序执行，减少每库一次进程启动，VACUUM 失败语义仍由合并命令退出码判断。
+
+### 改动
+
+- `Cleaner.java` `dbVacuum`：把 `PRAGMA wal_checkpoint(TRUNCATE);` 与 `VACUUM;` 合并为单次 `sqlite3 "$db" 'PRAGMA wal_checkpoint(TRUNCATE); VACUUM;'`，失败仍 `continue` 不计数。
+- 测试 `tools/test_cleanup_perf.py` 新增 round209：静态断言合并语句且不再单独调用 checkpoint；2 个库回归断言 sqlite3 调用数 = 2×库数、每次合并调用同时包含 checkpoint 和 VACUUM、`STAT=2|0`。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 119、core_logic 52、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 210 轮候选：`trashListScript` 索引解析/输出、`scanListScript` selection worker 循环、或 `thumbClean` find 批处理。

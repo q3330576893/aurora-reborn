@@ -2896,5 +2896,37 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue([l for l in lines if l.startswith("timeout 30 du -sk ")], lines)
 
 
+    def test_round209_dbvacuum_combines_wal_checkpoint_and_vacuum_sqlite_call(self):
+        from test_common import CLEANER
+        source = CLEANER.read_text()
+        self.assertIn("'PRAGMA wal_checkpoint(TRUNCATE); VACUUM;'", source)
+        self.assertNotIn("'PRAGMA wal_checkpoint(TRUNCATE);' >/dev/null 2>&1; ", source)
+        import shlex
+        base = self.data / "data"
+        dbs = []
+        for i in range(2):
+            d = base / f"com.combined{i}.test" / "databases"
+            d.mkdir(parents=True)
+            db = d / "main.db"
+            db.write_bytes(b"sqlite" * (i + 1))
+            dbs.append(db)
+        bindir, log = self.wrappers("stat")
+        sqlite = bindir / "sqlite3"
+        sqlite.write_text(
+            "#!/bin/sh\n"
+            f"printf 'sqlite3 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \"$*\" in *integrity_check*) printf 'ok\\n';; esac\n"
+            "exit 0\n")
+        sqlite.chmod(0o755)
+        result = self.run_script(self.export("script", "dbvacuum"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|0", result.stdout)
+        sq = [l for l in log.read_text().splitlines() if l.startswith("sqlite3 ")]
+        self.assertEqual(len(sq), 2 * len(dbs), sq)
+        combined = [l for l in sq if "wal_checkpoint" in l]
+        self.assertEqual(len(combined), len(dbs), combined)
+        self.assertTrue(all("VACUUM;" in l for l in combined), combined)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
