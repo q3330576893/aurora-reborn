@@ -96,13 +96,14 @@ public final class Cleaner {
         List<String> safeIds = new ArrayList<String>();
         List<String> skippedIds = new ArrayList<String>();
         List<String> scripts = new ArrayList<String>();
+        java.util.Map<String, String> cfgCache = new java.util.HashMap<String, String>();
         for (String id : ids) {
             if (isSelectable(id) || isAnalysisTask(id)) {
                 if (!skippedIds.contains(id)) skippedIds.add(id);
                 continue;
             }
             if (safeIds.contains(id)) continue;
-            String script = scriptFor(c, id);
+            String script = scriptFor(c, id, false, cfgCache);
             if (script != null) {
                 safeIds.add(id);
                 scripts.add(script);
@@ -142,8 +143,9 @@ public final class Cleaner {
             return "echo '没有开启任何清理任务'; echo 'STAT=0|0'";
         StringBuilder sb = new StringBuilder();
         sb.append("echo '===== adgod 预估 (").append(ids.length).append(" 项) ====='\n");
+        java.util.Map<String, String> cfgCache = new java.util.HashMap<String, String>();
         for (String id : ids) {
-            String s = scriptFor(c, id, true);
+            String s = scriptFor(c, id, true, cfgCache);
             if (s != null) sb.append("(\n").append(s).append("\n)\n");
         }
         sb.append("echo '===== 预估完成 ====='\n");
@@ -173,31 +175,31 @@ public final class Cleaner {
 
     /** 生成单项脚本（供预览/调试；运行仍走 run/runAllOnce）。 */
     public static String scriptFor(Context c, String id) {
-        return scriptFor(c, id, false);
+        return scriptFor(c, id, false, new java.util.HashMap<String, String>());
     }
 
-    private static String scriptFor(Context c, String id, boolean estimate) {
+    private static String scriptFor(Context c, String id, boolean estimate, java.util.Map<String, String> cfgCache) {
         String body;
-        if ("trash1".equals(id)) body = trashScript(c);
+        if ("trash1".equals(id)) body = trashScript(c, cfgCache);
         else if ("scan".equals(id)) body = scanScript();
         else if ("empty".equals(id)) body = emptyScript();
         else if ("logcat".equals(id)) body = logcatScript();
-        else if ("f2fs".equals(id)) body = fstrimScript(c);
+        else if ("f2fs".equals(id)) body = fstrimScript(c, cfgCache);
         else if ("app".equals(id)) body = appCacheScript();
         else if ("system".equals(id)) body = systemCacheScript();
         else if ("wx".equals(id)) body = imScript("微信", new String[]{"com.tencent.mm"}, true);
         else if ("qq".equals(id)) body = imScript("QQ/TIM", new String[]{"com.tencent.mobileqq", "com.tencent.tim"}, false);
         else if ("dy".equals(id)) body = videoScript();
-        else if ("dex2".equals(id)) body = dex2Script(c);
-        else if ("sjk".equals(id)) body = dbScript(c);
-        else if ("guilei".equals(id)) body = sortScript(c, "file_sort.md", "文件归类");
-        else if ("mover".equals(id)) body = sortScript(c, "mounter_mover.md", "MounterMover 归档");
+        else if ("dex2".equals(id)) body = dex2Script(c, cfgCache);
+        else if ("sjk".equals(id)) body = dbScript(c, cfgCache);
+        else if ("guilei".equals(id)) body = sortScript(c, "file_sort.md", "文件归类", cfgCache);
+        else if ("mover".equals(id)) body = sortScript(c, "mounter_mover.md", "MounterMover 归档", cfgCache);
         else if ("apkclean".equals(id)) body = apkClean();
         else if ("thumbclean".equals(id)) body = thumbClean();
-        else if ("oldfile".equals(id)) body = oldFile(c);
+        else if ("oldfile".equals(id)) body = oldFile(c, cfgCache);
         else if ("dbvacuum".equals(id)) body = dbVacuum();
-        else if ("dupscan".equals(id)) body = dupScan(c);
-        else if ("bigfiles".equals(id)) body = bigFiles(c);
+        else if ("dupscan".equals(id)) body = dupScan(c, cfgCache);
+        else if ("bigfiles".equals(id)) body = bigFiles(c, cfgCache);
         else if ("corpse".equals(id)) body = corpseScan();
         else if ("storage".equals(id)) body = storageScan();
         else if ("memtrim".equals(id)) body = memTrimScript();
@@ -210,7 +212,7 @@ public final class Cleaner {
         // 逐项授权的任务从通用入口只能分析；真正删除必须走带任务 id 的勾选接口。
         boolean reportOnly = isAnalysisTask(id) || isSelectable(id);
         boolean trash = !estimate && !reportOnly
-                && "1".equals(val(cfg(c, "config.md"), "回收站"));
+                && "1".equals(val(cfg(c, "config.md", cfgCache), "回收站"));
         if (estimate || reportOnly)
             return prelude(false) + "ADGOD_EST=1; ADGOD_TAG='[分析] '; " + body;
         return prelude(trash) + "ADGOD_EST=0; ADGOD_TAG=''; " + body;
@@ -1014,7 +1016,7 @@ public final class Cleaner {
 
     // ------------------------------------------------------------- 1) trash1
 
-    private static String trashScript(Context c) {
+    private static String trashScript(Context c, java.util.Map<String, String> cfgCache) {
         List<String> junk = new ArrayList<String>();
         junk.add(SD + "/.thumbnails");
         junk.add(SD + "/.trash");
@@ -1030,7 +1032,7 @@ public final class Cleaner {
         junk.add("/data/local/tmp/adgod_*");
 
         List<String> white = new ArrayList<String>();
-        for (String entry : readList(cfg(c, "whitelist.md"))) {
+        for (String entry : readList(cfg(c, "whitelist.md", cfgCache))) {
             String normalized = normalizeWhitePath(entry);
             if (normalized != null && !white.contains(normalized)) white.add(normalized);
         }
@@ -1039,7 +1041,7 @@ public final class Cleaner {
             String d = junk.get(i);
             if (isWhite(white, d) && !d.startsWith("/data/local/tmp/")) junk.remove(i);
         }
-        List<String> extra = readList(cfg(c, "blacklist.md"));
+        List<String> extra = readList(cfg(c, "blacklist.md", cfgCache));
         for (String e : extra) {
             if (!safeJunkPath(e)) continue;
             if (e.indexOf('*') >= 0 || e.indexOf('?') >= 0) {
@@ -1187,8 +1189,8 @@ public final class Cleaner {
 
     // ------------------------------------------------------------- 5) f2fs
 
-    private static String fstrimScript(Context c) {
-        String cfg = cfg(c, "config.md");
+    private static String fstrimScript(Context c, java.util.Map<String, String> cfgCache) {
+        String cfg = cfg(c, "config.md", cfgCache);
         int dirtyLimit = valInt(cfg, "脏段完成阈值", 100);
         StringBuilder sb = new StringBuilder();
         sb.append(head("脏块整理"));
@@ -1313,8 +1315,8 @@ public final class Cleaner {
 
     // ------------------------------------------------------------- 11) dex2
 
-    private static String dex2Script(Context c) {
-        String cfg = cfg(c, "dex2oat.md");
+    private static String dex2Script(Context c, java.util.Map<String, String> cfgCache) {
+        String cfg = cfg(c, "dex2oat.md", cfgCache);
         String mode = val(cfg, "编译模式");
         if (!"speed".equals(mode) && !"speed-profile".equals(mode) && !"verify".equals(mode)
                 && !"everything".equals(mode) && !"quicken".equals(mode)) mode = "speed-profile";
@@ -1357,8 +1359,8 @@ public final class Cleaner {
 
     // ------------------------------------------------------------- 12) sjk
 
-    private static String dbScript(Context c) {
-        boolean vacuum = "1".equals(val(cfg(c, "config.md"), "SQLite额外优化"));
+    private static String dbScript(Context c, java.util.Map<String, String> cfgCache) {
+        boolean vacuum = "1".equals(val(cfg(c, "config.md", cfgCache), "SQLite额外优化"));
         String sql = vacuum
                 ? "PRAGMA busy_timeout=2000; PRAGMA optimize; VACUUM;"
                 : "PRAGMA busy_timeout=2000; PRAGMA optimize;";
@@ -1383,8 +1385,8 @@ public final class Cleaner {
 
     // ------------------------------------------------------------- 13/14) guilei / mover
 
-    private static String sortScript(Context c, String confName, String label) {
-        String rules = cfg(c, confName);
+    private static String sortScript(Context c, String confName, String label, java.util.Map<String, String> cfgCache) {
+        String rules = cfg(c, confName, cfgCache);
         StringBuilder sb = new StringBuilder();
         sb.append(head(label)).append(tmpInit()).append("moved=0; ");
         for (String raw : configLines(rules)) {
@@ -1453,6 +1455,15 @@ public final class Cleaner {
         } catch (Throwable t) {
             return "";
         }
+    }
+
+    /** 同一批脚本生成内复用配置读取结果：一键清理/预估只读盘一次。 */
+    private static String cfg(Context c, String name, java.util.Map<String, String> cfgCache) {
+        if (cfgCache == null) return cfg(c, name);
+        if (cfgCache.containsKey(name)) return cfgCache.get(name);
+        String value = cfg(c, name);
+        cfgCache.put(name, value);
+        return value;
     }
 
     /** 配置逐行扫描：一次遍历去掉行内 CR，避免 replace+split 的正则与整份行数组分配。 */
@@ -1613,8 +1624,8 @@ public final class Cleaner {
     // 全部 ADGOD_EST=1 强制（见 scriptFor reportOnly），只清本次扫描的临时目录，不删候选数据。
 
     /** 真重复：>1MB 先按大小分组，同大小再 SHA256，哈希同才报组；可释放=组内除排序首份外之和。 */
-    private static String dupScan(Context c) {
-        int minMb = valInt(cfg(c, "scan.md"), "重复最小MB", 1);
+    private static String dupScan(Context c, java.util.Map<String, String> cfgCache) {
+        int minMb = valInt(cfg(c, "scan.md", cfgCache), "重复最小MB", 1);
         String findArgs = "'" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*'";
         String onFail = "rm -rf \"$T\"; exit 1";
         return head("重复文件扫描（SHA256，只报告）") + tmpInit()
@@ -1636,8 +1647,8 @@ public final class Cleaner {
     }
 
     /** 大文件 TOP100：全盘 find 不截断，带内联大小排序，分类标注，>100MB 高亮标记。 */
-    private static String bigFiles(Context c) {
-        int minMb = valInt(cfg(c, "scan.md"), "大文件阈值MB", 50);
+    private static String bigFiles(Context c, java.util.Map<String, String> cfgCache) {
+        int minMb = valInt(cfg(c, "scan.md", cfgCache), "大文件阈值MB", 50);
         String findArgs = "'" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*'";
         return head("大文件分析 TOP100（只报告）") + tmpInit()
             + collectSizes(findArgs, "$T/sized")
@@ -1857,8 +1868,8 @@ public final class Cleaner {
     }
 
     /** 旧文件报告：与勾选候选使用同一份扫描规则，截图也计入报告。 */
-    private static String oldFile(Context c) {
-        String scan = cfg(c, "scan.md");
+    private static String oldFile(Context c, java.util.Map<String, String> cfgCache) {
+        String scan = cfg(c, "scan.md", cfgCache);
         int dlDays = valInt(scan, "旧文件天数", 90);
         int shotDays = valInt(scan, "截图天数", 180);
         String downloadArgs = "'" + SD + "/Download' -type f -size +10M -mtime +" + dlDays
@@ -2266,6 +2277,10 @@ public final class Cleaner {
 
     /** 返回完整、无歧义的当前候选；不做任何文件处理。 */
     public static String scanListScript(Context c, String id) {
+        return scanListScript(c, id, new java.util.HashMap<String, String>());
+    }
+
+    private static String scanListScript(Context c, String id, java.util.Map<String, String> cfgCache) {
         if (!isSelectable(id)) return "echo '该任务不支持勾选处理' >&2; exit 1";
         String item = "adgod_emit_item \"$sz\" \"$f\" || exit 1; ";
         String regular = "[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; " + item;
@@ -2274,7 +2289,7 @@ public final class Cleaner {
             body = selectionFind(SD + "/Download", "-type f \\( -iname '*.apk' -o -iname '*.apks' -o -iname '*.xapk' \\)", false)
                     + selectionWorker(regular);
         } else if ("oldfile".equals(id)) {
-            String config = cfg(c, "scan.md");
+            String config = cfg(c, "scan.md", cfgCache);
             int dlDays = valInt(config, "旧文件天数", 90), shotDays = valInt(config, "截图天数", 180);
             body = selectionFind(SD + "/Download", "-type f -size +10M -mtime +" + dlDays, false)
                     + selectionFind(SD + "/DCIM/Screenshots", "-type f -mtime +" + shotDays, true)
@@ -2296,7 +2311,7 @@ public final class Cleaner {
                     + "if [ -s \"$T/dirs\" ]; then xargs -n 64 sh -c "
                     + q(selectionProtocolFunctions() + corpseBatchBody()) + " sh \"$T\" < \"$T/dirs\" || exit 1; fi; ";
         } else if ("dupscan".equals(id)) {
-            int minMb = valInt(cfg(c, "scan.md"), "重复最小MB", 1);
+            int minMb = valInt(cfg(c, "scan.md", cfgCache), "重复最小MB", 1);
             body = selectionFind(SD, "-type f -size +" + minMb + "M", false)
                     + "{ " + selectionWorker("[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
                         + "adgod_path_b64 \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
@@ -2331,8 +2346,12 @@ public final class Cleaner {
 
     /** 仅处理本任务当前候选中的勾选路径；不接受旧的 dirs 布尔授权。 */
     public static String deleteSelectedScript(Context c, String id, List<String> paths) {
+        return deleteSelectedScript(c, id, paths, new java.util.HashMap<String, String>());
+    }
+
+    private static String deleteSelectedScript(Context c, String id, List<String> paths, java.util.Map<String, String> cfgCache) {
         if (!isSelectable(id) || paths == null || paths.isEmpty()) return "echo '没有已授权的勾选项目' >&2; exit 1";
-        boolean trash = "1".equals(val(cfg(c, "config.md"), "回收站"));
+        boolean trash = "1".equals(val(cfg(c, "config.md", cfgCache), "回收站"));
         boolean dirs = "corpse".equals(id) || "cachetop".equals(id);
         boolean link = "brokenlink".equals(id);
         StringBuilder sb = new StringBuilder(prelude(trash));
@@ -2341,7 +2360,7 @@ public final class Cleaner {
         sb.append("trap 'rm -rf \"$ADGOD_SELECTION_DIR\"")
                 .append(trash ? "; adgod_cleanup_work" : "")
                 .append("' EXIT; trap 'exit 1' HUP INT TERM; ");
-        sb.append("if ( ").append(scanListScript(c, id)).append(" ) > \"$ADGOD_SELECTION_DIR/current\"; then :; else echo '候选复验失败，未处理文件' >&2; exit 1; fi; ");
+        sb.append("if ( ").append(scanListScript(c, id, cfgCache)).append(" ) > \"$ADGOD_SELECTION_DIR/current\"; then :; else echo '候选复验失败，未处理文件' >&2; exit 1; fi; ");
         sb.append("grep -Fxq 'ADGOD_SCAN_DONE' \"$ADGOD_SELECTION_DIR/current\" || { echo '候选复验不完整' >&2; exit 1; }; ");
         sb.append("awk -F'\\t' '$1==\"ADGOD_ITEM_B64\" && NF==3 {print $3}' \"$ADGOD_SELECTION_DIR/current\" > \"$ADGOD_SELECTION_DIR/allowed\" || exit 1; n=0; b=0; i=0; adgod_selection_failed=0; ");
         // 小批量勾选把 allowed 编码表读进 shell 变量做 case 精确匹配，避免每项一次 grep 进程；

@@ -2366,5 +2366,29 @@ class CoreLogicTest(unittest.TestCase):
         self.assertNotIn("for (String root : roots)", root_body)
 
 
+    def test_round196_batch_script_generation_shares_config_reads(self):
+        source = CLEANER.read_text()
+        self.assertIn("private static String cfg(Context c, String name, java.util.Map<String, String> cfgCache)", source)
+        self.assertIn("if (cfgCache.containsKey(name)) return cfgCache.get(name);", source)
+        run_all = source.split("public static RootShell.Result runAllOnce", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("java.util.Map<String, String> cfgCache = new java.util.HashMap<String, String>();", run_all)
+        self.assertIn("scriptFor(c, id, false, cfgCache)", run_all)
+        est = source.split("public static String estimateScript", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("scriptFor(c, id, true, cfgCache)", est)
+        script_for = source.split("private static String scriptFor(Context c, String id, boolean estimate,", 1)[1].split("\n    }", 1)[0]
+        for call in ("trashScript(c, cfgCache)", "fstrimScript(c, cfgCache)",
+                     "dex2Script(c, cfgCache)", "dbScript(c, cfgCache)",
+                     "sortScript(c, \"file_sort.md\", \"文件归类\", cfgCache)",
+                     "oldFile(c, cfgCache)", "dupScan(c, cfgCache)", "bigFiles(c, cfgCache)"):
+            self.assertIn(call, script_for)
+        self.assertNotIn('cfg(c, "config.md")', source)
+        self.assertNotIn('cfg(c, "scan.md")', source)
+        scan_list = source.split("private static String scanListScript(Context c, String id, java.util.Map<String, String> cfgCache)", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("cfg(c, \"scan.md\", cfgCache)", scan_list)
+        delete_sel = source.split("private static String deleteSelectedScript(Context c, String id, List<String> paths, java.util.Map<String, String> cfgCache)", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("cfg(c, \"config.md\", cfgCache)", delete_sel)
+        self.assertIn("scanListScript(c, id, cfgCache)", delete_sel)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

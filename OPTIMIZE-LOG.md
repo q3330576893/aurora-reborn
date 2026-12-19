@@ -5283,3 +5283,26 @@
 ### 后续
 
 - 第 196 轮候选：`estimateScript`/`runAllOnce` 多任务重复读取 `config.md` 合并一次读取、`trashListScript` 批量处理优化、或 `MainActivity` 其他文本格式化热路径。
+
+## 第 196 轮（2026-12-19）— 主题 Cleaner：批量/预估脚本生成合并配置读取
+
+### 调研
+
+- 子代理：沿用同日 `subagents/round194/launch.sh` 四路 max 探测结论（配额/余额不可用、omniai 超时），主代理完成。
+- `runAllOnce`/`estimateScript` 对每个任务调用 `scriptFor`，每次都会 `RootEnv.read(c,"config.md")` 判断回收站；任务内部 `fstrimScript`/`dbScript` 又各读一次，`oldfile`/`dupscan`/`bigfiles`/`scanListScript` 多次读 `scan.md`。一轮 20+ 项一键清理会重复磁盘读/分配 20+ 次。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `cfg(Context, String, Map<String,String>)` 配置缓存重载（null 缓存时直读）；`scriptFor` 增加 `cfgCache` 参数并传入 `trashScript`/`fstrimScript`/`dex2Script`/`dbScript`/`sortScript`/`oldFile`/`dupScan`/`bigFiles`。
+  - `runAllOnce` 与 `estimateScript` 各建一份 `HashMap` 在当前批次内共享；`scanListScript`/`deleteSelectedScript` 增加私有缓存重载，公共入口仍保持原签名（内部新建缓存），复验子脚本与删除脚本共享同一份 `scan.md`/`config.md` 读取结果。
+- 测试 `tools/test_core_logic.py` 新增 round196：断言缓存重载与 `containsKey` 复用、`runAllOnce`/`estimateScript` 共享 `cfgCache`、`scriptFor` 各任务构建器均传缓存、源码不再残留无缓存的 `cfg(c, "config.md")`/`cfg(c, "scan.md")` 直读。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（core_logic 51、cleanup_perf 108、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 197 轮候选：`trashListScript`/`adgod_consume_index` 解码或批量 du 优化、`estimateScript` 预制循环常量、或 UI 文本/格式热路径。
