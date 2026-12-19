@@ -3591,3 +3591,21 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_delete_selected_reuses_scan_sizes_without_stat_or_du CleanupPerfTest.test_delete_selected_checks_allowed_in_shell_without_per_path_grep CleanupPerfTest.test_delete_selected_caches_root_realpath CleanupPerfTest.test_delete_selected_trash_reuses_one_timestamp`：4 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 60、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 136 轮（2026-12-19）— 主题 A：空目录删除按 xargs 批次合并 rmdir
+
+### 改动
+
+1. **`adgod_rmdir_list` 每个 xargs 批次只调用一次 `rmdir`**
+   - 原先执行分支在 worker 内对每个目录逐个执行 `rmdir "$d"`，空目录多时会产生大量 rmdir 子进程。
+   - 改为 worker 先用原有 `RMDIR_SKIP_CASE`/`WHITE_SKIP_CASE` 过滤，把可删目录累积到位置参数，再调用一次 `rmdir "$@"`；全部成功时输出批次数量。
+   - 批量失败（含非空父目录/权限/竞态）时逐项回退：已不存在的目录按本批次已移除计数，其余逐个 `rmdir` 并只统计成功项。新增 `adgod_sum1` 汇总各 worker 的数量输出；预估分支保持只统计不删除。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_empty_script_batches_rmdir_per_xargs_chunk`：6 个空目录只产生 1 次 `rmdir` 调用（携带 6 个路径），输出 `STAT=6|0`。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_empty_script_batches_rmdir_per_xargs_chunk`：通过。
+- `tools/test_cleanup_perf.py` 空目录/回收站白名单/旧文件相关 4 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 61、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android toybox 多参数 `rmdir` 行为验证。

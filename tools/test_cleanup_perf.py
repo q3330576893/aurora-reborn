@@ -758,6 +758,24 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(protected.exists())
         self.assertTrue(marker.exists())
 
+    def test_empty_script_batches_rmdir_per_xargs_chunk(self):
+        tmp = self.sd / "tmp"
+        dirs = [tmp / f"e{i}" for i in range(6)]
+        for d in dirs:
+            d.mkdir(parents=True)
+        bindir, log = self.wrappers("rmdir")
+        res = self.run_script(self.export("script", "empty"), bindir)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("删除空文件 0 个, 空目录 6 个", res.stdout)
+        self.assertIn("STAT=6|0", res.stdout)
+        for d in dirs:
+            self.assertFalse(d.exists())
+        calls = log.read_text().splitlines() if log.exists() else []
+        rmdirs = [l for l in calls if l.startswith("rmdir ")]
+        # All six empty dirs share one xargs chunk, so one rmdir invocation.
+        self.assertEqual(len(rmdirs), 1, rmdirs)
+        self.assertEqual(len(rmdirs[0].split()), 7, rmdirs[0])
+
     def test_corpse_package_validation_uses_shell_without_grep_regex(self):
         base = self.data / "data"
         for name in ("com.new.app", "com.foo.bar", "com..bad", ".hidden", "nodot",

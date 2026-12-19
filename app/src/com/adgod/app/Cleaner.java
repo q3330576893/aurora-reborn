@@ -281,6 +281,7 @@ public final class Cleaner {
             + tabVar()
             + "adgod_find() { if adgod_pf; then find \"$@\" -printf 'S%s\\t%p\\0' 2>/dev/null; else find \"$@\" -print0 2>/dev/null; fi; }; "
             + "adgod_sum() { adgod_n=0; adgod_b=0; while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; case \"$adgod_y\" in ''|*[!0-9]*) adgod_y=0;; esac; adgod_n=$((adgod_n+adgod_x)); adgod_b=$((adgod_b+adgod_y)); done < \"$1\" 2>/dev/null; echo \"$adgod_n $adgod_b\"; }; "
+            + "adgod_sum1() { adgod_n=0; while read -r adgod_x; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; adgod_n=$((adgod_n+adgod_x)); done; echo \"$adgod_n\"; }; "
             + "adgod_count() { [ -s \"$1\" ] || { echo 0; return 0; }; adgod_c=$(tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c); set -- $adgod_c; echo \"${1:-0}\"; }; "
             + "adgod_rm_list() { adgod_l=$1; adgod_r=$2; [ -s \"$adgod_l\" ] || return 0; "
             +   "adgod_p=''; if [ \"$ADGOD_TRASH\" != 1 ] && printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then adgod_p='-P 4'; fi; "
@@ -313,8 +314,13 @@ public final class Cleaner {
             + "adgod_rmdir_list() { adgod_l=$1; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_c=$(xargs -0 -n 64 sh -c 'for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
             +     "echo 1; done' sh < \"$adgod_l\" 2>/dev/null | wc -l); set -- $adgod_c; echo \"${1:-0}\"; return 0; fi; "
-            +   "adgod_c=$(xargs -0 -n 64 sh -c 'for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
-            +     "rmdir \"$d\" 2>/dev/null && echo 1; done' sh < \"$adgod_l\" 2>/dev/null | wc -l); set -- $adgod_c; echo \"${1:-0}\"; "
+            // 每个 xargs 批次只调用一次 rmdir；失败（非空/权限）时逐项回退并统计实际已移除项。
+            +   "adgod_c=$(xargs -0 -n 64 sh -c 'adgod_rmdir_batch() { [ $# -gt 0 ] || { echo 0; return 0; }; "
+            +     "if rmdir \"$@\" 2>/dev/null; then echo \"$#\"; return 0; fi; adgod_ok=0; for adgod_d in \"$@\"; do "
+            +     "if [ ! -e \"$adgod_d\" ] && [ ! -L \"$adgod_d\" ]; then adgod_ok=$((adgod_ok+1)); "
+            +     "elif rmdir \"$adgod_d\" 2>/dev/null; then adgod_ok=$((adgod_ok+1)); fi; done; echo \"$adgod_ok\"; }; "
+            +     "adgod_left=$#; while [ \"$adgod_left\" -gt 0 ]; do d=$1; shift; adgod_left=$((adgod_left-1)); f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
+            +     "set -- \"$@\" \"$d\"; done; adgod_rmdir_batch \"$@\"' sh < \"$adgod_l\" 2>/dev/null | adgod_sum1); set -- $adgod_c; echo \"${1:-0}\"; "
             + "}; "
             + "adgod_mv_list() { adgod_l=$1; adgod_d=$2; [ -s \"$adgod_l\" ] || { echo 0; return 0; }; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_count \"$adgod_l\"; return 0; fi; "
