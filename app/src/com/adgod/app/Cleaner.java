@@ -256,7 +256,7 @@ public final class Cleaner {
      * 被 parseStats 误加进统计，也会拆乱日志行。仅清洗显示，真实删除/恢复路径不变。
      */
     private static String displayShFunction() {
-        return "ADGOD_LF='\n'; ADGOD_CR='\r'; "
+        return "ADGOD_LF='\n'; ADGOD_CR='\r'; export ADGOD_LF ADGOD_CR; "
             + "adgod_sanitize() { ADGOD_DISP=$1; ADGOD_DISP=${ADGOD_DISP%%\"$ADGOD_LF\"*}; "
             + "ADGOD_DISP=${ADGOD_DISP%%\"$ADGOD_CR\"*}; }; "
             + "adgod_disp() { adgod_sanitize \"$1\"; printf '%s\\n' \"$ADGOD_DISP\"; }; ";
@@ -274,7 +274,7 @@ public final class Cleaner {
             : "ADGOD_TRASH=0; ADGOD_TRASH_DIR=''; export ADGOD_TRASH ADGOD_TRASH_DIR; ";
         return displayShFunction()
             + "ADGOD_EST=${ADGOD_EST:-0}; ADGOD_TAG=${ADGOD_TAG:-}; " + trashInit
-            + "ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; "
+            + "ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; ADGOD_WHITE_NORM_VAR=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM ADGOD_WHITE_NORM_VAR; "
             + (trash ? trashShellFunctions() + "adgod_lock_index || exit 1; adgod_unlock_index; " : "")
             + uniqueMvFunction()
             + sizeProbeFunction()
@@ -560,7 +560,17 @@ public final class Cleaner {
           + "if [ \"$adgod_fc\" = \"$f\" ]; then adgod_fc=$adgod_fp; else "
           + "case \"$adgod_fc\" in *[ABCDEFGHIJKLMNOPQRSTUVWXYZ]*) adgod_fc=$(printf \"%s.\" \"$adgod_fc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fc=${adgod_fc%.};; esac; fi; "
           + "adgod_ws=0; "
-          + "if [ -n \"$ADGOD_WHITE_NORM\" ] && [ -r \"$ADGOD_WHITE_NORM\" ]; then "
+          // 预计算白名单优先放在导出变量里：候选检查直接做参数切片，
+          // 不再为每个候选重新 open/read 白名单文件；过大时退回文件循环。
+          + "if [ -n \"$ADGOD_WHITE_NORM_VAR\" ] && [ -n \"$ADGOD_LF\" ]; then adgod_wlf=$ADGOD_WHITE_NORM_VAR; "
+          + "while [ -n \"$adgod_wlf\" ]; do case \"$adgod_wlf\" in *\"$ADGOD_LF\"*) "
+          + "adgod_protected=${adgod_wlf%%\"$ADGOD_LF\"*}; adgod_wlf=${adgod_wlf#*\"$ADGOD_LF\"};; "
+          + "*) adgod_protected=$adgod_wlf; adgod_wlf='';; esac; "
+          + "[ -n \"$adgod_protected\" ] || continue; "
+          + "case \"$adgod_protected\" in /) adgod_ws=1;; *) for adgod_check in \"$adgod_fp\" \"$adgod_fc\"; do "
+          + "case \"$adgod_check\" in \"$adgod_protected\"|\"$adgod_protected\"/*) adgod_ws=1;; esac; done;; esac; "
+          + "[ \"$adgod_ws\" = 1 ] && break; done; "
+          + "elif [ -n \"$ADGOD_WHITE_NORM\" ] && [ -r \"$ADGOD_WHITE_NORM\" ]; then "
           + "while IFS= read -r adgod_protected; do [ -n \"$adgod_protected\" ] || continue; "
           + "case \"$adgod_protected\" in /) adgod_ws=1;; *) for adgod_check in \"$adgod_fp\" \"$adgod_fc\"; do "
           + "case \"$adgod_check\" in \"$adgod_protected\"|\"$adgod_protected\"/*) adgod_ws=1;; esac; done;; esac; "
@@ -748,7 +758,13 @@ public final class Cleaner {
         sb.append("case \"$adgod_w\" in *[ABCDEFGHIJKLMNOPQRSTUVWXYZ]*) adgod_wl=$(printf \"%s.\" \"$adgod_w\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wl=${adgod_wl%.};; *) adgod_wl=$adgod_w;; esac; printf \"%s\\n\" \"$adgod_wl\" >> \"$T/white.lc\"; ");
         sb.append("adgod_wc=$(readlink -f \"$adgod_w\" 2>/dev/null && printf \".\"); if [ -n \"$adgod_wc\" ]; then adgod_wc=${adgod_wc%.}; adgod_wc=${adgod_wc%?}; else adgod_wc=$adgod_w; fi; ");
         sb.append("case \"$adgod_wc\" in *[ABCDEFGHIJKLMNOPQRSTUVWXYZ]*) adgod_wc=$(printf \"%s.\" \"$adgod_wc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wc=${adgod_wc%.};; esac; [ \"$adgod_wc\" = \"$adgod_wl\" ] || printf \"%s\\n\" \"$adgod_wc\" >> \"$T/white.lc\"; done < \"$T/white\"; ");
-        sb.append("ADGOD_WHITE_LIST=\"$T/white\"; ADGOD_WHITE_NORM=\"$T/white.lc\"; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; ");
+        sb.append("adgod_wlv=''; adgod_wlv_ok=1; while IFS= read -r adgod_w || [ -n \"$adgod_w\" ]; do ");
+        sb.append("[ -n \"$adgod_w\" ] || continue; ");
+        // 白名单过大时不导出到环境变量，退回逐候选读文件，避免超出环境变量长度限制。
+        sb.append("if [ \"$adgod_wlv_ok\" = 1 ] && [ ${#adgod_wlv} -le 8192 ]; then adgod_wlv=\"$adgod_wlv$adgod_w$ADGOD_LF\"; ");
+        sb.append("else adgod_wlv=''; adgod_wlv_ok=0; fi; done < \"$T/white.lc\"; ");
+        sb.append("ADGOD_WHITE_LIST=\"$T/white\"; ADGOD_WHITE_NORM=\"$T/white.lc\"; ADGOD_WHITE_NORM_VAR=\"$adgod_wlv\"; ");
+        sb.append("export ADGOD_WHITE_LIST ADGOD_WHITE_NORM ADGOD_WHITE_NORM_VAR; ");
         // 全部根合并为一次 find 的多个路径参数（SD Maid SystemCrawler：共享区域只走一遍）：
         // 目录根被遍历；文件根自身匹配 -type f（与旧 -maxdepth 0 回退一致）；缺失根只打印
         // stderr（已丢弃）并继续其余路径——toybox find 对每个路径独立 dirtree_flagread。

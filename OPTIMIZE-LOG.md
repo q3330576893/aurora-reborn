@@ -4047,3 +4047,20 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_trash_mode_estimate_parallel_while_delete_stays_serial CleanupPerfTest.test_trash_estimate_whitelist_precomputed_and_parallel`：2 项通过，退出码 0。
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 163 轮（2026-12-19）— 主题 A：白名单预计算导出为 shell 变量，候选检查不再反复读文件
+
+### 改动
+
+1. **`trashScript` 把规范化白名单同时导出为 `ADGOD_WHITE_NORM_VAR`**
+   - 原先 `WHITE_SKIP_CASE` 对每个候选文件都 `while read ... done < "$ADGOD_WHITE_NORM"`，重新打开并逐行读取白名单文件，候选多、白名单长时产生大量重复文件读取与 shell 循环开销。
+   - 改为在脚本生成时用一条 shell 循环把 `white.lc` 拼成换行分隔的导出变量（超过 8192 字符则放弃导出，保留原文件循环退回，避免环境变量长度限制）。`WHITE_SKIP_CASE` 优先对导出变量做参数切片匹配，其次退回文件循环，最后保留只设置 `ADGOD_WHITE_LIST` 时的兼容分支。
+   - `displayShFunction` 导出 `ADGOD_LF`/`ADGOD_CR`，确保 xargs worker 子 shell 内变量循环可用；循环同时处理无换行符的最后一行，避免死循环。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_trash_whitelist_precomputed_exported_as_shell_var`：校验导出变量条件/赋值/导出与 8192 上限；大小写不敏感白名单仍保护 10 个文件、其余 10 个计入 `STAT=10|10`；超过上限的大白名单退回文件循环后仍正确保护。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 5 项通过，退出码 0。
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。未做真机 Android shell 验证。

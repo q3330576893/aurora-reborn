@@ -131,6 +131,28 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(any(" -P 4 " in l for l in del_calls), del_calls)
         self.assertEqual(len([p for p in (self.sd / ".adgod-trash").iterdir() if p.is_file()]), 300)
 
+    def test_trash_whitelist_precomputed_exported_as_shell_var(self):
+        (self.sd / ".thumbnails" / "keep").mkdir(parents=True)
+        (self.sd / ".thumbnails" / "drop").mkdir(parents=True)
+        for i in range(10):
+            (self.sd / ".thumbnails" / "keep" / f"k{i}.tmp").write_bytes(b"k")
+            (self.sd / ".thumbnails" / "drop" / f"d{i}.tmp").write_bytes(b"d")
+        self.write_cfg("whitelist.md", "/storage/emulated/0/.thumbnails/Keep\n")
+        script = self.export("estimate", "trash1")
+        self.assertIn("if [ -n \"$ADGOD_WHITE_NORM_VAR\" ] && [ -n \"$ADGOD_LF\" ]; then", script)
+        self.assertIn('ADGOD_WHITE_NORM_VAR="$adgod_wlv"', script)
+        self.assertIn("export ADGOD_WHITE_LIST ADGOD_WHITE_NORM ADGOD_WHITE_NORM_VAR", script)
+        self.assertIn("-le 8192", script)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=10|10", result.stdout)
+        # Oversized whitelist falls back to the file loop and still protects entries.
+        entries = ["/storage/emulated/0/.whitelist_long_entry" + "x" * 60 + f"_{i}" for i in range(160)]
+        self.write_cfg("whitelist.md", "\n".join(["/storage/emulated/0/.thumbnails/keep"] + entries) + "\n")
+        result = self.run_script(self.export("estimate", "trash1"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=10|10", result.stdout)
+
     def test_trash_whitelist_skips_tr_for_lowercase_paths(self):
         (self.sd / ".thumbnails").mkdir()
         for i in range(30):
