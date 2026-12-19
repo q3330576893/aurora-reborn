@@ -4910,3 +4910,26 @@
 ### 后续
 
 - 第 181 轮候选：`adgod_trash_move_locked_b64` 路径复用/回收站恢复批次、`selectionProtocolFunctions` 移动 pad 后脚本体积回归，或 `LiquidDock` 绘制热路径分配。
+
+## 第 181 轮（2026-12-19）— 主题 UI：Hero 一键清理回调与按钮 modifier 缓存
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round181/launch.sh`）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额仍不可用；主代理完成。
+- `Hero` 随 `rollingCount` 每帧重组时，每次重新创建 `MochiButton` 的 `onClick` lambda 和 `Modifier.fillMaxWidth().minHeight(54.dp)` 链；点击回调读取实时 `state.running`，可按稳定 `state` 引用缓存一次。
+
+### 改动
+
+- `MainActivity.kt`：
+  - `Hero` 新增 `remember { Modifier.fillMaxWidth().minHeight(54.dp) }` 与 `remember(state) { { if (state.running) state.toast("正在执行，请稍候") else state.confirmAll() } }`，传给 `MochiButton(onClick = startClean, modifier = cleanButtonModifier)`；运行中/空闲分支行为不变。
+- 测试 `tools/test_ui_details.py`：
+  - 新增 round181：断言按钮 modifier 与点击回调均 `remember`、回调仍含运行中提示与 `state.confirmAll()`、`MochiButton` 使用缓存值且不再内联 `minHeight = 54.dp`。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（ui_details 92、battery 14、cleanup_perf 105、core_logic 42、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 182 轮候选：`MainActivity` 其余按钮/行 modifier 与回调 `remember`、`Cleaner.java` 回收站或选择协议剩余 fork 优化、`LiquidDock` 绘制热路径。

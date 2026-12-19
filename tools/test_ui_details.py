@@ -2647,6 +2647,16 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("clockFormat.get()!!.format(Date())", now)
         self.assertNotIn("SimpleDateFormat(", now)
 
+    def test_round181_hero_clean_button_callback_and_modifier_are_remembered(self):
+        hero = extract_fun_body(MAIN.read_text(), "Hero", marker="private fun ")
+        self.assertIn("val cleanButtonModifier = remember { Modifier.fillMaxWidth().minHeight(54.dp) }", hero)
+        self.assertIn("val startClean = remember(state) {", hero)
+        self.assertIn('if (state.running) state.toast("正在执行，请稍候") else state.confirmAll()', hero)
+        self.assertIn("onClick = startClean,", hero)
+        self.assertIn("modifier = cleanButtonModifier,", hero)
+        self.assertIn('Text(if (state.running) "执行中…" else "开始一键清理")', hero)
+        self.assertNotIn("minHeight = 54.dp,\n            ) {", hero)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

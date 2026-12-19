@@ -1589,6 +1589,10 @@ private fun Hero(state: AppState) {
     val releasedSemanticText = remember(state.totalBytes) {
         "释放 ${AppState.human(state.totalBytes)}"
     }
+    val cleanButtonModifier = remember { Modifier.fillMaxWidth().minHeight(54.dp) }
+    val startClean = remember(state) {
+        { if (state.running) state.toast("正在执行，请稍候") else state.confirmAll() }
+    }
     StaticCard(
         modifier = Modifier.enterRise(0, intro),
         rim = true,
@@ -1632,14 +1636,10 @@ private fun Hero(state: AppState) {
             }
             Spacer(Modifier.height(8.dp))
             MochiButton(
-                onClick = {
-                    if (state.running) state.toast("正在执行，请稍候")
-                    else state.confirmAll()
-                },
+                onClick = startClean,
                 style = MochiButtonStyle.ProminentGlass,
                 enabled = !state.running,
-                modifier = Modifier.fillMaxWidth(),
-                minHeight = 54.dp,
+                modifier = cleanButtonModifier,
             ) { Text(if (state.running) "执行中…" else "开始一键清理") }
         }
     }
