@@ -7606,3 +7606,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 315 轮（2026-12-19）— 主题 E：safeJunkPath/safeRulePath 初始 trim 改用 trimSubstring
+
+### 改动
+
+- `Cleaner.safeJunkPath`、`safeRulePath`：初始 `trim()` 改为 `trimSubstring`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

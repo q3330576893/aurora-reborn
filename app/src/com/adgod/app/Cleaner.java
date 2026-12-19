@@ -1963,7 +1963,7 @@ public final class Cleaner {
 
     private static boolean safeJunkPath(String p) {
         if (p == null) return false;
-        String s = p.trim();
+        String s = trimSubstring(p, 0, p.length());
         if (s.length() < 2) return false;
         if (s.length() > 0 && s.charAt(s.length() - 1) == '/') return false;
         if (s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0 || s.indexOf('\0') >= 0) return false;
@@ -1984,7 +1984,7 @@ public final class Cleaner {
 
     private static boolean safeRulePath(String p) {
         if (p == null) return false;
-        String s = p.trim();
+        String s = trimSubstring(p, 0, p.length());
         if (s.length() < 2) return false;
         if (s.length() > 0 && s.charAt(s.length() - 1) == '/') return false;
         if (s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0 || s.indexOf('\0') >= 0) return false;
