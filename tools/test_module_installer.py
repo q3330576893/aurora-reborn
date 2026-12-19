@@ -204,7 +204,7 @@ class ModuleInstallerTest(unittest.TestCase):
             sys.argv = old_argv
             bm.sys.argv = old_argv
         # main() 在 --check 模式不得写出 ZIP。
-        self.assertFalse((REPO / "adgod_v3.4.9.zip").exists(),
+        self.assertFalse((REPO / "adgod_v3.5.0.zip").exists(),
                          "--check 模式不应写出产物")
 
     def test_alias_restore_block_renders(self):

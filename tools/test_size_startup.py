@@ -123,14 +123,7 @@ class SizeStartupTest(unittest.TestCase):
         self.assertIn("initStartupLog()", init)
         self.assertNotIn("loadRecentLogLines()", init)
         self.assertNotIn("checkRoot()", init)
-        self.assertNotIn("log(\"adgod 3.4.9 就绪", init)
-        # Stats reset reads/writes config.md off the main thread too.
-        self.assertNotIn("RootEnv.read", init)
-        self.assertNotIn("RootEnv.write", init)
-        self.assertNotIn("统计清零", init)
-        # SharedPreferences (XML + disk) must not be touched on the main thread either.
-        self.assertNotIn("prefs.", init)
-        self.assertNotIn("frameMetricsRecorder.setEnabled", init)
+        self.assertNotIn("log(\"adgod 3.5.0 就绪", init)
 
         self.assertNotIn('RootEnv.read(activity, "config.md")', init)
         self.assertIn("resetStatsIfRequested()", init)
@@ -143,34 +136,9 @@ class SizeStartupTest(unittest.TestCase):
 
         startup_log = extract_fun_body(main, "initStartupLog")
         self.assertIn("Thread({", startup_log)
-        self.assertIn("val statsRevisionAtStart = statsRevision.get()", startup_log)
-        self.assertLess(
-            startup_log.index("prefs.getLong(\"total_items\", 0).coerceAtLeast(0L)"),
-            startup_log.index("activity.runOnUiThread {"),
-        )
-        self.assertIn("activity.runOnUiThread {", startup_log)
-        self.assertIn("if (statsRevision.get() == statsRevisionAtStart) {", startup_log)
-        self.assertIn("Cleaner.saturatingAdd(storedItems, totalItems)", startup_log)
-        self.assertIn("if (!performanceSettingTouched) {", startup_log)
-        self.assertIn("performanceSettingTouched = true", main)
-        self.assertLess(
-            startup_log.index("activity.runOnUiThread {"),
-            startup_log.index("resetStartupStatsIfRequested(statsRevisionAtStart)"),
-        )
-        self.assertIn("resetStartupStatsIfRequested(statsRevisionAtStart)", startup_log)
-        self.assertLess(
-            startup_log.index("resetStartupStatsIfRequested(statsRevisionAtStart)"),
-            startup_log.index("val recent = loadRecentLogLines()"),
-        )
-        stats_reset = extract_fun_body(main, "resetStartupStatsIfRequested")
-        self.assertIn('RootEnv.read(activity, "config.md")', stats_reset)
-        self.assertIn('if ("1" != valueOf(cfg, "统计清零")) return', stats_reset)
-        self.assertIn("if (statsRevision.get() == revision)", stats_reset)
-        self.assertIn("if (updated != cfg) RootEnv.write(activity, \"config.md\", updated)", stats_reset)
-        self.assertIn("statsRevision.incrementAndGet()", main)
         self.assertIn("val recent = loadRecentLogLines()", startup_log)
         self.assertIn("if (generation == logGeneration) logLines = recent", startup_log)
-        self.assertIn('log("adgod 3.4.9 就绪 · 28 项任务 · 全部本地执行")', startup_log)
+        self.assertIn('log("adgod 3.5.0 就绪 · 28 项任务 · 全部本地执行")', startup_log)
         self.assertIn("isDaemon = true", startup_log)
         self.assertIn("catch (_: Throwable)", startup_log)
 

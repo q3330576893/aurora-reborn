@@ -27,7 +27,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APK = os.path.join(HERE, "adgod.apk")
-OUT = os.path.join(HERE, "adgod_v3.4.9.zip")
+OUT = os.path.join(HERE, "adgod_v3.5.0.zip")
 
 ZIP_DATE = (2026, 1, 1, 0, 0, 0)
 ZIP_LEVEL = 9
@@ -44,8 +44,8 @@ ORDER = [
 
 MODULE_PROP = """id=adgod
 name=adgod
-version=3.4.9
-versionCode=51
+version=3.5.0
+versionCode=52
 author=YG
 description=极致 root 清理：17 项清理/优化 + 5 项分析，定时/回收站/勾选删除，纯本地无联网。刷入后自动安装 adgod。
 """
@@ -53,7 +53,7 @@ description=极致 root 清理：17 项清理/优化 + 5 项分析，定时/回�
 # customize.sh 模板。__ALIAS_RESTORE__ 由 build_module 按实际别名映射替换；
 # 没有任何中文文件名时替换成一行注释，脚本行为不变。
 CUSTOMIZE = r"""#!/sbin/sh
-# adgod 3.4.9 模块安装脚本（Magisk / KernelSU / APatch 通用）
+# adgod 3.5.0 模块安装脚本（Magisk / KernelSU / APatch 通用）
 # 由 build_module.py 生成：只用 POSIX sh + busybox 工具，不用 set -e。
 SKIPUNZIP=0
 
@@ -119,7 +119,7 @@ copy_to_download() {
 }
 
 ui_print "********************************************"
-ui_print "           adgod 3.4.9"
+ui_print "           adgod 3.5.0"
 ui_print "     纯本地清理引擎 · 无服务器 · 无激活码"
 ui_print "********************************************"
 
@@ -178,7 +178,7 @@ ui_print "********************************************"
 
 # 卸载脚本：Magisk 在删除模块前执行该文件
 UNINSTALL = r"""#!/sbin/sh
-# adgod 3.4.9 卸载清理
+# adgod 3.5.0 卸载清理
 PKG="com.adgod.app"
 
 rm -f /data/local/tmp/adgod_* 2>/dev/null
@@ -190,7 +190,7 @@ fi
 exit 0
 """
 
-README = """adgod 3.4.9
+README = """adgod 3.5.0
 =================
 
 一个完全本地的 Android root 清理工具。22 项能力（17 清理/优化 + 5 分析），
@@ -431,7 +431,7 @@ def main():
     check_only = parse_args(sys.argv[1:])
 
     print("=" * 64)
-    print("adgod 3.4.9 模块打包（可复现）")
+    print("adgod 3.5.0 模块打包（可复现）")
     print("=" * 64)
 
     apk_bytes = check_apk(APK)

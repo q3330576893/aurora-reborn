@@ -53,6 +53,7 @@ import android.content.res.AssetManager;
 public class Context {
   public static final String NOTIFICATION_SERVICE = "notification";
   public static final String ALARM_SERVICE = "alarm";
+  public static final String POWER_SERVICE = "power";
   public java.io.File getFilesDir() {
     return new java.io.File(System.getProperty("adgod.cfg.dir", "/tmp"));
   }
@@ -92,6 +93,34 @@ public abstract class BroadcastReceiver {
 """,
     "android/content/pm/PackageManager.java": """package android.content.pm;
 public class PackageManager { public static final int PERMISSION_GRANTED = 0; }
+""",
+    "android/os/PowerManager.java": """package android.os;
+public class PowerManager {
+  public static final int PARTIAL_WAKE_LOCK = 1;
+  public int wakeLocksCreated = 0;
+  public int acquireCount = 0;
+  public int releaseCount = 0;
+  public boolean lastHeld = false;
+  public long lastTimeoutMs = -1L;
+  public String lastTag = "";
+  public WakeLock newWakeLock(int levelAndFlags, String tag) {
+    wakeLocksCreated++;
+    return new WakeLock(tag);
+  }
+  public class WakeLock {
+    private boolean held = false;
+    public WakeLock(String tag) { lastTag = tag; }
+    public void setReferenceCounted(boolean value) {}
+    public void acquire(long timeout) {
+      held = true; lastHeld = true; lastTimeoutMs = timeout; acquireCount++;
+    }
+    public boolean isHeld() { return held; }
+    public void release() {
+      if (!held) throw new IllegalStateException("not held");
+      held = false; lastHeld = false; releaseCount++;
+    }
+  }
+}
 """,
     "android/os/Build.java": """package android.os;
 public class Build {
@@ -485,8 +514,8 @@ class CodeQualityTest(unittest.TestCase):
         self.assertNotIn("{http://schemas.android.com/apk/res/android}versionCode", manifest.attrib)
         self.assertNotIn("{http://schemas.android.com/apk/res/android}versionName", manifest.attrib)
         gradle = (REPO / "app/build.gradle.kts").read_text()
-        self.assertIn('versionName = "3.4.9"', gradle)
-        self.assertIn("versionCode = 52", gradle)
+        self.assertIn('versionName = "3.5.0"', gradle)
+        self.assertIn("versionCode = 53", gradle)
         perms = {el.attrib.get("{http://schemas.android.com/apk/res/android}name") for el in manifest.findall("uses-permission")}
         self.assertIn("android.permission.RECEIVE_BOOT_COMPLETED", perms)
         self.assertIn("android.permission.POST_NOTIFICATIONS", perms)

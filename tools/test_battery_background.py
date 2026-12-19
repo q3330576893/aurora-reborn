@@ -47,15 +47,18 @@ import android.content.res.AssetManager;
 public class Context {
   public static final String NOTIFICATION_SERVICE = "notification";
   public static final String ALARM_SERVICE = "alarm";
+  public static final String POWER_SERVICE = "power";
   public final java.io.File filesDir;
   public android.app.AlarmManager alarmManager;
   public android.app.NotificationManager notificationManager;
+  public android.os.PowerManager powerManager;
   public Context(java.io.File filesDir) { this.filesDir = filesDir; }
   public java.io.File getFilesDir() { return filesDir; }
   public AssetManager getAssets() { return new AssetManager(); }
   public Object getSystemService(String name) {
     if (ALARM_SERVICE.equals(name)) return alarmManager;
     if (NOTIFICATION_SERVICE.equals(name)) return notificationManager;
+    if (POWER_SERVICE.equals(name)) return powerManager;
     return null;
   }
   public int checkSelfPermission(String permission) { return 0; }
@@ -118,6 +121,34 @@ public abstract class BroadcastReceiver {
 """,
     "android/content/pm/PackageManager.java": """package android.content.pm;
 public class PackageManager { public static final int PERMISSION_GRANTED = 0; }
+""",
+    "android/os/PowerManager.java": """package android.os;
+public class PowerManager {
+  public static final int PARTIAL_WAKE_LOCK = 1;
+  public int wakeLocksCreated = 0;
+  public int acquireCount = 0;
+  public int releaseCount = 0;
+  public boolean lastHeld = false;
+  public long lastTimeoutMs = -1L;
+  public String lastTag = "";
+  public WakeLock newWakeLock(int levelAndFlags, String tag) {
+    wakeLocksCreated++;
+    return new WakeLock(tag);
+  }
+  public class WakeLock {
+    private boolean held = false;
+    public WakeLock(String tag) { lastTag = tag; }
+    public void setReferenceCounted(boolean value) {}
+    public void acquire(long timeout) {
+      held = true; lastHeld = true; lastTimeoutMs = timeout; acquireCount++;
+    }
+    public boolean isHeld() { return held; }
+    public void release() {
+      if (!held) throw new IllegalStateException("not held");
+      held = false; lastHeld = false; releaseCount++;
+    }
+  }
+}
 """,
     "android/os/Build.java": """package android.os;
 public class Build {
