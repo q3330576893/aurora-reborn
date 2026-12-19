@@ -2749,5 +2749,16 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(any(l.startswith("du -sk -- ") for l in du_calls), du_calls)
 
 
+    def test_round200_corpse_and_cachetop_invoke_tools_without_sh_wrapper(self):
+        from test_common import CLEANER
+        source = CLEANER.read_text()
+        corpse = source.split("private static String corpseScan()", 1)[1].split("\n    }", 1)[0]
+        self.assertNotIn("sh -c 'stat -c %y", corpse)
+        self.assertIn('xargs -n 64 stat -c %y -- < \\"$T/found\\"', corpse)
+        cachetop = source.split("private static String cacheTopScan()", 1)[1].split("\n    }", 1)[0]
+        self.assertNotIn("xargs -0 -n 256 sh -c", cachetop)
+        self.assertIn("xargs -0 -n 256 du -sk 2>/dev/null", cachetop)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

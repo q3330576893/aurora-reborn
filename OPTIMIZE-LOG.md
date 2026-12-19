@@ -5382,3 +5382,26 @@
 ### 后续
 
 - 第 200 轮候选：`trashListScript` 索引遍历/解码热路径、`trashEmptyScript` 批量清空优化、或 `MainActivity` 文本格式化热路径。
+
+## 第 200 轮（2026-12-19）— 主题 Cleaner：分析扫描去 xargs 冗余 sh 外壳
+
+### 调研
+
+- 子代理：沿用同日 `subagents/round198/launch.sh` 四路 max 探测结论（配额/余额不可用、omniai 超时），主代理完成。
+- `corpseScan` 的 mtime 批处理用 `xargs -n 64 sh -c 'stat -c %y -- "$@"' sh`，只为一层外壳多起 sh 进程；`cacheTopScan` 的 du 管道同样用 `xargs -0 -n 256 sh -c '[ $# -gt 0 ] && du -sk "$@"' sh`。两者都可以由 xargs 直接执行目标命令并保留 `2>/dev/null` 与行数对齐行为。
+
+### 改动
+
+- `Cleaner.java`：
+  - `corpseScan` mtime 读取改为 `xargs -n 64 stat -c %y -- < "$T/found" > "$T/mt" 2>/dev/null`。
+  - `cacheTopScan` du 管道改为 `xargs -0 -n 256 du -sk 2>/dev/null`。
+- 测试 `tools/test_cleanup_perf.py` 新增 round200：静态断言两处不再包 `sh -c` 且为直接命令；回归 corpse 批量 stat 与 cachetop 批量 du/大小过滤既有测试通过。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 112、core_logic 51、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 201 轮候选：`trashListScript`/`trashEmptyScript` 热路径、`corpseScan` 尺寸与 mtime 合并批处理、或 `MainActivity` 文本格式化路径。

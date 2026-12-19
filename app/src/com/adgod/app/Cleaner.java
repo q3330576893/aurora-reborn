@@ -1715,7 +1715,7 @@ public final class Cleaner {
             + "printf '%s\\n' \"$d\" >> \"$T/found\" || exit 1; done; done; "
             + "adgod_nf=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_nf=$((adgod_nf+1)); done < \"$T/found\"; case \"$adgod_nf\" in ''|*[!0-9]*) adgod_nf=0;; esac; "
             + "adgod_mt_ok=0; : > \"$T/mt\"; "
-            + "if [ \"$adgod_nf\" -gt 0 ]; then xargs -n 64 sh -c 'stat -c %y -- \"$@\" 2>/dev/null' sh < \"$T/found\" > \"$T/mt\" 2>/dev/null; "
+            + "if [ \"$adgod_nf\" -gt 0 ]; then xargs -n 64 stat -c %y -- < \"$T/found\" > \"$T/mt\" 2>/dev/null; "
             + "adgod_nm=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_nm=$((adgod_nm+1)); done < \"$T/mt\"; case \"$adgod_nm\" in ''|*[!0-9]*) adgod_nm=0;; esac; "
             + "[ \"$adgod_nm\" = \"$adgod_nf\" ] && adgod_mt_ok=1; fi; "
             + "if [ \"$adgod_mt_ok\" = 1 ]; then exec 4< \"$T/mt\"; else exec 4< /dev/null; fi; "
@@ -1975,7 +1975,7 @@ public final class Cleaner {
         return head("应用缓存排行")
             + "echo '缓存占用 TOP30（点「处理」可勾选清理）：'; "
             + "find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d \\( -name cache -o -name code_cache \\) -print0 2>/dev/null "
-            + "| xargs -0 -n 256 sh -c '[ $# -gt 0 ] && du -sk \"$@\" 2>/dev/null' sh "
+            + "| xargs -0 -n 256 du -sk 2>/dev/null "
             + "| sort -rn "
             + "| awk -F'\\t' '$1 ~ /^[0-9]+$/ && $1+0 > 1024 {n++; if (n <= 30) printf \"%8.1f MB  %s\\n\", $1/1024, $2; if (n >= 30) exit}'; "
             + "echo 'STAT=0|0'";
