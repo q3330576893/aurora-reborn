@@ -2488,8 +2488,7 @@ public final class Cleaner {
     /** 规则根必须在扫描和删除两端相同；拒绝路径别名、目录根和回收站。 */
     private static String selectionRoot(String id, String path) {
         if (!isSelectable(id) || path == null || path.length() == 0 || path.charAt(0) != '/'
-                || path.indexOf('\0') >= 0 || path.contains("//")
-                || (path.length() > 0 && path.charAt(path.length() - 1) == '/')
+                                || path.indexOf('\0') >= 0 || path.indexOf("//") >= 0 || (path.length() > 0 && path.charAt(path.length() - 1) == '/')
                 || hasUnsafeSelectionSegment(path)) return null;
         if ("apkclean".equals(id)) {
             return pathUnderRoot(path, SD + "/Download") ? SD + "/Download" : null;

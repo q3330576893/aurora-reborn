@@ -7380,3 +7380,15 @@
 
 - `tools/test_code_quality.py` 8 tests OK。
 - `git diff --check` 通过。
+
+## 第 294 轮（2026-12-19）— 主题 E：selectionRoot 双斜线判定避免 contains
+
+### 改动
+
+- `Cleaner.selectionRoot`：`path.contains("//")` 改为 `indexOf("//")`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
