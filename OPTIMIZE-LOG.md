@@ -6434,3 +6434,28 @@
 ### 后续
 
 - 第 246 轮候选：把批量解码/校验快路径扩展到 `adgod_consume_index`（恢复/清空/勾选删除）逐条 Base64 解码热点、或 `adgod_parse_index_line` 迁移/回退路径、或 `MainActivity` 剩余格式化。
+
+## 第 246 轮（2026-12-19）— 主题 Cleaner：纯 shell Base64 解码字节内联与读回快路径
+
+### 调研
+
+- 本轮未引入外部代码，主代理本地用真实 `trashShellFunctions` 提取物做微基准（用子进程 CPU 时间计数，避免同机负载导致墙钟抖动）。
+- 基准：500 条 V2 回收站记录恢复/清空、小索引列表、勾选删除、索引迁移与回退都必须走纯 shell `adgod_b64_dec`；旧解码每组 4 字先算 `adgod_d1/d2/d3`（3 个变量赋值 + 较多乘除取模），1000 次 56 字节路径解码 CPU 约 0.24~0.30s。
+- `adgod_read_var` 对每行都检查 `adgod_rs` 分支并维护循环；改为先单次 read 快路径再仅在多行时进入后续循环，多行路径（含换行文件名）保持拼回原语义。
+
+### 改动
+
+- `Cleaner.java`：
+  - `base64DecodeFunction()`：去掉 `adgod_d1/2/3` 中间变量与重复乘减，直接在 `adgod_e` 中内联 `$((adgod_b/64))$(((adgod_b/8)%8))$((adgod_b%8))` 构造八进制转义；补位组合改用 `adgod_v2%16` / `adgod_v3%4`；保留 `adgod_e` 缓冲与单次 `printf %b` 写入不变。
+  - `adgod_read_var`（`trashShellFunctions`、`selectionProtocolFunctions`、`deleteSelectedScript` 批大小模式）改为快路径：先读首行，仅当还有后续行时才进入多行循环；保留原有拼接口径与空文件行为。
+- 测试 `tools/test_cleanup_perf.py` 新增 round246：静态断言内联字节算术与旧中间变量移除、read_var 快路径；含空格/换行/制表/中文/尾点文件名的恢复回归验证精确恢复且索引清空。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 151、core_logic 56、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 微基准（1000 次 56 字节路径纯 shell 解码，3 轮 CPU 时间）：0.242~0.300s -> 0.198~0.205s（约 20%~25%）。`adgod_read_var` 1000 次 CPU 约 0.062~0.070s -> 0.055~0.059s。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 247 轮候选：把批量解码/校验快路径扩展到 `adgod_consume_index`（恢复/清空/勾选选择）逐条 Base64 解码热点、或 `adgod_parse_index_line` 迁移/回退路径、或 `adgod_consume_index` 恢复多父目录 realpath 缓存失效热点。

@@ -318,16 +318,13 @@ public final class Cleaner {
             + "[ \"$adgod_c3\" = = ] || { adgod_p3=${adgod_bca%%\"$adgod_c3\"*}; adgod_v3=${#adgod_p3}; }; "
             + "[ \"$adgod_c4\" = = ] || { adgod_p4=${adgod_bca%%\"$adgod_c4\"*}; adgod_v4=${#adgod_p4}; }; "
             + "adgod_e=''; adgod_b=$((adgod_v1*4 + adgod_v2/16)); "
-            + "adgod_d1=$((adgod_b/64)); adgod_d2=$(((adgod_b-adgod_d1*64)/8)); adgod_d3=$((adgod_b-adgod_d1*64-adgod_d2*8)); "
-            + "adgod_e=\"\\\\$adgod_d1$adgod_d2$adgod_d3\"; "
+            + "adgod_e=\"\\\\$((adgod_b/64))$(((adgod_b/8)%8))$((adgod_b%8))\"; "
             + "if [ \"$adgod_c3\" != = ]; then "
-            + "adgod_b=$(((adgod_v2-adgod_v2/16*16)*16 + adgod_v3/4)); "
-            + "adgod_d1=$((adgod_b/64)); adgod_d2=$(((adgod_b-adgod_d1*64)/8)); adgod_d3=$((adgod_b-adgod_d1*64-adgod_d2*8)); "
-            + "adgod_e=\"$adgod_e\\\\$adgod_d1$adgod_d2$adgod_d3\"; "
+            + "adgod_b=$(((adgod_v2%16)*16 + adgod_v3/4)); "
+            + "adgod_e=\"$adgod_e\\\\$((adgod_b/64))$(((adgod_b/8)%8))$((adgod_b%8))\"; "
             + "if [ \"$adgod_c4\" != = ]; then "
-            + "adgod_b=$(((adgod_v3-adgod_v3/4*4)*64 + adgod_v4)); "
-            + "adgod_d1=$((adgod_b/64)); adgod_d2=$(((adgod_b-adgod_d1*64)/8)); adgod_d3=$((adgod_b-adgod_d1*64-adgod_d2*8)); "
-            + "adgod_e=\"$adgod_e\\\\$adgod_d1$adgod_d2$adgod_d3\"; fi; fi; "
+            + "adgod_b=$(((adgod_v3%4)*64 + adgod_v4)); "
+            + "adgod_e=\"$adgod_e\\\\$((adgod_b/64))$(((adgod_b/8)%8))$((adgod_b%8))\"; fi; fi; "
             + "adgod_out=\"$adgod_out$adgod_e\"; done; "
             + "if [ \"$3\" = 1 ]; then printf '%b.' \"$adgod_out\" > \"$adgod_bo\" || return 1; else printf '%b' \"$adgod_out\" > \"$adgod_bo\" || return 1; fi; return 0; }; ";
     }
@@ -590,8 +587,8 @@ public final class Cleaner {
             + "else adgod_encoded=$(printf '%s' \"$1\" | base64 2>/dev/null) || return 1; adgod_encoded=$(printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'); fi; fi; "
             + "ADGOD_B64_RESULT=$adgod_encoded; }\n"
             + "adgod_path_present() { [ -e \"$1\" ] || [ -L \"$1\" ]; }\n"
-            + "adgod_read_var() { adgod_rv=''; adgod_rs=0; while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do "
-            + "if [ \"$adgod_rs\" = 0 ]; then adgod_rv=$adgod_rl; adgod_rs=1; else adgod_rv=\"$adgod_rv\n$adgod_rl\"; fi; done < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }\n"
+            + "adgod_read_var() { adgod_rv=''; { if IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; then adgod_rv=$adgod_rl; "
+            + "while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do adgod_rv=\"$adgod_rv\n$adgod_rl\"; done; fi; } < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }\n"
             + "adgod_decode_path() {\n"
             + "    adgod_b64_canon \"$1\" || return 1\n"
             + "    adgod_dout=\"$ADGOD_INDEX_DIR/.work.$$.dec.out\"\n"
@@ -1808,7 +1805,7 @@ public final class Cleaner {
             + "done\n"
             + base64Probe() + "\n"
             + base64DecodeFunction() + "\n"
-            + "adgod_read_var() { adgod_rv=''; adgod_rs=0; while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do if [ \"$adgod_rs\" = 0 ]; then adgod_rv=$adgod_rl; adgod_rs=1; else adgod_rv=\"$adgod_rv\n$adgod_rl\"; fi; done < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }\n"
+            + "adgod_read_var() { adgod_rv=''; { if IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; then adgod_rv=$adgod_rl; while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do adgod_rv=\"$adgod_rv\n$adgod_rl\"; done; fi; } < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }\n"
             + "adgod_storage_enc() { if [ \"$ADGOD_B64W\" = 1 ]; then base64 -w 0 < \"$1\" > \"$2\" 2>/dev/null || return 1; else base64 < \"$1\" 2>/dev/null | tr -d '\\r\\n' > \"$2\" || return 1; fi; adgod_enc_v=''; IFS= read -r adgod_enc_v < \"$2\"; [ -n \"$adgod_enc_v\" ] || return 1; ADGOD_STORAGE_ENC=$adgod_enc_v; }\n"
             + "printf '范围：%s 的一级项目（含隐藏项，排除 .adgod-trash）；不跟随链接。\\n' \"$adgod_storage_root\"\n"
             + "echo '只报告占用，不判断是否可删除。单项最多10秒，扫描总预算210秒。'\n"
@@ -2068,8 +2065,8 @@ public final class Cleaner {
     }
 
     private static String selectionProtocolFunctions() {
-        return "ADGOD_CR='\r'; " + base64CanonFunction() + base64DecodeFunction() + "adgod_read_var() { adgod_rv=''; adgod_rs=0; while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do "
-            + "if [ \"$adgod_rs\" = 0 ]; then adgod_rv=$adgod_rl; adgod_rs=1; else adgod_rv=\"$adgod_rv\n$adgod_rl\"; fi; done < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }; "
+        return "ADGOD_CR='\r'; " + base64CanonFunction() + base64DecodeFunction() + "adgod_read_var() { adgod_rv=''; { if IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; then adgod_rv=$adgod_rl; "
+            + "while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do adgod_rv=\"$adgod_rv\n$adgod_rl\"; done; fi; } < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }; "
             + "adgod_b64_enc_fill() { ADGOD_B64_RESULT=''; adgod_sw=${ADGOD_SEL_WORK:-$$}; "
             + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && printf '%s' \"$1\" > \"$ADGOD_SEL_TMP/.b64.$adgod_sw.in\" 2>/dev/null; then "
             + "adgod_sbin=\"$ADGOD_SEL_TMP/.b64.$adgod_sw.in\"; adgod_sbout=\"$ADGOD_SEL_TMP/.b64.$adgod_sw.out\"; "
@@ -2486,7 +2483,7 @@ public final class Cleaner {
         if (batchSize && !entries.isEmpty()) {
             sb.append("adgod_meta=\"$ADGOD_SELECTION_DIR/meta\"; if [ \"$adgod_rmb\" = 1 ]; then if : > \"$adgod_meta\" 2>/dev/null && exec 3>> \"$adgod_meta\"; then :; else adgod_rmb=0; exec 6>&-; fi; fi; ");
             sb.append(base64DecodeFunction());
-            sb.append("adgod_read_var() { adgod_rv=''; adgod_rs=0; while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do if [ \"$adgod_rs\" = 0 ]; then adgod_rv=$adgod_rl; adgod_rs=1; else adgod_rv=\"$adgod_rv\\n$adgod_rl\"; fi; done < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }; ");
+            sb.append("adgod_read_var() { adgod_rv=''; { if IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; then adgod_rv=$adgod_rl; while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do adgod_rv=\"$adgod_rv\\n$adgod_rl\"; done; fi; } < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }; ");
         }
         // 逐项逻辑只生成一份函数体，勾选项只做数据赋值 + 函数调用，脚本体积不随条目线性膨胀。
         sb.append("adgod_sname() { adgod_name=$1; adgod_name=${adgod_name%%\"$ADGOD_LF\"*}; adgod_name=${adgod_name%%\"$ADGOD_CR\"*}; }; ");

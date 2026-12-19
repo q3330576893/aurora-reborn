@@ -4020,5 +4020,41 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_round246_shell_base64_decoder_inline_bytes_and_read_var_fast_path(self):
+        from test_common import record as _record
+        restore = self.export("trashrestore")
+        self.assertIn("adgod_b=$((adgod_v1*4 + adgod_v2/16)); ", restore)
+        self.assertIn("adgod_e=\"\\\\$((adgod_b/64))$(((adgod_b/8)%8))$((adgod_b%8))\"; ", restore)
+        self.assertIn("adgod_b=$(((adgod_v2%16)*16 + adgod_v3/4)); ", restore)
+        self.assertIn("adgod_b=$(((adgod_v3%4)*64 + adgod_v4)); ", restore)
+        self.assertNotIn("adgod_d1=", restore)
+        self.assertNotIn("adgod_d2=", restore)
+        self.assertIn("adgod_read_var() { adgod_rv=''; { if IFS= read -r adgod_rl", restore)
+        self.assertNotIn("adgod_rs=0", restore)
+
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        records = []
+        targets = []
+        for i, orig in enumerate((
+            self.sd / "恢复 空格.txt",
+            self.sd / "换行\n制表\t中文.bin",
+            self.sd / "-lead.dot.",
+        )):
+            dest = trash / f"obj{i}"
+            dest.write_bytes(b"payload-%d" % i)
+            records.append(_record(dest, orig))
+            targets.append((dest, orig, b"payload-%d" % i))
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        result = self.run_script(restore)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=3|0", result.stdout)
+        for dest, orig, payload in targets:
+            self.assertFalse(dest.exists())
+            self.assertEqual(orig.read_bytes(), payload)
+        self.assertEqual((self.index_dir / "index.tsv").read_text(), "")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
