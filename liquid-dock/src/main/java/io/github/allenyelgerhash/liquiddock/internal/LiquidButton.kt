@@ -1,5 +1,4 @@
 /*
-import io.github.allenyelgerhash.liquiddock.drawDockFallbackSurface
  * Copyright 2025 Kyant
  * Modifications Copyright 2026 allenyelger-hash
  *
@@ -16,6 +15,8 @@ import io.github.allenyelgerhash.liquiddock.drawDockFallbackSurface
  * limitations under the License.
  */
 package io.github.allenyelgerhash.liquiddock.internal
+
+import io.github.allenyelgerhash.liquiddock.drawDockFallbackSurface
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
