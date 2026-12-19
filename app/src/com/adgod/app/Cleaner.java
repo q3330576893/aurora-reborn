@@ -129,15 +129,27 @@ public final class Cleaner {
         }
         if (safeIds.isEmpty()) return null;
         // 白名单保护只对 trash1 生效；批次里有 trash1 时才注入白名单块。
-        return runAllScript(safeIds, skippedIds, bodies, preludeForBatch(trash, safeIds.contains("trash1")));
+        return runAllScript(safeIds, skippedIds, bodies,
+                preludeForBatch(trash, safeIds.contains("trash1"),
+                        needsRmdirList(safeIds), needsMvList(safeIds)));
+    }
+
+    /** 只有 empty / emptydir / trash1 的任务体会调用 adgod_rmdir_list。 */
+    private static boolean needsRmdirList(List<String> ids) {
+        return ids.contains("empty") || ids.contains("emptydir") || ids.contains("trash1");
+    }
+
+    /** 只有 guilei / mover（sortScript）的任务体会调用 adgod_mv_list。 */
+    private static boolean needsMvList(List<String> ids) {
+        return ids.contains("guilei") || ids.contains("mover");
     }
 
     /**
      * 批量共享前奏：回收站锁探测失败时不再 `exit 1` 中断整个批次，而是交给各任务子 shell
      * 的出口守卫逐项报失败，保持逐任务隔离与退出码展示（`exit 1` 在子 shell 中只结束该任务）。
      */
-    private static String preludeForBatch(boolean trash, boolean white) {
-        String p = prelude(trash, white);
+    private static String preludeForBatch(boolean trash, boolean white, boolean rmdir, boolean mv) {
+        String p = prelude(trash, white, rmdir, mv);
         if (!trash) return p;
         String probe = "adgod_lock_index || exit 1; adgod_unlock_index; ";
         return p.replace(probe,
@@ -246,9 +258,11 @@ public final class Cleaner {
         boolean trash = !estimate && !reportOnly
                 && "1".equals(val(cfg(c, "config.md", cfgCache), "回收站"));
         boolean white = "trash1".equals(id);
+        boolean rmdir = "empty".equals(id) || "emptydir".equals(id) || "trash1".equals(id);
+        boolean mv = "guilei".equals(id) || "mover".equals(id);
         if (estimate || reportOnly)
-            return prelude(false, white) + "ADGOD_EST=1; ADGOD_TAG='[分析] '; " + body;
-        return prelude(trash, white) + "ADGOD_EST=0; ADGOD_TAG=''; " + body;
+            return prelude(false, white, rmdir, mv) + "ADGOD_EST=1; ADGOD_TAG='[分析] '; " + body;
+        return prelude(trash, white, rmdir, mv) + "ADGOD_EST=0; ADGOD_TAG=''; " + body;
     }
 
     /** 单项任务体（不含公共函数前奏）；未知 id 返回 null。 */
@@ -557,7 +571,27 @@ public final class Cleaner {
             + "[ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; if adgod_trash_move_locked \"$f\" \"$dest\"; then adgod_on=$((adgod_on+1)); fi; done; fi; rm -f \"$adgod_tb.in\" \"$adgod_tb.raw\" \"$adgod_tb.mk\" 2>/dev/null; if [ \"$adgod_on\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_on\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_on\"; fi; adgod_index_append_close; adgod_unlock_index";
     }
 
-    private static String prelude(boolean trash, boolean white) {
+    /**
+     * 按任务裁剪公共前奏：adgod_rmdir_list() 仅 empty/emptydir/trash1 使用、
+     * adgod_mv_list() 仅 guilei/mover 使用，其余脚本不注入这两个定义（约 6.2KB）。
+     * 两者在 prelude 末尾按固定顺序紧邻输出，按定义头标记裁剪。
+     */
+    private static String prelude(boolean trash, boolean white, boolean rmdir, boolean mv) {
+        String p = preludeCore(trash, white);
+        if (!rmdir) p = dropDefinition(p, "adgod_rmdir_list() {", "adgod_mv_list() {");
+        if (!mv) p = dropDefinition(p, "adgod_mv_list() {", null);
+        return p;
+    }
+
+    private static String dropDefinition(String script, String from, String to) {
+        int i = script.indexOf(from);
+        if (i < 0) return script;
+        int j = to == null ? script.length() : script.indexOf(to, i + from.length());
+        if (j < 0) return script;
+        return script.substring(0, i) + script.substring(j);
+    }
+
+    private static String preludeCore(boolean trash, boolean white) {
         String trashInit = trash
             ? "ADGOD_TRASH=1; ADGOD_TRASH_DIR='" + SD + "/.adgod-trash'; "
               + "mkdir -p \"$ADGOD_TRASH_DIR\" 2>/dev/null; export ADGOD_TRASH ADGOD_TRASH_DIR; "
@@ -2752,7 +2786,7 @@ public final class Cleaner {
         boolean trash = "1".equals(val(cfg(c, "config.md", cfgCache), "回收站"));
         boolean dirs = "corpse".equals(id) || "cachetop".equals(id);
         boolean link = "brokenlink".equals(id);
-        StringBuilder sb = new StringBuilder(prelude(trash, false));
+        StringBuilder sb = new StringBuilder(prelude(trash, false, false, false));
         sb.append(selectionPathGuard());
         sb.append("ADGOD_SELECTION_DIR=$(mktemp -d /data/local/tmp/.adgod-delete.XXXXXX 2>/dev/null) || ADGOD_SELECTION_DIR=$(mktemp -d /tmp/.adgod-delete.XXXXXX) || exit 1; ");
         sb.append("trap 'rm -rf \"$ADGOD_SELECTION_DIR\"")

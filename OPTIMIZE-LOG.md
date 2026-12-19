@@ -7251,3 +7251,30 @@
 ### 后续
 
 - 第 277 轮候选：`adgod_mv_list`（仅 guilei/mover 使用，约 3.3KB）与 `adgod_scan_flush`/`adgod_countv` 等按任务裁剪；`adgod_rm_list` 预估/删除两个 worker（各约 10KB）可评估只在 `ADGOD_EST` 可达的脚本里保留预估分支；也可转向玻璃渲染/定时后台/UI 主题轮换。
+
+## 第 277 轮（2026-12-19）— 主题 Cleaner：按任务裁剪 `adgod_rmdir_list` / `adgod_mv_list` 前奏定义
+
+### 调研
+
+- 前两轮把脚本前奏按回收站/白名单变体裁剪后，剩余重复主要来自"只有少数任务调用的公共函数"：`adgod_rmdir_list`（约 2.9KB）只被 `empty`/`emptydir`/`trash1` 调用，`adgod_mv_list`（约 3.3KB）只被 `guilei`/`mover`（`sortScript`）调用；其余 15+ 任务以及勾选删除/扫描脚本都完全不用它们，却每份脚本都携带定义（勾选删除脚本也带两份约 6.2KB 死载荷）。
+- `adgod_rmdir_list` 与 `adgod_mv_list` 在 `prelude` 末尾按固定顺序紧邻输出，可确定性地按定义头标记裁剪，不需要改动各函数主体。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `prelude(boolean trash, boolean white)` 改名为 `preludeCore`；新增 `prelude(trash, white, rmdir, mv)` 调用 `preludeCore` 后按需裁剪 `adgod_rmdir_list() {`/`adgod_mv_list() {` 定义（新增 `dropDefinition(script, from, to)`）。
+  - 新增 `needsRmdirList(List)`（`empty`/`emptydir`/`trash1`）与 `needsMvList(List)`（`guilei`/`mover`）。
+  - `scriptFor`：`rmdir = empty|emptydir|trash1`、`mv = guilei|mover`；`batchScriptFor`/`preludeForBatch` 按批次内任务集合取并集；`deleteSelectedScript` 用 `prelude(trash, false, false, false)`（勾选删除脚本不调用两者）。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round277_prune_rmdir_and_mv_list_per_task`：两种回收站配置下逐任务断言 rmdir/mv 定义出现或缺失（含 estimate、scanlist、delete、批量并集）；体积上限 memtrim<10.5KB、scan<12.5KB（回收站=0）/52KB+（回收站=1）；动态验证 `guilei` 仍按规则移动、`empty` 仍删空目录、`emptydir` 仍删深层空目录。
+  - 更新 `test_round233_delete_selected_reuses_append_fd_for_rm_list` 一处断言：旧字符串误命中 `adgod_mv_list` worker 的同名片段，改为断言真正的 `adgod_del_item` FD 6 写入语句（本轮裁剪后暴露，非行为回归）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 187、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（真实 `Cleaner.java` 导出，第 276 轮后 → 本轮）：`回收站=0` scan 17,752→11,613、memtrim 16,065→9,926（相对第 273 轮前 56,290 已 -82%）；`回收站=1` scan 58,187→52,048、memtrim 56,500→50,361；guilei/mover 保留 mv 定义、empty/emptydir/trash1 保留 rmdir 定义。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 278 轮候选：`adgod_rm_list` 的预估分支在非预估脚本中不可达（再约 3.2KB/脚本）；`prelude` 中 `uniqueMvFunction()`/`adgod_scan_flush`/`adgod_countv` 等也可按任务裁剪；`trash` 模式脚本仍内嵌两份 `trashCoreFunctions`（顶层 + worker），可评估把函数库写入私有目录文件后 source 去重；也可转向玻璃渲染/定时后台/UI 主题轮换。

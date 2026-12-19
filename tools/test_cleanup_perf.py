@@ -3428,7 +3428,9 @@ class CleanupPerfTest(CleanerSandboxTest):
             device_paths.append("/storage/emulated/0/Download/" + name)
         script = self.export("delete", "apkclean", *device_paths)
         self.assertIn('if : > "$adgod_rmfile" 2>/dev/null; then exec 6>> "$adgod_rmfile"; adgod_rmb=1; fi;', script)
-        self.assertIn('"$f" >&6 2>/dev/null; then', script)
+        # 第 277 轮把未使用的 adgod_mv_list 从勾选删除脚本剪掉后，这里改断言真正
+        # 的勾选删除 FD 6 写入语句（旧断言误命中 mv_list worker 的同名片段）。
+        self.assertIn('printf \'%s\\000\' "$f" >&6 2>/dev/null && printf', script)
         self.assertIn('if [ "$adgod_rmb" = 1 ]; then exec 3>&-; exec 6>&-; fi;', script)
         self.assertNotIn('>> "$adgod_rmfile" 2>/dev/null', script)
         script = self.sandbox(script)
@@ -5716,6 +5718,78 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(re.returncode, 0, re.stderr)
         self.assertFalse(empty_in_listed.exists())
         self.assertTrue(keep.exists())
+
+
+    def test_round277_prune_rmdir_and_mv_list_per_task(self):
+        # adgod_rmdir_list 只被 empty/emptydir/trash1 调用，adgod_mv_list 只被
+        # guilei/mover 调用；其余任务与勾选脚本不再携带这两个定义（共约 6.2KB）。
+        rmdir_def = "adgod_rmdir_list() {"
+        mv_def = "adgod_mv_list() {"
+        for trash in ("0", "1"):
+            self.write_cfg("config.md", f"回收站={trash}\n")
+            for task in ("scan", "logcat", "app", "system", "wx", "qq", "dy",
+                         "dex2", "sjk", "thumbclean", "logfiles", "memtrim"):
+                script = self.export("script", task)
+                self.assertNotIn(rmdir_def, script, f"{task}:{trash}")
+                self.assertNotIn(mv_def, script, f"{task}:{trash}")
+            for task in ("empty", "emptydir", "trash1"):
+                script = self.export("script", task)
+                self.assertIn(rmdir_def, script, f"{task}:{trash}")
+                self.assertNotIn(mv_def, script, f"{task}:{trash}")
+                self.assertIn(rmdir_def, self.export("estimate", task), f"{task}:{trash}")
+            for task in ("guilei", "mover"):
+                script = self.export("script", task)
+                self.assertIn(mv_def, script, f"{task}:{trash}")
+                self.assertNotIn(rmdir_def, script, f"{task}:{trash}")
+            scanlist = self.export("scanlist", "apkclean")
+            self.assertNotIn(rmdir_def, scanlist)
+            self.assertNotIn(mv_def, scanlist)
+            delete = self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")
+            self.assertNotIn(rmdir_def, delete)
+            self.assertNotIn(mv_def, delete)
+            plain_batch = self.export("batch", "scan", "memtrim", "logcat")
+            self.assertNotIn(rmdir_def, plain_batch)
+            self.assertNotIn(mv_def, plain_batch)
+            full_batch = self.export("batch", "scan", "empty", "guilei")
+            self.assertIn(rmdir_def, full_batch)
+            self.assertIn(mv_def, full_batch)
+        # 体积：常用单任务脚本进一步缩小。
+        self.write_cfg("config.md", "回收站=0\n")
+        self.assertLess(len(self.export("script", "memtrim")), 10500)
+        self.assertLess(len(self.export("script", "scan")), 12500)
+        self.write_cfg("config.md", "回收站=1\n")
+        self.assertLess(len(self.export("script", "scan")), 53000)
+
+        # 行为：剪掉定义不影响使用者。
+        # guilei 仍按 file_sort.md 归档。
+        src = self.sd / "Download" / "src"
+        dst = self.sd / "Download" / "dst"
+        src.mkdir(parents=True)
+        dst.mkdir(parents=True)
+        for i in range(5):
+            (src / f"f{i}.txt").write_text(f"v{i}")
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/src|/storage/emulated/0/Download/dst\n")
+        mv = self.run_script(self.export("script", "guilei"))
+        self.assertEqual(mv.returncode, 0, mv.stderr)
+        self.assertEqual(list(src.iterdir()), [])
+        self.assertEqual(len(list(dst.iterdir())), 5)
+        # empty 仍通过 adgod_rmdir_list 删除扫描时空的目录（嵌套空目录需 emptydir）。
+        lonely = self.sd / "tmp" / "lonely"
+        lonely.mkdir(parents=True, exist_ok=True)
+        nested = self.sd / "tmp" / "emptydir" / "sub"
+        nested.mkdir(parents=True, exist_ok=True)
+        self.write_cfg("config.md", "回收站=0\n")
+        empty = self.run_script(self.export("script", "empty"))
+        self.assertEqual(empty.returncode, 0, empty.stderr)
+        self.assertFalse(lonely.exists())
+        self.assertFalse(nested.exists())
+        # emptydir 仍可清理深层空目录。
+        deep = self.sd / "deep" / "a" / "b" / "c"
+        deep.mkdir(parents=True)
+        ed = self.run_script(self.export("script", "emptydir"))
+        self.assertEqual(ed.returncode, 0, ed.stderr)
+        self.assertFalse((self.sd / "deep" / "a").exists())
 
 
 if __name__ == "__main__":
