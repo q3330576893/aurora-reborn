@@ -1256,9 +1256,10 @@ public final class Cleaner {
             for (int j = i + 1; j < junk.size(); j++) {
                 String b = junk.get(j);
                 boolean bg = b.indexOf('*') >= 0 || b.indexOf('?') >= 0;
+                String bprefix = bg ? b.substring(0, firstWildcard(b)) : "";
                 if (ag && bg) return true;
                 if (ag && b.startsWith(aprefix)) return true;
-                if (bg && a.startsWith(b.substring(0, firstWildcard(b)))) return true;
+                if (bg && a.startsWith(bprefix)) return true;
                 if (!ag && (startsWithSlashBoundary(a, b) || startsWithSlashBoundary(b, a))) return true;
             }
         }

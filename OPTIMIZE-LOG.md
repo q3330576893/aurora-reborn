@@ -7451,3 +7451,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 301 轮（2026-12-19）— 主题 E：trashNeedsDedupe 预计算 b 前缀
+
+### 改动
+
+- `Cleaner.trashNeedsDedupe`：对每个 b 预计算通配前缀，避免重复 `firstWildcard`/`substring`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
