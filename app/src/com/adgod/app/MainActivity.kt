@@ -1638,11 +1638,13 @@ private fun Hero(state: AppState) {
                 color = MochiTheme.colorScheme.onSurfaceVariant)
             val onSurfaceVariant = MochiTheme.colorScheme.onSurfaceVariant
             val onSurface = MochiTheme.colorScheme.onSurface
-            val unitStyle = remember(onSurfaceVariant) {
-                MochiTheme.textStyles.body.toSpanStyle().copy(color = onSurfaceVariant)
+            val bodyStyle = MochiTheme.textStyles.body
+            val displayStyle = MochiTheme.textStyles.displayMedium
+            val unitStyle = remember(onSurfaceVariant, bodyStyle) {
+                bodyStyle.toSpanStyle().copy(color = onSurfaceVariant)
             }
-            val countStyle = remember(onSurface) {
-                MochiTheme.textStyles.displayMedium.copy(color = onSurface)
+            val countStyle = remember(onSurface, displayStyle) {
+                displayStyle.copy(color = onSurface)
             }
             RollingHeroCount(
                 target = state.totalItems,
