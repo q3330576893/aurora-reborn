@@ -540,10 +540,10 @@ public final class Cleaner {
             +     " sh < \"$adgod_l\" 2>/dev/null; fi; "
             + "}; "
             + "adgod_rmdir_list() { ADGOD_LIST_COUNT=0; adgod_l=$1; [ -s \"$adgod_l\" ] || return 0; "
-            +   "if [ \"$ADGOD_EST\" = 1 ]; then xargs -0 -n 256 sh -c 'adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
-            +     "adgod_rcn=$((adgod_rcn+1)); done; if [ \"$adgod_rcn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_rcn\"; fi' sh < \"$adgod_l\" > \"$T/cnt.$$\" 2>/dev/null; "
+            +   "if [ \"$ADGOD_EST\" = 1 ]; then ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + "adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
+            +     "adgod_rcn=$((adgod_rcn+1)); done; if [ \"$adgod_rcn\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_rcn\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_rcn\"; fi") + " sh < \"$adgod_l\" 2>/dev/null; "
             +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; return 0; fi; "
-            +   "xargs -0 -n 256 sh -c " + q("adgod_rdn=0; adgod_tmp=$1; shift; adgod_rd=\"$adgod_tmp/rd.$$\"; adgod_rm=\"$adgod_tmp/rdm.$$\"; adgod_idx=0; "
+            +   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + "adgod_rdn=0; adgod_tmp=$1; shift; adgod_rd=\"$adgod_tmp/rd.$$\"; adgod_rm=\"$adgod_tmp/rdm.$$\"; adgod_idx=0; "
             +     "if : > \"$adgod_rd\" 2>/dev/null && : > \"$adgod_rm\" 2>/dev/null; then exec 6>> \"$adgod_rd\"; exec 7>> \"$adgod_rm\"; "
             +       "for d in \"$@\"; do adgod_idx=$((adgod_idx+1)); [ -d \"$d\" ] || continue; f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
             +       "if printf '%s\\0' \"$d\" >&6 2>/dev/null && printf '%s\\n' \"$adgod_idx\" >&7 2>/dev/null; then :; "
@@ -558,8 +558,8 @@ public final class Cleaner {
             +       "fi; IFS= read -r adgod_next <&3 || adgod_next=''; fi; done; exec 3<&-; fi; "
             +       "rm -f \"$adgod_rd\" \"$adgod_rm\" 2>/dev/null; "
             +     "else for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE + "rmdir \"$d\" 2>/dev/null && adgod_rdn=$((adgod_rdn+1)); done; fi; "
-            +     "if [ \"$adgod_rdn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_rdn\"; fi")
-            +     " sh \"$T\" < \"$adgod_l\" > \"$T/cnt.$$\" 2>/dev/null; "
+            +     "if [ \"$adgod_rdn\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_rdn\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_rdn\"; fi")
+            +     " sh \"$T\" < \"$adgod_l\" 2>/dev/null; "
             +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; "
             + "}; "
             + "adgod_mv_list() { ADGOD_LIST_COUNT=0; adgod_l=$1; adgod_d=$2; [ -s \"$adgod_l\" ] || return 0; "
@@ -1408,7 +1408,7 @@ public final class Cleaner {
 
     private static String emptyScript() {
         StringBuilder sb = new StringBuilder();
-        sb.append(head("空文件清理")).append(tmpInit()).append("d2=0; ");
+        sb.append(head("空文件清理")).append(tmpInit()).append(deadlineInit(70)).append("d2=0; ");
         // 文件阶段：公共目录合并为一次 find（缺失目录报 stderr 后继续其余路径），
         // -mindepth 1 排除同名普通文件根，等价于旧 [ -d ] 过滤。
         sb.append("adgod_timeout 10 find ");
@@ -1425,7 +1425,8 @@ public final class Cleaner {
         sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 6 -depth -type d -empty -print0",
                 ">> \"$L2\" 2>/dev/null", ""));
         sb.append("adgod_rmdir_list \"$L2\"; d2=$((d2+ADGOD_LIST_COUNT)); ");
-        sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; rm -rf \"$T\"; ");
+        sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; ")
+          .append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; rm -rf \"$T\"; ");
         sb.append("echo \"删除空文件 $((n)) 个, 空目录 $d2 个\"; echo \"STAT=$((n+d2))|$b\"");
         return sb.toString();
     }

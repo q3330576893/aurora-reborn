@@ -5062,5 +5062,28 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(parent.exists())
 
 
+    def test_round266_empty_rmdir_guard_and_partial_progress(self):
+        script = self.export("script", "empty")
+        self.assertIn("ADGOD_DEADLINE", script)
+        self.assertIn('ADGOD_RM_TMP="$T" ADGOD_RM_RES="$T/cnt.$$" xargs -0 -n 256 sh -c', script)
+        self.assertIn("adgod_dl_now=$(date +%s)", script)
+        self.assertIn("PARTIAL=%s|0", script)
+        self.assertIn("ADGOD_RM_RES", script)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", script)
+        sub = self.sd / ".cache" / "sub"
+        sub.mkdir(parents=True)
+        bindir, _log = self._incrementing_date_wrapper(start=1000, step=100)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", result.stdout)
+        self.assertIn("STAT=0|0", result.stdout)
+        self.assertTrue(sub.exists())
+        result2 = self.run_script(script)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        self.assertIn("STAT=1|0", result2.stdout)
+        self.assertIn("PARTIAL=1|0", result2.stdout)
+        self.assertFalse(sub.exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

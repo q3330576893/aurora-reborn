@@ -6956,3 +6956,26 @@
 ### 后续
 
 - 第 266 轮候选：给 `adgod_rmdir_list` / `adgod_mv_list` 也接入预算守卫与 PARTIAL 进度（覆盖 empty/trash1 空目录、guilei/mover 大批量移动），并评估 `scanListScript` 分析扫描的超时前部分结果。
+
+## 第 266 轮（2026-12-19）— 主题 Cleaner：rmdir 列表预算守卫、PARTIAL 进度与 empty 预算接入
+
+### 调研
+
+- 本轮未引入外部代码，补齐 `adgod_rmdir_list` 缺少的超时保护：empty 空目录阶段与 trash1 空子目录批量 rmdir 在超大列表下没有预算检查与进度输出；`emptyScript` 本身也没有 `ADGOD_DEADLINE`，只靠外层 90s 超时。
+- 复用 `rmDeadlineGuardSh` 与 rm_list 的 `ADGOD_RM_RES`/PARTIAL 协议：rmdir 预估/真实两路 worker 批前检查预算并在完成批次即时输出 `PARTIAL=n|0`，结果行写入 `$T/cnt.$$` 保持 `adgod_sum_count` 统计口径；`emptyScript` 增加 70s 预算与预算提示。
+
+### 改动
+
+- `Cleaner.java`：
+  - `adgod_rmdir_list`：预估与真实分支统一通过 `ADGOD_RM_TMP="$T" ADGOD_RM_RES="$T/cnt.$$"` 传入预算目录/结果文件；worker 头部加入 `rmDeadlineGuardSh()`；完成批次结果写入 `ADGOD_RM_RES` 并同时输出 `PARTIAL=%s|0` 进度行（不再用外重定向吞掉 stdout）。
+  - `emptyScript`：head/tmpInit 后加入 `deadlineInit(70)`；收尾检测 `$T/stop` 输出“已达单次时间预算，已返回部分结果，剩余项目下次继续”提示。
+- `tools/test_cleanup_perf.py` 新增 round266：静态断言 empty 脚本包含 `ADGOD_DEADLINE`、`ADGOD_RM_TMP/ADGOD_RM_RES`、预算守卫与 PARTIAL 输出；假时钟令预算过期运行断言退出码 0、预算提示、`STAT=0|0`、空目录保留；正常时钟复跑断言 `STAT=1|0`、输出 `PARTIAL=1|0` 且空目录删除。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 173、core_logic 60、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 267 轮候选：`adgod_mv_list`（guilei/mover）批前预算守卫与 PARTIAL 进度；或 `scanListScript` 分析扫描的超时前部分结果与全 SD 扫描分片（dupscan/bigfiles/brokenlink）。
