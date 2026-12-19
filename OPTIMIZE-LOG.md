@@ -5185,3 +5185,28 @@
 ### 后续
 
 - 第 192 轮候选：`adgod_consume_index` 永久删除批量 `rm -rf` 分支仍对未选中行解码（可复用到 all=1 路径的批量 size 统计优化）、`deleteSelectedScript` 回收站模式索引编码复用、或 `MainActivity` 摘要父级读取范围。
+
+## 第 192 轮（2026-12-19）— 主题 Cleaner：白名单集合匹配（候选式父目录剥离）
+
+### 调研
+
+- 子代理：沿用同日四路 max 探测结论（配额/余额不可用），主代理完成。
+- 接手工作区中未提交的 `Cleaner.java` 半成品（`ADGOD_WSET` 集合变量）。思路：`trash1` 规则垃圾清理对每个候选文件都要 `while read` 重扫整个白名单文件做前缀匹配（N 文件 × M 条目）。将归一化后的白名单拼成 `|a|b|` 集合串，候选路径逐级剥父目录用 `case` 子串匹配，复杂度降为 O(路径深度 × 2 路径)，不再随白名单条目数增长。
+- 主代理基准实测（`/bin/sh`，2000 文件）：20 条目 old 1323ms → new 300ms；100 条目 old 6421ms → new 660ms；3 条目 293ms → 186ms。
+
+### 改动
+
+- `Cleaner.java`：
+  - 完成半成品：`WHITE_SKIP_CASE` 在 `ADGOD_WSET` 非空时走集合匹配（`|/|` 哨兵保护根 `/`；条目含 `|` 时清空集合并退回逐条 `ADGOD_WHITE_NORM` 匹配）；`trashScript` 生成集合串时去掉条目末尾 `/`、遇 `/` 置 `|/|`、遇 `|` 清空。
+  - 新增环境变量大小保护：集合串超过 65536 字节时清空 `ADGOD_WSET` 退回逐条读取，避免随 `exec` 传给每个 `xargs` 子壳触发 E2BIG；`prelude` 中初始化并导出 `ADGOD_WSET=''`，保证所有调用点均有定义。
+- 测试 `tools/test_cleanup_perf.py`：
+  - 新增 round192：静态断言 `WHITE_SKIP_CASE` 使用集合/逐级剥离/回退分支；功能验证嵌套白名单、条目 `Keep` 大小写匹配、`kee` 不误保护 `keep`、含 `|` 条目退回线性匹配、根 `/` 白名单保护全部（`|/|` 哨兵）。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 108、core_logic 47、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 193 轮候选：`adgod_consume_index` 永久删除批量 `rm -rf` 分支仍对未选中行解码；`deleteSelectedScript` 回收站模式索引编码复用；或 `MainActivity` 摘要父级 `checked.values` 读取范围。

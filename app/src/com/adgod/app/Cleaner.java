@@ -488,7 +488,7 @@ public final class Cleaner {
             : "ADGOD_TRASH=0; ADGOD_TRASH_DIR=''; export ADGOD_TRASH ADGOD_TRASH_DIR; ";
         return (trash ? "" : displayShFunction())
             + "ADGOD_EST=${ADGOD_EST:-0}; ADGOD_TAG=${ADGOD_TAG:-}; " + trashInit
-            + "ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; "
+            + "ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; ADGOD_WSET=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM ADGOD_WSET; "
             + (trash ? trashShellFunctions() + "adgod_lock_index || exit 1; adgod_unlock_index; " : "")
             + uniqueMvFunction()
             + findPrintfProbeFunction()
@@ -907,10 +907,24 @@ public final class Cleaner {
           + "if [ \"$adgod_fc\" = \"$f\" ]; then adgod_fc=$adgod_fp; else case \"$adgod_fc\" in *[[:upper:]]*) adgod_fc=$(printf \"%s.\" \"$adgod_fc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fc=${adgod_fc%.};; esac; fi; "
           + "adgod_ws=0; "
           + "if [ -n \"$ADGOD_WHITE_NORM\" ] && [ -r \"$ADGOD_WHITE_NORM\" ]; then "
+          // 白名单条目以 |条目| 组成集合变量，候选路径逐级剥父目录做 O(路径深度) 匹配，
+          // 不再为每个文件重扫全部条目；集合为空时退回逐条读取（兼容手写/旧环境）。
+          + "if [ -n \"${ADGOD_WSET:-}\" ]; then "
+          + "for adgod_check in \"$adgod_fp\" \"$adgod_fc\"; do "
+          + "case \"$adgod_check\" in *\"|\"*) "
+          + "while IFS= read -r adgod_protected; do [ -n \"$adgod_protected\" ] || continue; "
+          + "case \"$adgod_protected\" in /) adgod_ws=1;; *) case \"$adgod_check\" in \"$adgod_protected\"|\"$adgod_protected\"/*) adgod_ws=1;; esac;; esac; "
+          + "[ \"$adgod_ws\" = 1 ] && break; done < \"$ADGOD_WHITE_NORM\";; "
+          + "*) case \"$ADGOD_WSET\" in *\"|/|\"*) adgod_ws=1;; esac; adgod_wp=$adgod_check; "
+          + "while [ \"$adgod_ws\" = 0 ]; do case \"$ADGOD_WSET\" in *\"|$adgod_wp|\"*) adgod_ws=1;; esac; "
+          + "[ \"$adgod_ws\" = 1 ] && break; case \"$adgod_wp\" in */*) ;; *) break;; esac; "
+          + "adgod_wp=${adgod_wp%/*}; done;; esac; "
+          + "[ \"$adgod_ws\" = 1 ] && break; done; "
+          + "else "
           + "while IFS= read -r adgod_protected; do [ -n \"$adgod_protected\" ] || continue; "
           + "case \"$adgod_protected\" in /) adgod_ws=1;; *) for adgod_check in \"$adgod_fp\" \"$adgod_fc\"; do "
           + "case \"$adgod_check\" in \"$adgod_protected\"|\"$adgod_protected\"/*) adgod_ws=1;; esac; done;; esac; "
-          + "[ \"$adgod_ws\" = 1 ] && break; done < \"$ADGOD_WHITE_NORM\"; "
+          + "[ \"$adgod_ws\" = 1 ] && break; done < \"$ADGOD_WHITE_NORM\"; fi; "
           + "else "
           + "while IFS= read -r adgod_w; do [ -n \"$adgod_w\" ] || continue; "
           + "adgod_wc=$(readlink -f \"$adgod_w\" 2>/dev/null && printf \".\"); "
@@ -1053,7 +1067,7 @@ public final class Cleaner {
         StringBuilder sb = new StringBuilder();
         sb.append(head("规则垃圾清理")).append(tmpInit()).append("d2=0; ");
         if (white.isEmpty()) {
-            sb.append("ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; ");
+            sb.append("ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; ADGOD_WSET=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM ADGOD_WSET; ");
         } else {
             sb.append(": > \"$T/white\"; ");
             for (String w : white) {
@@ -1065,7 +1079,19 @@ public final class Cleaner {
             sb.append("case \"$adgod_w\" in *[[:upper:]]*) adgod_wl=$(printf \"%s.\" \"$adgod_w\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wl=${adgod_wl%.};; *) adgod_wl=$adgod_w;; esac; printf \"%s\\n\" \"$adgod_wl\" >> \"$T/white.lc\"; ");
             sb.append("adgod_wc=$(readlink -f \"$adgod_w\" 2>/dev/null && printf \".\"); if [ -n \"$adgod_wc\" ]; then adgod_wc=${adgod_wc%.}; adgod_wc=${adgod_wc%?}; else adgod_wc=$adgod_w; fi; ");
             sb.append("case \"$adgod_wc\" in *[[:upper:]]*) adgod_wc=$(printf \"%s.\" \"$adgod_wc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_wc=${adgod_wc%.};; esac; [ \"$adgod_wc\" = \"$adgod_wl\" ] || printf \"%s\\n\" \"$adgod_wc\" >> \"$T/white.lc\"; done < \"$T/white\"; ");
-            sb.append("ADGOD_WHITE_LIST=\"$T/white\"; ADGOD_WHITE_NORM=\"$T/white.lc\"; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; ");
+            // 集合串以单个 | 分隔（|a|b|），末尾不留双分隔符：否则逐级剥父目录到空串时
+            // 会与 || 误配，把全部候选当成受保护。条目自身含 | 时退回逐条线性匹配。
+            sb.append("ADGOD_WSET='|'; while IFS= read -r adgod_w; do [ -n \"$adgod_w\" ] || continue; ");
+            sb.append("case \"$adgod_w\" in *\"|\"*) ADGOD_WSET=''; break;; esac; ");
+            sb.append("case \"$adgod_w\" in /) ADGOD_WSET='|/|'; break;; esac; ");
+            sb.append("case \"$adgod_w\" in */*) adgod_w=${adgod_w%/};; esac; ");
+            sb.append("ADGOD_WSET=\"${ADGOD_WSET}${adgod_w}|\"; ");
+            // 集合串随 exec 传给每个 xargs 子壳，超过 64KB 时清空退回逐条读取，
+            // 避免超大自定义白名单触发 E2BIG。
+            sb.append("[ ${#ADGOD_WSET} -gt 65536 ] && { ADGOD_WSET=''; break; }; ");
+            sb.append("done < \"$T/white.lc\"; ");
+            sb.append("ADGOD_WHITE_LIST=\"$T/white\"; ADGOD_WHITE_NORM=\"$T/white.lc\"; ");
+            sb.append("export ADGOD_WHITE_LIST ADGOD_WHITE_NORM ADGOD_WSET; ");
         }
         // 全部根合并为一次 find 的多个路径参数（SD Maid SystemCrawler：共享区域只走一遍）：
         // 目录根被遍历；文件根自身匹配 -type f（与旧 -maxdepth 0 回退一致）；缺失根只打印

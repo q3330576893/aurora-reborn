@@ -2578,6 +2578,64 @@ class CleanupPerfTest(CleanerSandboxTest):
                        "编译模式=speed-profile\n编译应用=com.example;rm\n强制重新编译=1\n加速编译=1\n")
         self.assertIn("已跳过", self.export("script", "dex2"))
 
+    def test_round192_trash_whitelist_set_match_and_pipe_fallback(self):
+        from test_common import CLEANER
+        source = CLEANER.read_text()
+        white = source.split("private static final String WHITE_SKIP_CASE =", 1)[1].split("RMDIR_SKIP_CASE", 1)[0]
+        self.assertIn("ADGOD_WSET", white)
+        self.assertIn("adgod_wp=${adgod_wp%/*}", white)
+        self.assertIn('while [ \\"$adgod_ws\\" = 0 ]', white)
+        self.assertIn("ADGOD_WHITE_NORM", white)
+
+        # Set-based matching: nested, uppercase and prefix-boundary entries.
+        self.write_cfg("whitelist.md",
+                       "/storage/emulated/0/.thumbnails/Keep\n"
+                       "/storage/emulated/0/.thumbnails/other/nested\n"
+                       "/storage/emulated/0/.thumbnails/kee\n")
+        keep = self.sd / ".thumbnails" / "keep"
+        other = self.sd / ".thumbnails" / "other"
+        nested = other / "nested"
+        gone = other / "gone"
+        for d in (keep, nested, gone):
+            d.mkdir(parents=True)
+            (d / "x.tmp").write_bytes(b"x")
+        script = self.export("script", "trash1")
+        self.assertIn("ADGOD_WSET='|'", script)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # keep/nested protected; keep is not protected by the shorter `kee` entry.
+        self.assertIn("清理 2 项", result.stdout)  # gone/x.tmp + emptied gone/ dir
+        self.assertTrue((keep / "x.tmp").exists())
+        self.assertTrue((nested / "x.tmp").exists())
+        self.assertFalse((gone / "x.tmp").exists())
+
+        # Entry containing '|' disables the set and falls back to linear per-file matching.
+        self.write_cfg("whitelist.md",
+                       "/storage/emulated/0/.thumbnails/A|B\n"
+                       "/storage/emulated/0/.thumbnails/keep\n"
+                       "/storage/emulated/0/.thumbnails/other\n")
+        pipe_dir = self.sd / ".thumbnails" / "A|B"
+        pipe_dir.mkdir(parents=True)
+        (pipe_dir / "p.tmp").write_bytes(b"p")
+        (keep / "y.tmp").write_bytes(b"y")
+        script = self.export("script", "trash1")
+        self.assertIn("""in *"|"*) ADGOD_WSET=''; break;; esac;""", script)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((pipe_dir / "p.tmp").exists())
+        self.assertTrue((keep / "y.tmp").exists())
+        self.assertTrue((nested / "x.tmp").exists())
+
+        # Root whitelist protects everything via the |/| sentinel.
+        self.write_cfg("whitelist.md", "/\n")
+        script = self.export("script", "trash1")
+        self.assertIn("ADGOD_WSET='|/|'", script)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=0|0", result.stdout)
+        self.assertTrue((keep / "y.tmp").exists())
+        self.assertTrue((pipe_dir / "p.tmp").exists())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
