@@ -4287,3 +4287,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 179 轮（2026-12-19）— 主题 E：readList 配置读取零 split
+
+### 改动
+
+1. **`readList` 由 `replace+split` 改为按换行单遍扫描**
+   - 保留开启/开关短路、`-` 前缀剥离与空行/注释/等号行跳过语义，减少配置解析分配。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。

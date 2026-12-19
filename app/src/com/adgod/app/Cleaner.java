@@ -1204,17 +1204,26 @@ public final class Cleaner {
     private static List<String> readList(String text) {
         List<String> l = new ArrayList<String>();
         if (text == null) return l;
-        for (String raw : text.replace("\r", "").split("\n")) {
-            String s = raw.trim();
-            if (s.length() == 0 || s.startsWith("#") || s.startsWith("=")) continue;
-            int eq = s.indexOf('=');
-            if (eq > 0 && (s.substring(0, eq).trim().equals("开启") || s.substring(0, eq).trim().equals("开关"))) {
-                String v = s.substring(eq + 1).trim();
-                if (!"1".equals(v)) break;
-                continue;
+        String t = text.replace("\r", "");
+        int n = t.length();
+        int start = 0;
+        while (start <= n) {
+            int end = t.indexOf('\n', start);
+            if (end < 0) end = n;
+            String s = t.substring(start, end).trim();
+            if (s.length() != 0 && !s.startsWith("#") && !s.startsWith("=")) {
+                int eq = s.indexOf('=');
+                if (eq > 0 && (s.substring(0, eq).trim().equals("开启")
+                        || s.substring(0, eq).trim().equals("开关"))) {
+                    String v = s.substring(eq + 1).trim();
+                    if (!"1".equals(v)) break;
+                } else {
+                    if (s.startsWith("-")) s = s.substring(1).trim();
+                    if (s.length() > 0) l.add(s);
+                }
             }
-            if (s.startsWith("-")) s = s.substring(1).trim();
-            if (s.length() > 0) l.add(s);
+            if (end == n) break;
+            start = end + 1;
         }
         return l;
     }
