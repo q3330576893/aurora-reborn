@@ -1422,7 +1422,7 @@ public final class Cleaner {
             + "case \"$db\" in *com.adgod.app*) continue;; esac; "
             + "ok=$(sqlite3 \"$db\" 'PRAGMA integrity_check;' 2>/dev/null | head -n 1); "
             + "[ \"$ok\" = ok ] || { echo \"  跳过(校验失败) $db\"; continue; }; "
-            + "before=$(stat -c %s \"$db\" 2>/dev/null); own=$(stat -c %u:%g \"$db\" 2>/dev/null); "
+            + "meta=$(stat -c '%s %u:%g' \"$db\" 2>/dev/null); before=${meta%% *}; own=${meta#* }; [ \"$own\" = \"$meta\" ] && own=''; "
             + "sqlite3 \"$db\" 'PRAGMA wal_checkpoint(TRUNCATE); VACUUM;' >/dev/null 2>&1 || continue; "
             + "case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; "
             + "after=$(stat -c %s \"$db\" 2>/dev/null); "

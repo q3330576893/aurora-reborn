@@ -3313,3 +3313,23 @@
 ### 后续
 
 - 继续性能与清理引擎。
+
+## 第 120 轮（2026-12-19）— 主题 A：数据库瘦身合并前后 `stat`
+
+### 改动
+
+1. **`dbVacuum` 每库 VACUUM 前 `stat` 由两次合并为一次**
+   - 原先每库先 `stat -c %s` 取大小、再 `stat -c %u:%g` 取属主（加失败后一次 `stat -c %s`），每个库 3 次 `stat`。
+   - 改为一次 `stat -c '%s %u:%g'` 同时取大小与属主，用 POSIX 参数展开拆分；取不到属主时保持原“非 `*:*` 不 chown”语义；VACUUM 后仍单独取一次大小。每库 `stat` 由 3 次降为 2 次。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 的 `test_dbvacuum_combines_checkpoint_and_vacuum_in_one_sqlite_call` 增加 `stat` 包装器：2 个库共 4 次 `stat`（旧 6 次），且 VACUUM 前的调用带 `%s %u:%g` 格式。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**51 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 51、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未在真机 Android toybox `stat -c` 上验证输出格式。
+
+### 后续
+
+- 继续性能与清理引擎。
