@@ -622,6 +622,25 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
         self.assertFalse(any(l.startswith(("cut ", "tr ")) for l in calls), calls)
 
+    def test_cachetop_scanlist_caps_rows_in_shell_without_head(self):
+        for i in range(35):
+            cache = self.data / "data" / f"com.cap{i:02}" / "cache"
+            cache.mkdir(parents=True)
+            (cache / "blob").write_bytes(b"x" * (1100 * 1024))
+        bindir, log = self.wrappers("head")
+        script = self.export("scanlist", "cachetop")
+        self.assertNotIn("head -30", script)
+        self.assertIn('sort -k2,2nr "$T/top" | { adgod_rows=0;', script)
+        self.assertIn('[ "$adgod_rows" -lt 30 ] || break', script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(items), 30, len(items))
+        head_calls = [l for l in (log.read_text().splitlines() if log.exists() else [])
+                      if l.startswith("head ")]
+        self.assertEqual(head_calls, [], head_calls)
+
     def test_corpse_scanlist_batches_du_per_chunk(self):
         import subprocess
         expected = {}

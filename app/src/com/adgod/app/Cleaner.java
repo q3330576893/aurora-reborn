@@ -1887,7 +1887,10 @@ public final class Cleaner {
             body = "find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "
                     + "\\( -name cache -o -name code_cache \\) -print0 2>/dev/null "
                     + "| xargs -0 -n 256 sh -c " + q(worker) + " sh > \"$T/top\"; "
-                    + "sort -k2,2nr \"$T/top\" | head -30; ";
+                    // 排序流直接输出前 30 行后停止：不再经过 head 进程。
+                    + "sort -k2,2nr \"$T/top\" | { adgod_rows=0; while IFS= read -r adgod_row; do "
+                    + "printf '%s\\n' \"$adgod_row\"; adgod_rows=$((adgod_rows+1)); "
+                    + "[ \"$adgod_rows\" -lt 30 ] || break; done; }; ";
         } else {
             body = "if [ -d '" + SD + "' ]; then find '" + SD + "' -type l ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 > \"$L\" 2>/dev/null || exit 1; "
                     + "xargs -0 -n 256 sh -c " + q(selectionProtocolFunctions()

@@ -4144,3 +4144,18 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 白名单相关 4 项通过，退出码 0。
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 169 轮（2026-12-19）— 主题 A：缓存排行勾选扫描排序流在 shell 内截断前 30 行，去掉 head
+
+### 改动
+
+1. **`scanListScript` 的 `cachetop` 分支 `sort -k2,2nr "$T/top" | head -30` 改为 shell 循环截断**
+   - 排序结果直接流入循环，每输出一行 `adgod_rows` 加 1，达到 30 行即 `break`；不再启动 `head` 进程，输出仍为按大小降序的前 30 条 `ADGOD_ITEM_B64` 记录。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_cachetop_scanlist_caps_rows_in_shell_without_head`：35 个 >1MB 缓存目录，校验恰好输出 30 条候选与 `ADGOD_SCAN_DONE`、脚本不含 `head -30`、`head` 包装器调用数为 0。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 缓存排行勾选扫描相关 3 项通过，退出码 0。
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。未做真机 Android shell 验证。
