@@ -5081,3 +5081,31 @@
 ### 后续
 
 - 第 188 轮候选：`MainActivity` 热路径（配置/列表/绘制）、`LiquidDock` 组合与语义修饰符缓存、或 `Cleaner` 回收站恢复/永久删除脚本细节。
+
+## 第 188 轮（2026-12-19）— 主题 UI 重组域：滚动数字下沉到叶子 Composable
+
+### 调研
+
+- 子代理探测（`subagents/round188/launch.sh`）：gpt-6.1-sol 配额仍不可用；主代理完成。
+- `Hero` 与 `StatsRow` 直接在自身 Composable 体内读取 `rollingCount(...)` 返回的动画值，滚动期间整个 Hero（卡片/按钮/状态行）与整个 StatsRow 每帧重组；将状态读取下沉到只负责单个数字文本的叶子 Composable，可把每帧重组限制在叶子，父层仅在目标值变化时重组。
+
+### 改动
+
+- `MainActivity.kt`：
+  - 新增 `RollingHeroCount`（读取 `rollingCount(target)` 并生成 `BasicText` + `targetText(semanticText)`）。
+  - 新增 `RollingReleasedText`（读取 `rollingCount(target)` 并生成“释放 …”文本）。
+  - 新增 `RollingBytesStatCell`（读取 `rollingCount(target)` 后调用 `StatCell`）。
+  - `Hero` 不再直接调用 `rollingCount`，保留语义缓存 `remember(state.totalItems/totalBytes)` 并把语义文本传给叶子；`StatsRow` 的“已释放”格改用 `RollingBytesStatCell`，自身不再读取动画值。
+  - 补充 `TextStyle` 导入。
+- 测试 `tools/test_ui_details.py`：
+  - 更新 round15/24/82/175 的断言到新的叶子归属（语义缓存仍在 Hero，滚动读取与文本/语义 modifier 在叶子）。
+  - 新增 round188：断言 `Hero`/`StatsRow` 体内无 `rollingCount(`，三个叶子组件均调用 `rollingCount(target)`。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（ui_details 96、cleanup_perf 106、core_logic 46、battery 14、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 189 轮候选：`SelectionSummary`/`TrashSummary` 的滚动数字同样下沉叶子以减少每帧重组，或 `LiquidDock` 其余热路径 / Cleaner 回收站脚本优化。

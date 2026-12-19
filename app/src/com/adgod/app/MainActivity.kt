@@ -115,6 +115,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -1591,8 +1592,6 @@ private fun StaticCard(
 @Composable
 private fun Hero(state: AppState) {
     val intro = remember { state.claimIntro("home.hero") }
-    val items = rollingCount(state.totalItems)
-    val released = rollingCount(state.totalBytes)
     val itemsSemantic = remember(state.totalItems) { "${state.totalItems} 项" }
     val releasedSemanticText = remember(state.totalBytes) {
         "释放 ${AppState.human(state.totalBytes)}"
@@ -1617,18 +1616,16 @@ private fun Hero(state: AppState) {
             val countStyle = remember(onSurface) {
                 MochiTheme.textStyles.displayMedium.copy(color = onSurface)
             }
-            val countText = buildAnnotatedString {
-                append(items.toString())
-                pushStyle(unitStyle)
-                append(" 项")
-                pop()
-            }
-            BasicText(countText,
-                style = countStyle,
-                modifier = Modifier.targetText(itemsSemantic))
-            Text("释放 ${AppState.human(released)}",
-                modifier = Modifier.targetText(releasedSemanticText),
-                style = MochiTheme.textStyles.body, color = Cyan)
+            RollingHeroCount(
+                target = state.totalItems,
+                semanticText = itemsSemantic,
+                unitStyle = unitStyle,
+                countStyle = countStyle,
+            )
+            RollingReleasedText(
+                target = state.totalBytes,
+                semanticText = releasedSemanticText,
+            )
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(
@@ -1653,11 +1650,49 @@ private fun Hero(state: AppState) {
     }
 }
 
+// 滚动数字叶子组件：状态读取限制在此处，目标值变化时父 Hero 不参与每帧重组。
+@Composable
+private fun RollingHeroCount(
+    target: Long,
+    semanticText: String,
+    unitStyle: SpanStyle,
+    countStyle: TextStyle,
+) {
+    val items = rollingCount(target)
+    val countText = buildAnnotatedString {
+        append(items.toString())
+        pushStyle(unitStyle)
+        append(" 项")
+        pop()
+    }
+    BasicText(countText,
+        style = countStyle,
+        modifier = Modifier.targetText(semanticText))
+}
+
+@Composable
+private fun RollingReleasedText(target: Long, semanticText: String) {
+    val released = rollingCount(target)
+    Text("释放 ${AppState.human(released)}",
+        modifier = Modifier.targetText(semanticText),
+        style = MochiTheme.textStyles.body, color = Cyan)
+}
+
+@Composable
+private fun RollingBytesStatCell(
+    label: String,
+    target: Long,
+    modifier: Modifier,
+    semanticValue: String,
+) {
+    val released = rollingCount(target)
+    StatCell(label, AppState.human(released), modifier, semanticValue)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StatsRow(state: AppState) {
     val intro = remember { state.claimIntro("home.stats") }
-    val released = rollingCount(state.totalBytes)
     val lastDuration = remember(state.lastMs) {
         if (state.lastMs < 0) "—" else AppState.formatDuration(state.lastMs)
     }
@@ -1673,7 +1708,7 @@ private fun StatsRow(state: AppState) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             StatCell("清理任务", "$CleanTaskCount 项", Modifier.weight(1f))
-            StatCell("已释放", AppState.human(released), Modifier.weight(1f),
+            RollingBytesStatCell("已释放", state.totalBytes, Modifier.weight(1f),
                 semanticValue = totalSemantic)
             StatCell("上次耗时", lastDuration, Modifier.weight(1f))
         }
