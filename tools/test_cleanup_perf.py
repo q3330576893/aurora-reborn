@@ -565,6 +565,29 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(self.parse_scan_items(result.stdout), {str(p)})
         self.assertTrue(any(l.startswith("tr ") for l in log.read_text().splitlines()))
 
+    def test_selection_base64_fast_path_propagates_failure(self):
+        import shlex
+        import shutil
+        download = self.sd / "Download"
+        download.mkdir()
+        (download / "a.apk").write_bytes(b"apk")
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        counter = bindir / "base64.count"
+        wrapper = bindir / "base64"
+        wrapper.write_text(
+            "#!/bin/sh\nn=0\n[ -f " + shlex.quote(str(counter))
+            + " ] && read -r n < " + shlex.quote(str(counter))
+            + "\nn=$((n+1))\nprintf '%s\\n' \"$n\" > " + shlex.quote(str(counter))
+            + "\n[ \"$n\" -lt 2 ] || exit 1\nexec "
+            + shlex.quote(shutil.which("base64")) + ' "$@"\n')
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("scanlist", "apkclean"), bindir)
+        # Probe succeeds, then the encode fails; the scan must fail closed.
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("ADGOD_SCAN_DONE", result.stdout)
+        self.assertNotIn("ADGOD_ITEM_B64\t", result.stdout)
+
     def test_trash_list_avoids_cut_and_tr(self):
         from test_common import record
         trash = self.sd / ".adgod-trash"

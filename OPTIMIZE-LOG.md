@@ -3609,3 +3609,19 @@
 - `tools/test_cleanup_perf.py` 空目录/回收站白名单/旧文件相关 4 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 61、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android toybox 多参数 `rmdir` 行为验证。
+
+## 第 137 轮（2026-12-19）— 主题 A：base64 快速路径去掉一层命令替换子 shell
+
+### 改动
+
+1. **`adgod_b64` 在支持 `-w 0` 时直接输出编码结果**
+   - 原先即使探测到 `base64 -w 0` 可用，也先在函数内部 `$(...)` 捕获输出再 `printf`，调用方再 `$(adgod_b64 ...)` 又套一层子 shell；所有勾选扫描候选/回收站记录编码都多一次 shell fork。
+   - 改为支持 `-w 0` 时直接执行 `printf | base64 $ADGOD_B64_OPT`，由调用方命令替换或重定向接收并保留 base64 退出码；不支持 `-w 0` 时保持旧捕获 + `tr -d '\r\n'` 回退与失败传播。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_selection_base64_fast_path_propagates_failure`：探测成功后注入 base64 编码失败，断言勾选扫描非零退出且不输出候选/完成标记；原有 `-w 0` 无 `tr`、无 `-w 0` 回退测试继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 5 项通过（long path 无 tr、fallback tr、失败传播、trash list base64 字段、勾选删除复用大小）。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 62、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android shell 验证。

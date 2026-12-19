@@ -1580,9 +1580,12 @@ public final class Cleaner {
     private static String base64Functions() {
         return "if [ -z \"${ADGOD_B64_OPT+x}\" ]; then ADGOD_B64_OPT=''; "
              + "base64 -w 0 </dev/null >/dev/null 2>&1 && ADGOD_B64_OPT='-w 0'; export ADGOD_B64_OPT; fi; "
-             + "adgod_b64() { adgod_encoded=$(printf '%s' \"$1\" | base64 $ADGOD_B64_OPT 2>/dev/null) || return 1; "
-             + "[ -n \"$ADGOD_B64_OPT\" ] || adgod_encoded=$(printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'); "
-             + "printf '%s' \"$adgod_encoded\"; }; ";
+             // 支持 -w 0 时直接把 base64 输出到调用方的命令替换，省掉一次内部子 shell；
+             // 不支持时才捕获输出并调用 tr 去掉换行。
+             + "adgod_b64() { if [ -n \"$ADGOD_B64_OPT\" ]; then "
+             + "printf '%s' \"$1\" | base64 $ADGOD_B64_OPT 2>/dev/null; return; fi; "
+             + "adgod_encoded=$(printf '%s' \"$1\" | base64 2>/dev/null) || return 1; "
+             + "printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'; }; ";
     }
 
     private static String selectionProtocolFunctions() {
