@@ -4014,3 +4014,20 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 161 轮（2026-12-19）— 主题 A：缓存/应用排行在格式化循环内截断，去掉 head 并跳过无效行
+
+### 改动
+
+1. **`sizeFormatPipe` 增加行数上限，匹配行直接计数截断**
+   - 原先缓存排行（`sort -rn | shell 格式化 | head -30`）与应用占用排行（`sort -rn | head -20 | shell 格式化`）会为全部 du 条目做 shell 整数格式化，再由 `head` 截断；大缓存设备上多数格式化结果被丢弃。
+   - 改为格式化循环内 `adgod_fmtn` 累计已输出条数，达到上限（缓存 30 / 应用 20）即 `break`，并去掉下游 `head` 进程；过滤阈值（>1024KB）、MB 舍入（.5 取偶）、宽度与输出格式不变。
+2. **回归测试**
+   - 新增 `test_cachetop_and_apptop_cap_rows_in_shell_without_head`：35 个固定 du 条目只输出 30 行，不调用 `head`，脚本不含 `head -30`/`head -20` 且包含 `-lt 30/20 ] || break`。
+   - 原有缓存排行过滤、应用排行双根目录与 shell 格式化用例继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 5 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
+- `git diff --check` 通过。未做真机 Android shell 验证。

@@ -1379,6 +1379,27 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("com.beta.app", result.stdout)
         self.assertFalse(log.exists() and "awk " in log.read_text(), result.stdout)
 
+    def test_cachetop_and_apptop_cap_rows_in_shell_without_head(self):
+        (self.data / "data" / "com.alpha.app" / "cache").mkdir(parents=True)
+        bindir, log = self.wrappers("head")
+        du = bindir / "du"
+        lines = "".join(
+            f"printf '{2048 + i}\\t/data/data/com.app{i:02d}/cache\\n'\n" for i in range(35))
+        du.write_text("#!/bin/sh\n" + lines)
+        du.chmod(0o755)
+        result = self.run_script(self.export("script", "cachetop"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = [l for l in result.stdout.splitlines() if " MB  " in l]
+        self.assertEqual(len(rows), 30, result.stdout)
+        self.assertFalse(any(l.startswith("head ") for l in
+                                (log.read_text().splitlines() if log.exists() else [])))
+        script = self.export("script", "cachetop")
+        self.assertNotIn("head -30", script)
+        self.assertIn('-lt 30 ] || break', script)
+        script = self.export("script", "apptop")
+        self.assertNotIn("head -20", script)
+        self.assertIn('-lt 20 ] || break', script)
+
     def test_thumbclean_batched_image_cache_and_mindepth(self):
         (self.sd / ".thumbnails").mkdir()
         (self.sd / ".thumbnails" / "t1").write_bytes(b"1" * 10)

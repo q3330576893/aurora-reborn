@@ -1590,30 +1590,32 @@ public final class Cleaner {
             + "find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "
             + "\\( -name cache -o -name code_cache \\) -print0 2>/dev/null "
             + "| xargs -0 -n 256 sh -c '[ $# -gt 0 ] && du -sk \"$@\" 2>/dev/null' sh "
-            + "| sort -rn " + sizeFormatPipe("[ \"$adgod_kb\" -gt 1024 ] || continue; ")
-            + " | head -30; "
+            + "| sort -rn " + sizeFormatPipe("[ \"$adgod_kb\" -gt 1024 ] || continue; ", 30)
+            + "; "
             + "echo 'STAT=0|0'";
     }
 
     /**
      * du -sk 输出的 KB 排行在 shell 内格式化为 MB：与 awk %.1f 保持同一舍入
      * （四舍六入、恰好 .5 取偶）与宽度；不启动 awk。minCondition 可附加过滤条件。
+     * 计数到 limit 条后直接停止读取：省掉下游 head 进程，也不再为不会显示的行做格式化。
      */
-    private static String sizeFormatPipe(String minCondition) {
-        return "| { while read -r adgod_kb adgod_rest; do case \"$adgod_kb\" in ''|*[!0-9]*) continue;; esac; "
+    private static String sizeFormatPipe(String minCondition, int limit) {
+        return "| { adgod_fmtn=0; while read -r adgod_kb adgod_rest; do case \"$adgod_kb\" in ''|*[!0-9]*) continue;; esac; "
             + minCondition
             + "adgod_q=$((adgod_kb*10/1024)); adgod_r=$((adgod_kb*10%1024)); "
             + "if [ \"$adgod_r\" -gt 512 ] || { [ \"$adgod_r\" -eq 512 ] && [ $((adgod_q%2)) -eq 1 ]; }; then adgod_q=$((adgod_q+1)); fi; "
-            + "printf '%8s MB  %s\\n' \"$((adgod_q/10)).$((adgod_q%10))\" \"$adgod_rest\"; done; }";
+            + "printf '%8s MB  %s\\n' \"$((adgod_q/10)).$((adgod_q%10))\" \"$adgod_rest\"; "
+            + "adgod_fmtn=$((adgod_fmtn+1)); [ \"$adgod_fmtn\" -lt " + limit + " ] || break; done; }";
     }
 
     private static String appTopScan() {
-        String format = sizeFormatPipe("");
+        String format = sizeFormatPipe("", 20);
         return head("应用占用排行")
             + "echo '== 内部数据 /data/data TOP20 =='; "
-            + "du -sk /data/data/* 2>/dev/null | sort -rn | head -20 " + format + "; "
+            + "du -sk /data/data/* 2>/dev/null | sort -rn " + format + "; "
             + "echo '== 外部数据 " + SD + "/Android/data TOP20 =='; "
-            + "du -sk '" + SD + "/Android/data'/* 2>/dev/null | sort -rn | head -20 " + format + "; "
+            + "du -sk '" + SD + "/Android/data'/* 2>/dev/null | sort -rn " + format + "; "
             + "echo 'STAT=0|0'";
     }
 
