@@ -260,7 +260,7 @@ public final class Cleaner {
      * 被 parseStats 误加进统计，也会拆乱日志行。仅清洗显示，真实删除/恢复路径不变。
      */
     private static String displayShFunction() {
-        return "ADGOD_LF='\n'; ADGOD_CR='\r'; "
+        return "ADGOD_LF='\n'; ADGOD_CR='\r'; export ADGOD_LF ADGOD_CR; "
             + "adgod_disp() { adgod_disp_v=$1; adgod_disp_v=${adgod_disp_v%%\"$ADGOD_LF\"*}; "
             + "adgod_disp_v=${adgod_disp_v%%\"$ADGOD_CR\"*}; printf '%s\\n' \"$adgod_disp_v\"; }; ";
     }
@@ -908,12 +908,16 @@ public final class Cleaner {
           + "if [ -n \"$adgod_fc\" ]; then adgod_fc=${adgod_fc%.}; adgod_fc=${adgod_fc%?}; else adgod_fc=$f; fi; fi; "
           + "if [ \"$adgod_fc\" = \"$f\" ]; then adgod_fc=$adgod_fp; else case \"$adgod_fc\" in *[[:upper:]]*) adgod_fc=$(printf \"%s.\" \"$adgod_fc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fc=${adgod_fc%.};; esac; fi; "
           + "adgod_ws=0; "
-          + "if [ -n \"$ADGOD_WHITE_NORM\" ] && [ -r \"$ADGOD_WHITE_NORM\" ]; then "
-          + "while IFS= read -r adgod_protected; do [ -n \"$adgod_protected\" ] || continue; "
+          + "if [ -z \"${adgod_wmode:-}\" ]; then adgod_wvar=''; "
+          + "if [ -n \"$ADGOD_WHITE_NORM\" ] && [ -r \"$ADGOD_WHITE_NORM\" ]; then adgod_wmode=norm; adgod_wvar=$(cat \"$ADGOD_WHITE_NORM\" 2>/dev/null); else adgod_wmode=legacy; fi; fi; "
+          + "if [ \"$adgod_wmode\" = norm ]; then "
+          + "adgod_ws_f=$-; adgod_ws_ifs=$IFS; IFS=$ADGOD_LF; set -f; "
+          + "for adgod_protected in $adgod_wvar; do "
           + "case \"$adgod_protected\" in /) adgod_ws=1;; *) "
           + "case \"$adgod_fp\" in \"$adgod_protected\"|\"$adgod_protected\"/*) adgod_ws=1;; "
           + "*) if [ \"$adgod_fc\" != \"$adgod_fp\" ]; then case \"$adgod_fc\" in \"$adgod_protected\"|\"$adgod_protected\"/*) adgod_ws=1;; esac; fi;; esac;; esac; "
-          + "[ \"$adgod_ws\" = 1 ] && break; done < \"$ADGOD_WHITE_NORM\"; "
+          + "[ \"$adgod_ws\" = 1 ] && break; done; "
+          + "IFS=$adgod_ws_ifs; case \"$adgod_ws_f\" in *f*) ;; *) set +f;; esac; "
           + "else "
           + "while IFS= read -r adgod_w; do [ -n \"$adgod_w\" ] || continue; "
           + "adgod_wc=$(readlink -f \"$adgod_w\" 2>/dev/null && printf \".\"); "

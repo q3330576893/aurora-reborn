@@ -2773,5 +2773,16 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn(r'*) for adgod_check in', white_case)
 
 
+    def test_round202_whitelist_loaded_once_per_worker_and_restores_shell_options(self):
+        from test_common import CLEANER
+        source = CLEANER.read_text()
+        white_case = source.split("private static final String WHITE_SKIP_CASE =", 1)[1].split(";\n", 1)[0]
+        self.assertIn("adgod_wmode", white_case)
+        self.assertIn(r'cat \"$ADGOD_WHITE_NORM\"', white_case)
+        self.assertIn("for adgod_protected in $adgod_wvar; do", white_case)
+        self.assertNotIn(r'done < \"$ADGOD_WHITE_NORM\"', white_case)
+        self.assertIn(r'IFS=$adgod_ws_ifs; case \"$adgod_ws_f\" in *f*) ;; *) set +f;; esac;', white_case)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

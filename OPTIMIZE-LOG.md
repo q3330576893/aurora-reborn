@@ -5428,3 +5428,26 @@
 ### 后续
 
 - 第 202 轮候选：`trashListScript` 白名单读取/批量解码热路径、`deleteSelectedScript` 非回收站批量 rm、或 `MainActivity` 格式化热路径。
+
+## 第 202 轮（2026-12-19）— 主题 Cleaner/白名单：每个 worker 只读一次白名单并恢复 shell 选项
+
+### 调研
+
+- 子代理并行探测 4 路（`subagents/round202/launch.sh`）：openminds/jarvisai 当日配额 403、jarvisai2/omniai 超时；子代理不可用，主代理完成。
+- 第 201 轮后 `WHITE_SKIP_CASE` 仍对每个候选文件 `while read ... < "$ADGOD_WHITE_NORM"`，每个文件都重新打开读取白名单文件并逐行匹配；xargs worker 每批 64 个文件重复打开 64 次。另外导出 `ADGOD_LF` 供子 shell 使用才能安全缓存多行白名单。
+
+### 改动
+
+- `Cleaner.java`：
+  - `displayShFunction` 导出的 `ADGOD_LF`/`ADGOD_CR` 增加 `export`，保证 xargs 子 shell 可用换行 IFS。
+  - `WHITE_SKIP_CASE` 增加每 worker 缓存：首次执行判断 `adgod_wmode`，norm 模式用一次 `cat "$ADGOD_WHITE_NORM"` 载入 `adgod_wvar`；之后用 `IFS=$ADGOD_LF` + `set -f` 的 `for adgod_protected in $adgod_wvar` 内存遍历匹配（仍保留 `/` 全保护与 `fp != fc` 才检查规范路径），结束时恢复 IFS 与 glob 选项；`ADGOD_WHITE_NORM` 不可读时回退旧 LIST 循环。
+- 测试 `tools/test_cleanup_perf.py` 新增 round202：静态断言 worker 级缓存、`cat` 只出现于首次加载、旧 `done < "$ADGOD_WHITE_NORM"` 不再存在、IFS/glob 恢复语句；既有白名单预计算/大小写/符号链接回归全部通过。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 114、core_logic 51、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 203 轮候选：`deleteSelectedScript` 非回收站批量 rm、`trashListScript`/`trashEmptyScript` 解码热路径、或 `MainActivity` 格式化热路径。
