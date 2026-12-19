@@ -1275,9 +1275,12 @@ public final class Cleaner {
 
     private static boolean isWhite(List<String> white, String path) {
         String p = path.toLowerCase(java.util.Locale.US);
+        int plen = p.length();
         for (String w : white) {
             if (w.length() == 0) continue;
             String x = w.toLowerCase(java.util.Locale.US);
+            int xlen = x.length();
+            if (xlen > plen) continue;
             if (p.equals(x) || p.startsWith(x.endsWith("/") ? x : x + "/")) return true;
         }
         return false;

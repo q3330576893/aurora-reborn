@@ -4451,3 +4451,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 192 轮（2026-12-19）— 主题 E：isWhite 长度早退
+
+### 改动
+
+1. **`isWhite` 对白名单条目按长度早退**
+   - 白名单条目长度大于候选路径时不可能前缀匹配或相等，直接跳过，减少无谓的 `toLowerCase`/`startsWith`。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。
