@@ -7786,3 +7786,14 @@
 - `tools/test_core_logic.py` 60 tests OK。
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - `git diff --check` 通过。
+
+## 第 331 轮（2026-12-19）— 主题 E：isPackageLike 最小长度提前返回
+
+### 改动
+
+- `Cleaner.isPackageLike`：包名至少 `a.b`（3 字符），提前拒绝过短输入。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

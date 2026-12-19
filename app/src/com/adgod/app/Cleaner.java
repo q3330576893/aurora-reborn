@@ -2569,7 +2569,7 @@ public final class Cleaner {
 
     /** 包名形态：[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+。 */
     private static boolean isPackageLike(String s, int end) {
-        if (end <= 0) return false;
+        if (end < 3) return false;
         boolean dot = false, seg = false;
         for (int i = 0; i < end; i++) {
             char c = s.charAt(i);
