@@ -7287,3 +7287,15 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 286 轮（2026-12-19）— 主题 E：trashNeedsDedupe 边界避免拼接
+
+### 改动
+
+- `Cleaner.trashNeedsDedupe`：`a.startsWith(b + "/")` 改为 `startsWithSlashBoundary`，避免中间字符串分配。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

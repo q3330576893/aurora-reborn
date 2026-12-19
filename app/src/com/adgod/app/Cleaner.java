@@ -1251,7 +1251,7 @@ public final class Cleaner {
                 if (ag && bg) return true;
                 if (ag && b.startsWith(aprefix)) return true;
                 if (bg && a.startsWith(b.substring(0, firstWildcard(b)))) return true;
-                if (!ag && (a.startsWith(b + "/") || b.startsWith(a + "/"))) return true;
+                if (!ag && (startsWithSlashBoundary(a, b) || startsWithSlashBoundary(b, a))) return true;
             }
         }
         return false;
@@ -1866,6 +1866,11 @@ public final class Cleaner {
             if (p.equals(x) || p.startsWith(prefix[i])) return true;
         }
         return false;
+    }
+
+    /** a 是否以 b + "/" 为前缀，避免 b + "/" 的中间字符串分配。 */
+    private static boolean startsWithSlashBoundary(String a, String b) {
+        return a.length() > b.length() && a.startsWith(b) && a.charAt(b.length()) == '/';
     }
 
     private static boolean hasUnsafePathComponents(String s) {
