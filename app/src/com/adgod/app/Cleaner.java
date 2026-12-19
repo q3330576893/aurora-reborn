@@ -1611,11 +1611,15 @@ public final class Cleaner {
     }
 
     private static String selectionPathGuard() {
-        return "ADGOD_SEL_ROOT_KEY=''; ADGOD_SEL_ROOT_REAL=''; "
+        // 勾选项目通常集中在少数目录：缓存上次父目录的 realpath，避免每文件一次 readlink；
+        // 调用方已用 [ ! -L "$f" ] 排除最终项是链接，因此非链接文件只需校验父目录 realpath。
+        return "ADGOD_SEL_ROOT_KEY=''; ADGOD_SEL_ROOT_REAL=''; ADGOD_SEL_PARENT_KEY=''; ADGOD_SEL_PARENT_REAL=''; "
             + "adgod_selection_realpath() { ADGOD_REAL=$(readlink -f \"$1\" 2>/dev/null && printf '.') || return 1; ADGOD_REAL=${ADGOD_REAL%.}; ADGOD_REAL=${ADGOD_REAL%?}; [ -n \"$ADGOD_REAL\" ]; }; "
             + "adgod_selection_root_real() { if [ \"$ADGOD_SEL_ROOT_KEY\" = \"$1\" ]; then ADGOD_REAL=$ADGOD_SEL_ROOT_REAL; return 0; fi; "
             + "adgod_selection_realpath \"$1\" || return 1; ADGOD_SEL_ROOT_KEY=$1; ADGOD_SEL_ROOT_REAL=$ADGOD_REAL; }; "
-            + "adgod_selection_safe() { adgod_f=$1; adgod_root=$2; adgod_link=$3; case \"$adgod_f\" in \"$adgod_root\"/*) ;; *) return 1;; esac; adgod_selection_root_real \"$adgod_root\" || return 1; adgod_expected=\"$ADGOD_REAL/${adgod_f#\"$adgod_root\"/}\"; if [ \"$adgod_link\" = 1 ]; then adgod_selection_realpath \"${adgod_f%/*}\" || return 1; [ \"$ADGOD_REAL\" = \"${adgod_expected%/*}\" ]; else adgod_selection_realpath \"$adgod_f\" || return 1; [ \"$ADGOD_REAL\" = \"$adgod_expected\" ]; fi; }; ";
+            + "adgod_selection_parent_real() { if [ \"$ADGOD_SEL_PARENT_KEY\" = \"$1\" ]; then ADGOD_REAL=$ADGOD_SEL_PARENT_REAL; return 0; fi; "
+            + "adgod_selection_realpath \"$1\" || return 1; ADGOD_SEL_PARENT_KEY=$1; ADGOD_SEL_PARENT_REAL=$ADGOD_REAL; }; "
+            + "adgod_selection_safe() { adgod_f=$1; adgod_root=$2; adgod_link=$3; case \"$adgod_f\" in \"$adgod_root\"/*) ;; *) return 1;; esac; adgod_selection_root_real \"$adgod_root\" || return 1; adgod_expected=\"$ADGOD_REAL/${adgod_f#\"$adgod_root\"/}\"; adgod_selection_parent_real \"${adgod_f%/*}\" || return 1; [ \"$ADGOD_REAL\" = \"${adgod_expected%/*}\" ]; }; ";
     }
 
     /** 规则根必须在扫描和删除两端相同；拒绝路径别名、目录根和回收站。 */
@@ -1768,8 +1772,12 @@ public final class Cleaner {
         sb.append("trap 'rm -rf \"$ADGOD_SELECTION_DIR\"' EXIT; trap 'exit 1' HUP INT TERM; ");
         sb.append("if ( ").append(scanListScript(c, id)).append(" ) > \"$ADGOD_SELECTION_DIR/current\"; then :; else echo '候选复验失败，未处理文件' >&2; exit 1; fi; ");
         sb.append("grep -Fxq 'ADGOD_SCAN_DONE' \"$ADGOD_SELECTION_DIR/current\" || { echo '候选复验不完整' >&2; exit 1; }; ");
-        sb.append("awk -F'\\t' '$1==\"ADGOD_ITEM_B64\" && NF==3 {print $3}' \"$ADGOD_SELECTION_DIR/current\" > \"$ADGOD_SELECTION_DIR/allowed\" || exit 1; ");
-        sb.append("ADGOD_ALLOWED=$(cat \"$ADGOD_SELECTION_DIR/allowed\" 2>/dev/null); ADGOD_ALLOWED=\"$ADGOD_LF$ADGOD_ALLOWED$ADGOD_LF\"; ");
+        // 用 shell 参数展开提取候选清单里的 Base64 路径，省掉每轮 awk + cat 两个子进程。
+        sb.append("ADGOD_ALLOWED=''; while IFS= read -r adgod_l; do ");
+        sb.append("case \"$adgod_l\" in ADGOD_ITEM_B64\"$ADGOD_TAB\"*\"$ADGOD_TAB\"*) ");
+        sb.append("adgod_r=${adgod_l#*\"$ADGOD_TAB\"}; adgod_e=${adgod_r#*\"$ADGOD_TAB\"}; ");
+        sb.append("case \"$adgod_e\" in *\"$ADGOD_TAB\"*) ;; *) ADGOD_ALLOWED=\"$ADGOD_ALLOWED$ADGOD_LF$adgod_e\";; esac;; esac; ");
+        sb.append("done < \"$ADGOD_SELECTION_DIR/current\"; ADGOD_ALLOWED=\"$ADGOD_ALLOWED$ADGOD_LF\"; ");
         sb.append("adgod_allowed() { case \"$ADGOD_ALLOWED\" in *\"$ADGOD_LF$1$ADGOD_LF\"*) return 0;; *) return 1;; esac; }; ");
         sb.append("n=0; b=0; i=0; adgod_selection_failed=0; ");
         if (trash) sb.append("adgod_stamp=$(date +%Y%m%d%H%M%S); adgod_lock_index || { echo '回收站索引加锁失败' >&2; exit 1; }; ");

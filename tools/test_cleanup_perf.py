@@ -1276,7 +1276,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         note = download / "note.txt"
         note.write_bytes(b"not an apk")
         device_paths = [f"/storage/emulated/0/Download/{p.name}" for p in selected + [note]]
-        bindir, log = self.wrappers("grep")
+        bindir, log = self.wrappers("grep", "awk", "cat")
         script = self.export("delete", "apkclean", *device_paths)
         script = self.sandbox(script)
         for dev in device_paths:
@@ -1292,9 +1292,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("跳过不再匹配或越界的候选", result.stderr)
         calls = log.read_text().splitlines() if log.exists() else []
         # Only the one-shot scan-complete marker check uses grep; selected-path
-        # allowed membership is matched in shell memory.
+        # allowed membership is matched in shell memory without awk/cat.
         self.assertEqual(len(calls), 1, calls)
         self.assertIn("ADGOD_SCAN_DONE", calls[0])
+        self.assertFalse(any(l.startswith("awk ") for l in calls), calls)
+        self.assertFalse(any(l.startswith("cat ") for l in calls), calls)
 
     def test_delete_selected_caches_root_realpath(self):
         download = self.sd / "Download"
@@ -1318,8 +1320,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         for p in selected:
             self.assertFalse(p.exists())
         readlinks = [l for l in log.read_text().splitlines() if l.startswith("readlink ")]
-        # One realpath per selected file + cached root realpath (old: 2 per file).
-        self.assertLessEqual(len(readlinks), 20 + 5, len(readlinks))
+        # Root and shared parent directory realpaths are cached: not one per file.
+        self.assertLessEqual(len(readlinks), 5, readlinks)
 
     def test_apptop_reports_both_data_roots(self):
         inner = self.data / "data" / "com.alpha.app"

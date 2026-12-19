@@ -3539,3 +3539,22 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_dbvacuum_combines_checkpoint_and_vacuum_in_one_sqlite_call CleanupPerfTest.test_dbvacuum_worker_aggregates_released_bytes_and_skips_bad_db`：2 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 59、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android sqlite3/toybox xargs 并行验证。
+
+## 第 133 轮（2026-12-19）— 主题 A：勾选删除去子进程与父目录 realpath 缓存
+
+### 改动
+
+1. **`deleteSelectedScript` 用 shell 参数展开替代 `awk` + `cat` 提取候选白名单**
+   - 原先每轮先把 `current` 交给 `awk` 过滤 `ADGOD_ITEM_B64` 行写 `allowed`，再 `cat` 读回 shell；现改为一次 shell `while read` 循环，用参数展开拆字段并跳过含多余 TAB 的行，构造 `ADGOD_ALLOWED` 查找串。候选清单非空/空、3 字段校验口径等价。
+2. **`selectionPathGuard` 增加父目录 realpath 缓存**
+   - 原先每个勾选文件都执行一次 `readlink -f` 校验完整真实路径；调用方已用 `[ ! -L "$f" ]` 排除最终项是链接，因此非链接文件与链接项目都只校验父目录 realpath。
+   - 新增 `adgod_selection_parent_real` 按父目录路径缓存结果（与 root realpath 缓存分开），同目录批量勾选只解析一次；缓存只在不成功时不写入，路径越界/链接父目录仍被拒绝。
+3. **回归测试**
+   - `tools/test_cleanup_perf.py` 的 `test_delete_selected_checks_allowed_in_shell_without_per_path_grep` 包装 `awk`/`cat` 并断言零调用；`test_delete_selected_caches_root_realpath` 断言 20 个同目录文件 readlink 调用 ≤5 次。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_delete_selected_checks_allowed_in_shell_without_per_path_grep CleanupPerfTest.test_delete_selected_caches_root_realpath`：2 项通过。
+- `tools/test_security_safety.py` 9 项、`tools/test_core_logic.py` 32 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 59、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android readlink/shell 参数展开兼容性验证。
