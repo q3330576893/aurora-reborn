@@ -1304,12 +1304,18 @@ public final class Cleaner {
     private static boolean androidDataCacheCovered(String p) {
         String base = SD + "/Android/data/";
         if (!p.startsWith(base)) return false;
-        String rel = p.substring(base.length());
-        int slash = rel.indexOf('/');
-        if (slash <= 0) return false;
-        String rest = rel.substring(slash + 1);
-        return rest.equals("cache") || rest.startsWith("cache/")
-                || rest.equals("files/cache") || rest.startsWith("files/cache/");
+        int slash = p.indexOf('/', base.length());
+        if (slash <= base.length()) return false;
+        int restStart = slash + 1;
+        if (p.regionMatches(restStart, "cache", 0, 5)) {
+            int after = restStart + 5;
+            return after == p.length() || p.charAt(after) == '/';
+        }
+        if (p.regionMatches(restStart, "files/cache", 0, 11)) {
+            int after = restStart + 11;
+            return after == p.length() || p.charAt(after) == '/';
+        }
+        return false;
     }
 
     private static boolean safeGlobPath(String p) {
