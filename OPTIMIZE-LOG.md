@@ -7213,3 +7213,13 @@
 ### 验证
 
 - `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 280 轮（2026-12-19）— 主题 E：Android/data 缓存根判定避免子串
+
+### 改动
+
+- `Cleaner.isAndroidDataCacheRoot`：用偏移与 `startsWith(prefix, offset)` 判定，避免 `substring`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。

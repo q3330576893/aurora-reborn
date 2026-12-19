@@ -1220,12 +1220,15 @@ public final class Cleaner {
     private static boolean isAndroidDataCacheRoot(String p) {
         String prefix = SD + "/Android/data/";
         if (!p.startsWith(prefix)) return false;
-        String rel = p.substring(prefix.length());
-        int slash = rel.indexOf('/');
-        if (slash <= 0) return false;
-        String rest = rel.substring(slash + 1);
-        return "cache".equals(rest) || rest.startsWith("cache/")
-                || "files/cache".equals(rest) || rest.startsWith("files/cache/");
+        int relStart = prefix.length();
+        int slash = p.indexOf('/', relStart);
+        if (slash <= relStart) return false;
+        int restStart = slash + 1;
+        int restLen = p.length() - restStart;
+        return (restLen == 5 && p.startsWith("cache", restStart))
+                || (restLen >= 6 && p.startsWith("cache/", restStart))
+                || (restLen == 11 && p.startsWith("files/cache", restStart))
+                || (restLen >= 12 && p.startsWith("files/cache/", restStart));
     }
 
     private static int firstWildcard(String s) {
