@@ -2174,6 +2174,45 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_round206_trash_empty_invokes_du_directly_without_sh_wrapper(self):
+        import shlex
+        import shutil
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        records = []
+        total = 0
+        for i in range(5):
+            dest = trash / f"obj{i}"
+            dest.write_bytes(b"y" * (i + 2))
+            total += i + 2
+            records.append(record(dest, self.sd / f"orig{i}.txt"))
+        index.write_text("".join(records), encoding="utf-8")
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        log = self.root / "calls.log"
+        for tool in ("du", "sh", "rm"):
+            real = shutil.which(tool)
+            wrapper = bindir / tool
+            wrapper.write_text("#!/bin/sh\n"
+                               f"printf '{tool} %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+                               f"exec {shlex.quote(real)} \"$@\"\n")
+            wrapper.chmod(0o755)
+        script = self.sandbox(self.java("trashempty"))
+        self.assertIn('xargs -0 -n 64 du -sb < "$adgod_pw.d" > "$adgod_pw.s"', script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=5|{total}", result.stdout)
+        self.assertEqual(list(trash.iterdir()), [])
+        self.assertEqual(index.read_text(encoding="utf-8"), "")
+        lines = log.read_text().splitlines()
+        du_calls = [l for l in lines if l.startswith("du ")]
+        self.assertEqual(len(du_calls), 1, du_calls)
+        self.assertEqual(len([l for l in lines if l.startswith("sh ")]), 0, lines)
+        self.assertEqual(len([l for l in lines if l.startswith("rm -rf -- ")]), 1, lines)
+
+
     # ------------------------------------------------ round 171 pure-shell base64 decoder
 
     def test_round171_pure_shell_base64_decoder_byte_matrix(self):

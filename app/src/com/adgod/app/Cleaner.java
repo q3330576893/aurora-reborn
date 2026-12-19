@@ -843,14 +843,16 @@ public final class Cleaner {
             + "    done < \"$ADGOD_INDEX_FILE\"\n"
             + "    if [ \"$adgod_purge\" = 1 ] && [ -s \"$adgod_pw.m\" ]; then\n"
             + "        adgod_pn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_pn=$((adgod_pn+1)); done < \"$adgod_pw.m\"; case \"$adgod_pn\" in ''|*[!0-9]*) adgod_pn=0;; esac\n"
-            + "        xargs -0 -n 64 sh -c " + q(purgeSizeWorker()) + " sh \"$adgod_pw\" < \"$adgod_pw.d\" > \"$adgod_pw.s\" 2>/dev/null\n"
+            + "        xargs -0 -n 64 du -sb < \"$adgod_pw.d\" > \"$adgod_pw.s\" 2>/dev/null\n"
             + "        adgod_psn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_psn=$((adgod_psn+1)); done < \"$adgod_pw.s\"; case \"$adgod_psn\" in ''|*[!0-9]*) adgod_psn=0;; esac\n"
+            + "        if [ \"$adgod_psn\" != \"$adgod_pn\" ]; then xargs -0 -n 64 sh -c " + q(purgeSizeWorker()) + " sh < \"$adgod_pw.d\" > \"$adgod_pw.s\" 2>/dev/null; "
+            + "adgod_psn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_psn=$((adgod_psn+1)); done < \"$adgod_pw.s\"; case \"$adgod_psn\" in ''|*[!0-9]*) adgod_psn=0;; esac; fi\n"
             + "        adgod_prc=0\n"
             + "        xargs -0 -n 64 rm -rf -- < \"$adgod_pw.d\" 2>/dev/null || adgod_prc=1\n"
             + "        if [ \"$adgod_prc\" = 0 ] && [ \"$adgod_psn\" = \"$adgod_pn\" ]; then\n"
             + "            exec 3< \"$adgod_pw.s\"\n"
             + "            while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do\n"
-            + "                adgod_sz=''; IFS= read -r adgod_sz <&3 || adgod_sz=0\n"
+            + "                adgod_sz=''; IFS= read -r adgod_sz <&3 || adgod_sz=0; adgod_sz=${adgod_sz%%[!0-9]*}\n"
             + "                case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac\n"
             + "                adgod_name=${adgod_pl#*\"$ADGOD_TAB\"}\n"
             + "                n=$((n+1)); b=$((b+adgod_sz)); echo \"已永久删除 $adgod_name\"\n"
@@ -861,7 +863,7 @@ public final class Cleaner {
             + "            adgod_mline=''; IFS= read -r adgod_mline <&4 || adgod_mline=''\n"
             + "            adgod_rline=''; IFS= read -r adgod_rline <&5 || adgod_rline=''\n"
             + "            while [ -n \"$adgod_mline\" ]; do\n"
-            + "                adgod_sz=''; IFS= read -r adgod_sz <&3 || adgod_sz=0\n"
+            + "                adgod_sz=''; IFS= read -r adgod_sz <&3 || adgod_sz=0; adgod_sz=${adgod_sz%%[!0-9]*}\n"
             + "                case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac\n"
             + "                adgod_d64=${adgod_mline%%\"$ADGOD_TAB\"*}; adgod_name=${adgod_mline#*\"$ADGOD_TAB\"}\n"
             + "                adgod_ok=0\n"
@@ -1689,17 +1691,10 @@ public final class Cleaner {
             + "END{printf \"STAT=%d|%d\\n\", n, b}' \"$T/top\"; rm -rf \"$T\"";
     }
 
-    /** 回收站永久删除的大小批处理：每批 32 项一次 du -sb，行数不对齐则逐项回退；每项固定输出一行数字（失败为 0）。 */
+    /** 回收站永久删除大小回退：总量行数不对齐时逐项 du -sb，每项固定输出一行数字（失败为 0）。 */
     private static String purgeSizeWorker() {
-        return "adgod_tmp=$1; shift; adgod_n=$#; adgod_ok=0; "
-            + "if [ \"$adgod_n\" -gt 0 ]; then du -sb \"$@\" > \"$adgod_tmp.b\" 2>/dev/null; "
-            + "adgod_lines=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_lines=$((adgod_lines+1)); done < \"$adgod_tmp.b\"; "
-            + "case \"$adgod_lines\" in ''|*[!0-9]*) adgod_lines=0;; esac; [ \"$adgod_lines\" = \"$adgod_n\" ] && adgod_ok=1; fi; "
-            + "if [ \"$adgod_ok\" = 1 ]; then while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_sz=${adgod_ln%%[!0-9]*}; "
-            + "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; printf '%s\\n' \"$adgod_sz\"; done < \"$adgod_tmp.b\"; "
-            + "else for adgod_dd in \"$@\"; do adgod_u=$(du -sb \"$adgod_dd\" 2>/dev/null); adgod_sz=${adgod_u%%[!0-9]*}; "
-            + "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; printf '%s\\n' \"$adgod_sz\"; done; fi; "
-            + "rm -f \"$adgod_tmp.b\" 2>/dev/null; ";
+        return "for adgod_dd in \"$@\"; do adgod_u=$(du -sb \"$adgod_dd\" 2>/dev/null); adgod_sz=${adgod_u%%[!0-9]*}; "
+            + "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; printf '%s\\n' \"$adgod_sz\"; done; ";
     }
 
     /** 残留报告大小批处理：每批 32 项一次 du -sk（30s 上限），行数对齐失败则逐项 timeout 10 du；每项输出一行，'?' 表未知。 */

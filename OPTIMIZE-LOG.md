@@ -5520,3 +5520,26 @@
 ### 后续
 
 - 第 206 轮候选：`trashListScript` 索引扫描/输出或 `trashEmptyScript` 索引消费、`MainActivity` 格式化热路径、其他批处理去壳。
+
+## 第 206 轮（2026-12-19）— 主题 Cleaner：回收站永久删除直接 xargs du，去掉 sh 外壳与临时文件
+
+### 调研
+
+- 子代理不可用（沿用当日配额/超时探测结论），主代理完成。
+- `adgod_consume_index` 删除批处理用 `xargs -0 -n 64 sh -c purgeSizeWorker sh "$adgod_pw" < "$adgod_pw.d"`：每个 worker 建临时文件、写 du 输出、两次读文件循环并删除，与第205轮 trashList 同构；正常路径可改为直接 `xargs -0 -n 64 du -sb`。
+
+### 改动
+
+- `Cleaner.java`：
+  - `adgod_consume_index` 删除分支正常路径改为 `xargs -0 -n 64 du -sb < "$adgod_pw.d" > "$adgod_pw.s"`；统计总行数并与 `purge.m` 记录数比较，只有不一致时才调用 `purgeSizeWorker()` 逐项 `du -sb` 回退并重新计数。
+  - `purgeSizeWorker()` 精简为逐项 du 回退（不再批量重试、不建临时文件）；成功/失败分支读取大小行时统一提取前导数字，兼容 du 的 `大小<TAB>路径` 与回退纯数字输出。
+- 测试 `tools/test_core_logic.py` 新增 round206：静态断言直接 xargs du 行；5 个回收站对象清空，断言仅 1 次 du、0 次 sh 调用、1 次批量 rm -rf、`STAT=5|总字节` 且索引为空。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（core_logic 52、cleanup_perf 117、ui_details 97、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 207 轮候选：`corpseScan` 大小批处理去壳、`trashListScript` 索引解析热路径、或 `MainActivity` 文本格式化。
