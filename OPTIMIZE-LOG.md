@@ -3521,3 +3521,21 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_dupscan_selection_single_awk_pass_and_special_names CleanupPerfTest.test_dupscan_report_single_awk_pass`：2 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 58、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android toybox 多文件 `sort` 验证。
+
+## 第 132 轮（2026-12-19）— 主题 A：数据库瘦身多库并行
+
+### 改动
+
+1. **`dbVacuum` 执行分支改为 `xargs -P 4` 并行 worker**
+   - 原先对 `/data/data/*/databases/*.db` 逐库串行执行 integrity_check、stat、VACUUM、chown、stat，库多时耗时线性累加。
+   - 改为 `find /data/data -maxdepth 3 -type f -name '*.db' -print0` 收集候选，再 `xargs -0 -n 32 $adgod_db_par sh -c ...` 每批 32 个库并行（最多 4 个 worker，不支持 `-P` 时自动退串行）。
+   - worker 内保持原有语义：跳过自身包、integrity_check 非 ok 跳过并输出原提示、VACUUM 前 stat 大小与属主、成功后 chown、VACUUM 后 stat；每个库输出 `1 释放字节`，最后用 `adgod_sum` 汇总 `STAT=n|b`。跳过提示仍按原有文案输出（并行下顺序不固定）。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 的 `test_dbvacuum_combines_checkpoint_and_vacuum_in_one_sqlite_call` 包装 `xargs` 并断言请求 `-P 4`，stat 断言改为按数量/格式校验（并行下前后 stat 可能交错）。
+   - 新增 `test_dbvacuum_worker_aggregates_released_bytes_and_skips_bad_db`：3 个库中 1 个校验失败，断言只 VACUUM 2 个、输出跳过提示、`VACUUM 2 个数据库，释放 600 字节`、`STAT=2|600`。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_dbvacuum_combines_checkpoint_and_vacuum_in_one_sqlite_call CleanupPerfTest.test_dbvacuum_worker_aggregates_released_bytes_and_skips_bad_db`：2 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 59、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android sqlite3/toybox xargs 并行验证。

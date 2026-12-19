@@ -1162,7 +1162,7 @@ class CleanupPerfTest(CleanerSandboxTest):
             d = dbs / f"com.app{i}" / "databases"
             d.mkdir(parents=True)
             (d / "main.db").write_bytes(b"db" * 10)
-        bindir, log = self.wrappers("sqlite3", "stat", "head")
+        bindir, log = self.wrappers("sqlite3", "stat", "head", "xargs")
         sqlite3 = bindir / "sqlite3"
         sqlite3.write_text(
             "#!/bin/sh\n"
@@ -1180,13 +1180,56 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(calls), 4, calls)
         combined = [l for l in calls if "wal_checkpoint(TRUNCATE); VACUUM;" in l]
         self.assertEqual(len(combined), 2, calls)
-        stat_calls = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
+        all_calls = log.read_text().splitlines()
+        stat_calls = [l for l in all_calls if l.startswith("stat ")]
         # Per DB: one combined size+owner stat before VACUUM + one size stat after (old 3).
+        # Workers run in parallel, so only count the two combined pre-VACUUM stats.
         self.assertEqual(len(stat_calls), 4, stat_calls)
-        self.assertTrue(all("%s %u:%g" in l for l in stat_calls[::2]), stat_calls)
+        combined_stats = [l for l in stat_calls if "%s %u:%g" in l]
+        self.assertEqual(len(combined_stats), 2, stat_calls)
+        # Parallel workers are requested (or xargs falls back to serial automatically).
+        self.assertTrue(any(l.startswith("xargs -0 -n 32 -P 4 sh -c ") for l in all_calls), all_calls)
         # integrity_check output is compared as a whole; no extra head subprocess per DB.
-        head_calls = [l for l in log.read_text().splitlines() if l.startswith("head ")]
+        head_calls = [l for l in all_calls if l.startswith("head ")]
         self.assertEqual(head_calls, [])
+
+    def test_dbvacuum_worker_aggregates_released_bytes_and_skips_bad_db(self):
+        dbs = self.data / "data"
+        for pkg in ("com.shrink", "com.same", "com.bad"):
+            d = dbs / pkg / "databases"
+            d.mkdir(parents=True)
+            (d / "main.db").write_bytes(b"db")
+        bindir, log = self.wrappers("sqlite3", "stat", "xargs")
+        sqlite3 = bindir / "sqlite3"
+        sqlite3.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"sqlite3 $2 $1\" >> '{log}'\n"
+            "case \"$2\" in\n"
+            "  *integrity_check*) case \"$1\" in *com.bad*) echo corrupt;; *) echo ok;; esac;;\n"
+            "esac\n"
+            "exit 0\n"
+        )
+        sqlite3.chmod(0o755)
+        stat = bindir / "stat"
+        stat.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"stat $*\" >> '{log}'\n"
+            "fmt=$2; p=$3\n"
+            "case \"$fmt\" in *%u*) case \"$p\" in *com.shrink*) echo '1000 0:0';; *) echo '500 0:0';; esac;;\n"
+            "*) case \"$p\" in *com.shrink*) echo 400;; *) echo 500;; esac;; esac\n"
+        )
+        stat.chmod(0o755)
+        log.write_text("")
+        result = self.run_script(self.export("script", "dbvacuum"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("VACUUM 2 个数据库，释放 600 字节", result.stdout)
+        self.assertIn("STAT=2|600", result.stdout)
+        self.assertIn("跳过(校验失败)", result.stdout)
+        self.assertIn("com.bad", result.stdout)
+        calls = log.read_text().splitlines()
+        vacuumed = [l for l in calls if l.startswith("sqlite3 ") and "wal_checkpoint(TRUNCATE); VACUUM;" in l]
+        self.assertEqual(len(vacuumed), 2, calls)
+        self.assertFalse(any("com.bad" in l for l in vacuumed), vacuumed)
 
     def test_sjk_batches_sqlite_workers_and_avoids_tr_trim(self):
         for i in range(3):
