@@ -3137,3 +3137,26 @@
 - `python3 tools/test_cleanup_perf.py`：**48 项通过**。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 48、`test_ui_details` 76、`test_core_logic` 32、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 10、`test_code_quality` 7、`test_size_startup` 3、`test_module_installer` 7，`test_glass_render` ALL PASS。
 - `git diff --check` 通过。未做真机 Android toybox `du -sb` 多参数输出顺序与大量对象验证。
+
+## 第 112 轮（2026-12-19）— 主题 B/D：行底板与焦点描边改用 drawWithCache 缓存绘制对象
+
+### 改动
+
+1. **`rowSurface` 与 `StaticRow` 焦点描边从 `drawBehind` 改为 `drawWithCache`**
+   - 原先每次重绘（包括勾选行 CheckSpring 动画的每一帧）都会重新创建 `CornerRadius`、`Stroke`、`Color.White.copy(...)` 等对象；静态行每次重绘也重复分配。
+   - `rowSurface` 两个分支（普通行与勾选行）以及 `StaticRow` 的焦点描边改为 `drawWithCache { ... onDrawBehind { ... } }`：圆角、描边、基础填充色与聚焦描边参数在缓存阶段创建并复用，绘制阶段只读取状态（`progress.value`、`focused`）并调用 `drawRoundRect`；颜色、透明度、动画规格与绘制顺序不变。
+   - 未改动布局、尺寸、语义或交互行为。
+2. **回归测试**
+   - 更新 `tools/test_ui_details.py` 第 17、80 轮静态断言以匹配缓存写法（仍校验颜色、透明度、`p > 0.001f`、CheckSpring、焦点 inset/颜色/描边）。
+   - 新增 `test_round112_row_surfaces_cache_paint_objects_outside_draw`：断言 `rowSurface`/`StaticRow` 不再使用 `drawBehind`，缓存对象在 `onDrawBehind` 之前创建，`progress.value` 只在绘制阶段读取。
+
+### 验证结果
+
+- `python3 tools/test_ui_details.py`：**77 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 10、`test_cleanup_perf` 48、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12。
+- `git diff --check` 通过。本环境需把宿主机 JDK 17 加入 PATH 才能运行 javac 相关测试。
+- 未构建 APK、未在真机/模拟器查看渲染效果；本轮只做静态与数值/逻辑回归，不把静态检查当作真机性能提升证据。
+
+### 后续
+
+- 按轮换进入主题 B：玻璃 GPU 渲染，先审查底栏/页面 backdrop 录制层与 `recordingCanvasModifier` padding 是否有可验证的收紧空间。

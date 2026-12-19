@@ -623,13 +623,14 @@ class UiDetailsTest(unittest.TestCase):
         self.assertNotIn(".background(Color.White.copy(alpha = 0.07f)", row)
         surface = extract_fun_body(main, "rowSurface", marker="private fun Modifier.")
         self.assertIn("if (highlighted == null)", surface)
-        self.assertIn("return drawBehind {", surface)
+        self.assertIn("return drawWithCache {", surface)
         self.assertIn("animationSpec = if (reduceMotion) snap() else CheckSpring", surface)
         self.assertIn("val progress = animateFloatAsState(", surface)
         self.assertIn("val p = progress.value.coerceIn(0f, 1f)", surface)
         self.assertIn("drawRoundRect(color = Gold.copy(alpha = 0.11f * p), cornerRadius = radius)", surface)
         self.assertIn("color = Color.White.copy(alpha = 0.13f + 0.09f * p)", surface)
-        self.assertIn("style = Stroke(width = 1.dp.toPx())", surface)
+        self.assertIn("val stroke = Stroke(width = 1.dp.toPx())", surface)
+        self.assertIn("style = stroke", surface)
         self.assertIn("mochiReduceMotion()", surface)
 
         # 2) 玻璃进度条：drawWithCache 缓存 track/fill brush，进度只写 draw 阶段。
@@ -1998,12 +1999,13 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("val interactive = onClick != null || interactionSource != null", row)
         self.assertIn("val focused = if (interactive) source.collectIsFocusedAsState().value else false", row)
         self.assertIn(".rowSurface(highlighted)", row)
-        focus = extract_kotlin_block(row, ".drawBehind {")
+        focus = extract_kotlin_block(row, ".drawWithCache {")
         self.assertIn("if (focused)", focus)
         self.assertIn("color = Cyan", focus)
         self.assertIn("val inset = 1.dp.toPx()", focus)
-        self.assertIn("CornerRadius(14.dp.toPx(), 14.dp.toPx())", focus)
-        self.assertIn("style = Stroke(width = 2.dp.toPx())", focus)
+        self.assertIn("val corner = CornerRadius(14.dp.toPx(), 14.dp.toPx())", focus)
+        self.assertIn("val stroke = Stroke(width = 2.dp.toPx())", focus)
+        self.assertIn("style = stroke", focus)
         self.assertLess(row.index(".rowSurface(highlighted)"), row.index(focus))
         self.assertLess(row.index(focus), row.index(".padding(horizontal = 12.dp"))
         self.assertEqual(row.count("Modifier.clickable("), 1)
@@ -2350,6 +2352,31 @@ class UiDetailsTest(unittest.TestCase):
             self.assertIn("一键清理任务开关缺行等于 1", result.stdout)
             self.assertIn("定时任务/通知/回收站等开关必须显式写 1", result.stdout)
             self.assertIn("安装包清理与日志文件清理需先扫描逐项勾选", result.stdout)
+
+    def test_round112_row_surfaces_cache_paint_objects_outside_draw(self):
+        main = MAIN.read_text()
+        surface = extract_fun_body(main, "rowSurface", marker="private fun Modifier.")
+        self.assertNotIn("drawBehind {", surface)
+        self.assertEqual(surface.count("drawWithCache {"), 2)
+        self.assertEqual(surface.count("onDrawBehind {"), 2)
+        # 描边、圆角与填充色在读入缓存阶段创建，绘制阶段只读状态。
+        self.assertEqual(surface.count("val radius = CornerRadius(14.dp.toPx(), 14.dp.toPx())"), 2)
+        self.assertEqual(surface.count("val stroke = Stroke(width = 1.dp.toPx())"), 2)
+        self.assertEqual(surface.count("val fill = Color.White.copy(alpha = 0.07f)"), 2)
+        # 勾选进度只在 onDrawBehind 中读取，避免整个修饰符重建。
+        cache_tail = surface[surface.index("return drawWithCache {"):]
+        self.assertLess(cache_tail.index("val stroke = Stroke(width = 1.dp.toPx())"),
+                        cache_tail.index("val p = progress.value.coerceIn(0f, 1f)"))
+        self.assertNotIn("val p = progress.value", cache_tail[:cache_tail.index("onDrawBehind {")])
+
+        row = extract_fun_body(main, "StaticRow", marker="private fun ")
+        self.assertNotIn(".drawBehind {", row)
+        focus = extract_kotlin_block(row, ".drawWithCache {")
+        self.assertLess(focus.index("val stroke = Stroke(width = 2.dp.toPx())"),
+                        focus.index("onDrawBehind {"))
+        self.assertLess(focus.index("val corner = CornerRadius(14.dp.toPx(), 14.dp.toPx())"),
+                        focus.index("onDrawBehind {"))
+        self.assertLess(focus.index("onDrawBehind {"), focus.index("if (focused)"))
 
 
 if __name__ == "__main__":

@@ -2747,14 +2747,15 @@ private fun StaticListDialog(
 @Composable
 private fun Modifier.rowSurface(highlighted: Boolean?): Modifier {
     if (highlighted == null) {
-        return drawBehind {
+        return drawWithCache {
             val radius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
-            drawRoundRect(color = Color.White.copy(alpha = 0.07f), cornerRadius = radius)
-            drawRoundRect(
-                color = Color.White.copy(alpha = 0.13f),
-                cornerRadius = radius,
-                style = Stroke(width = 1.dp.toPx()),
-            )
+            val stroke = Stroke(width = 1.dp.toPx())
+            val fill = Color.White.copy(alpha = 0.07f)
+            val rim = Color.White.copy(alpha = 0.13f)
+            onDrawBehind {
+                drawRoundRect(color = fill, cornerRadius = radius)
+                drawRoundRect(color = rim, cornerRadius = radius, style = stroke)
+            }
         }
     }
     val reduceMotion = mochiReduceMotion()
@@ -2763,18 +2764,22 @@ private fun Modifier.rowSurface(highlighted: Boolean?): Modifier {
         animationSpec = if (reduceMotion) snap() else CheckSpring,
         label = "rowSurface",
     )
-    return drawBehind {
+    return drawWithCache {
         val radius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
-        val p = progress.value.coerceIn(0f, 1f)
-        drawRoundRect(color = Color.White.copy(alpha = 0.07f), cornerRadius = radius)
-        if (p > 0.001f) {
-            drawRoundRect(color = Gold.copy(alpha = 0.11f * p), cornerRadius = radius)
+        val stroke = Stroke(width = 1.dp.toPx())
+        val fill = Color.White.copy(alpha = 0.07f)
+        onDrawBehind {
+            val p = progress.value.coerceIn(0f, 1f)
+            drawRoundRect(color = fill, cornerRadius = radius)
+            if (p > 0.001f) {
+                drawRoundRect(color = Gold.copy(alpha = 0.11f * p), cornerRadius = radius)
+            }
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.13f + 0.09f * p),
+                cornerRadius = radius,
+                style = stroke,
+            )
         }
-        drawRoundRect(
-            color = Color.White.copy(alpha = 0.13f + 0.09f * p),
-            cornerRadius = radius,
-            style = Stroke(width = 1.dp.toPx()),
-        )
     }
 }
 
@@ -2801,17 +2806,21 @@ private fun StaticRow(
             .then(if (onClick != null || interactionSource != null)
                 Modifier.pressRebound(source, depth = 0.015f) else Modifier)
             .rowSurface(highlighted)
-            .drawBehind {
-                if (focused) {
-                    val inset = 1.dp.toPx()
-                    drawRoundRect(
-                        color = Cyan,
-                        topLeft = Offset(inset, inset),
-                        size = Size((size.width - 2 * inset).coerceAtLeast(0f),
-                            (size.height - 2 * inset).coerceAtLeast(0f)),
-                        cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
-                        style = Stroke(width = 2.dp.toPx()),
-                    )
+            .drawWithCache {
+                val stroke = Stroke(width = 2.dp.toPx())
+                val corner = CornerRadius(14.dp.toPx(), 14.dp.toPx())
+                onDrawBehind {
+                    if (focused) {
+                        val inset = 1.dp.toPx()
+                        drawRoundRect(
+                            color = Cyan,
+                            topLeft = Offset(inset, inset),
+                            size = Size((size.width - 2 * inset).coerceAtLeast(0f),
+                                (size.height - 2 * inset).coerceAtLeast(0f)),
+                            cornerRadius = corner,
+                            style = stroke,
+                        )
+                    }
                 }
             }
             .then(if (onClick == null) Modifier else Modifier.clickable(
