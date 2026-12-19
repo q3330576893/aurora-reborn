@@ -1682,13 +1682,12 @@ public final class Cleaner {
         String findArgs = "'" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*'";
         return head("大文件分析 TOP100（只报告）") + tmpInit()
             + collectSizes(findArgs, "$T/sized")
-            + "sort -rn \"$T/sized\" | head -n 100 > \"$T/top\"; "
-            + "awk -F'\\t' '{mb=$1/1048576; tag=\"其他\"; "
+            + "sort -rn \"$T/sized\" | awk -F'\\t' 'NR>100{exit} {mb=$1/1048576; tag=\"其他\"; "
             + "if($2 ~ /\\.(mp4|mkv|mov|avi|webm)$/) tag=\"视频\"; "
             + "else if($2 ~ /\\.(apk|apks|xapk)$/) tag=\"安装包\"; "
             + "else if($2 ~ /\\.(zip|rar|7z|tar|gz)$/) tag=\"压缩包\"; "
             + "printf \"%s%.1fMB [%s] %s\\n\", (mb>100?\"★\":\" \"), mb, tag, $2; n++; b+=$1} "
-            + "END{printf \"STAT=%d|%d\\n\", n, b}' \"$T/top\"; rm -rf \"$T\"";
+            + "END{printf \"STAT=%d|%d\\n\", n, b}'; rm -rf \"$T\"";
     }
 
     /** 回收站永久删除大小回退：总量行数不对齐时逐项 du -sb，每项固定输出一行数字（失败为 0）。 */
@@ -1995,12 +1994,12 @@ public final class Cleaner {
     }
 
     private static String appTopScan() {
-        String format = "| awk '{kb=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, \"\"); printf \"%8.1f MB  %s\\n\", kb/1024, $0}'; ";
+        String format = "| awk 'NR>20{exit} {kb=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, \"\"); printf \"%8.1f MB  %s\\n\", kb/1024, $0}'; ";
         return head("应用占用排行")
             + "echo '== 内部数据 /data/data TOP20 =='; "
-            + "du -sk /data/data/* 2>/dev/null | sort -rn | head -20 " + format
+            + "du -sk /data/data/* 2>/dev/null | sort -rn " + format
             + "echo '== 外部数据 " + SD + "/Android/data TOP20 =='; "
-            + "du -sk '" + SD + "/Android/data'/* 2>/dev/null | sort -rn | head -20 " + format
+            + "du -sk '" + SD + "/Android/data'/* 2>/dev/null | sort -rn " + format
             + "echo 'STAT=0|0'";
     }
 

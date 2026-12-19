@@ -2928,5 +2928,27 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(all("VACUUM;" in l for l in combined), combined)
 
 
+    def test_round210_bigfiles_and_apptop_limit_inside_awk_without_head(self):
+        big = self.export("script", "bigfiles")
+        self.assertNotIn("head -n 100", big)
+        self.assertNotIn("$T/top", big)
+        self.assertIn("NR>100{exit}", big)
+        top = self.export("script", "apptop")
+        self.assertNotIn("head -20", top)
+        self.assertIn("NR>20{exit}", top)
+
+        bindir, log = self.wrappers("sort")
+        du = bindir / "du"
+        lines = "".join(f"printf '{i}\\t/tmp/d{i}\\n'\n" for i in range(1, 26))
+        du.write_text("#!/bin/sh\n" + lines)
+        du.chmod(0o755)
+        result = self.run_script(top, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=0|0", result.stdout)
+        self.assertEqual(result.stdout.count(" MB  /tmp/d"), 40, result.stdout)
+        self.assertIn("/tmp/d25", result.stdout)
+        self.assertNotIn("/tmp/d1\n", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

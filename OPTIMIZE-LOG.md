@@ -5612,3 +5612,26 @@
 ### 后续
 
 - 第 210 轮候选：`trashListScript` 索引解析/输出、`scanListScript` selection worker 循环、或 `thumbClean` find 批处理。
+
+## 第 210 轮（2026-12-19）— 主题 Cleaner：大文件/应用排行 TOP 截断并入 awk，去掉 head 与中间文件
+
+### 调研
+
+- 子代理沿用 round209 四路探测结论（模型暂停/额度用尽/连接超时），主代理完成。
+- `bigFiles` 先 `sort -rn | head -n 100 > "$T/top"` 再启动第二个 awk 读取 `$T/top`；`appTopScan` 两段排行各自 `sort -rn | head -20 | awk`。`head` 可并入 awk 的 `NR>N{exit}`，`bigFiles` 还可去掉中间文件写入/读取与一次 awk 进程。
+
+### 改动
+
+- `Cleaner.java`：
+  - `bigFiles` 改为 `sort -rn "$T/sized" | awk ... 'NR>100{exit} {...} END{printf "STAT=%d|%d\n", n, b}'`，不再写 `$T/top`、不再单独调用 head。
+  - `appTopScan` 的 awk 增加 `NR>20{exit}`，内部/外部两段排行均去掉 `head -20`。
+- 测试 `tools/test_cleanup_perf.py` 新增 round210：静态断言 bigfiles/apptop 无 head 与 `$T/top`、含 `NR>100{exit}`/`NR>20{exit}`；用 fake `du` 输出 25 项回归 apptop，验证两段各只输出 TOP20、共 40 行且最大项保留。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 120、core_logic 52、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 211 轮候选：`trashListScript`/`adgod_consume_index` 解码或循环热路径、`thumbClean` 内层 find、或 `MainActivity` 其他格式化。
