@@ -478,7 +478,7 @@ public final class Cleaner {
     private static String trashMoveBatchBody() {
         return "adgod_lock_index || exit 1; adgod_index_append_open || { adgod_unlock_index; exit 1; }; adgod_on=0; adgod_batch_on=0; adgod_tb=\"$ADGOD_INDEX_DIR/.work.$$.tb\"; adgod_bl='中'; if [ \"${#adgod_bl}\" = 3 ]; then ADGOD_BYTELEN=1; else ADGOD_BYTELEN=0; fi; export ADGOD_BYTELEN; if [ \"$#\" -gt 1 ] && [ \"${ADGOD_B64W:-0}\" = 1 ] && [ \"${ADGOD_BYTELEN:-0}\" = 1 ] && : > \"$adgod_tb.in\" 2>/dev/null && : > \"$adgod_tb.mk\" 2>/dev/null; then exec 7>> \"$adgod_tb.in\"; exec 8>> \"$adgod_tb.mk\"; adgod_batch_on=1; i=0; adgod_stamp=''; adgod_groups=0; for f in \"$@\"; do adgod_ok=0; for adgod_once in 1; do [ -f \"$f\" ] || continue; "
             + SKIP_CASE
-            + "adgod_ok=1; done; if [ \"$adgod_ok\" != 1 ]; then printf '0\\n' >&8 2>/dev/null || adgod_batch_on=0; [ \"$adgod_batch_on\" = 1 ] || break; continue; fi; [ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); adgod_tbd=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; adgod_tbl=${#adgod_tbd}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); adgod_groups=$((adgod_groups + (adgod_tbl + adgod_tbpad) / 3)); printf '%s%*s' \"$adgod_tbd\" \"$adgod_tbpad\" '' >&7 2>/dev/null || { adgod_batch_on=0; break; }; adgod_tbl=${#f}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); adgod_groups=$((adgod_groups + (adgod_tbl + adgod_tbpad) / 3)); printf '%s%*s' \"$f\" \"$adgod_tbpad\" '' >&7 2>/dev/null || { adgod_batch_on=0; break; }; printf '1\\n' >&8 2>/dev/null || { adgod_batch_on=0; break; }; done; exec 7>&- 8>&-; if [ \"$adgod_batch_on\" = 1 ]; then if base64 -w 4 < \"$adgod_tb.in\" > \"$adgod_tb.raw\" 2>/dev/null; then adgod_ln=0; while IFS= read -r adgod_x || [ -n \"$adgod_x\" ]; do adgod_ln=$((adgod_ln+1)); done < \"$adgod_tb.raw\"; [ \"$adgod_ln\" = \"$adgod_groups\" ] || adgod_batch_on=0; else adgod_batch_on=0; fi; fi; fi; if [ \"$adgod_batch_on\" = 1 ]; then exec 5< \"$adgod_tb.raw\"; exec 6< \"$adgod_tb.mk\"; adgod_tb_dec() { adgod_tbl=${#1}; adgod_tbg=$(( (adgod_tbl + 2) / 3 )); adgod_tbe=''; adgod_tbok=1; while [ \"$adgod_tbg\" -gt 0 ]; do IFS= read -r adgod_bg <&5 || { adgod_tbok=0; break; }; [ \"${#adgod_bg}\" = 4 ] || { adgod_tbok=0; break; }; adgod_tbe=\"$adgod_tbe$adgod_bg\"; adgod_tbg=$((adgod_tbg-1)); done; if [ \"$adgod_tbok\" = 1 ] && [ \"$adgod_tbl\" -gt 0 ]; then adgod_brem=$((adgod_tbl % 3)); if [ \"$adgod_brem\" = 1 ]; then adgod_b64_pad1 \"$adgod_tbe\"; adgod_tbout=$ADGOD_B64_PAD; elif [ \"$adgod_brem\" = 2 ]; then adgod_b64_pad2 \"$adgod_tbe\"; adgod_tbout=$ADGOD_B64_PAD; else adgod_tbout=$adgod_tbe; fi; else adgod_tbok=0; fi; }; i=0; for f in \"$@\"; do adgod_elig=''; IFS= read -r adgod_elig <&6 || adgod_elig=''; [ \"$adgod_elig\" = 1 ] || continue; i=$((i+1)); adgod_tbd=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; adgod_tb_dec \"$adgod_tbd\"; if [ \"$adgod_tbok\" = 1 ]; then adgod_db64=$adgod_tbout; fi; adgod_tb_dec \"$f\"; if [ \"$adgod_tbok\" = 1 ]; then adgod_sb64=$adgod_tbout; else adgod_tbok=0; fi; if [ \"$adgod_tbok\" = 1 ] && adgod_trash_move_locked_b64 \"$f\" \"$adgod_tbd\" \"$adgod_db64\" \"$adgod_sb64\"; then adgod_on=$((adgod_on+1)); fi; done; exec 5<&-; exec 6<&-; else adgod_stamp=''; i=0; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
+            + "adgod_ok=1; done; if [ \"$adgod_ok\" != 1 ]; then printf '0\\n' >&8 2>/dev/null || adgod_batch_on=0; [ \"$adgod_batch_on\" = 1 ] || break; continue; fi; [ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); adgod_tbd=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; adgod_tbl=${#adgod_tbd}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); adgod_groups=$((adgod_groups + (adgod_tbl + adgod_tbpad) / 3)); printf '%s%*s' \"$adgod_tbd\" \"$adgod_tbpad\" '' >&7 2>/dev/null || { adgod_batch_on=0; break; }; adgod_tbl=${#f}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); adgod_groups=$((adgod_groups + (adgod_tbl + adgod_tbpad) / 3)); printf '%s%*s' \"$f\" \"$adgod_tbpad\" '' >&7 2>/dev/null || { adgod_batch_on=0; break; }; printf '1\\n' >&8 2>/dev/null || { adgod_batch_on=0; break; }; done; exec 7>&- 8>&-; if [ \"$adgod_batch_on\" = 1 ]; then if base64 -w 4 < \"$adgod_tb.in\" > \"$adgod_tb.raw\" 2>/dev/null; then adgod_line_count \"$adgod_tb.raw\"; adgod_ln=$ADGOD_LINE_COUNT; [ \"$adgod_ln\" = \"$adgod_groups\" ] || adgod_batch_on=0; else adgod_batch_on=0; fi; fi; fi; if [ \"$adgod_batch_on\" = 1 ]; then exec 5< \"$adgod_tb.raw\"; exec 6< \"$adgod_tb.mk\"; adgod_tb_dec() { adgod_tbl=${#1}; adgod_tbg=$(( (adgod_tbl + 2) / 3 )); adgod_tbe=''; adgod_tbok=1; while [ \"$adgod_tbg\" -gt 0 ]; do IFS= read -r adgod_bg <&5 || { adgod_tbok=0; break; }; [ \"${#adgod_bg}\" = 4 ] || { adgod_tbok=0; break; }; adgod_tbe=\"$adgod_tbe$adgod_bg\"; adgod_tbg=$((adgod_tbg-1)); done; if [ \"$adgod_tbok\" = 1 ] && [ \"$adgod_tbl\" -gt 0 ]; then adgod_brem=$((adgod_tbl % 3)); if [ \"$adgod_brem\" = 1 ]; then adgod_b64_pad1 \"$adgod_tbe\"; adgod_tbout=$ADGOD_B64_PAD; elif [ \"$adgod_brem\" = 2 ]; then adgod_b64_pad2 \"$adgod_tbe\"; adgod_tbout=$ADGOD_B64_PAD; else adgod_tbout=$adgod_tbe; fi; else adgod_tbok=0; fi; }; i=0; for f in \"$@\"; do adgod_elig=''; IFS= read -r adgod_elig <&6 || adgod_elig=''; [ \"$adgod_elig\" = 1 ] || continue; i=$((i+1)); adgod_tbd=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; adgod_tb_dec \"$adgod_tbd\"; if [ \"$adgod_tbok\" = 1 ]; then adgod_db64=$adgod_tbout; fi; adgod_tb_dec \"$f\"; if [ \"$adgod_tbok\" = 1 ]; then adgod_sb64=$adgod_tbout; else adgod_tbok=0; fi; if [ \"$adgod_tbok\" = 1 ] && adgod_trash_move_locked_b64 \"$f\" \"$adgod_tbd\" \"$adgod_db64\" \"$adgod_sb64\"; then adgod_on=$((adgod_on+1)); fi; done; exec 5<&-; exec 6<&-; else adgod_stamp=''; i=0; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
             + SKIP_CASE
             + "[ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; if adgod_trash_move_locked \"$f\" \"$dest\"; then adgod_on=$((adgod_on+1)); fi; done; fi; rm -f \"$adgod_tb.in\" \"$adgod_tb.raw\" \"$adgod_tb.mk\" 2>/dev/null; if [ \"$adgod_on\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_on\"; fi; adgod_index_append_close; adgod_unlock_index";
     }
@@ -488,7 +488,7 @@ public final class Cleaner {
             ? "ADGOD_TRASH=1; ADGOD_TRASH_DIR='" + SD + "/.adgod-trash'; "
               + "mkdir -p \"$ADGOD_TRASH_DIR\" 2>/dev/null; export ADGOD_TRASH ADGOD_TRASH_DIR; "
             : "ADGOD_TRASH=0; ADGOD_TRASH_DIR=''; export ADGOD_TRASH ADGOD_TRASH_DIR; ";
-        return (trash ? "" : displayShFunction())
+        return (trash ? "" : lineCountSh() + displayShFunction())
             + "ADGOD_EST=${ADGOD_EST:-0}; ADGOD_TAG=${ADGOD_TAG:-}; " + trashInit
             + "ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; "
             + (trash ? trashShellFunctions() + "adgod_lock_index || exit 1; adgod_unlock_index; " : "")
@@ -566,8 +566,13 @@ public final class Cleaner {
      * 私有编码索引；所有操作通过 flock 串行，进程退出自动释放锁。
      * mksh 可能在执行外部命令时关闭 FD 9。shell 保留它持锁，仅为 flock 复制到 FD 1。
      */
+    /** 大列表行数统计：单个 wc -l 取代逐行 shell read 循环（生成文件均为换行结尾）。 */
+    private static String lineCountSh() {
+        return "adgod_line_count() { adgod_lc_n=$(wc -l < \"$1\" 2>/dev/null); adgod_lc_n=${adgod_lc_n##*[!0-9]}; case \"$adgod_lc_n\" in ''|*[!0-9]*) adgod_lc_n=0;; esac; ADGOD_LINE_COUNT=$adgod_lc_n; }; ";
+    }
+
     private static String trashShellFunctions() {
-        return displayShFunction()
+        return lineCountSh() + displayShFunction()
             + "ADGOD_TRASH_DIR='/storage/emulated/0/.adgod-trash'\n"
             + "ADGOD_INDEX_DIR='/data/data/com.adgod.app/files/.adgod-recycle'\n"
             + "ADGOD_SD='/storage/emulated/0'\n"
@@ -853,11 +858,11 @@ public final class Cleaner {
             + "    done < \"$ADGOD_INDEX_FILE\"\n"
             + "    if [ \"$adgod_purge\" = 1 ]; then exec 6>&- 7>&- 4>&-; fi\n"
             + "    if [ \"$adgod_purge\" = 1 ] && [ -s \"$adgod_pw.m\" ]; then\n"
-            + "        adgod_pn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_pn=$((adgod_pn+1)); done < \"$adgod_pw.m\"; case \"$adgod_pn\" in ''|*[!0-9]*) adgod_pn=0;; esac\n"
+            + "        adgod_line_count \"$adgod_pw.m\"; adgod_pn=$ADGOD_LINE_COUNT\n"
             + "        xargs -0 -n 64 du -sb < \"$adgod_pw.d\" > \"$adgod_pw.s\" 2>/dev/null\n"
-            + "        adgod_psn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_psn=$((adgod_psn+1)); done < \"$adgod_pw.s\"; case \"$adgod_psn\" in ''|*[!0-9]*) adgod_psn=0;; esac\n"
+            + "        adgod_line_count \"$adgod_pw.s\"; adgod_psn=$ADGOD_LINE_COUNT\n"
             + "        if [ \"$adgod_psn\" != \"$adgod_pn\" ]; then xargs -0 -n 64 sh -c " + q(purgeSizeWorker()) + " sh < \"$adgod_pw.d\" > \"$adgod_pw.s\" 2>/dev/null; "
-            + "adgod_psn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_psn=$((adgod_psn+1)); done < \"$adgod_pw.s\"; case \"$adgod_psn\" in ''|*[!0-9]*) adgod_psn=0;; esac; fi\n"
+            + "adgod_line_count \"$adgod_pw.s\"; adgod_psn=$ADGOD_LINE_COUNT; fi\n"
             + "        adgod_prc=0\n"
             + "        xargs -0 -n 64 rm -rf -- < \"$adgod_pw.d\" 2>/dev/null || adgod_prc=1\n"
             + "        if [ \"$adgod_prc\" = 0 ] && [ \"$adgod_psn\" = \"$adgod_pn\" ]; then\n"
@@ -1732,6 +1737,7 @@ public final class Cleaner {
     private static String corpseScan() {
         return head("疑似残留扫描（归属未确认，只报告）")
             + packageParseSh()
+            + lineCountSh()
             + "T=$(mktemp -d /data/local/tmp/.adgod-corpse.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-corpse.XXXXXX) || exit 1; "
             + "trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; "
             + "if ! pm list packages --user 0 > \"$T/packages\" 2>/dev/null || ! grep -q '^package:' \"$T/packages\"; then "
@@ -1750,18 +1756,18 @@ public final class Cleaner {
             + "case \"$installed\" in *\"|$pkg|\"*) matched=$((matched+1)); continue;; esac; "
             + "case \"$pkg\" in android|com.android.*|com.google.android.*) system=$((system+1)); continue;; esac; "
             + "printf '%s\\n' \"$d\" >&6 || exit 1; done; done; exec 6>&-; "
-            + "adgod_nf=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_nf=$((adgod_nf+1)); done < \"$T/found\"; case \"$adgod_nf\" in ''|*[!0-9]*) adgod_nf=0;; esac; "
+            + "adgod_line_count \"$T/found\"; adgod_nf=$ADGOD_LINE_COUNT; "
             + "adgod_mt_ok=0; : > \"$T/mt\"; "
             + "if [ \"$adgod_nf\" -gt 0 ]; then xargs -n 64 stat -c %y -- < \"$T/found\" > \"$T/mt\" 2>/dev/null; "
-            + "adgod_nm=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_nm=$((adgod_nm+1)); done < \"$T/mt\"; case \"$adgod_nm\" in ''|*[!0-9]*) adgod_nm=0;; esac; "
+            + "adgod_line_count \"$T/mt\"; adgod_nm=$ADGOD_LINE_COUNT; "
             + "[ \"$adgod_nm\" = \"$adgod_nf\" ] && adgod_mt_ok=1; fi; "
             + "if [ \"$adgod_mt_ok\" = 1 ]; then exec 4< \"$T/mt\"; else exec 4< /dev/null; fi; "
             + "adgod_sz_ok=0; : > \"$T/szs\"; "
             + "if [ \"$adgod_nf\" -gt 0 ]; then xargs -n 64 timeout 30 du -sk < \"$T/found\" > \"$T/szs\" 2>/dev/null; "
-            + "adgod_ns=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_ns=$((adgod_ns+1)); done < \"$T/szs\"; case \"$adgod_ns\" in ''|*[!0-9]*) adgod_ns=0;; esac; "
+            + "adgod_line_count \"$T/szs\"; adgod_ns=$ADGOD_LINE_COUNT; "
             + "if [ \"$adgod_ns\" != \"$adgod_nf\" ]; then xargs -n 64 sh -c " + q(corpseSizeWorker())
             + " sh < \"$T/found\" > \"$T/szs\" 2>/dev/null; "
-            + "adgod_ns=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_ns=$((adgod_ns+1)); done < \"$T/szs\"; case \"$adgod_ns\" in ''|*[!0-9]*) adgod_ns=0;; esac; fi; "
+            + "adgod_line_count \"$T/szs\"; adgod_ns=$ADGOD_LINE_COUNT; fi; "
             + "[ \"$adgod_ns\" = \"$adgod_nf\" ] && adgod_sz_ok=1; fi; "
             + "if [ \"$adgod_sz_ok\" = 1 ]; then exec 5< \"$T/szs\"; else exec 5< /dev/null; fi; "
             + "while IFS= read -r d; do [ -n \"$d\" ] || continue; pkg=${d##*/}; "
@@ -2446,7 +2452,7 @@ public final class Cleaner {
             sb.append("if [ \"$adgod_sn\" = 1 ]; then ");
             if (batchDu) sb.append("xargs -0 -n 64 du -sk -- < \"$adgod_sfile\" > \"$adgod_sout\" 2>/dev/null; ");
             else sb.append("xargs -0 -n 64 stat -c %s -- < \"$adgod_sfile\" > \"$adgod_sout\" 2>/dev/null; ");
-            sb.append("adgod_sl=0; while IFS= read -r adgod_sx || [ -n \"$adgod_sx\" ]; do adgod_sl=$((adgod_sl+1)); done < \"$adgod_sout\"; ");
+            sb.append("adgod_line_count \"$adgod_sout\"; adgod_sl=$ADGOD_LINE_COUNT; ");
             sb.append("if [ \"$adgod_sl\" = ").append(entries.size()).append(" ]; then exec 7< \"$adgod_sout\"; adgod_sok=1; adgod_sfd=1; fi; fi; fi; ");
         }
         if (trash && !entries.isEmpty()) {
@@ -2465,7 +2471,7 @@ public final class Cleaner {
             sb.append("printf '%s%*s' \"$adgod_tbd\" \"$adgod_tbpad\" '' >&6 2>/dev/null || { adgod_dprep=0; break; }; ");
             sb.append("done; exec 6>&-; ");
             sb.append("if [ \"$adgod_dprep\" = 1 ] && base64 -w 4 < \"$adgod_din\" > \"$adgod_draw\" 2>/dev/null; then ");
-            sb.append("adgod_ln=0; while IFS= read -r adgod_x || [ -n \"$adgod_x\" ]; do adgod_ln=$((adgod_ln+1)); done < \"$adgod_draw\"; ");
+            sb.append("adgod_line_count \"$adgod_draw\"; adgod_ln=$ADGOD_LINE_COUNT; ");
             sb.append("if [ \"$adgod_ln\" = \"$adgod_dgroups\" ]; then exec 5< \"$adgod_draw\"; adgod_dfd=1; adgod_dbatch=1; fi; ");
             sb.append("fi; fi; fi; ");
         }
@@ -2580,9 +2586,9 @@ public final class Cleaner {
             + "printf '%s\\t%s\\n' \"$adgod_d64\" \"$adgod_o64\" >&4 || { adgod_unlock_index; exit 1; }; "
             + "done < \"$ADGOD_INDEX_FILE\"; exec 3>&- 4>&-; "
             + "if [ -s \"$adgod_tl.m\" ]; then "
-            +   "adgod_tn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_tn=$((adgod_tn+1)); done < \"$adgod_tl.m\"; case \"$adgod_tn\" in ''|*[!0-9]*) adgod_tn=0;; esac; "
+            +   "adgod_line_count \"$adgod_tl.m\"; adgod_tn=$ADGOD_LINE_COUNT; "
             +   "xargs -0 -n 64 du -sb < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; "
-            +   "adgod_tsn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_tsn=$((adgod_tsn+1)); done < \"$adgod_tl.s\"; case \"$adgod_tsn\" in ''|*[!0-9]*) adgod_tsn=0;; esac; "
+            +   "adgod_line_count \"$adgod_tl.s\"; adgod_tsn=$ADGOD_LINE_COUNT; "
             +   "if [ \"$adgod_tsn\" != \"$adgod_tn\" ]; then xargs -0 -n 64 sh -c " + q(worker) + " sh < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; fi; "
             +   "exec 4< \"$adgod_tl.s\"; "
             +   "while IFS= read -r adgod_meta || [ -n \"$adgod_meta\" ]; do "

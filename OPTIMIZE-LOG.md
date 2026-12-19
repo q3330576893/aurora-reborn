@@ -6300,3 +6300,29 @@
 ### 后续
 
 - 第 241 轮候选：`adgod_storage_enc` 单行读取失败兜底、`adgod_decode_item`/`adgod_read_var` 热点、或 `MainActivity` 剩余格式化。
+
+## 第 241 轮（2026-12-19）— 主题 Cleaner：大列表行数统计改用单次 wc -l
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- 清理引擎中多处要统计生成列表的行数（回收站索引 `$adgod_tl.m`/`.s`、清空清单 `$adgod_pw.m`/`.s`、整数批移动 `$adgod_tb.raw`、残留扫描 `$T/found`/`$T/mt`/`$T/szs`、勾选删除 `$adgod_sout`/`$adgod_draw`），旧实现用 `while IFS= read -r x || [ -n "$x" ]; do n=$((n+1)); done < file` 在 shell 里逐行累加；条目上百/上千（尤其 `$adgod_draw` 是 base64 -w 4 的每 4 字一行，数千行）时耗时明显，且这些生成文件均由 printf/stat/du/base64 换行结尾输出，等价于 `wc -l`。小批（≤64 项）的行数循环保留原样，避免多一次子进程反而更慢。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 Java helper `lineCountSh()`：`adgod_line_count()` 用单次 `wc -l < "$1"` 取行数、纯 shell 去空白/数字校验后写入 `ADGOD_LINE_COUNT`。
+  - 将 helper 接入 `trashShellFunctions()`（覆盖回收站索引/清空/批量移动/列表脚本）、`prelude()` 非回收站分支（覆盖普通勾选删除）与 `corpseScan()`。
+  - 替换 13 处逐行计数循环：`trashMoveBatchBody` 的 `.tb.raw`；`adgod_consume_index` 清空的 `pw.m`/`pw.s`（含回退后重数）；`corpseScan` 的 `found`/`mt`/`szs`（含回退后重数）；`deleteSelectedScript` 的 `sout`（stat 行）与 `draw`（dest base64 行）；`trashListScript` 的 `tl.m`/`tl.s`。
+- 测试：
+  - `tools/test_common.py` `trash_shell_helper()` 提取并编译新增 `lineCountSh()`（否则辅助 Java harness 编译失败）。
+  - `tools/test_cleanup_perf.py` 新增 round241：静态断言 helper 与各调用点、旧计数循环移除；运行回收站列表 70 项（wc -l 仅 2 次、输出与体积一致）、非回收站勾选删除 5 项（`STAT=5|15`、文件删除）、回收站勾选删除 4 项（索引 4 条）、残留报告 3 处（wc -l 3 次、大小未知 0 处）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 146、core_logic 56、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 242 轮候选：`adgod_pair_b64` 输入写入合并为单次 printf（每次回收站记录少一次 open/close）、`adgod_read_var` 单行文件快速路径、或 `MainActivity` 剩余格式化。

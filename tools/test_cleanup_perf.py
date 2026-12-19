@@ -3636,5 +3636,129 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(self.parse_scan_items(result.stdout), names)
 
 
+    def test_round241_large_line_counts_use_single_wc(self):
+        from test_common import record
+        helper = ('adgod_line_count() { adgod_lc_n=$(wc -l < "$1" 2>/dev/null); '
+                  'adgod_lc_n=${adgod_lc_n##*[!0-9]}; case "$adgod_lc_n" in \'\'|*[!0-9]*) adgod_lc_n=0;; esac; '
+                  'ADGOD_LINE_COUNT=$adgod_lc_n; };')
+        # 静态断言：辅助函数与各调用点，旧逐行计数循环已移除
+        corpse_script = self.export("script", "corpse")
+        self.assertIn(helper, corpse_script)
+        for needle in (
+            'adgod_line_count "$T/found"; adgod_nf=$ADGOD_LINE_COUNT;',
+            'adgod_line_count "$T/mt"; adgod_nm=$ADGOD_LINE_COUNT;',
+            'adgod_line_count "$T/szs"; adgod_ns=$ADGOD_LINE_COUNT;',
+        ):
+            self.assertIn(needle, corpse_script)
+        for old in ('adgod_nf=$((adgod_nf+1))', 'adgod_nm=$((adgod_nm+1))', 'adgod_ns=$((adgod_ns+1))'):
+            self.assertNotIn(old, corpse_script)
+        self.write_cfg("config.md", "回收站=1\n")
+        trash_script = self.export("script", "trash1")
+        self.assertIn(helper, trash_script)
+        self.assertIn('adgod_line_count "$adgod_pw.m"; adgod_pn=$ADGOD_LINE_COUNT', trash_script)
+        self.assertIn('adgod_line_count "$adgod_pw.s"; adgod_psn=$ADGOD_LINE_COUNT', trash_script)
+        self.assertIn('adgod_line_count "$adgod_tb.raw"; adgod_ln=$ADGOD_LINE_COUNT;', trash_script)
+        for old in ('adgod_pn=$((adgod_pn+1))', 'adgod_psn=$((adgod_psn+1))'):
+            self.assertNotIn(old, trash_script)
+        trash_list = self.export("trashlist")
+        self.assertIn(helper, trash_list)
+        self.assertIn('adgod_line_count "$adgod_tl.m"; adgod_tn=$ADGOD_LINE_COUNT;', trash_list)
+        self.assertIn('adgod_line_count "$adgod_tl.s"; adgod_tsn=$ADGOD_LINE_COUNT;', trash_list)
+        for old in ('adgod_tn=$((adgod_tn+1))', 'adgod_tsn=$((adgod_tsn+1))'):
+            self.assertNotIn(old, trash_list)
+
+        # 回收站列表 70 项：wc -l 只调用于两个列表，输出与体积不变
+        self.write_cfg("config.md", "回收站=1\n")
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        records = []
+        expected = []
+        for i in range(70):
+            dest = trash / f"obj{i}"
+            dest.write_bytes(b"x" * (i + 1))
+            orig = self.sd / f"orig-{i}.txt"
+            records.append(record(dest, orig))
+            expected.append((str(dest), i + 1))
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        bindir, log = self.wrappers("wc")
+        result = self.run_script(trash_list, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in items]
+        self.assertEqual(decoded, expected)
+        wc_l = [l for l in log.read_text().splitlines() if l.startswith("wc -l")]
+        self.assertEqual(len(wc_l), 2, wc_l)
+
+        # 非回收站勾选删除：stat 行数用 wc -l，字节统计与删除结果不变
+        self.write_cfg("config.md", "回收站=0\n")
+        download = self.sd / "Download"
+        download.mkdir()
+        device_paths = []
+        total = 0
+        for i in range(5):
+            p = download / f"d{i}.apk"
+            p.write_bytes(b"z" * (i + 1))
+            total += i + 1
+            device_paths.append(f"/storage/emulated/0/Download/d{i}.apk")
+        bindir, log = self.wrappers("wc")
+        log.write_text("")
+        script = self.export("delete", "apkclean", *device_paths)
+        script = self.sandbox(script)
+        for i, dev in enumerate(device_paths):
+            old = base64.b64encode(dev.encode()).decode()
+            new = base64.b64encode(str(download / f"d{i}.apk").encode()).decode()
+            script = script.replace(old, new)
+        self.assertIn('adgod_line_count "$adgod_sout"; adgod_sl=$ADGOD_LINE_COUNT;', script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=5|{total}", result.stdout)
+        self.assertFalse(any(download.glob("d*.apk")))
+        wc_l = [l for l in log.read_text().splitlines() if l.startswith("wc -l")]
+        self.assertGreaterEqual(len(wc_l), 1, wc_l)
+
+        # 回收站勾选删除：dest.raw 行数用 wc -l，批量解码与索引写入不变
+        self.write_cfg("config.md", "回收站=1\n")
+        (self.index_dir / "index.tsv").write_text("", encoding="utf-8")
+        download2 = self.sd / "Download" / "trashsel"
+        download2.mkdir(parents=True)
+        records2 = []
+        trash_dev_paths = []
+        for i in range(4):
+            p = download2 / f"t{i}.apk"
+            p.write_bytes(b"t" * (i + 2))
+            records2.append(str(p))
+            trash_dev_paths.append(f"/storage/emulated/0/Download/trashsel/t{i}.apk")
+        bindir, log = self.wrappers("base64", "flock", "date", "mv", "wc")
+        log.write_text("")
+        script = self.export("delete", "apkclean", *trash_dev_paths)
+        script = self.sandbox(script)
+        for i, dev in enumerate(trash_dev_paths):
+            old = base64.b64encode(dev.encode()).decode()
+            new = base64.b64encode(str(download2 / f"t{i}.apk").encode()).decode()
+            script = script.replace(old, new)
+        self.assertIn('adgod_line_count "$adgod_draw"; adgod_ln=$ADGOD_LINE_COUNT;', script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=4|0", result.stdout)
+        lines = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                 if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(lines), 4, lines)
+        wc_l = [l for l in log.read_text().splitlines() if l.startswith("wc -l")]
+        self.assertGreaterEqual(len(wc_l), 1, wc_l)
+
+        # 残留报告：found/mt/szs 行数用 wc -l，统计与体积输出不变
+        bindir, log = self._corpse_fixture()
+        self.wrappers("wc")
+        log.write_text("")
+        result = self.run_script(self.export("script", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("疑似残留 3 处", result.stdout)
+        self.assertIn("大小未知 0 处", result.stdout)
+        wc_l = [l for l in log.read_text().splitlines() if l.startswith("wc -l")]
+        self.assertEqual(len(wc_l), 3, wc_l)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

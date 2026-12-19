@@ -183,7 +183,11 @@ def trash_shell_helper() -> str:
         r"    private static String trashShellFunctions\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
-    # trashShellFunctions() 复用 displayShFunction()（显示路径清洗）与 base64Probe()（编码能力探测）。
+    # trashShellFunctions() 复用 lineCountSh()、displayShFunction()（显示路径清洗）与 base64Probe()（编码能力探测）。
+    line_count = re.search(
+        r"    private static String lineCountSh\(\) \{\n.*?^    \}",
+        source, re.M | re.S,
+    ).group()
     display = re.search(
         r"    private static String displayShFunction\(\) \{\n.*?^    \}",
         source, re.M | re.S,
@@ -215,7 +219,7 @@ def trash_shell_helper() -> str:
     with tempfile.TemporaryDirectory(prefix="adgod-trash-java-") as tmp:
         java = Path(tmp) / "TrashShell.java"
         java.write_text(
-            "public class TrashShell {\n" + display + "\n" + probe + "\n" + canon + "\n" + decode + "\n" + purge
+            "public class TrashShell {\n" + line_count + "\n" + display + "\n" + probe + "\n" + canon + "\n" + decode + "\n" + purge
             + "\n" + escape_fn + "\n" + q_fn + "\n" + method
             + "\npublic static void main(String[] args) {"
             + "System.out.print(trashShellFunctions());}\n}\n"
