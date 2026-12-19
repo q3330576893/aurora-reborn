@@ -2003,7 +2003,7 @@ public final class Cleaner {
         if (s.length() > 0 && (s.charAt(0) <= ' ' || s.charAt(s.length() - 1) <= ' '))
             s = trimSubstring(s, 0, s.length());
         if (s.length() < 2) return false;
-        if (s.length() > 0 && s.charAt(s.length() - 1) == '/') return false;
+        if (s.endsWith("/")) return false;
         if (s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0 || s.indexOf('\0') >= 0) return false;
         if (hasUnsafePathComponents(s)) return false;
         if (s.equals("/") || s.equals("/data") || s.equals("/system") || s.equals("/vendor")
@@ -2027,7 +2027,7 @@ public final class Cleaner {
         if (s.length() > 0 && (s.charAt(0) <= ' ' || s.charAt(s.length() - 1) <= ' '))
             s = trimSubstring(s, 0, s.length());
         if (s.length() < 2) return false;
-        if (s.length() > 0 && s.charAt(s.length() - 1) == '/') return false;
+        if (s.endsWith("/")) return false;
         if (s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0 || s.indexOf('\0') >= 0) return false;
         if (hasUnsafePathComponents(s)) return false;
         if (s.equals(SD) || s.equals("/") || s.equals("/sdcard")) return false;
