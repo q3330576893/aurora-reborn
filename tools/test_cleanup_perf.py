@@ -148,6 +148,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("$(printf '\\r.')", listed)
         self.assertIn("ADGOD_TAB='\t'", listed)
 
+    def test_selection_decode_item_avoids_reencode_fork(self):
+        script = self.export("scanlist", "dupscan")
+        self.assertNotIn('$(adgod_b64 "$ADGOD_DECODED")', script)
+        self.assertIn("adgod_b64_valid", script)
+
     def test_trash_mode_batches_timestamp_and_skips_unused_stat(self):
         self.write_cfg("config.md", "回收站=1\n")
         (self.sd / ".thumbnails" / "bulk").mkdir(parents=True)

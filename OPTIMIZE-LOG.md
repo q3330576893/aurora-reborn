@@ -3742,3 +3742,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 4 项通过；`tools/test_trash_legacy_warnings.py` 12 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 67、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android mksh `${#var}` 算术与 `base64 -d` 退出码验证。
+
+## 第 145 轮（2026-12-19）— 主题 A：勾选协议解码共用 shell Base64 校验
+
+### 改动
+
+1. **抽出 `adgod_b64_valid` 共用校验，`adgod_decode_item` 去掉重编码 fork**
+   - 原先 `selectionProtocolFunctions` 的 `adgod_decode_item` 解码候选 Base64 路径后再次调用 `$(adgod_b64 "$ADGOD_DECODED")` 比较原串；`dupscan` 哈希分片对每个候选都要多跑一次 `printf | base64` 子 shell。
+   - 把第 144 轮引入的纯 shell 规范 Base64 校验移到 `base64Functions()` 的 `adgod_b64_valid`，`adgod_decode_path` 与 `adgod_decode_item` 共用；`adgod_decode_item` 只做一次 `base64 -d` 并检查退出码与非空结果。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_selection_decode_item_avoids_reencode_fork`：生成脚本含 `adgod_b64_valid` 且不再含重编码比较；`test_dupscan_selection_single_awk_pass_and_special_names` 与 `tools/test_core_logic.py` 协议解码/非法 Base64 测试继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_core_logic.py CoreLogicTest.test_protocol_decode_item_and_trash_pair_guards` 通过；`tools/test_cleanup_perf.py` 相关 4 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 68、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android shell 验证。

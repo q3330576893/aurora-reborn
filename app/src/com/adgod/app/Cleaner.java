@@ -347,17 +347,8 @@ public final class Cleaner {
             + base64Functions() + "\n"
             + "adgod_path_present() { [ -e \"$1\" ] || [ -L \"$1\" ]; }\n"
             + "adgod_decode_path() {\n"
-            + "    adgod_b64in=$1; [ -n \"$adgod_b64in\" ] || return 1\n"
-            + "    case \"$adgod_b64in\" in *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=]*) return 1;; esac\n"
-            + "    [ $(( ${#adgod_b64in} % 4 )) = 0 ] || return 1\n"
-            + "    adgod_pad=0; adgod_chk=$adgod_b64in\n"
-            + "    case \"$adgod_chk\" in *=) adgod_pad=1; adgod_chk=${adgod_chk%=};; esac\n"
-            + "    case \"$adgod_chk\" in *=) adgod_pad=2; adgod_chk=${adgod_chk%=};; esac\n"
-            + "    case \"$adgod_chk\" in *'='*) return 1;; esac\n"
-            + "    case \"$adgod_pad\" in 0) [ $(( ${#adgod_chk} % 4 )) = 0 ] || return 1;; "
-            + "1) [ $(( ${#adgod_chk} % 4 )) = 3 ] || return 1;; "
-            + "2) [ $(( ${#adgod_chk} % 4 )) = 2 ] || return 1;; esac\n"
-            + "    ADGOD_DECODED=$(printf '%s' \"$adgod_b64in\" | base64 -d 2>/dev/null && printf '.') || return 1\n"
+            + "    adgod_b64_valid \"$1\" || return 1\n"
+            + "    ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null && printf '.') || return 1\n"
             + "    ADGOD_DECODED=${ADGOD_DECODED%.}\n"
             + "    [ -n \"$ADGOD_DECODED\" ]\n"
             + "}\n"
@@ -1604,13 +1595,24 @@ public final class Cleaner {
              + "adgod_b64() { if [ -n \"$ADGOD_B64_OPT\" ]; then "
              + "printf '%s' \"$1\" | base64 $ADGOD_B64_OPT 2>/dev/null; return; fi; "
              + "adgod_encoded=$(printf '%s' \"$1\" | base64 2>/dev/null) || return 1; "
-             + "printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'; }; ";
+             + "printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'; }; "
+             // 纯 shell 校验规范 Base64：非空、字符集、长度为 4 的倍数、填充位置与长度余数正确。
+             + "adgod_b64_valid() { adgod_b64in=$1; [ -n \"$adgod_b64in\" ] || return 1; "
+             + "case \"$adgod_b64in\" in *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=]*) return 1;; esac; "
+             + "[ $(( ${#adgod_b64in} % 4 )) = 0 ] || return 1; "
+             + "adgod_pad=0; adgod_chk=$adgod_b64in; "
+             + "case \"$adgod_chk\" in *=) adgod_pad=1; adgod_chk=${adgod_chk%=};; esac; "
+             + "case \"$adgod_chk\" in *=) adgod_pad=2; adgod_chk=${adgod_chk%=};; esac; "
+             + "case \"$adgod_chk\" in *'='*) return 1;; esac; "
+             + "case \"$adgod_pad\" in 0) [ $(( ${#adgod_chk} % 4 )) = 0 ] || return 1;; "
+             + "1) [ $(( ${#adgod_chk} % 4 )) = 3 ] || return 1;; "
+             + "2) [ $(( ${#adgod_chk} % 4 )) = 2 ] || return 1;; esac; }; ";
     }
 
     private static String selectionProtocolFunctions() {
         return base64Functions()
             + "adgod_emit_item() { adgod_encoded=$(adgod_b64 \"$2\") || return 1; [ -n \"$adgod_encoded\" ] || return 1; printf 'ADGOD_ITEM_B64\\t%s\\t%s\\n' \"$1\" \"$adgod_encoded\"; }; "
-            + "adgod_decode_item() { [ -n \"$1\" ] || return 1; ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null && printf '.') || return 1; ADGOD_DECODED=${ADGOD_DECODED%.}; [ -n \"$ADGOD_DECODED\" ] && [ \"$(adgod_b64 \"$ADGOD_DECODED\")\" = \"$1\" ]; }; ";
+            + "adgod_decode_item() { adgod_b64_valid \"$1\" || return 1; ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null && printf '.') || return 1; ADGOD_DECODED=${ADGOD_DECODED%.}; [ -n \"$ADGOD_DECODED\" ]; }; ";
     }
 
     /** 制表符变量：prelude 定义一次，其它脚本只读变量不再 fork。 */
