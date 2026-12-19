@@ -2466,5 +2466,24 @@ class UiDetailsTest(unittest.TestCase):
         self.assertNotIn("val badgeFontSize =", dock)
 
 
+    def test_round151_dock_remembers_modifier_factories_and_select_handler(self):
+        tabs = (REPO / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/LiquidBottomTabs.kt").read_text()
+        self.assertIn(
+            "val lensFrameModifier = remember(animation, density, dimensions, geometry, bodyWidth, tabWidth, isLtr) {",
+            tabs)
+        self.assertIn(
+            "val recordingCanvasModifier = remember(density, geometry, dimensions, bodyWidth) {",
+            tabs)
+        self.assertNotIn("fun lensFrameModifier()", tabs)
+        self.assertNotIn("fun recordingCanvasModifier()", tabs)
+        self.assertNotIn("lensFrameModifier()", tabs)
+        self.assertNotIn("recordingCanvasModifier()", tabs)
+        self.assertEqual(tabs.count("recordingCanvasModifier,"), 2)
+        dock = LIQUID_DOCK.read_text()
+        self.assertIn("val currentOnSelect by rememberUpdatedState(onSelect)", dock)
+        self.assertIn("val handleSelect: (Int) -> Unit = remember(haptic, hapticFeedbackEnabled) {", dock)
+        self.assertIn("currentOnSelect(index)", dock)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

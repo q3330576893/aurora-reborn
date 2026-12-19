@@ -351,26 +351,31 @@ internal fun LiquidBottomTabs(
     val lensShadowCache = remember { DockLensShadowCache() }
     val labelCutoutCache = remember { DockLensOutlineCache() }
 
-    fun lensFrameModifier(): Modifier = Modifier
-        .absoluteOffset { IntOffset(lensLeftPx(), 0) }
-        .layout { measurable, _ ->
-            val width = lensWidthPx()
-            val height = lensHeightPx()
-            val child = measurable.measure(Constraints.fixed(width, height))
-            layout(width, height) { child.place(0, 0) }
-        }
-
+    // Modifier factories are remembered: tab switches and release-sequence changes recompose the
+    // dock without allocating new layout/offset modifier elements or re-applying their lambdas.
+    val lensFrameModifier = remember(animation, density, dimensions, geometry, bodyWidth, tabWidth, isLtr) {
+        Modifier
+            .absoluteOffset { IntOffset(lensLeftPx(), 0) }
+            .layout { measurable, _ ->
+                val width = lensWidthPx()
+                val height = lensHeightPx()
+                val child = measurable.measure(Constraints.fixed(width, height))
+                layout(width, height) { child.place(0, 0) }
+            }
+    }
     // Match (bodyW, bodyH) parity with symmetric integer padding so Layer 1/2 never pick up
     // a (+1, +1) px shift from requiredSize truncation + Alignment.Center rounding when (rec - body) is odd.
-    fun recordingCanvasModifier(): Modifier = Modifier.layout { measurable, constraints ->
-        val bodyW = constraints.maxWidth.takeIf { it != Constraints.Infinity }
-            ?: geometry.bodyWidth.roundToPx()
-        val bodyH = constraints.maxHeight.takeIf { it != Constraints.Infinity }
-            ?: geometry.height.roundToPx()
-        val padX = ceil(bodyWidth * 0.08f + dimensions.maxPanelShift).toInt().coerceAtLeast(0)
-        val padY = ceil(geometry.opticalInset.toPx()).toInt().coerceAtLeast(0)
-        val child = measurable.measure(Constraints.fixed(bodyW + padX * 2, bodyH + padY * 2))
-        layout(bodyW, bodyH) { child.place(-padX, -padY) }
+    val recordingCanvasModifier = remember(density, geometry, dimensions, bodyWidth) {
+        Modifier.layout { measurable, constraints ->
+            val bodyW = constraints.maxWidth.takeIf { it != Constraints.Infinity }
+                ?: geometry.bodyWidth.roundToPx()
+            val bodyH = constraints.maxHeight.takeIf { it != Constraints.Infinity }
+                ?: geometry.height.roundToPx()
+            val padX = ceil(bodyWidth * 0.08f + dimensions.maxPanelShift).toInt().coerceAtLeast(0)
+            val padY = ceil(geometry.opticalInset.toPx()).toInt().coerceAtLeast(0)
+            val child = measurable.measure(Constraints.fixed(bodyW + padX * 2, bodyH + padY * 2))
+            layout(bodyW, bodyH) { child.place(-padX, -padY) }
+        }
     }
 
     // This envelope reserves optical overhang; zIndex(1f) keeps the lifted lens above the
@@ -397,7 +402,7 @@ internal fun LiquidBottomTabs(
             // Layer 1: Base frosted glass capsule ONLY (no tab glyphs/badges) so the foreground lens
             // refracts page backdrop + dock base with unbroken 360-deg concentric meniscus and zero endcap adhesion.
             Box(
-                recordingCanvasModifier(),
+                recordingCanvasModifier,
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
@@ -485,7 +490,7 @@ internal fun LiquidBottomTabs(
             // so 0% shadow leaks into recordedBase refraction and 0% darkens neighboring white tab glyphs.
             if (lensMounted) {
                 Box(
-                    lensFrameModifier()
+                    lensFrameModifier
                         .drawBehind {
                             lensShadowCache.draw(this, size.width, size.height, baseHeightPx, mix())
                         },
@@ -494,7 +499,7 @@ internal fun LiquidBottomTabs(
             // Layer 2: Transparent tab labels & badges ONLY at 1:1 scale so the foreground droplet lens
             // refracts and disperses swept glyphs/badges independently over the refracted base bar.
             Box(
-                recordingCanvasModifier(),
+                recordingCanvasModifier,
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
@@ -532,7 +537,7 @@ internal fun LiquidBottomTabs(
             // Opaque backdrop replaces the raw glyphs inside the clip. Only the second pass
             // puts glyphs back inside the lens, including during the spring handoff.
             if (lensMounted) {
-                Box(lensFrameModifier()) {
+                Box(lensFrameModifier) {
                     fun lensCenter() = lensLeftPx() + lensWidthPx() * 0.5f
                     val basePosition = {
                         Offset(bodyWidth * 0.5f + panelX() - lensCenter(), 0f)

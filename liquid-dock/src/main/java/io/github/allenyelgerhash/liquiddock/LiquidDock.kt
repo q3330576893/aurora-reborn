@@ -15,7 +15,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -96,11 +98,14 @@ public fun LiquidDock(
     val supportedBackdrop = backdrop?.takeIf { android.os.Build.VERSION.SDK_INT >= 31 }
     val hasAction = actionIcon != null && onAction != null
     val haptic = LocalHapticFeedback.current
-    val handleSelect: (Int) -> Unit = { index ->
-        if (hapticFeedbackEnabled) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val handleSelect: (Int) -> Unit = remember(haptic, hapticFeedbackEnabled) {
+        { index ->
+            if (hapticFeedbackEnabled) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            currentOnSelect(index)
         }
-        onSelect(index)
     }
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         if (maxWidth <= 0.dp) return@BoxWithConstraints

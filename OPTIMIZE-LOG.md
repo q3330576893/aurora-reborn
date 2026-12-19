@@ -4173,3 +4173,27 @@
 ### 后续
 
 - 继续检查 `LiquidBottomTabs`/`MainActivity` 每帧重组范围与清理引擎其余逐项 fork（如恢复路径 `mv -n` 已有批量 mkdir 跳过）；可以进入 UI/玻璃或安全/测试主题轮换。
+
+## 第 151 轮（2026-12-19）— 主题 D：底栏重组缓存 Modifier 工厂与选择回调
+
+### 调研
+
+- 子代理仍受上游配额限制不可用（round151 探测 openminds/jarvisai2 均返回 gpt-6.1-sol 当日配额 403，日志在 `subagents/round151/`），本轮由主代理调研/编码/回归。
+- `LiquidBottomTabs` 中 `lensFrameModifier()` / `recordingCanvasModifier()` 是两个普通局部函数，每次重组（切 Tab 读 `latestIndex`、每次拖拽/点击松手 `releaseSequence` 递增）都会新建 Modifier.layout/offset 元素与 lambda，并触发这两条布局节点的 modifier 更新；参数只依赖 animation/density/dimensions/geometry/bodyWidth/tabWidth/isLtr。
+- `LiquidDock` 的 `handleSelect` lambda 每次重组都会新建，并捕获 `onSelect`（MainActivity 传入的 lambda 每次重组也是新实例），导致底栏点击回调在下游（每个 `LiquidBottomTab` 的 onClick）跟着重绑。
+- 保持 `LazyColumn + 玻璃行`、液态玻璃常开与底栏录制层语义不变。
+
+### 改动
+
+- `LiquidBottomTabs.kt`：把两个 Modifier 工厂改为 `remember(animation, density, dimensions, geometry, bodyWidth, tabWidth, isLtr) { ... }` 与 `remember(density, geometry, dimensions, bodyWidth) { ... }` 缓存值，四处调用点由 `lensFrameModifier()`/`recordingCanvasModifier()` 改为复用缓存的 Modifier。
+- `LiquidDock.kt`：导入 `getValue`/`rememberUpdatedState`；`currentOnSelect by rememberUpdatedState(onSelect)`，`handleSelect = remember(haptic, hapticFeedbackEnabled) { ... currentOnSelect(index) }`，切 Tab 重组不再重建选择回调。
+- `tools/test_ui_details.py` 新增 round151 静态回归：断言两个 remember 键、旧工厂函数与括号调用已消失、`recordingCanvasModifier` 两处复用、`rememberUpdatedState(onSelect)` 与缓存的 `handleSelect` 存在。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（ui_details 83、core_logic 39、cleanup_perf 81、security 10、trash_legacy 12 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；未改版本、不发包、不 push。
+
+### 后续
+
+- 继续巡查 `LiquidBottomTabs` 每槽位点击 lambda / semantics 块与清理引擎剩余细节；下一轮转清理引擎或代码质量主题。
