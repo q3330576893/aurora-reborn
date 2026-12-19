@@ -7843,3 +7843,15 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 336 轮（2026-12-19）— 主题 E：trashNeedsDedupe 复用 firstWildcard
+
+### 改动
+
+- `Cleaner.trashNeedsDedupe`：使用 `firstWildcard` 计算通配符位置，减少重复 `indexOf` 逻辑。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。

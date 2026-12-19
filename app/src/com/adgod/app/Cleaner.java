@@ -1281,16 +1281,10 @@ public final class Cleaner {
         String[] prefix = new String[n];
         for (int k = 0; k < n; k++) {
             String s = junk.get(k);
-            int star = s.indexOf('*');
-            int question = s.indexOf('?');
-            boolean g = star >= 0 || question >= 0;
+            int first = firstWildcard(s);
+            boolean g = first >= 0;
             hasWc[k] = g;
-            if (g) {
-                int first = star < 0 ? question : (question < 0 || star < question ? star : question);
-                prefix[k] = s.substring(0, first);
-            } else {
-                prefix[k] = "";
-            }
+            prefix[k] = g ? s.substring(0, first) : "";
         }
         for (int i = 0; i < n; i++) {
             String a = junk.get(i);
