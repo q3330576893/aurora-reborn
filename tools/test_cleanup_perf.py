@@ -2956,7 +2956,7 @@ class CleanupPerfTest(CleanerSandboxTest):
     def test_round211_thumbclean_batches_image_cache_find_via_exec_plus(self):
         script = self.export("script", "thumbclean")
         self.assertNotIn("xargs -0 -n 256 sh -c '[ $# -gt 0 ] && find", script)
-        self.assertIn("-exec sh -c 'find \"$@\" -type f -print0 2>/dev/null' sh {} +", script)
+        self.assertIn("-exec sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 8 find \"$@\" -type f -print0 2>/dev/null; else find \"$@\" -type f -print0 2>/dev/null; fi' sh {} +", script)
         import shlex
         names = []
         for i in range(70):
@@ -4937,6 +4937,79 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(any("Android/data/com.app/cache" in c for c in calls), calls)
         self.assertFalse(any(c.startswith(f"find {self.sd}/Android/data ") for c in calls), calls)
         self.assertTrue(all("-maxdepth" in c for c in calls), calls)
+
+
+    def test_round263_logfiles_avoids_full_android_data_and_bounds(self):
+        script = self.export("script", "logfiles")
+        self.assertNotIn("find '/storage/emulated/0/Download' '/storage/emulated/0/Android/data'", script)
+        self.assertIn("-mindepth 1 -maxdepth 6 -type f", script)
+        self.assertIn('for adgod_ac in "$adgod_ad/cache" "$adgod_ad/code_cache" "$adgod_ad/files/cache"', script)
+        self.assertIn("ADGOD_DEADLINE", script)
+        self.assertIn("adgod_scan_flush", script)
+
+        download = self.sd / "Download"
+        download.mkdir(parents=True)
+        old_dl = download / "old.log"
+        old_dl.write_bytes(b"d" * 10)
+        self.age_file(old_dl, 9)
+        new_dl = download / "new.log"
+        new_dl.write_bytes(b"n" * 5)
+        cache = self.sd / "Android" / "data" / "com.app" / "cache"
+        cache.mkdir(parents=True)
+        old_cache = cache / "old.tmp"
+        old_cache.write_bytes(b"c" * 20)
+        self.age_file(old_cache, 9)
+        files = self.sd / "Android" / "data" / "com.app" / "files"
+        files.mkdir(parents=True)
+        outside = files / "outside.log"
+        outside.write_bytes(b"o" * 30)
+        self.age_file(outside, 9)
+        bindir, log = self.wrappers("find")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|30", result.stdout)
+        # logfiles 通用入口为只预估（勾选后才删），命中 Download 与 cache 旧文件，不扫非 cache 子树。
+        self.assertTrue(old_dl.exists())
+        self.assertTrue(new_dl.exists())
+        self.assertTrue(old_cache.exists())
+        self.assertTrue(outside.exists())
+        calls = self.find_calls(log)
+        self.assertEqual(len(calls), 2, calls)
+        self.assertTrue(all("-maxdepth" in c for c in calls), calls)
+        self.assertTrue(any("Android/data/com.app/cache" in c for c in calls), calls)
+        self.assertFalse(any(c.startswith(f"find {self.sd}/Download {self.sd}/Android/data ") for c in calls), calls)
+
+    def test_round263_thumbclean_targets_known_cache_dirs_only(self):
+        script = self.export("script", "thumbclean")
+        self.assertNotIn("-maxdepth 4 -type d -name 'image_manager_disk_cache'", script)
+        self.assertIn("for adgod_ic in \"$adgod_ad/image_manager_disk_cache\"", script)
+        self.assertIn("-maxdepth 0 -exec sh -c", script)
+        self.assertIn("ADGOD_DEADLINE", script)
+        self.assertIn("timeout 8 find \"$@\" -type f -print0", script)
+
+        thumbs = self.sd / ".thumbnails"
+        thumbs.mkdir(parents=True)
+        (thumbs / "t1").write_bytes(b"a" * 30)
+        direct = self.sd / "Android" / "data" / "com.direct" / "image_manager_disk_cache"
+        direct.mkdir(parents=True)
+        (direct / "d1").write_bytes(b"b" * 10)
+        std = self.sd / "Android" / "data" / "com.std" / "cache" / "image_manager_disk_cache"
+        std.mkdir(parents=True)
+        (std / "s1").write_bytes(b"c" * 20)
+        other = self.sd / "Android" / "data" / "com.other" / "cache"
+        other.mkdir(parents=True)
+        (other / "keep.tmp").write_bytes(b"k" * 40)
+        bindir, log = self.wrappers("find")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=3|60", result.stdout)
+        self.assertFalse((thumbs / "t1").exists())
+        self.assertFalse((direct / "d1").exists())
+        self.assertFalse((std / "s1").exists())
+        self.assertTrue((other / "keep.tmp").exists())
+        calls = self.find_calls(log)
+        self.assertEqual(len(calls), 3, calls)
+        self.assertFalse(any(c.startswith(f"find {self.sd}/Android/data ") for c in calls), calls)
 
 
 if __name__ == "__main__":

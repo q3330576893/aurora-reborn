@@ -6884,3 +6884,28 @@
 ### 后续
 
 - 第 263 轮候选：`logFilesScript`/`thumbClean` 仍含整棵 Android/data find，可复用 `androidDataCacheBatches` 或按一级包目录白名单化；或继续审计 `scanListScript` 大目录扫描的耗时与超时部分结果。
+
+## 第 263 轮（2026-12-19）— 主题 Cleaner：日志/缩略图清理消除剩余 Android/data 全树 find
+
+### 调研
+
+- 本轮未引入外部代码，继续清理超时同源路径：`logFilesScript` 对 `Download` + 整棵 `Android/data`（maxdepth 6）合并 find；`thumbClean` 对整棵 `Android/data`（maxdepth 4）做 `-type d -name image_manager_disk_cache -exec find` 遍历。二者在 FUSE 大目录下与已修复的 scan/empty 属同一类慢路径。
+- `logFiles` 是需勾选删除的任务，通用入口为 `ADGOD_EST=1` 预估；`thumbClean` 通用入口可删除。复用 round261 的 `androidDataCacheBatches` 与 `deadlineInit`，把扫描范围收敛到真实缓存子树并对每段 find 加超时。
+
+### 改动
+
+- `Cleaner.java`：
+  - `logFilesScript`：Download 改为 `adgod_timeout 10 find ... -mindepth 1 -maxdepth 6 -type f ... -print0`；Android/data 改为 `androidDataCacheBatches`（仅 cache/code_cache/files/cache 子树，maxdepth 6，每批 timeout 10），每段扫描后 `adgod_scan_flush` 增量处理并输出 PARTIAL，`deadlineInit(180)` 预算保护 + 预算提示，末尾 `tailFilesAccum()`。
+  - `thumbClean`：静态 `.thumbnails` 三根 find 加 `adgod_timeout 10` 与 `-maxdepth 8`；Android/data 不再全树搜索，枚举一级应用目录检查 `image_manager_disk_cache` 五个已知位置（直接子目录与 `cache`/`code_cache`/`files/cache`/`files` 下），合并到一次 `adgod_timeout 15 find -maxdepth 0 -exec sh -c ...`，内层 `timeout 8 find "$@" -type f -print0`（无 timeout 命令回退直跑）；`deadlineInit(70)` 预算保护。
+- `tools/test_cleanup_perf.py`：
+  - 更新 round211 的 `-exec` 静态断言以匹配内层超时包装（`find "$@" -type f -print0` 片段与 sh 调用次数断言保持）。
+  - 新增 round263 两项：logfiles 预估模式静态断言无合并整树 find、仅缓存子树分片与 `ADGOD_DEADLINE`；旧 Download 日志与 cache 旧文件命中（`STAT=2|30`）、新日志与非 cache 子树旧文件不计入且不删除，find 调用 2 次均带 `-maxdepth`。thumbclean 静态断言无整树发现 find、使用已知位置候选与 `-maxdepth 0 -exec` 内层超时；构造直接子目录与 `cache/` 下两类 image_manager_disk_cache + 普通缩略图 + 非 image cache，断言 `STAT=3|60`、非 image 文件保留、find 调用 3 次且无以 Android/data 为根的整树 find。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 170、core_logic 60、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 264 轮候选：审计其余 `find ... Android/data` 使用点（如 `trash1` 的 `Android/data/*/cache` 合并 find 的深度/预算、dupscan/bigfiles 全 SD 扫描的超时部分结果），以及 `scanListScript` 大目录扫描的分片与超时输出。

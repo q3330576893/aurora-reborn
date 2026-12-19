@@ -2129,11 +2129,16 @@ public final class Cleaner {
 
     /** 缩略图/图片磁盘缓存：已知安全目录内文件，ADGOD_EST 只统计。 */
     private static String thumbClean() {
-        return head("缩略图清理") + tmpInit()
-            + "find '" + SD + "/.thumbnails' '" + SD + "/DCIM/.thumbnails' "
-            + "'" + SD + "/Pictures/.thumbnails' -mindepth 1 -type f -print0 2>/dev/null >> \"$L\"; "
-            + "find '" + SD + "/Android/data' -maxdepth 4 -type d -name 'image_manager_disk_cache' "
-            + "-exec sh -c 'find \"$@\" -type f -print0 2>/dev/null' sh {} + >> \"$L\" 2>/dev/null; "
+        return head("缩略图清理") + tmpInit() + deadlineInit(70)
+            + "adgod_timeout 10 find '" + SD + "/.thumbnails' '" + SD + "/DCIM/.thumbnails' "
+            + "'" + SD + "/Pictures/.thumbnails' -mindepth 1 -maxdepth 8 -type f -print0 2>/dev/null >> \"$L\"; "
+            // 不再遍历整棵 Android/data：逐个一级应用目录检查已知 image_manager_disk_cache 位置。
+            + "set --; adgod_img_stop=0; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
+            + "[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; "
+            + "if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_img_stop=1; break; fi; "
+            + "for adgod_ic in \"$adgod_ad/image_manager_disk_cache\" \"$adgod_ad/cache/image_manager_disk_cache\" \"$adgod_ad/code_cache/image_manager_disk_cache\" \"$adgod_ad/files/cache/image_manager_disk_cache\" \"$adgod_ad/files/image_manager_disk_cache\"; do "
+            + "[ -d \"$adgod_ic\" ] && [ ! -L \"$adgod_ic\" ] || continue; set -- \"$@\" \"$adgod_ic\"; done; done; "
+            + "if [ \"$#\" -gt 0 ]; then adgod_timeout 15 find \"$@\" -maxdepth 0 -exec sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 8 find \"$@\" -type f -print0 2>/dev/null; else find \"$@\" -type f -print0 2>/dev/null; fi' sh {} + >> \"$L\" 2>/dev/null; fi; "
             + "adgod_rm_list \"$L\" \"$R\"; " + tailFiles();
     }
 
@@ -2225,13 +2230,15 @@ public final class Cleaner {
             + "rm -rf \"$T\"; echo \"删除空文件夹 $d2 个\"; echo \"STAT=$d2|0\"";
     }
 
-    /** 7 天前的日志/临时/备份文件（Download + Android/data），通用入口只预估，删除必须走单项勾选。 */
+    /** 7 天前的日志/临时/备份文件（Download + Android/data 缓存子树），通用入口只预估，删除必须走单项勾选。 */
     private static String logFilesScript() {
-        return head("日志/临时文件清理") + tmpInit()
-            + "find '" + SD + "/Download' '" + SD + "/Android/data' -maxdepth 6 -type f "
-            + "\\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) "
-            + "-mtime +7 ! -path '*/.adgod-trash/*' -print0 2>/dev/null >> \"$L\"; "
-            + "adgod_rm_list \"$L\" \"$R\"; " + tailFiles();
+        String expr = "\\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7 ! -path '*/.adgod-trash/*' -print0";
+        return head("日志/临时文件清理") + tmpInit() + deadlineInit(180)
+            + "adgod_timeout 10 find '" + SD + "/Download' -mindepth 1 -maxdepth 6 -type f " + expr
+            + " 2>/dev/null >> \"$L\"; adgod_scan_flush; "
+            + androidDataCacheBatches("-mindepth 1 -maxdepth 6 -type f " + expr, ">> \"$L\" 2>/dev/null", "adgod_scan_flush; ")
+            + "if [ \"$adgod_expired\" = 1 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
+            + tailFilesAccum();
     }
 
     // ------------------------------------------------- 新增分析：缓存排行 / 应用占用 / 失效链接
