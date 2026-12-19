@@ -64,6 +64,10 @@ public final class Cleaner {
 
     private static final String SD = "/storage/emulated/0";
 
+    /** 预编译的垃圾通配符路径字符集，避免 safeGlobPath 每次重新编译正则。 */
+    private static final Pattern SAFE_GLOB_PATTERN =
+            Pattern.compile("/data/local/tmp/[A-Za-z0-9._*?/-]+");
+
     private static final String APP_DATA_BASES =
             "if [ -d /data/user/0 ]; then bases='/data/user/0 /data/user_de/0'; else bases='/data/data'; fi; ";
 
@@ -1245,7 +1249,7 @@ public final class Cleaner {
     private static boolean safeGlobPath(String p) {
         if (p == null || !p.startsWith("/data/local/tmp/")) return false;
         if (p.endsWith("/") || hasUnsafePathComponents(p)) return false;
-        return p.matches("/data/local/tmp/[A-Za-z0-9._*?/-]+");
+        return SAFE_GLOB_PATTERN.matcher(p).matches();
     }
 
     private static boolean safeJunkPath(String p) {

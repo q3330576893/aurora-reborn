@@ -4239,3 +4239,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 175 轮（2026-12-19）— 主题 E：safeGlobPath 正则预编译
+
+### 改动
+
+1. **`safeGlobPath` 的字符集校验改为复用预编译 `Pattern`**
+   - 原每次调用 `p.matches(...)` 重新编译正则；新增 `SAFE_GLOB_PATTERN` 静态 final，调用改为 `SAFE_GLOB_PATTERN.matcher(p).matches()`，语义与原正则完全一致，仅减少重复编译开销。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。
