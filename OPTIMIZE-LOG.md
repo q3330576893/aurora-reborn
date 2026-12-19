@@ -7136,3 +7136,17 @@
 ### 后续
 
 - 第 273 轮候选：给 ScheduleReceiver 长任务做前台/持久化替代（JobScheduler）探查；或继续 Cleaner：`corpseScan`/`cacheTopScan` 批量 stat/du 预算、selectionFind 整盘超时；也可回到玻璃 GPU/UI 主题轮换。
+
+## 第 273 轮（2026-12-19）— 主题 E：单引号转义单遍扫描 + UI 回归对齐
+
+### 改动
+
+1. **`Cleaner.escape` 与 `RootShell.quote` 改为单遍扫描**
+   - 仅在含单引号时构建结果，避免 `String.replace` 整串扫描与中间字符串；语义不变。
+2. **`tools/test_ui_details.py` 对齐 v3.5.0 重构后的 UI 文本**
+   - 更新 5 处过期断言（`remember` 键、`boxMaxWidth`、`heightIn`），保持断言强度。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。
