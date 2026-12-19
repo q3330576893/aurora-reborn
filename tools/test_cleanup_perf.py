@@ -1238,6 +1238,31 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn("$(adgod_rmdir_list", script)
             self.assertNotIn("$(adgod_mv_list", script)
 
+    def test_round206_trash_move_worker_omits_index_consumer(self):
+        self.write_cfg("config.md", "回收站=1\n")
+        source = self.sd / ".thumbnails" / "bulk"
+        source.mkdir(parents=True)
+        (source / "first.txt").write_text("first")
+        (source / "second.txt").write_text("second")
+
+        script = self.export("script", "trash1")
+        self.assertEqual(script.count("adgod_consume_index() {"), 0)
+        self.assertEqual(self.export("trashlist").count("adgod_consume_index() {"), 0)
+        self.assertEqual(self.export("trashrestore").count("adgod_consume_index() {"), 1)
+        self.assertEqual(self.export("trashempty").count("adgod_consume_index() {"), 1)
+
+        bindir, _ = self.wrappers("date", "flock", "mktemp")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=3|0", result.stdout)
+        self.assertFalse((source / "first.txt").exists())
+        self.assertFalse((source / "second.txt").exists())
+        trash_files = [path for path in (self.sd / ".adgod-trash").iterdir() if path.is_file()]
+        self.assertEqual(len(trash_files), 2)
+        index = self.index_dir / "index.tsv"
+        self.assertEqual(sum(line.startswith("ADGOD_TRASH_V2\t")
+                             for line in index.read_text().splitlines()), 2)
+
     # ------------------------------------------------ round 101 wc trim and empty dir pass merge
 
     def test_empty_script_merges_dir_lists_and_trims_counts_without_tr(self):
@@ -3663,11 +3688,14 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.write_cfg("config.md", "回收站=1\n")
         trash_script = self.export("script", "trash1")
         self.assertIn(helper, trash_script)
-        self.assertIn('adgod_line_count "$adgod_pw.m"; adgod_pn=$ADGOD_LINE_COUNT', trash_script)
-        self.assertIn('adgod_line_count "$adgod_pw.s"; adgod_psn=$ADGOD_LINE_COUNT', trash_script)
+        self.assertNotIn("adgod_consume_index() {", trash_script)
         self.assertIn('adgod_line_count "$adgod_tb.raw"; adgod_ln=$ADGOD_LINE_COUNT;', trash_script)
+        trash_empty = self.export("trashempty")
+        self.assertIn(helper, trash_empty)
+        self.assertIn('adgod_line_count "$adgod_pw.m"; adgod_pn=$ADGOD_LINE_COUNT', trash_empty)
+        self.assertIn('adgod_line_count "$adgod_pw.s"; adgod_psn=$ADGOD_LINE_COUNT', trash_empty)
         for old in ('adgod_pn=$((adgod_pn+1))', 'adgod_psn=$((adgod_psn+1))'):
-            self.assertNotIn(old, trash_script)
+            self.assertNotIn(old, trash_empty)
         trash_list = self.export("trashlist")
         self.assertIn(helper, trash_list)
         self.assertIn('adgod_line_count "$adgod_tl.m"; adgod_tn=$ADGOD_LINE_COUNT;', trash_list)

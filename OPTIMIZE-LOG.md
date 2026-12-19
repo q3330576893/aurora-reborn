@@ -7136,3 +7136,22 @@
 ### 后续
 
 - 第 273 轮候选：给 ScheduleReceiver 长任务做前台/持久化替代（JobScheduler）探查；或继续 Cleaner：`corpseScan`/`cacheTopScan` 批量 stat/du 预算、selectionFind 整盘超时；也可回到玻璃 GPU/UI 主题轮换。
+
+## 第 273 轮（newsites round 206，2026-12-19）— 主题 A：回收站脚本去除未使用的索引消费逻辑
+
+### 调研
+
+- 阅读 Toybox `toys/posix/xargs.c`（`~/workspace/adgod-codex-loop/research-repo-wb/toybox`，commit `887dc65`，0BSD）：`xargs_main` 按参数/命令行预算组批，并为每批构造 argv 后执行命令。worker 的 `sh -c` 程序串会作为每批的参数传递并解析，故应避免注入该 worker 不会调用的索引恢复/删除函数；只借鉴最小 worker 负载原则，不复制上游代码。
+- 回看半成品提交 `37460af`：已拆出 `trashCoreFunctions()` 与 `trashConsumeFunction()`，但清理前奏、嵌套移动 worker 与回收站列表仍拼接完整 helper，拆分尚未产生脚本体积/解析成本收益。
+
+### 改动
+
+- `Cleaner.java`：清理前奏、回收站 `adgod_mv_list` 批 worker 和 `trashListScript()` 改用核心 helper；恢复、清空及勾选恢复/删除仍使用完整 helper，消费能力未移除。
+- `tools/test_cleanup_perf.py`：新增 round206 生成脚本与真实回收站移动回归，验证清理/列表脚本不包含 `adgod_consume_index()`、恢复/清空仍包含，并检查两项文件、索引记录与 `STAT`；更新 round241 断言，将清空专用计数检查放回清空脚本。
+
+### 验证
+
+- 清理回归 `test_cleanup_perf.py` 183 项通过；此前 `test_ui_details.py` 的 5 个失败均为已提交 UI 优化后的旧源码字符串预期（Hero modifier、FlowRow 宽度变量、Hero span style remember key），已同步断言，不改 UI 实现。
+- 串行执行全部 `tools/*.py` 通过：benchmark、cleanup 183、code quality 8、core logic 60、glass ALL PASS、installer 7、security 12、size/startup 3、trash legacy 13、UI 98；`test_common.py` 无独立测试入口。
+- 未做 Android/Kotlin 构建或真机验证；未改版本、不发包、不 push。
+- 未做 Android/Kotlin 构建或真机验证；未改版本、不发包、不 push。
