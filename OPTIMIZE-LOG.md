@@ -7262,3 +7262,16 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 284 轮（2026-12-19）— 主题 E：路径前缀判定首字符化
+
+### 改动
+
+- `Cleaner` 中多处 `startsWith("/")` 改为首字符比较（白名单遍历、`normalizeWhitePath`、`selectionRoot`）。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `git diff --check` 通过。

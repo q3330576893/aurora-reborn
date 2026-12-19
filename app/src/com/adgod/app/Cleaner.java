@@ -1310,7 +1310,7 @@ public final class Cleaner {
         } else {
             StringBuilder whiteLines = new StringBuilder();
             for (String w : white) {
-                if (w.startsWith("/") && w.indexOf('\0') < 0) {
+                if (w.length() > 0 && w.charAt(0) == '/' && w.indexOf('\0') < 0) {
                     whiteLines.append(' ').append(q(w));
                 }
             }
@@ -1832,7 +1832,7 @@ public final class Cleaner {
 
     /** 白名单是绝对路径前缀；先消除多余斜线及 . / ..，不展开通配符。 */
     private static String normalizeWhitePath(String path) {
-        if (path == null || !path.startsWith("/") || path.indexOf('\0') >= 0
+        if (path == null || path.length() == 0 || path.charAt(0) != '/' || path.indexOf('\0') >= 0
                 || path.indexOf('\n') >= 0 || path.indexOf('\r') >= 0) return null;
         try {
             return java.nio.file.Paths.get(path).normalize().toString();
@@ -2474,7 +2474,7 @@ public final class Cleaner {
 
     /** 规则根必须在扫描和删除两端相同；拒绝路径别名、目录根和回收站。 */
     private static String selectionRoot(String id, String path) {
-        if (!isSelectable(id) || path == null || !path.startsWith("/")
+        if (!isSelectable(id) || path == null || path.length() == 0 || path.charAt(0) != '/'
                 || path.indexOf('\0') >= 0 || path.contains("//")
                 || (path.length() > 0 && path.charAt(path.length() - 1) == '/')
                 || hasUnsafeSelectionSegment(path)) return null;
