@@ -123,6 +123,19 @@ class CleanupPerfTest(CleanerSandboxTest):
         # Whitelist precompute may call tr; lowercase candidate paths need no tr fork.
         self.assertLessEqual(len(trs), 4, trs)
 
+    def test_whitelist_caches_parent_realpath_for_same_directory(self):
+        (self.sd / ".thumbnails" / "bulk").mkdir(parents=True)
+        for i in range(30):
+            (self.sd / ".thumbnails" / "bulk" / f"f{i}.tmp").write_bytes(b"x")
+        self.write_cfg("whitelist.md", "/storage/emulated/0/Download\n")
+        bindir, log = self.wrappers("readlink")
+        result = self.run_script(self.export("estimate", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=30|30", result.stdout)
+        readlinks = [l for l in log.read_text().splitlines() if l.startswith("readlink ")]
+        # Same-directory candidates share one parent realpath lookup (plus whitelist setup).
+        self.assertLessEqual(len(readlinks), 6, readlinks)
+
     def test_trash_mode_batches_timestamp_and_skips_unused_stat(self):
         self.write_cfg("config.md", "回收站=1\n")
         (self.sd / ".thumbnails" / "bulk").mkdir(parents=True)

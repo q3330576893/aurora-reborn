@@ -3690,3 +3690,20 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 4 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 64、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android mksh `case` 字符类验证。
+
+## 第 142 轮（2026-12-19）— 主题 A：白名单解析缓存父目录 realpath
+
+### 改动
+
+1. **`WHITE_SKIP_CASE` 同目录候选复用父目录 `readlink -f` 结果**
+   - 原先每个候选文件/空目录都执行一次 `readlink -f "$f"` 解析完整路径；批量清理同一目录下的许多文件时，父目录 realpath 重复解析。
+   - 改为先按词法父目录缓存 `readlink -f` 结果（`ADGOD_WF_KEY`/`ADGOD_WF_REAL`）：非符号链接条目直接拼父目录 realpath 与文件名；叶子是符号链接时仍执行原 `readlink -f "$f"`；父目录解析失败时退回原路径。大小写归一化、白名单前缀比较和原有删除前独立安全校验不变。
+   - 处理根目录与相对路径边界：`/a` 父目录归为 `/`，无斜杠相对路径父目录归为 `.`。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_whitelist_caches_parent_realpath_for_same_directory`：同目录 30 个候选加白名单预计算总计 `readlink` 调用不超过 6 次，输出 `STAT=30|30`。原有白名单大小写、符号链接、根目录缓存和空目录保护测试继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 6 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 65、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android mksh 变量缓存与 `readlink -f` 行为验证。

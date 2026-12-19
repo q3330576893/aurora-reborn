@@ -539,8 +539,16 @@ public final class Cleaner {
     private static final String WHITE_SKIP_CASE =
             "if [ -n \"$ADGOD_WHITE_LIST\" ]; then [ -r \"$ADGOD_WHITE_LIST\" ] || continue; "
           + "case \"$f\" in *[ABCDEFGHIJKLMNOPQRSTUVWXYZ]*) adgod_fp=$(printf \"%s.\" \"$f\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fp=${adgod_fp%.};; *) adgod_fp=$f;; esac; "
-          + "adgod_fc=$(readlink -f \"$f\" 2>/dev/null && printf \".\"); "
+          // 同目录批量候选缓存父目录 realpath；非符号链接文件直接用父目录 realpath + 文件名。
+          + "adgod_fdir=${f%/*}; [ -n \"$adgod_fdir\" ] || adgod_fdir=/; [ \"$adgod_fdir\" != \"$f\" ] || adgod_fdir=.; "
+          + "if [ \"$adgod_fdir\" = \"${ADGOD_WF_KEY-}\" ]; then adgod_freal=$ADGOD_WF_REAL; else "
+          + "adgod_freal=$(readlink -f \"$adgod_fdir\" 2>/dev/null && printf '.'); "
+          + "if [ -n \"$adgod_freal\" ]; then adgod_freal=${adgod_freal%.}; adgod_freal=${adgod_freal%?}; "
+          + "ADGOD_WF_KEY=$adgod_fdir; ADGOD_WF_REAL=$adgod_freal; else adgod_freal=''; fi; fi; "
+          + "if [ -z \"$adgod_freal\" ]; then adgod_fc=$f; elif [ -L \"$f\" ]; then "
+          + "adgod_fc=$(readlink -f \"$f\" 2>/dev/null && printf '.'); "
           + "if [ -n \"$adgod_fc\" ]; then adgod_fc=${adgod_fc%.}; adgod_fc=${adgod_fc%?}; else adgod_fc=$f; fi; "
+          + "elif [ \"$adgod_freal\" = / ]; then adgod_fc=\"/${f##*/}\"; else adgod_fc=\"$adgod_freal/${f##*/}\"; fi; "
           + "if [ \"$adgod_fc\" = \"$f\" ]; then adgod_fc=$adgod_fp; else "
           + "case \"$adgod_fc\" in *[ABCDEFGHIJKLMNOPQRSTUVWXYZ]*) adgod_fc=$(printf \"%s.\" \"$adgod_fc\" | tr \"[:upper:]\" \"[:lower:]\"); adgod_fc=${adgod_fc%.};; esac; fi; "
           + "adgod_ws=0; "
