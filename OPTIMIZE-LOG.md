@@ -7797,3 +7797,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 332 轮（2026-12-19）— 主题 E：isCacheTopRelative 最小长度提前返回
+
+### 改动
+
+- `Cleaner.isCacheTopRelative`：缓存目录名至少 5 字符，提前拒绝过短输入。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

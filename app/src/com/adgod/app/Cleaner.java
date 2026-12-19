@@ -2589,7 +2589,7 @@ public final class Cleaner {
 
     private static boolean isCacheTopRelative(String rel) {
         int slash = rel.indexOf('/');
-        if (slash <= 0 || !isPackageLike(rel, slash)) return false;
+        if (slash <= 0 || rel.length() < slash + 6 || !isPackageLike(rel, slash)) return false;
         int tailStart = slash + 1;
         int tailLen = rel.length() - tailStart;
         return (tailLen == 5 && rel.charAt(tailStart) == 'c' && rel.charAt(tailStart + 1) == 'a'
