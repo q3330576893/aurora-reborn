@@ -2570,12 +2570,15 @@ private fun SelectionSummary(batch: ScanSelection, rows: List<ScanItem>) {
     }
     val count = rollingCount(checked.size.toLong())
     val rolledTotal = rollingCount(total)
+    val semanticText = remember(rows, checked.size, total) {
+        if (rows.isEmpty()) "正在扫描…"
+        else "共 ${rows.size} 项 · 已勾选 ${checked.size} 项 · ${AppState.human(total)}"
+    }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         DialogNote(
             if (rows.isEmpty()) "正在扫描…"
             else "共 ${rows.size} 项 · 已勾选 $count 项 · ${AppState.human(rolledTotal)}",
-            semanticText = if (rows.isEmpty()) "正在扫描…"
-                else "共 ${rows.size} 项 · 已勾选 ${checked.size} 项 · ${AppState.human(total)}",
+            semanticText = semanticText,
         )
         if (rows.isNotEmpty()) {
             val allBytes = remember(rows) { rows.sumOf { it.bytes.toDouble() } }
@@ -3473,12 +3476,15 @@ private fun TrashSummary(state: AppState) {
     val count = rollingCount(checkedCount.toLong())
     val rolledTotal = rollingCount(total)
     val emptyNote = "回收站为空。提示：回收站默认关闭，删除将直接执行；可在配置文件中开启「回收站」，开启后删除文件先移入此处。"
+    val semanticText = remember(items, checkedCount, total) {
+        if (items.isEmpty()) emptyNote
+        else "共 ${items.size} 项 · 已勾选 $checkedCount 项 · ${AppState.human(total)}"
+    }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         DialogNote(
             if (items.isEmpty()) emptyNote
             else "共 ${items.size} 项 · 已勾选 $count 项 · ${AppState.human(rolledTotal)}",
-            semanticText = if (items.isEmpty()) emptyNote
-                else "共 ${items.size} 项 · 已勾选 $checkedCount 项 · ${AppState.human(total)}",
+            semanticText = semanticText,
         )
         if (items.isNotEmpty()) {
             val allBytes by remember(state) { derivedStateOf { state.trashItems.sumOf { it.first.toDouble() } } }

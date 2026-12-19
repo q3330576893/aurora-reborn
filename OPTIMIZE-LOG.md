@@ -4786,3 +4786,28 @@
 ### 后续
 
 - 第 176 轮候选：`SelectionSummary`/`TrashSummary` 语义文案缓存、`storageScan` 路径编码批量化、或回收站恢复/列表剩余 fork 减少。
+
+## 第 176 轮（2026-12-19）— 主题 UI：勾选/回收站摘要语义文案在滚动动画期间缓存
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round176/launch.sh`）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额仍不可用；主代理完成。
+- `SelectionSummary`/`TrashSummary` 每帧随 `rollingCount` 重组时，都会重新拼接无障碍语义文本并调用 `AppState.human(total)`；语义体现的是目标勾选状态，动画帧期间并未变化。
+
+### 改动
+
+- `MainActivity.kt`：
+  - `SelectionSummary` 用 `remember(rows, checked.size, total)` 缓存 `semanticText`，`DialogNote` 传 `semanticText = semanticText`；可见文案继续使用 `$count`/`rolledTotal` 动画值。
+  - `TrashSummary` 用 `remember(items, checkedCount, total)` 缓存 `semanticText`，同样保留 `emptyNote` 与目标勾选/总量口径。
+- 测试 `tools/test_ui_details.py`：
+  - 更新第 24 轮语义字段断言，改为在 `val semanticText = remember` 代码块内检查目标文案与禁止动画中间值。
+  - 新增 round176：断言两处摘要按目标状态缓存语义、`DialogNote` 使用缓存变量且不再内联条件语义表达式。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（ui_details 89、battery 14、cleanup_perf 102、core_logic 41、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 177 轮候选：`storageScan` 路径编码/格式批量化、`LiquidDock` 绘制热路径分配、或回收站恢复/删除剩余 fork 减少。

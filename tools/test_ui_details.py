@@ -861,12 +861,13 @@ class UiDetailsTest(unittest.TestCase):
             ("TrashSummary", "if (items.isEmpty()) emptyNote", "$checkedCount"),
         ):
             body = extract_fun_body(main, name, marker="private fun ")
-            semantic = body.split("semanticText = ", 1)[1].split("\n        )", 1)[0]
+            semantic = extract_kotlin_block(body, "val semanticText = remember")
             self.assertIn(empty_target, semantic)
             self.assertIn(f"已勾选 {target_count} 项", semantic)
             self.assertIn("AppState.human(total)", semantic)
             for intermediate in ("$count", "rolledTotal", "rollingCount("):
                 self.assertNotIn(intermediate, semantic)
+            self.assertIn("semanticText = semanticText", body)
             self.assertIn("已勾选 $count 项", body)
             self.assertIn("GlassProgressBar(fraction", body)
 
@@ -2575,6 +2576,19 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("val totalSemantic = remember(state.totalBytes) { AppState.human(state.totalBytes) }", stats)
         self.assertIn("semanticValue = totalSemantic", stats)
         self.assertNotIn("semanticValue = AppState.human(state.totalBytes)", stats)
+
+    def test_round176_summary_semantics_are_cached_across_roll_animation(self):
+        main = MAIN.read_text()
+        selection = extract_fun_body(main, "SelectionSummary", marker="private fun ")
+        self.assertIn("val semanticText = remember(rows, checked.size, total) {", selection)
+        self.assertIn('else "共 ${rows.size} 项 · 已勾选 ${checked.size} 项 · ${AppState.human(total)}"', selection)
+        self.assertIn("semanticText = semanticText", selection)
+        self.assertNotIn("semanticText = if (rows.isEmpty())", selection)
+        trash = extract_fun_body(main, "TrashSummary", marker="private fun ")
+        self.assertIn("val semanticText = remember(items, checkedCount, total) {", trash)
+        self.assertIn("else \"共 ${items.size} 项 · 已勾选 $checkedCount 项 · ${AppState.human(total)}\"", trash)
+        self.assertIn("semanticText = semanticText", trash)
+        self.assertNotIn("semanticText = if (items.isEmpty())", trash)
 
 
 if __name__ == "__main__":
