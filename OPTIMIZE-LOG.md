@@ -6120,3 +6120,24 @@
 ### 后续
 
 - 第 233 轮候选：回收站索引解析重复解码的缓存、`adgod_b64_fill` 写文件复用、或 `MainActivity` 剩余格式化。
+
+## 第 233 轮（2026-12-19）— 主题 Cleaner：勾选删除 NUL 清单复用追加 FD
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `deleteSelectedScript` 批量删除路径每个合格勾选项执行 `printf '%s\000' "$f" >> "$adgod_rmfile"`，N 项产生 N 次 open/close；该阶段 6 号 FD 空闲（7 号用于读批量 stat 输出、5 号仅回收站 dest 路径用且与 batchSize 互斥），可预开后整批关闭再交给 xargs rm。
+
+### 改动
+
+- `Cleaner.java` `deleteSelectedScript`：创建 `$adgod_rmfile` 成功后 `exec 6>> "$adgod_rmfile"` 并置 `adgod_rmb=1`；逐项写入改 `>&6`；批量删除前 `if [ "$adgod_rmb" = 1 ]; then exec 6>&-; fi;` 关闭。
+- 测试 `tools/test_cleanup_perf.py` 新增 round233：静态断言 FD 6 打开/写入/关闭与旧追加写法移除；6 个勾选文件（含空格中文名）删除回归 `STAT=6|27` 且全部消失。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 138、core_logic 56、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 234 轮候选：回收站索引逐条追加（`adgod_index_append_locked` / `adgod_trash_move_locked_b64`）在外层批量循环复用 FD、`adgod_index_drop_record_locked` 回退重写 FD 复用、或 `MainActivity` 剩余格式化。

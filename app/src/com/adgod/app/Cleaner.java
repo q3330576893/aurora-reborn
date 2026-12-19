@@ -2419,7 +2419,7 @@ public final class Cleaner {
             // 非回收站勾选删除：先用 xargs 批量取大小（普通文件 stat -c %s、目录 du -sk），
             // 行数对齐才逐项消费，否则回退逐项命令，保持字节统计与错误口径不变。
             // 合格路径同时写入 NUL 清单，循环结束后整批一次 xargs rm，再按记录复核回退。
-            sb.append("adgod_rmb=0; adgod_rmfile=\"$ADGOD_SELECTION_DIR/rmlist\"; : > \"$adgod_rmfile\" 2>/dev/null && adgod_rmb=1; ");
+            sb.append("adgod_rmb=0; adgod_rmfile=\"$ADGOD_SELECTION_DIR/rmlist\"; if : > \"$adgod_rmfile\" 2>/dev/null; then exec 6>> \"$adgod_rmfile\"; adgod_rmb=1; fi; ");
             sb.append("adgod_sfile=\"$ADGOD_SELECTION_DIR/stats\"; adgod_sout=\"$ADGOD_SELECTION_DIR/stats.out\"; adgod_sok=0; adgod_sfd=0; adgod_sn=1; ");
             sb.append("if : > \"$adgod_sfile\" 2>/dev/null; then ");
             sb.append("printf '%s\\000'");
@@ -2495,7 +2495,7 @@ public final class Cleaner {
                             .append("else sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; fi; ");
                 }
                 // 普通文件/目录先把合格路径写入 NUL 清单，整批一次 xargs rm；删后第二遍按记录验证并输出/回退。
-                sb.append("if [ \"$adgod_rmb\" = 1 ] && printf '%s\\000' \"$f\" >> \"$adgod_rmfile\" 2>/dev/null; then ").append(recVar).append("=\"1:$sz\"; ")
+                sb.append("if [ \"$adgod_rmb\" = 1 ] && printf '%s\\000' \"$f\" >&6 2>/dev/null; then ").append(recVar).append("=\"1:$sz\"; ")
                         .append("else if ").append(batchRmCmd).append(" \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then ")
                         .append("n=$((n+1)); b=$((b+sz)); printf '已删除 %s\\n' \"$adgod_name\"; ")
                         .append("else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$adgod_name\" >&2; fi; fi; ");
@@ -2507,6 +2507,7 @@ public final class Cleaner {
             sb.append("fi; else printf '跳过不再匹配或越界的候选 %s\\n' \"$adgod_name\" >&2; fi; ");
         }
         if (batchSize && !entries.isEmpty()) {
+            sb.append("if [ \"$adgod_rmb\" = 1 ]; then exec 6>&-; fi; ");
             if (dirs) sb.append("if [ \"$adgod_rmb\" = 1 ] && [ -s \"$adgod_rmfile\" ]; then xargs -0 -n 64 rm -rf -- < \"$adgod_rmfile\" 2>/dev/null; fi; ");
             else sb.append("if [ \"$adgod_rmb\" = 1 ] && [ -s \"$adgod_rmfile\" ]; then xargs -0 -n 64 rm -f -- < \"$adgod_rmfile\" 2>/dev/null; fi; ");
             int verifyIdx = 0;

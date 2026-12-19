@@ -3408,5 +3408,31 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(tr_calls), 1, tr_calls)
 
 
+    def test_round233_delete_selected_reuses_append_fd_for_rm_list(self):
+        download = self.sd / "Download"
+        download.mkdir()
+        names = ["a.apk", "空格 名.apk", "c.apk", "d.apk", "e.apk", "f.apk"]
+        device_paths = []
+        total = 0
+        for i, name in enumerate(names):
+            (download / name).write_bytes(b"a" * (i + 2))
+            total += i + 2
+            device_paths.append("/storage/emulated/0/Download/" + name)
+        script = self.export("delete", "apkclean", *device_paths)
+        self.assertIn('if : > "$adgod_rmfile" 2>/dev/null; then exec 6>> "$adgod_rmfile"; adgod_rmb=1; fi;', script)
+        self.assertIn('"$f" >&6 2>/dev/null; then', script)
+        self.assertIn('if [ "$adgod_rmb" = 1 ]; then exec 6>&-; fi;', script)
+        self.assertNotIn('>> "$adgod_rmfile" 2>/dev/null', script)
+        script = self.sandbox(script)
+        for name, dev in zip(names, device_paths):
+            script = script.replace(base64.b64encode(dev.encode()).decode(),
+                                    base64.b64encode(str(download / name).encode()).decode())
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=6|{total}", result.stdout)
+        for name in names:
+            self.assertFalse((download / name).exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
