@@ -7650,3 +7650,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 319 轮（2026-12-19）— 主题 E：trashNeedsDedupe 避免重复 indexOf/firstWildcard
+
+### 改动
+
+- `Cleaner.trashNeedsDedupe`：缓存 `*`/`?` 位置与首个通配符下标，避免重复扫描。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

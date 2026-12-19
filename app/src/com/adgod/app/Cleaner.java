@@ -1273,13 +1273,19 @@ public final class Cleaner {
     private static boolean trashNeedsDedupe(List<String> junk) {
         for (int i = 0; i < junk.size(); i++) {
             String a = junk.get(i);
-            boolean ag = a.indexOf('*') >= 0 || a.indexOf('?') >= 0;
+            int aStar = a.indexOf('*');
+            int aQuestion = a.indexOf('?');
+            boolean ag = aStar >= 0 || aQuestion >= 0;
             if (!ag && isAndroidDataCacheRoot(a)) return true;
-            String aprefix = ag ? a.substring(0, firstWildcard(a)) : "";
+            int aFirst = aStar < 0 ? aQuestion : (aQuestion < 0 || aStar < aQuestion ? aStar : aQuestion);
+            String aprefix = ag ? a.substring(0, aFirst) : "";
             for (int j = i + 1; j < junk.size(); j++) {
                 String b = junk.get(j);
-                boolean bg = b.indexOf('*') >= 0 || b.indexOf('?') >= 0;
-                String bprefix = bg ? b.substring(0, firstWildcard(b)) : "";
+                int bStar = b.indexOf('*');
+                int bQuestion = b.indexOf('?');
+                boolean bg = bStar >= 0 || bQuestion >= 0;
+                int bFirst = bStar < 0 ? bQuestion : (bQuestion < 0 || bStar < bQuestion ? bStar : bQuestion);
+                String bprefix = bg ? b.substring(0, bFirst) : "";
                 if (ag && bg) return true;
                 if (ag && b.startsWith(aprefix)) return true;
                 if (bg && a.startsWith(bprefix)) return true;
