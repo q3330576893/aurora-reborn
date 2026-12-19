@@ -1965,13 +1965,13 @@ public final class Cleaner {
                 || s.equals("/storage") || s.equals("/storage/emulated") || s.equals(SD) || s.equals("/sdcard")) return false;
         // 硬边界：相册/视频/音乐/下载目录不允许作为“垃圾目录”整目录删除；
         // Download 仅允许其 .tmp 临时子目录（guilei/mover 的显式移动走 safeRulePath，不受此限）。
-        if (s.equals(SD_DCIM) || startsWithSlashBoundary(s, SD_DCIM)
-                || s.equals(SD_PICTURES) || startsWithSlashBoundary(s, SD_PICTURES)
-                || s.equals(SD_MOVIES) || startsWithSlashBoundary(s, SD_MOVIES)
-                || s.equals(SD_MUSIC) || startsWithSlashBoundary(s, SD_MUSIC)
+        if (s.equals(SD_DCIM) || pathUnderRoot(s, SD_DCIM)
+                || s.equals(SD_PICTURES) || pathUnderRoot(s, SD_PICTURES)
+                || s.equals(SD_MOVIES) || pathUnderRoot(s, SD_MOVIES)
+                || s.equals(SD_MUSIC) || pathUnderRoot(s, SD_MUSIC)
                 || s.equals(SD_DOWNLOAD)) return false;
-        if (startsWithSlashBoundary(s, SD_DOWNLOAD)
-                && !(s.equals(SD_DOWNLOAD_TMP) || startsWithSlashBoundary(s, SD_DOWNLOAD_TMP))) return false;
+        if (pathUnderRoot(s, SD_DOWNLOAD)
+                && !(s.equals(SD_DOWNLOAD_TMP) || pathUnderRoot(s, SD_DOWNLOAD_TMP))) return false;
         return pathUnderRoot(s, SD) || isDataLocalTmpPath(s);
     }
 

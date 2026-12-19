@@ -7539,3 +7539,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 309 轮（2026-12-19）— 主题 E：safeJunkPath 受保护目录复用 pathUnderRoot
+
+### 改动
+
+- `Cleaner.safeJunkPath`：受保护目录边界判定改为复用 `pathUnderRoot`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
