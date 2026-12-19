@@ -6006,3 +6006,24 @@
 ### 后续
 
 - 第 228 轮候选：`adgod_pair_b64` 的 3 次 `>> "$adgod_pin"` 合并、`adgod_rm_list` estimate 分支、或 `MainActivity` 剩余格式化。
+
+## 第 228 轮（2026-12-19）— 主题 Cleaner：pair_b64 合并 padding 与第二路径写入
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `trashShellFunctions` 的 `adgod_pair_b64` 快路径把两条路径拼进临时输入文件时，先写第一条路径，再单独一次 `printf` 追加 padding，再单独一次 `printf` 追加第二条路径；每条索引记录 3 次重定向 open/close。padding 与第二条路径可合并为一条 `printf`（按 `adgod_ppad` 选 `\000%s` / `\000\000%s` / `%s` 三分支），减少一次 open/close 并去掉一次 `adgod_pw` 中间检查。
+
+### 改动
+
+- `Cleaner.java` `adgod_pair_b64`：把 padding 写入与 `$adgod_pb` 写入合并为单个 `if/elif/else printf ... >> "$adgod_pin" 2>/dev/null || adgod_pw=0` 分支；失败口径与原来一致（任一步失败 `adgod_pw=0` 并回退 `adgod_b64_fill`）。
+- 测试 `tools/test_cleanup_perf.py` 新增 round228：静态断言合并后的三分支 printf 且旧的两段写法已移除；使 `base64 -w 4` 失败以强制走逐文件 `adgod_pair_b64` 快路径，3 个不同长度文件名（覆盖路径长度 mod 3 = 0/1/2）回收站写入索引 + 恢复回归全部字节正确，`base64 -w 0` 调用 >= 3 次。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 134、core_logic 55、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 229 轮候选：`adgod_rm_list` estimate worker 其它热点、`adgod_parse_index_line`/`adgod_decode_path` 临时文件复用、或 `MainActivity` 剩余格式化。

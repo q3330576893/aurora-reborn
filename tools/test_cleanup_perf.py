@@ -3279,5 +3279,44 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertFalse((download / name).exists())
 
 
+    def test_round228_pair_b64_merges_padding_and_second_path_write(self):
+        self.write_cfg("config.md", "回收站=1\n")
+        script = self.export("script", "trash1")
+        self.assertIn("printf '\\000%s' \"$adgod_pb\" >> \"$adgod_pin\" 2>/dev/null || adgod_pw=0", script)
+        self.assertIn("printf '\\000\\000%s' \"$adgod_pb\" >> \"$adgod_pin\" 2>/dev/null || adgod_pw=0", script)
+        self.assertIn("else printf '%s' \"$adgod_pb\" >> \"$adgod_pin\" 2>/dev/null || adgod_pw=0; fi", script)
+        self.assertNotIn("if [ \"$adgod_pw\" = 1 ]; then printf '%s' \"$adgod_pb\" >> \"$adgod_pin\"", script)
+        bulk = self.sd / ".thumbnails" / "bulk"
+        bulk.mkdir(parents=True)
+        names = ["a.tmp", "ab.tmp", "abc.tmp"]
+        for name in names:
+            (bulk / name).write_bytes(b"pair")
+        bindir, log = self.wrappers("flock", "base64", "mktemp", "date")
+        import shlex
+        import shutil
+        real_base64 = shutil.which("base64")
+        wrapper = bindir / "base64"
+        wrapper.write_text(
+            "#!/bin/sh" + chr(10) +
+            f"printf 'base64 %s\\n' \"$*\" >> {shlex.quote(str(log))}" + chr(10) +
+            "for a do [ \"$a\" = 4 ] && exit 1; done" + chr(10) +
+            f"exec {shlex.quote(real_base64)} \"$@\"" + chr(10))
+        wrapper.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=4|0", result.stdout)
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 3, records)
+        decoded = {base64.b64decode(l.split("\t")[2]).decode() for l in records}
+        self.assertEqual(decoded, {str(bulk / n) for n in names})
+        w0 = [l for l in log.read_text().splitlines() if l.startswith("base64 -w 0")]
+        self.assertGreaterEqual(len(w0), 3, w0)
+        restore = self.run_script(self.export("trashrestore"), bindir)
+        self.assertEqual(restore.returncode, 0, restore.stderr)
+        for name in names:
+            self.assertEqual((bulk / name).read_bytes(), b"pair")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
