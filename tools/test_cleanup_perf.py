@@ -7,6 +7,7 @@ tree, syntax-check with `sh -n`, and run it with instrumented host tools.
 """
 import base64
 import os
+import re
 import sys
 from pathlib import Path
 import unittest
@@ -2759,6 +2760,67 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn(f"STAT=5|{total}", result.stdout)
         stat_calls = [line for line in log.read_text().splitlines() if line.startswith("stat ")]
         self.assertGreaterEqual(len(stat_calls), 6, stat_calls)
+
+    def test_round199_delete_selected_dirs_batch_du(self):
+        from test_common import CLEANER
+        source = CLEANER.read_text()
+        self.assertIn("boolean batchDu = !trash && dirs;", source)
+        self.assertIn("boolean batchSize = batchStat || batchDu;", source)
+        self.assertIn(r'xargs -0 -n 64 du -sk -- < \"$adgod_sfile\"', source)
+
+        stale_names = ["com.stale.one", "com.stale.two"]
+        device_paths = []
+        for name in stale_names:
+            directory = self.sd / "Android" / "data" / name
+            directory.mkdir(parents=True)
+            (directory / "payload").write_bytes(b"z" * 16)
+            device_paths.append("/storage/emulated/0/Android/data/" + name)
+        bindir, log = self.wrappers("du")
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'package:com.keep.app\\n'\n")
+        pm.chmod(0o755)
+        script = self.export("delete", "corpse", *device_paths)
+        script = self.sandbox(script)
+        for name, device_path in zip(stale_names, device_paths):
+            actual = str(self.sd / "Android" / "data" / name)
+            script = script.replace(base64.b64encode(device_path.encode()).decode(),
+                                    base64.b64encode(actual.encode()).decode())
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        match = re.search(r"STAT=(\d+)\|(\d+)", result.stdout)
+        self.assertIsNotNone(match, result.stdout)
+        self.assertEqual(match.group(1), "2")
+        self.assertGreater(int(match.group(2)), 0)
+        for name in stale_names:
+            self.assertFalse((self.sd / "Android" / "data" / name).exists())
+        du_calls = [line for line in log.read_text().splitlines() if line.startswith("du ")]
+        self.assertEqual(len(du_calls), 2, du_calls)
+        self.assertTrue(any(line.startswith("du -sk -- ") for line in du_calls), du_calls)
+
+        for name in stale_names:
+            directory = self.sd / "Android" / "data" / name
+            directory.mkdir(parents=True)
+            (directory / "payload").write_bytes(b"z" * 16)
+        missing_path = "/storage/emulated/0/Android/data/com.stale.missing"
+        log.unlink()
+        script = self.export("delete", "corpse", *(device_paths + [missing_path]))
+        script = self.sandbox(script)
+        for name, device_path in zip(stale_names, device_paths):
+            actual = str(self.sd / "Android" / "data" / name)
+            script = script.replace(base64.b64encode(device_path.encode()).decode(),
+                                    base64.b64encode(actual.encode()).decode())
+        script = script.replace(base64.b64encode(missing_path.encode()).decode(),
+                                base64.b64encode(str(self.sd / "Android" / "data" / "com.stale.missing").encode()).decode())
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|", result.stdout)
+        self.assertGreaterEqual(
+            len([line for line in log.read_text().splitlines() if line.startswith("du ")]),
+            4,
+            log.read_text(),
+        )
+        for name in stale_names:
+            self.assertFalse((self.sd / "Android" / "data" / name).exists())
 
 
 if __name__ == "__main__":
