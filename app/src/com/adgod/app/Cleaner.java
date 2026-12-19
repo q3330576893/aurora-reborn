@@ -564,7 +564,7 @@ public final class Cleaner {
             + "}; "
             + "adgod_mv_list() { ADGOD_LIST_COUNT=0; adgod_l=$1; adgod_d=$2; [ -s \"$adgod_l\" ] || return 0; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_countv \"$adgod_l\"; ADGOD_LIST_COUNT=$ADGOD_COUNT; return 0; fi; "
-            +   "xargs -0 -n 256 sh -c " + q(uniqueMvFunction()
+            +   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + uniqueMvFunction()
             +     "dst=$1; shift; adgod_mc=0; adgod_fast=\"$T/mvfast.$$\"; adgod_fcnt=0; adgod_fopen=0; "
             +     ": > \"$adgod_fast\" 2>/dev/null && adgod_fopen=1; "
             +     "if [ \"$adgod_fopen\" = 1 ]; then exec 6>> \"$adgod_fast\"; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
@@ -578,13 +578,16 @@ public final class Cleaner {
             +       "adgod_fcs=0; if [ -r \"$adgod_fast.c\" ]; then while read -r adgod_fx adgod_fy; do case \"$adgod_fx\" in ''|*[!0-9]*) continue;; esac; adgod_fcs=$((adgod_fcs+adgod_fx)); done < \"$adgod_fast.c\"; fi; "
             +       "adgod_mc=$((adgod_mc+adgod_fcs)); "
             +     "fi; "
+            +     "if [ -n \"${ADGOD_DEADLINE:-}\" ]; then adgod_dl2=$(date +%s); if [ -e \"$ADGOD_RM_TMP/stop\" ] || [ \"$adgod_dl2\" -ge \"$ADGOD_DEADLINE\" ]; then : > \"$ADGOD_RM_TMP/stop\" 2>/dev/null; "
+            +       "if [ \"$adgod_mc\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_mc\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_mc\"; fi; "
+            +       "rm -f \"$adgod_fast\" \"$adgod_fast.c\" 2>/dev/null; exit 0; fi; fi; "
             +     "for f in \"$@\"; do [ -f \"$f\" ] || continue; "
             +     "adgod_unique_dest \"$dst\" \"$f\"; [ -n \"$ADGOD_MV_DEST\" ] || continue; "
             +     "if mv -n \"$f\" \"$ADGOD_MV_DEST\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ] "
             +     "&& { [ -e \"$ADGOD_MV_DEST\" ] || [ -L \"$ADGOD_MV_DEST\" ]; }; then adgod_mc=$((adgod_mc+1)); fi; done; "
             +     "rm -f \"$adgod_fast\" \"$adgod_fast.c\" 2>/dev/null; "
-            +     "if [ \"$adgod_mc\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_mc\"; fi")
-            +     " sh \"$adgod_d\" < \"$adgod_l\" > \"$T/cnt.$$\" 2>/dev/null; "
+            +     "if [ \"$adgod_mc\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_mc\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_mc\"; fi")
+            +     " sh \"$adgod_d\" < \"$adgod_l\" 2>/dev/null; "
             +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; "
             + "}; ";
     }
@@ -1660,7 +1663,7 @@ public final class Cleaner {
     private static String sortScript(Context c, String confName, String label, java.util.Map<String, String> cfgCache) {
         String rules = cfg(c, confName, cfgCache);
         StringBuilder sb = new StringBuilder();
-        sb.append(head(label)).append(tmpInit()).append("moved=0; ");
+        sb.append(head(label)).append(tmpInit()).append(deadlineInit(150)).append("moved=0; ");
         for (String raw : configLines(rules)) {
             String line = raw.trim();
             if (line.length() == 0 || line.startsWith("#")) continue;
@@ -1685,10 +1688,11 @@ public final class Cleaner {
             String ns = norm(src), nd = norm(dst);
             if (nd.equals(ns) || nd.startsWith(ns + "/")) continue;
 
+            sb.append("if [ ! -e \"$T/stop\" ]; then ");
             sb.append("if [ -e ").append(q(ns)).append(" ]; then ");
             sb.append("if [ \"$ADGOD_EST\" != 1 ]; then mkdir -p ").append(q(nd)).append(" 2>/dev/null; fi; ");
             sb.append("if [ -d ").append(q(ns)).append(" ]; then ");
-            sb.append("find ").append(q(ns)).append(" -maxdepth 1 -type f -print0 > \"$L2\" 2>/dev/null; ");
+            sb.append("adgod_timeout 15 find ").append(q(ns)).append(" -maxdepth 1 -type f -print0 > \"$L2\" 2>/dev/null; ");
             sb.append("adgod_mv_list \"$L2\" ").append(q(nd)).append("; moved=$((moved+ADGOD_LIST_COUNT)); ");
             sb.append("else ");
             sb.append("if [ \"$ADGOD_EST\" = 1 ]; then [ -f ").append(q(ns)).append(" ] && moved=$((moved+1)); ");
@@ -1696,8 +1700,9 @@ public final class Cleaner {
             sb.append("[ -n \"$ADGOD_MV_DEST\" ] && mv -n ").append(q(ns)).append(" \"$ADGOD_MV_DEST\" 2>/dev/null ");
             sb.append("&& [ ! -e ").append(q(ns)).append(" ] && [ ! -L ").append(q(ns)).append(" ] ");
             sb.append("&& { [ -e \"$ADGOD_MV_DEST\" ] || [ -L \"$ADGOD_MV_DEST\" ]; } && moved=$((moved+1)); fi; fi; ");
-            sb.append("fi; fi; ");
+            sb.append("fi; fi; fi; ");
         }
+        sb.append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; ");
         sb.append("rm -rf \"$T\"; echo \"归档 $moved 个文件\"; echo \"STAT=$moved|0\"");
         return sb.toString();
     }

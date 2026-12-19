@@ -6979,3 +6979,29 @@
 ### 后续
 
 - 第 267 轮候选：`adgod_mv_list`（guilei/mover）批前预算守卫与 PARTIAL 进度；或 `scanListScript` 分析扫描的超时前部分结果与全 SD 扫描分片（dupscan/bigfiles/brokenlink）。
+
+## 第 267 轮（2026-12-19）— 主题 Cleaner：adgod_mv_list（guilei/mover）预算守卫、PARTIAL 进度与规则跳过
+
+### 调研
+
+- 本轮未引入外部代码，继续收口超时风险：`sortScript()`（guilei/mover，timeout 180s）按 `file_sort.md`/`mounter_mover.md` 规则逐条 `find -maxdepth 1` + `adgod_mv_list`，此前无 `ADGOD_DEADLINE` 预算、无 find 超时，`adgod_mv_list` 的批量 worker 既没有批前守卫，也把计数重定向到 `$T/cnt.$$` 无法输出 `PARTIAL` 进度；单条规则的 find 在大目录/FUSE 下卡住或 256 批量内大量重名冲突（每文件 `adgod_unique_dest` 多次 `[ -e ]`）时仍可能撞 180s 外层超时 -99。
+- 复用 round261/266 的协议：`deadlineInit`、`adgod_timeout`、`rmDeadlineGuardSh`、`ADGOD_RM_TMP`/`ADGOD_RM_RES` 与 `PARTIAL=n|b` 行；预算到期后由 worker 写 `$T/stop`，后续规则整条跳过。
+
+### 改动
+
+- `Cleaner.java`：
+  - `adgod_mv_list`：xargs 前注入 `ADGOD_RM_TMP="$T" ADGOD_RM_RES="$T/cnt.$$"`，worker 头部加入 `rmDeadlineGuardSh()`；去掉 `> "$T/cnt.$$"` 输出重定向，完成批次的计数写入 `ADGOD_RM_RES` 并即时输出 `PARTIAL=%s|0`。
+  - 重名回退循环前增加第二次预算检查（只在设置了 `ADGOD_DEADLINE` 时多一次 `date +%s`）：快速批量移动已完成计数先落盘并输出 `PARTIAL`，过期立即置 `$T/stop` 退出，不再逐文件回退冲突处理；同时清理临时 `mvfast.*`。
+  - `sortScript`：head/tmpInit 后加入 `deadlineInit(150)`；每条规则的整块逻辑包在 `if [ ! -e "$T/stop" ]; then ... fi;` 中，预算到期后其余规则不再 find/移动；`find` 改为 `adgod_timeout 15 find`；收尾在 `rm -rf "$T"` 前检测 `$T/stop` 输出“已达单次时间预算，已返回部分结果，剩余项目下次继续”提示（统计仍为已移动计数）。
+- `tools/test_cleanup_perf.py`：
+  - 更新 round144/round167 的 `date` 调用断言（预算起始 + 批前守卫 + 回退前守卫，回收站/归档时间戳仍为每批一次）。
+  - 新增 round267 两项：静态断言 guilei 脚本含 `ADGOD_DEADLINE`、`adgod_timeout 15 find`、`ADGOD_RM_TMP/ADGOD_RM_RES`、规则 stop 守卫、`PARTIAL=%s|0` 与预算提示且不再重定向计数；假时钟令预算起始即过期，断言退出码 0、预算提示、`STAT=0|0`、文件保留；正常时钟复跑断言 `PARTIAL=3|0`/`STAT=3|0` 且文件归档到位。第二项用 5 个不冲突 + 3 个重名文件 + 第二条规则，假时钟令批前守卫通过、回退前守卫过期：断言 5 个不冲突文件已移动并输出 `PARTIAL=5|0`、`STAT=5|0`，3 个重名文件原样保留未生成时间戳副本，第二条规则文件未处理（stop 生效）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 175、core_logic 60、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 268 轮候选：`scanListScript`（分析/勾选扫描）大目录超时前部分结果与分片（dupscan/bigfiles/brokenlink/oldfile）；或给 `app`/`system`/`corpse`/`cachetop` 等剩余任务补 `deadlineInit` 与批前守卫；亦可审计 `adgod_mv_list` 估算分支与 `adgod_rmdir_list` 在预估模式下的预算行为。

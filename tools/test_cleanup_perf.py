@@ -1675,8 +1675,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(stamps), 3, sorted(p.name for p in dst.iterdir()))
         calls = log.read_text().splitlines()
         dates = [l for l in calls if l.startswith("date ")]
-        # One date call for the whole batch shell, not one per colliding file.
-        self.assertEqual(len(dates), 1, dates)
+        # 时间预算起始 + 批前守卫 + 回退前守卫 + 一批只取一次回收站时间戳（不随冲突文件数增长）。
+        self.assertEqual(len(dates), 4, dates)
+        self.assertEqual(len([l for l in dates if l == "date +%Y%m%d%H%M%S"]), 1, dates)
 
     # ------------------------------------------------ round 145 batched du for trash list / corpse report
 
@@ -2217,7 +2218,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 70 文件在 256 批量下属同一批；一次批量 mv，不再逐文件 fork。
         self.assertEqual(len(mv_calls), 1, mv_calls[:5])
         self.assertTrue(all(len(l.split()) > 4 for l in mv_calls), mv_calls)
-        self.assertEqual([l for l in calls if l.startswith("date ")], [])
+        # 预算起始与批前/回退前守卫各一次 date +%s；无重名时不取归档时间戳。
+        dates = [l for l in calls if l.startswith("date ")]
+        self.assertEqual(dates, ["date +%s"] * 3, dates)
 
     def test_round167_mv_list_batch_preserves_collisions_and_newline_names(self):
         src = self.sd / "Download" / "src"
@@ -2248,7 +2251,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue((dst / "link.txt").is_symlink())
         self.assertEqual((dst / "20260102030405_link.txt").read_text(), "new-link")
         dates = [l for l in log.read_text().splitlines() if l.startswith("date ")]
-        self.assertEqual(len(dates), 1, dates)
+        # 预算起始 + 批前守卫 + 回退前守卫 + 一批只取一次归档时间戳。
+        self.assertEqual(len(dates), 4, dates)
+        self.assertEqual(len([l for l in dates if l == "date +%Y%m%d%H%M%S"]), 1, dates)
 
     def test_round167_mv_list_batch_failure_falls_back_per_file(self):
         import shlex
@@ -5083,6 +5088,78 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=1|0", result2.stdout)
         self.assertIn("PARTIAL=1|0", result2.stdout)
         self.assertFalse(sub.exists())
+
+
+    def test_round267_mv_list_guard_and_partial_progress(self):
+        src = self.sd / "Download" / "src"
+        dst = self.sd / "Download" / "dst"
+        src.mkdir(parents=True)
+        dst.mkdir(parents=True)
+        for i in range(3):
+            (src / f"a{i}.txt").write_text(f"v{i}")
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/src|/storage/emulated/0/Download/dst\n")
+        script = self.export("script", "guilei")
+        self.assertIn("ADGOD_DEADLINE", script)
+        self.assertIn("adgod_timeout 15 find", script)
+        self.assertIn('ADGOD_RM_TMP="$T" ADGOD_RM_RES="$T/cnt.$$" xargs -0 -n 256 sh -c', script)
+        self.assertIn('if [ ! -e "$T/stop" ]; then ', script)
+        self.assertIn("PARTIAL=%s|0", script)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", script)
+        self.assertNotIn('sh "$adgod_d" < "$adgod_l" > "$T/cnt.$$"', script)
+
+        # 预算在批前已过期：不移动文件，返回部分结果与预算提示。
+        bindir, _log = self._incrementing_date_wrapper(start=1000, step=200)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", result.stdout)
+        self.assertIn("STAT=0|0", result.stdout)
+        self.assertTrue((src / "a0.txt").exists())
+
+        # 正常时钟：归档完成并输出 PARTIAL 进度行。
+        result2 = self.run_script(script)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        self.assertIn("PARTIAL=3|0", result2.stdout)
+        self.assertIn("STAT=3|0", result2.stdout)
+        self.assertFalse(src.exists() and list(src.iterdir()))
+        self.assertEqual(len(list(dst.iterdir())), 3)
+
+    def test_round267_mv_list_deadline_stops_before_collision_fallback(self):
+        src = self.sd / "Download" / "src"
+        dst = self.sd / "Download" / "dst"
+        src.mkdir(parents=True)
+        dst.mkdir(parents=True)
+        for i in range(5):
+            (src / f"free{i}.txt").write_text(f"new{i}")
+        for i in range(3):
+            (src / f"dup{i}.txt").write_text(f"new-dup{i}")
+            (dst / f"dup{i}.txt").write_text(f"old-dup{i}")
+        src2 = self.sd / "Download" / "src2"
+        dst2 = self.sd / "Download" / "dst2"
+        src2.mkdir()
+        dst2.mkdir()
+        (src2 / "later.txt").write_text("later")
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/src|/storage/emulated/0/Download/dst\n"
+                       "/storage/emulated/0/Download/src2|/storage/emulated/0/Download/dst2\n")
+        script = self.export("script", "guilei")
+        # init date=1000 -> deadline=1150; guard1=1100 通过；guard2=1200 过期。
+        bindir, _log = self._incrementing_date_wrapper(start=1000, step=100)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PARTIAL=5|0", result.stdout)
+        self.assertIn("STAT=5|0", result.stdout)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", result.stdout)
+        for i in range(5):
+            self.assertTrue((dst / f"free{i}.txt").exists())
+            self.assertFalse((src / f"free{i}.txt").exists())
+        for i in range(3):
+            self.assertEqual((dst / f"dup{i}.txt").read_text(), f"old-dup{i}")
+            self.assertEqual((src / f"dup{i}.txt").read_text(), f"new-dup{i}")
+        # 预算到期后不再处理后续规则。
+        self.assertTrue((src / "dup0.txt").exists())
+        self.assertTrue((src2 / "later.txt").exists())
+        self.assertFalse((dst2 / "later.txt").exists())
 
 
 if __name__ == "__main__":
