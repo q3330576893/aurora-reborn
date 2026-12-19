@@ -1587,6 +1587,104 @@ class CleanupPerfTest(CleanerSandboxTest):
         # One date call for the whole batch shell, not one per colliding file.
         self.assertEqual(len(dates), 1, dates)
 
+    # ------------------------------------------------ round 145 batched du for trash list / corpse report
+
+    def _trash_list_fixture(self, count=70):
+        from test_common import record
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True, exist_ok=True)
+        records = []
+        expected = []
+        for i in range(count):
+            dest = trash / f"obj{i}"
+            dest.write_bytes(b"x" * (i + 1))
+            orig = self.sd / f"orig 中文 {i}\t名.txt"
+            records.append(record(dest, orig))
+            expected.append((str(dest), i + 1))
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        return expected
+
+    def test_round145_trash_list_batches_du_per_batch_and_keeps_order(self):
+        import base64
+        expected = self._trash_list_fixture(70)
+        bindir, log = self.wrappers("du")
+        script = self.export("trashlist")
+        self.assertIn("adgod_tl=\"$ADGOD_INDEX_DIR/.work.$$.tl\"", script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(items), 70, result.stdout[-400:])
+        decoded = []
+        for line in items:
+            fields = line.split("\t")
+            self.assertEqual(len(fields), 4, fields)
+            decoded.append((base64.b64decode(fields[2]).decode("utf-8"), int(fields[1])))
+        self.assertEqual(decoded, expected)
+        du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
+        # 70 objects: three batched du -sb calls (32+32+6), not one per object.
+        self.assertEqual(len(du_calls), 3, du_calls[:5])
+        self.assertTrue(all(len(l.split()) > 3 for l in du_calls), du_calls)
+        self.assertIn("STAT=0|0", result.stdout)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+    def test_round145_trash_list_du_misalignment_falls_back_per_item(self):
+        import base64
+        import shlex
+        import shutil
+        expected = self._trash_list_fixture(5)
+        bindir, log = self.wrappers("du")
+        real_du = shutil.which("du")
+        wrapper = bindir / "du"
+        wrapper.write_text("#!/bin/sh\n"
+                           f"printf 'du %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+                           "if [ $# -gt 2 ]; then exit 1; fi\n"
+                           f"exec {shlex.quote(real_du)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("trashlist"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(items), 5, result.stdout[-400:])
+        decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in items]
+        self.assertEqual(decoded, expected)
+        du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
+        # One failed batch attempt plus one du -sb per object.
+        self.assertEqual(len(du_calls), 6, du_calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+    def test_round145_corpse_report_batches_du_across_leftover_dirs(self):
+        bindir, log = self._corpse_fixture()
+        self.wrappers("du")
+        result = self.run_script(self.export("script", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("疑似残留 3 处", result.stdout)
+        self.assertNotIn("大小未知（", result.stdout)
+        self.assertIn("大小未知 0 处", result.stdout)
+        du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
+        self.assertEqual(len(du_calls), 1, du_calls)
+        self.assertGreater(len(du_calls[0].split()), 3, du_calls)
+
+    def test_round145_corpse_report_du_falls_back_per_dir_on_misalignment(self):
+        import shlex
+        import shutil
+        bindir, log = self._corpse_fixture()
+        self.wrappers("du")
+        real_du = shutil.which("du")
+        wrapper = bindir / "du"
+        wrapper.write_text("#!/bin/sh\n"
+                           f"printf 'du %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+                           "if [ $# -gt 2 ]; then " + shlex.quote(real_du) + " \"$@\" | grep -v 'com.stale.two'; exit 0; fi\n"
+                           f"exec {shlex.quote(real_du)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("script", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("疑似残留 3 处", result.stdout)
+        self.assertNotIn("大小未知（", result.stdout)
+        self.assertEqual(result.stdout.count("最后修改"), 3, result.stdout)
+        du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
+        # One misaligned batch attempt plus one per-dir retry for each of the three dirs.
+        self.assertEqual(len(du_calls), 4, du_calls)
 
 
 if __name__ == "__main__":

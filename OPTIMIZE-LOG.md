@@ -4015,3 +4015,31 @@
 
 - 继续巡查勾选删除/回收站/归档路径中每项剩余的 fork（stat、rm、du、sha256sum）与可批量化的外部命令。
 - 巡查 glass/dock 每帧路径与安全/正确性边界。
+
+## 第 145 轮（2026-12-19）— 主题 A：回收站列表与残留报告 du 批量化
+
+### 调研
+
+- 子代理调研本轮全部未产出（上游配额 403/429：openminds/jarvisai2 今日 gpt-6.1-sol 配额用完、keyruo/xingchi 403、omniai 超时；探测日志在 `subagents/round145/`），本轮调研/编码/回归由主代理完成。
+- 通读 `Cleaner.java` 剩余逐项 fork 点，确认两处纯读取路径仍按条目起 `du`：
+  - `trashListScript` 每打开/刷新回收站弹窗，对索引里每个存在的回收对象执行一次 `du -sb`（N 项 = N 个 du 进程，且都是递归遍历回收目录树）。
+  - `corpseScan` 残留报告对每个疑似残留目录执行 `timeout 10 du -sk`（N 项 = 2N 个进程：timeout + du）。
+- 参考第 96/100 轮 cachetop/corpse 勾选候选已采用的“批内一次 du、行数对齐才按位置消费、否则逐项回退”模式，扩展到这两条只读展示路径，不改变输出文本、顺序与 STAT 语义。
+
+### 改动
+
+- `Cleaner.java`：
+  - `trashListScript` 改为两阶段：先一次索引扫描（仍逐条 `adgod_parse_index_line` + 存在性检查 + 复用 V2 Base64 字段）把仍存在的回收对象路径 NUL 分隔写入 `$ADGOD_INDEX_DIR/.work.$$.tl.d`、编码字段写 `$adgod_tl.m`；随后 `xargs -0 -n 32` 每批一次 `du -sb "$@"`（批内行数 = 参数数才按位置取大小，否则回退逐项 `du -sb`），每项固定输出一行大小到 `$adgod_tl.s`；最后按 `tl.m` + `tl.s` 双文件锁步输出 `ADGOD_ITEM_B64`，fd 4 读完即关。
+  - 新增 `corpseSizeWorker()`：残留报告每批 32 项一次 `timeout 30 du -sk "$@"`（行数对齐才按位置消费，否则回退逐项 `timeout 10 du -sk`），每项输出一行大小或 `?`（未知）；`corpseScan` 用 fd 5 锁步读取大小文件，`?`/非数字仍按原逻辑记为“大小未知”且不计入已知体积；worker 崩溃导致行数不等于目录数时退回主循环逐项 `timeout 10 du -sk`。
+  - `adgod_cleanup_work` 增加 `tl.d`/`tl.m`/`tl.s`/`tl.b` 四个工作文件清理。
+  - `tools/test_common.py` 的 Export stub 增加 `trashlist` 模式；新增 4 条回归（`tools/test_cleanup_perf.py`）：70 项回收站对象只做 3 次批量 du（32+32+6）且顺序/大小/Base64 字段完全一致；du 批失败时回退逐项仍输出正确 5 项；残留报告 3 个目录只做 1 次批量 du；批输出缺行时回退逐项且 3 处大小均已知。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 76、core_logic 35、ui_details 81 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；trashListScript 的 `.work.*` 工作文件清理与回收站恢复/清空/旧索引警告回归均通过；未改版本、不发包、不 push。
+
+### 后续
+
+- `adgod_consume_index` 永久删除分支仍逐项 `du -sb`（清空/勾选删除 N 项 = N 个 du + N 个 rm），可评估在保持逐项失败语义下批量化大小统计。
+- 继续巡查 `sortScript`/`logFilesScript`/`dex2Script` 等剩余逐项外部命令与 glass/dock 每帧路径。

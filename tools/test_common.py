@@ -147,6 +147,8 @@ CLEANER_STUBS = {
         "      List<String> paths = new ArrayList<String>();\n"
         "      for (int i = 2; i < args.length; i++) paths.add(args[i]);\n"
         "      System.out.print(Cleaner.deleteSelectedScript(ctx, args[1], paths));\n"
+        "    } else if (\"trashlist\".equals(mode)) {\n"
+        "      System.out.print(Cleaner.trashListScript());\n"
         "    }\n"
         "  }\n}\n"
     ),

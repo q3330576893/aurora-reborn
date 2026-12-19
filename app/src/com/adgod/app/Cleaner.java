@@ -441,7 +441,7 @@ public final class Cleaner {
             + "ADGOD_SD='/storage/emulated/0'\n"
             + "ADGOD_TAB=$(printf '\\t')\n"
             + base64Probe() + "\n"
-            + "adgod_cleanup_work() { rm -f \"$ADGOD_INDEX_DIR/.work.$$.in\" \"$ADGOD_INDEX_DIR/.work.$$.out\" \"$ADGOD_INDEX_DIR/.work.$$.dec\" \"$ADGOD_INDEX_DIR/.work.$$.dec.out\" 2>/dev/null; }\n"
+            + "adgod_cleanup_work() { rm -f \"$ADGOD_INDEX_DIR/.work.$$.in\" \"$ADGOD_INDEX_DIR/.work.$$.out\" \"$ADGOD_INDEX_DIR/.work.$$.dec\" \"$ADGOD_INDEX_DIR/.work.$$.dec.out\" \"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b\" 2>/dev/null; }\n"
             + "trap 'adgod_cleanup_work' EXIT\n"
             + "adgod_b64_fill() { ADGOD_B64_RESULT=''; adgod_bin=\"$ADGOD_INDEX_DIR/.work.$$.in\"; adgod_bout=\"$ADGOD_INDEX_DIR/.work.$$.out\"; "
             + "if printf '%s' \"$1\" > \"$adgod_bin\" 2>/dev/null; then "
@@ -1351,6 +1351,19 @@ public final class Cleaner {
             + "END{printf \"STAT=%d|%d\\n\", n, b}' \"$T/top\"; rm -rf \"$T\"";
     }
 
+    /** 残留报告大小批处理：每批 32 项一次 du -sk（30s 上限），行数对齐失败则逐项 timeout 10 du；每项输出一行，'?' 表未知。 */
+    private static String corpseSizeWorker() {
+        return "adgod_tmp=$1; shift; adgod_n=$#; adgod_ok=0; "
+            + "if [ \"$adgod_n\" -gt 0 ]; then timeout 30 du -sk \"$@\" > \"$adgod_tmp.b\" 2>/dev/null; "
+            + "adgod_lines=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_lines=$((adgod_lines+1)); done < \"$adgod_tmp.b\"; "
+            + "case \"$adgod_lines\" in ''|*[!0-9]*) adgod_lines=0;; esac; [ \"$adgod_lines\" = \"$adgod_n\" ] && adgod_ok=1; fi; "
+            + "if [ \"$adgod_ok\" = 1 ]; then while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_kb=${adgod_ln%%[!0-9]*}; "
+            + "case \"$adgod_kb\" in ''|*[!0-9]*) printf '%s\\n' '?'; continue;; esac; printf '%s\\n' \"$adgod_kb\"; done < \"$adgod_tmp.b\"; "
+            + "else for adgod_dd in \"$@\"; do adgod_u=$(timeout 10 du -sk \"$adgod_dd\" 2>/dev/null) || { printf '%s\\n' '?'; continue; }; "
+            + "adgod_kb=${adgod_u%%[!0-9]*}; case \"$adgod_kb\" in ''|*[!0-9]*) printf '%s\\n' '?';; *) printf '%s\\n' \"$adgod_kb\";; esac; done; fi; "
+            + "rm -f \"$adgod_tmp.b\" 2>/dev/null; ";
+    }
+
     /** 包名缺席只能作为疑似残留证据；包管理器查询失败时停止推断。 */
     private static String corpseScan() {
         return head("疑似残留扫描（归属未确认，只报告）")
@@ -1379,15 +1392,22 @@ public final class Cleaner {
             + "adgod_nm=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_nm=$((adgod_nm+1)); done < \"$T/mt\"; case \"$adgod_nm\" in ''|*[!0-9]*) adgod_nm=0;; esac; "
             + "[ \"$adgod_nm\" = \"$adgod_nf\" ] && adgod_mt_ok=1; fi; "
             + "if [ \"$adgod_mt_ok\" = 1 ]; then exec 4< \"$T/mt\"; else exec 4< /dev/null; fi; "
+            + "adgod_sz_ok=0; : > \"$T/szs\"; "
+            + "if [ \"$adgod_nf\" -gt 0 ]; then xargs -n 32 sh -c " + q(corpseSizeWorker())
+            + " sh \"$T\" < \"$T/found\" > \"$T/szs\" 2>/dev/null; "
+            + "adgod_ns=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_ns=$((adgod_ns+1)); done < \"$T/szs\"; case \"$adgod_ns\" in ''|*[!0-9]*) adgod_ns=0;; esac; "
+            + "[ \"$adgod_ns\" = \"$adgod_nf\" ] && adgod_sz_ok=1; fi; "
+            + "if [ \"$adgod_sz_ok\" = 1 ]; then exec 5< \"$T/szs\"; else exec 5< /dev/null; fi; "
             + "while IFS= read -r d; do [ -n \"$d\" ] || continue; pkg=${d##*/}; "
             + "size_label='大小未知（不可读、命令失败或超时）'; "
-            + "if usage=$(timeout 10 du -sk \"$d\" 2>/dev/null); then kb=${usage%%[!0-9]*}; "
-            + "case \"$kb\" in ''|*[!0-9]*) ;; *) sz=$((kb*1024)); size_label=\"$sz 字节\"; b=$((b+sz));; esac; fi; "
+            + "adgod_kb=''; if [ \"$adgod_sz_ok\" = 1 ]; then IFS= read -r adgod_kb <&5 || adgod_kb='?'; "
+            + "else adgod_u=$(timeout 10 du -sk \"$d\" 2>/dev/null); adgod_kb=${adgod_u%%[!0-9]*}; fi; "
+            + "case \"$adgod_kb\" in ''|*[!0-9]*) ;; *) sz=$((adgod_kb*1024)); size_label=\"$sz 字节\"; b=$((b+sz));; esac; "
             + "case \"$size_label\" in 大小未知*) unknown=$((unknown+1));; esac; n=$((n+1)); "
             + "if [ \"$adgod_mt_ok\" = 1 ]; then adgod_ml=''; IFS= read -r adgod_ml <&4 || :; else adgod_ml=$(stat -c %y \"$d\" 2>/dev/null); fi; "
             + "mt=${adgod_ml%% *}; "
             + "printf '疑似残留 %s  %s  最后修改 %s  %s\\n  归属未确认；依据：该目录名未出现在 user 0 已安装包名列表。\\n' \"$pkg\" \"$size_label\" \"${mt:-未知}\" \"$d\"; "
-            + "done < \"$T/found\"; exec 4<&-; "
+            + "done < \"$T/found\"; exec 4<&-; exec 5<&-; "
             + "printf '疑似残留 %s 处，已知体积 %s 字节；大小未知 %s 处；未完成范围 %s 处。\\n' \"$n\" \"$b\" \"$unknown\" \"$bases\"; "
             + "printf '已匹配安装包 %s 处；跳过系统目录 %s 处、非标准包名目录 %s 处。\\n' \"$matched\" \"$system\" \"$skipped\"; "
             + "echo '只报告未删除；需核实归属后再通过「处理」逐项勾选。'; echo \"STAT=$n|$b\"";
@@ -1951,16 +1971,41 @@ public final class Cleaner {
 
     /** 字段使用 Base64；文件名中的 TAB/换行不再影响记录边界。 */
     public static String trashListScript() {
+        // 回收站列表批量化：先做一次索引扫描收集仍存在的回收对象（路径 NUL 分隔、
+        // 编码字段逐行对齐），再按 32 项一批 du -sb（批次行数对齐失败则回退逐项），
+        // 去掉每项一个 du 进程；输出顺序与逐项口径保持不变。
+        String worker = "adgod_tmp=$1; shift; adgod_n=$#; adgod_ok=0; "
+            + "if [ \"$adgod_n\" -gt 0 ]; then du -sb \"$@\" > \"$adgod_tmp.b\" 2>/dev/null; "
+            + "adgod_lines=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_lines=$((adgod_lines+1)); done < \"$adgod_tmp.b\"; "
+            + "case \"$adgod_lines\" in ''|*[!0-9]*) adgod_lines=0;; esac; [ \"$adgod_lines\" = \"$adgod_n\" ] && adgod_ok=1; fi; "
+            + "if [ \"$adgod_ok\" = 1 ]; then while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_sz=${adgod_ln%%[!0-9]*}; "
+            + "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; printf '%s\\n' \"$adgod_sz\"; done < \"$adgod_tmp.b\"; "
+            + "else for adgod_dd in \"$@\"; do adgod_u=$(du -sb \"$adgod_dd\" 2>/dev/null); adgod_sz=${adgod_u%%[!0-9]*}; "
+            + "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; printf '%s\\n' \"$adgod_sz\"; done; fi; "
+            + "rm -f \"$adgod_tmp.b\" 2>/dev/null; ";
         return trashShellFunctions()
             + "adgod_lock_index || exit 1; "
+            + "adgod_tl=\"$ADGOD_INDEX_DIR/.work.$$.tl\"; "
+            + ": > \"$adgod_tl.d\" || { adgod_unlock_index; exit 1; }; "
+            + ": > \"$adgod_tl.m\" || { adgod_unlock_index; exit 1; }; "
             + "while IFS= read -r adgod_raw || [ -n \"$adgod_raw\" ]; do "
             + "adgod_parse_index_line \"$adgod_raw\" || continue; dest=$ADGOD_PARSED_DEST; orig=$ADGOD_PARSED_ORIG; "
             + "adgod_path_present \"$dest\" || continue; "
-            + "usage=$(du -sb \"$dest\" 2>/dev/null); sz=${usage%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
             + "adgod_d64=$ADGOD_PARSED_DEST_B64; if [ -z \"$adgod_d64\" ]; then if adgod_b64_fill \"$dest\"; then adgod_d64=$ADGOD_B64_RESULT; fi; fi; "
             + "adgod_o64=$ADGOD_PARSED_ORIG_B64; if [ -z \"$adgod_o64\" ]; then if adgod_b64_fill \"$orig\"; then adgod_o64=$ADGOD_B64_RESULT; fi; fi; "
-            + "printf 'ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n' \"$sz\" \"$adgod_d64\" \"$adgod_o64\"; "
-            + "done < \"$ADGOD_INDEX_FILE\"; adgod_unlock_index; echo 'STAT=0|0'";
+            + "printf '%s\\000' \"$dest\" >> \"$adgod_tl.d\" || { adgod_unlock_index; exit 1; }; "
+            + "printf '%s\\t%s\\n' \"$adgod_d64\" \"$adgod_o64\" >> \"$adgod_tl.m\" || { adgod_unlock_index; exit 1; }; "
+            + "done < \"$ADGOD_INDEX_FILE\"; "
+            + "if [ -s \"$adgod_tl.m\" ]; then "
+            +   "xargs -0 -n 32 sh -c " + q(worker) + " sh \"$adgod_tl\" < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; "
+            +   "exec 4< \"$adgod_tl.s\"; "
+            +   "while IFS= read -r adgod_meta || [ -n \"$adgod_meta\" ]; do "
+            +     "adgod_sz=''; IFS= read -r adgod_sz <&4 || adgod_sz=0; case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "
+            +     "adgod_d64=${adgod_meta%%\"$ADGOD_TAB\"*}; adgod_o64=${adgod_meta#*\"$ADGOD_TAB\"}; "
+            +     "printf 'ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n' \"$adgod_sz\" \"$adgod_d64\" \"$adgod_o64\"; "
+            +   "done < \"$adgod_tl.m\"; exec 4<&-; "
+            + "fi; "
+            + "adgod_unlock_index; echo 'STAT=0|0'";
     }
 
     /** 只处理权威索引中与勾选路径对精确匹配的条目。 */
