@@ -7617,3 +7617,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 316 轮（2026-12-19）— 主题 E：白名单去重改用 HashSet
+
+### 改动
+
+- `Cleaner.trashScript`：白名单去重改用 `HashSet`，避免 `ArrayList.contains`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。

@@ -1304,9 +1304,10 @@ public final class Cleaner {
         junk.add("/data/local/tmp/adgod_*");
 
         List<String> white = new ArrayList<String>();
+        java.util.Set<String> whiteSet = new java.util.HashSet<String>();
         for (String entry : readList(cfg(c, "whitelist.md", cfgCache))) {
             String normalized = normalizeWhitePath(entry);
-            if (normalized != null && !white.contains(normalized)) white.add(normalized);
+            if (normalized != null && whiteSet.add(normalized)) white.add(normalized);
         }
         // 白名单优先：内置项与黑名单项一视同仁（宁可少删，不越界）。
         // 脚本生成阶段把白名单统一转小写/前缀一次，避免每个候选重复 lowercase 与拼接。
