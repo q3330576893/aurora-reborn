@@ -7528,3 +7528,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 308 轮（2026-12-19）— 主题 E：safeRulePath 复用 pathUnderRoot
+
+### 改动
+
+- `Cleaner.safeRulePath`：SD 根判定改为复用 `pathUnderRoot(s, SD)`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

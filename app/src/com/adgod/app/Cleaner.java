@@ -1983,7 +1983,7 @@ public final class Cleaner {
         if (s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0 || s.indexOf('\0') >= 0) return false;
         if (hasUnsafePathComponents(s)) return false;
         if (s.equals(SD) || s.equals("/") || s.equals("/sdcard")) return false;
-        return s.length() > SD.length() && s.startsWith(SD) && s.charAt(SD.length()) == '/';
+        return pathUnderRoot(s, SD);
     }
 
     private static String norm(String p) {
