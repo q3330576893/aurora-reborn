@@ -4271,3 +4271,28 @@
 - 157 主题 C：安全/正确性复查（批量删除路径、索引竞态、`adgod_rmdir_list` 重复条目统计口径）。
 - 158 主题 F/G：启动/体积/电池（配置读取、导出脚本、定时器唤醒路径）。
 - 每轮继续尝试并行子代理（配额恢复即用，失败则记录）。
+
+## 第 155 轮（2026-12-19）— 主题 A：回收站索引写入单次 base64 合并编码
+
+### 调研
+
+- 子代理探测（`subagents/round155/probe.log`）：openminds gpt-6.1-sol 仍 403 当日配额用尽，子代理不可用，主代理完成。
+- `adgod_index_append_locked` 每条回收记录调用两次 `adgod_b64_fill`（dest、orig 各一次 `base64 -w 0` fork），回收站移入每个对象固定 2 次 base64 + 1 次 mv。dest 由应用生成且为纯 ASCII，长度已知。
+
+### 改动
+
+- `Cleaner.java` 新增共享函数 `adgod_pair_b64`，`adgod_index_append_locked` 与 `adgod_write_record` 改用它：
+  - dest 字符集在 `[A-Za-z0-9_./-]` 内时走单次编码：按 dest 长度补 0~2 个 NUL 字节对齐 3 字节分组，把 `dest+NUL|orig` 写入私有工作文件，一次 `base64 -w 0`（无 `-w` 时回退换行编码并拼行）得到连续编码串；
+  - 纯 shell 生成 `?` 掩码（二进制倍增，≤6 次循环）切出 `orig` 的规范 base64 尾段，并按 dest 长度 mod 3 把填充块改写成规范 `=` 填充，得到与分别编码逐字节一致的 dest base64；
+  - dest 含空格/非 ASCII 或工作文件写入失败时回退原两次 `adgod_b64_fill` 路径；损坏/失败仍返回非 0，索引写入顺序与原子性（write-ahead）不变。
+- 回收站移入每对象 base64 fork 2→1（6 文件：13 次 → 7 次含探针）。
+
+### 验证
+
+- 新增测试：`test_trash_legacy_warnings.py` round155 矩阵（dest 长度 mod 3 = 0/1/2、超长路径、orig 中文/空格/制表/换行、非 ASCII dest 回退，逐字节比对 Python base64 与临时文件清理）；`test_cleanup_perf.py` round155 集成测试（6 项移入恰 7 次 `base64 -w 0`，索引字段解码与原件集合一致）。
+- 串行全部 11 个 `tools/test_*.py` 通过（trash_legacy 13、cleanup_perf 85、core_logic 40、ui_details 84 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 156 轮主题 B/D：底栏槽位 lambda 与 `InteractiveHighlight` 每帧路径。

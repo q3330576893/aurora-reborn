@@ -168,5 +168,30 @@ class LegacyWarningTest(unittest.TestCase):
         self.assertEqual(orig.read_text(), "existing")
 
 
+    def test_round155_pair_b64_single_encode_matrix(self):
+        import base64
+        cases = []
+        for leaf in ("a", "ab", "abc", "x" * 40):
+            dest = self.trash / leaf
+            for orig in (self.sd / "plain.txt", self.sd / "中文 空格\t换行\n%file"):
+                cases.append((dest, orig))
+        # Non-ASCII/space dest must take the two-call fallback and still be canonical.
+        cases.append((self.trash / "has space", self.sd / "fallback.txt"))
+        commands = ["adgod_lock_index || exit 1"]
+        expected = []
+        for dest, orig in cases:
+            commands.append(
+                f"adgod_index_append_locked {shlex.quote(str(dest))} "
+                f"{shlex.quote(str(orig))} || exit 1")
+            d = base64.b64encode(str(dest).encode()).decode()
+            o = base64.b64encode(str(orig).encode()).decode()
+            expected.append(f"ADGOD_TRASH_V2\t{d}\t{o}")
+        result = self.run_shell("; ".join(commands))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(self.index.read_text(encoding="utf-8"), "\n".join(expected) + "\n")
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

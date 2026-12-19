@@ -1891,5 +1891,31 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(stat_calls), 4, stat_calls)
 
 
+    def test_round155_trash_index_append_uses_one_base64_per_record(self):
+        self.write_cfg("config.md", "回收站=1\n")
+        thumb = self.sd / ".thumbnails"
+        thumb.mkdir()
+        sources = []
+        for i in range(6):
+            f = thumb / f"f{i:02d}"
+            f.write_bytes(b"123")
+            sources.append(str(f))
+        bindir, log = self.wrappers("base64", "tr")
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=6|0", result.stdout)
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 6, records)
+        decoded_orig = [base64.b64decode(r.split("\t")[2]).decode() for r in records]
+        self.assertEqual(sorted(decoded_orig), sorted(sources))
+        for record in records:
+            dest = base64.b64decode(record.split("\t")[1]).decode()
+            self.assertTrue(dest.startswith(str(self.sd / ".adgod-trash") + "/"), dest)
+        enc = [l for l in log.read_text().splitlines() if l == "base64 -w 0"]
+        # 1 probe + exactly one combined encode per moved record (was two per record).
+        self.assertEqual(len(enc), 7, enc)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
