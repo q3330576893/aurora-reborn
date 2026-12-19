@@ -5702,3 +5702,24 @@
 ### 后续
 
 - 第 214 轮候选：`trashListScript` 索引输出/解码、`selectionWorker` 循环热路径、或 `MainActivity` 其他格式化。
+
+## 第 214 轮（2026-12-19）— 主题 Cleaner：回收站恢复仅在新建父目录后复验路径
+
+### 调研
+
+- 子代理沿用 round209 四路探测结论（模型暂停/额度用尽/连接超时），主代理完成。
+- `adgod_consume_index` 恢复分支对每个文件执行 `adgod_parent_safe "$orig" && { [ -d parent ] || mkdir -p parent; } && adgod_parent_safe "$orig"`，即使父目录原本存在（绝大多数恢复场景）也会在 mkdir 分组后重复完整路径安全复验；只有实际 `mkdir -p` 改变了文件系统才需要复验。
+
+### 改动
+
+- `Cleaner.java` `adgod_consume_index` 恢复分支：改为 `adgod_parent_safe "$orig" && { [ -d parent ] || { mkdir -p parent 2>/dev/null && adgod_parent_safe "$orig"; }; } && mv ...`，父目录已存在时跳过冗余复验，新建父目录成功后仍复验。
+- 测试 `tools/test_core_logic.py` 新增 round214 静态断言新分组与移除旧写法；既有恢复安全/缓存 readlink 回归全部通过。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（core_logic 53、cleanup_perf 123、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 215 轮候选：`trashListScript` 索引解析/输出、`selectionWorker` 主循环热路径、或 `MainActivity` 其他格式化。

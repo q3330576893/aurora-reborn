@@ -2176,6 +2176,12 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_round214_restore_rechecks_parent_safety_only_after_mkdir(self):
+        from test_common import CLEANER
+        source = CLEANER.read_text()
+        self.assertIn('{ [ -d \\"${orig%/*}\\" ] || { mkdir -p \\"${orig%/*}\\" 2>/dev/null && adgod_parent_safe \\"$orig\\"; }; }', source)
+        self.assertNotIn('{ [ -d \\"${orig%/*}\\" ] || mkdir -p \\"${orig%/*}\\" 2>/dev/null; } && adgod_parent_safe', source)
+
     def test_round206_trash_empty_invokes_du_directly_without_sh_wrapper(self):
         import shlex
         import shutil

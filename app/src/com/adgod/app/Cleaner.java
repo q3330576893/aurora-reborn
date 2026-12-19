@@ -820,7 +820,7 @@ public final class Cleaner {
             + "                if ! adgod_path_present \"$dest\"; then echo \"跳过（回收站对象不存在）$adgod_name\" >&2\n"
             + "                elif [ \"$adgod_mode\" = restore ]; then\n"
             + "                    if adgod_path_present \"$orig\"; then echo \"跳过（原位置已有文件）$adgod_name\"\n"
-            + "                    elif adgod_parent_safe \"$orig\" && { [ -d \"${orig%/*}\" ] || mkdir -p \"${orig%/*}\" 2>/dev/null; } && adgod_parent_safe \"$orig\" && mv -n \"$dest\" \"$orig\" 2>/dev/null && ! adgod_path_present \"$dest\" && adgod_path_present \"$orig\"; then\n"
+            + "                    elif adgod_parent_safe \"$orig\" && { [ -d \"${orig%/*}\" ] || { mkdir -p \"${orig%/*}\" 2>/dev/null && adgod_parent_safe \"$orig\"; }; } && mv -n \"$dest\" \"$orig\" 2>/dev/null && ! adgod_path_present \"$dest\" && adgod_path_present \"$orig\"; then\n"
             + "                        n=$((n+1)); adgod_keep=0; echo \"已恢复 $adgod_name\"\n"
             + "                    else adgod_failure=1; echo \"恢复失败，索引已保留 $adgod_name\" >&2; fi\n"
             + "                else\n"
