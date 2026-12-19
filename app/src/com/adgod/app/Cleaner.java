@@ -2003,7 +2003,9 @@ public final class Cleaner {
 
     private static boolean safeJunkPath(String p) {
         if (p == null) return false;
-        String s = trimSubstring(p, 0, p.length());
+        String s = p;
+        if (s.length() > 0 && (s.charAt(0) <= ' ' || s.charAt(s.length() - 1) <= ' '))
+            s = trimSubstring(s, 0, s.length());
         if (s.length() < 2) return false;
         if (s.length() > 0 && s.charAt(s.length() - 1) == '/') return false;
         if (s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0 || s.indexOf('\0') >= 0) return false;
@@ -2024,7 +2026,9 @@ public final class Cleaner {
 
     private static boolean safeRulePath(String p) {
         if (p == null) return false;
-        String s = trimSubstring(p, 0, p.length());
+        String s = p;
+        if (s.length() > 0 && (s.charAt(0) <= ' ' || s.charAt(s.length() - 1) <= ' '))
+            s = trimSubstring(s, 0, s.length());
         if (s.length() < 2) return false;
         if (s.length() > 0 && s.charAt(s.length() - 1) == '/') return false;
         if (s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0 || s.indexOf('\0') >= 0) return false;
@@ -2034,7 +2038,10 @@ public final class Cleaner {
     }
 
     private static String norm(String p) {
-        String s = trimSubstring(p, 0, p.length());
+        String s = p;
+        if (s != null && s.length() > 0 && (s.charAt(0) <= ' ' || s.charAt(s.length() - 1) <= ' '))
+            s = trimSubstring(s, 0, s.length());
+        if (s == null) s = "";
         int end = s.length();
         while (end > 1 && s.charAt(end - 1) == '/') end--;
         return end == s.length() ? s : s.substring(0, end);
