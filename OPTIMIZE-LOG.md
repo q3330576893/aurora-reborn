@@ -6253,3 +6253,26 @@
 ### 后续
 
 - 第 239 轮候选：`adgod_parse_index_line` 解码/校验热点、`selectionWorker` 第二遍解码循环、或 `MainActivity` 剩余格式化。
+
+## 第 239 轮（2026-12-19）— 主题 Cleaner：勾选 worker 裸路径清单复用追加 FD
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `selectionWorker` 在不支持 `find -printf` 的设备上把本批裸路径记录写入 `$adgod_rec_bare`（round212 已改为懒创建），但每条记录仍 `printf '%s\0' >> "$adgod_rec_bare"`，64 项批次最多 64 次 open/close。该阶段 6 号用于预编码输入、3/4 号用于后续读取，7 号空闲；可在首次创建清单文件时打开持久 FD 7，首遍循环结束后关闭再交给 xargs stat。
+
+### 改动
+
+- `Cleaner.java` `selectionWorker`：初始化 `adgod_rec_fd=0`；首条裸记录创建 `$adgod_rec_bare` 成功后 `exec 7>> "$adgod_rec_bare"` 置 `adgod_rec_fd=1`，写入改 `>&7`；首遍循环结束后 `if [ "$adgod_rec_fd" = 1 ]; then exec 7>&-; adgod_rec_fd=0; fi;` 关闭（在批量 stat 前）。
+- 测试：
+  - `tools/test_cleanup_perf.py` round212 静态断言更新为新的懒创建+FD 打开写法。
+  - 新增 round239：静态断言 `adgod_rec_fd`/FD7 打开/写入/关闭；find 包装器拒绝 `-printf` 强制裸路径回退 + 70 个文件分两批回归，候选集合完整且 `stat` 调用恰好 2 次。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 144、core_logic 56、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 240 轮候选：`adgod_b64_fill` 输出文件单行快速读取、`selectionWorker` 预编码组读取循环、或 `MainActivity` 剩余格式化。

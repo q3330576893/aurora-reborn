@@ -2979,7 +2979,7 @@ class CleanupPerfTest(CleanerSandboxTest):
     def test_round212_selection_worker_creates_bare_stat_file_lazily(self):
         script = self.export("scanlist", "apkclean")
         self.assertIn("adgod_rec_bok=1", script)
-        self.assertIn('if [ "$adgod_rec_n" = 0 ]; then : > "$adgod_rec_bare" 2>/dev/null || adgod_rec_bok=0; fi;', script)
+        self.assertIn('if [ "$adgod_rec_n" = 0 ]; then if : > "$adgod_rec_bare" 2>/dev/null && exec 7>> "$adgod_rec_bare"; then adgod_rec_fd=1; else adgod_rec_bok=0; fi; fi;', script)
         self.assertNotIn(': > "$adgod_rec_bare" 2>/dev/null && {', script)
         download = self.sd / "Download"
         download.mkdir()
@@ -3582,6 +3582,38 @@ class CleanupPerfTest(CleanerSandboxTest):
         lines = [l for l in index.read_text(encoding="utf-8").splitlines()
                  if l.startswith("ADGOD_TRASH_V2\t")]
         self.assertEqual(lines, [r.rstrip("\n") for r in existing])
+
+
+    def test_round239_selection_worker_reuses_append_fd_for_bare_records(self):
+        import shlex
+        import shutil
+        download = self.sd / "Download"
+        download.mkdir()
+        names = set()
+        for i in range(70):
+            p = download / f"bare{i:02d}.apk"
+            p.write_bytes(b"b" * (i + 1))
+            names.add(str(p))
+        script = self.export("scanlist", "apkclean")
+        self.assertIn("adgod_rec_fd=0;", script)
+        self.assertIn('if : > "$adgod_rec_bare" 2>/dev/null && exec 7>> "$adgod_rec_bare"; then adgod_rec_fd=1; else adgod_rec_bok=0; fi;', script)
+        self.assertIn('"$adgod_record" >&7 2>/dev/null; then adgod_rec_n=$((adgod_rec_n+1));', script)
+        self.assertIn('if [ "$adgod_rec_fd" = 1 ]; then exec 7>&-; adgod_rec_fd=0; fi;', script)
+        bindir, log = self.wrappers("stat", "find")
+        real_find = shutil.which("find")
+        wrapper = bindir / "find"
+        wrapper.write_text(
+            "#!/bin/sh" + chr(10) +
+            f"printf 'find %s\\n' \"$*\" >> {shlex.quote(str(log))}" + chr(10) +
+            "for a do [ \"$a\" != \"-printf\" ] || exit 1; done" + chr(10) +
+            f"exec {shlex.quote(real_find)} \"$@\"" + chr(10))
+        wrapper.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        self.assertEqual(self.parse_scan_items(result.stdout), names)
+        stat_calls = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
+        self.assertEqual(len(stat_calls), 2, stat_calls)
 
 
 if __name__ == "__main__":
