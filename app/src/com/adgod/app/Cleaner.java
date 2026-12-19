@@ -1814,6 +1814,13 @@ public final class Cleaner {
         return lines;
     }
 
+    /** 截取并 trim 子串，避免先 substring 再 trim 的中间字符串。 */
+    private static String trimSubstring(String s, int start, int end) {
+        while (start < end && s.charAt(start) <= ' ') start++;
+        while (end > start && s.charAt(end - 1) <= ' ') end--;
+        return s.substring(start, end);
+    }
+
     /** 比较等号前键名，避免 substring/trim 分配。 */
     private static boolean trimmedKeyEquals(String line, int eq, String key) {
         int start = 0;
@@ -1835,7 +1842,7 @@ public final class Cleaner {
             int eq = line.indexOf('=');
             if (eq < 0) eq = line.indexOf('＝');
             if (eq < 0) continue;
-            if (trimmedKeyEquals(line, eq, key)) return line.substring(eq + 1).trim();
+            if (trimmedKeyEquals(line, eq, key)) return trimSubstring(line, eq + 1, line.length());
         }
         return "";
     }

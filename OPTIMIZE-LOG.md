@@ -7561,3 +7561,15 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 311 轮（2026-12-19）— 主题 E：val 返回值避免 substring+trim 双分配
+
+### 改动
+
+- `Cleaner.val`：返回值改为 `trimSubstring`，一次截取并 trim。
+- `Cleaner` 新增 `trimSubstring` 辅助方法。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
