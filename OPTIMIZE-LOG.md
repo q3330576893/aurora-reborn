@@ -3439,3 +3439,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**54 项通过**。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 54、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android `find` 多路径验证。
+
+## 第 127 轮（2026-12-19）— 主题 A：残留报告批量 du 并保留逐项回退
+
+### 改动
+
+1. **`corpseScan` 报告先收集候选目录，再按 256 个一批执行 `du -sk`**
+   - 原先每个疑似残留目录都执行一次 `timeout 10 du -sk`，目录多时子进程线性增长。
+   - 改为遍历时只写 `$T/corpse_dirs`，随后 `xargs -n 256 timeout 10 du -sk` 批量测量；输出行数与候选数一致时按顺序读出大小（`exec 3/4` 双文件读取），不一致（超时/不可读）时回退逐项 `timeout 10 du -sk`。归属统计、系统目录/非标准包名跳过、最后修改时间与报告文案、`STAT` 口径保持一致。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_corpse_report_batches_du_across_candidates`（3 个候选仅 1 次 du 且 `STAT=3|总字节` 正确）与 `test_corpse_report_falls_back_when_du_lines_short`（批量输出缺行时逐项回退仍输出正确非零大小）。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**56 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 56、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android `timeout`/`xargs` 大目录验证。

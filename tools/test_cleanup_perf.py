@@ -478,6 +478,54 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines() if log.exists() else []
         self.assertFalse(any(l.startswith(("cut ", "awk ", "sed ", "tr ", "sort ")) for l in calls), calls)
 
+    def test_corpse_report_batches_du_across_candidates(self):
+        names = ["com.old.one", "com.old.two", "com.old.three"]
+        total = 0
+        for i, name in enumerate(names):
+            d = self.data / "data" / name
+            d.mkdir(parents=True)
+            (d / "blob").write_bytes(b"o" * ((1100 + i * 100) * 1024))
+            total += int(__import__("subprocess").check_output(["du", "-sk", str(d)]).split()[0]) * 1024
+        bindir, log = self.wrappers("du")
+        bindir.mkdir(exist_ok=True)
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\necho package:com.new.app\n")
+        pm.chmod(0o755)
+        result = self.run_script(self.export("script", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=3|{total}", result.stdout)
+        for name in names:
+            self.assertIn("疑似残留 " + name, result.stdout)
+        du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
+        # Three candidates go through one xargs batch (<=256 dirs): one du call.
+        self.assertEqual(len(du_calls), 1, du_calls)
+
+    def test_corpse_report_falls_back_when_du_lines_short(self):
+        dirs = []
+        for name in ("com.fallback.a", "com.fallback.b"):
+            d = self.data / "data" / name
+            d.mkdir(parents=True)
+            (d / "f").write_bytes(b"f" * 4096)
+            dirs.append(d)
+        bindir, log = self.wrappers("du")
+        bindir.mkdir(exist_ok=True)
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\necho package:com.new.app\n")
+        pm.chmod(0o755)
+        real_du = __import__("shutil").which("du")
+        counter = bindir / "batch.count"
+        du = bindir / "du"
+        du.write_text("#!/bin/sh\n"
+                      "if [ ! -f '" + str(counter) + "' ]; then : > '" + str(counter) + "'; exit 0; fi\n"
+                      "exec " + real_du + ' "$@"\n')
+        du.chmod(0o755)
+        result = self.run_script(self.export("script", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|", result.stdout)
+        self.assertNotIn("STAT=2|0", result.stdout)
+        for d in dirs:
+            self.assertIn("疑似残留 " + d.name, result.stdout)
+
     # ------------------------------------------------ round 88 base64 -w 0 and no cut
 
     def test_selection_long_path_uses_base64_w0_without_tr(self):
