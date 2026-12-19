@@ -2354,6 +2354,31 @@ class CoreLogicTest(unittest.TestCase):
         self.assertNotIn('root + "/"', root_body)
         self.assertNotIn("for (String root : roots)", root_body)
 
+    def test_round196_batch_script_generation_shares_config_reads(self):
+        source = CLEANER.read_text()
+        self.assertIn("private static String cfg(Context c, String name, java.util.Map<String, String> cfgCache)", source)
+        self.assertIn("if (cfgCache.containsKey(name)) return cfgCache.get(name);", source)
+        batch = source.split("static String batchScript", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("java.util.Map<String, String> cfgCache = new java.util.HashMap<String, String>();", batch)
+        self.assertIn("taskBody(c, id, cfgCache)", batch)
+        self.assertIn('cfg(c, "config.md", cfgCache)', batch)
+        estimate = source.split("public static String estimateScript", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("scriptFor(c, id, true, cfgCache)", estimate)
+        script_for = source.split("private static String scriptFor(Context c, String id, boolean estimate,", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("taskBody(c, id, cfgCache)", script_for)
+        for call in ("trashScript(c, cfgCache)", "fstrimScript(c, cfgCache)",
+                     "dex2Script(c, cfgCache)", "dbScript(c, cfgCache)",
+                     "sortScript(c, \"file_sort.md\", \"文件归类\", cfgCache)",
+                     "oldFile(c, cfgCache)", "dupScan(c, cfgCache)", "bigFiles(c, cfgCache)"):
+            self.assertIn(call, source)
+        self.assertNotIn('cfg(c, "config.md")', source)
+        self.assertNotIn('cfg(c, "scan.md")', source)
+        scan_list = source.split("private static String scanListScript(Context c, String id,", 1)[1].split("\n    }", 1)[0]
+        self.assertIn('cfg(c, "scan.md", cfgCache)', scan_list)
+        delete_sel = source.split("private static String deleteSelectedScript(Context c, String id, List<String> paths,", 1)[1].split("\n    }", 1)[0]
+        self.assertIn('cfg(c, "config.md", cfgCache)', delete_sel)
+        self.assertIn("scanListScript(c, id, cfgCache)", delete_sel)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

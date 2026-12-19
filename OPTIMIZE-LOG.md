@@ -5275,3 +5275,26 @@
 ### 后续
 
 - 第 196 轮：审计 `estimateScript`/`runAllOnce` 的配置重复读取，或继续做回收站列表索引的批量解码优化。
+
+## 第 196 轮（2026-12-19）— 主题 Cleaner：批量/预估脚本生成合并配置读取
+
+### 调研
+
+- 克隆精读成熟开源项目 `d4rken-org/sdmaid-se` 的 `SystemCleaner`、`SystemCrawler`、过滤器设置与删除流程；其仓库许可证为 GPLv3。本轮只借鉴“设置快照与扫描/处理分层”的思路，不复制实现代码。
+- `runAllOnce`/`estimateScript` 逐任务构建脚本时，任务正文和公共前奏会重复读取 `config.md`；`trash1`、`f2fs`、`sjk`、归档规则及分析/勾选脚本还会重复读取白名单、黑名单、`dex2oat.md`、`file_sort.md`、`mounter_mover.md`、`scan.md`。
+
+### 改动
+
+- `Cleaner.java`：新增带 `Map` 的 `cfg` 重载，在一次批量/预估脚本生成内缓存配置文本；`batchScript`、`estimateScript`、`scriptFor`、任务正文构建器以及 `scanListScript`/`deleteSelectedScript` 复用同一缓存。
+- 保留公共 API 签名和单任务行为；单任务入口创建独立缓存，勾选删除入口让候选复验与删除授权共享同一份配置快照。
+- `tools/test_core_logic.py`：新增 round196 契约，检查缓存命中、批量/预估传递和所有配置型任务构建器均使用缓存重载。
+
+### 验证
+
+- 核心定向回归：50 项通过。
+- 串行执行全部 `tools/test_*.py`：全部通过；`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 197 轮：继续审计应用缓存多 base 合并清单、回收站列表索引解码/批量 `du`，优先处理仍有逐 base 重复扫描的清理路径。
