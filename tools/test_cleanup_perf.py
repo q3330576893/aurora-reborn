@@ -58,10 +58,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(items.issubset(expected), items - expected)
         self.assertNotIn(str(self.sd / "same_size_diff.bin"), items)
         self.assertNotIn(str(self.sd / "unique.bin"), items)
-        calls = log.read_text().splitlines()
+        calls = log.read_text().splitlines() if log.exists() else []
         awk_calls = [l for l in calls if l.startswith("awk ")]
-        # One pass to filter duplicate sizes, one pass to emit duplicate groups.
-        self.assertLessEqual(len(awk_calls), 2, awk_calls)
+        # Size grouping and duplicate emission both run in shell without awk.
+        self.assertEqual(awk_calls, [], awk_calls)
         # Four hash shards go directly to one multi-file sort; no cat merge.
         cat_calls = [l for l in calls if l.startswith("cat ")]
         self.assertEqual(cat_calls, [], cat_calls)
@@ -75,8 +75,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         for path in expected:
             self.assertIn(path, result.stdout)
         self.assertNotIn("same_size_diff.bin", result.stdout)
-        awk_calls = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
-        self.assertLessEqual(len(awk_calls), 2, awk_calls)
+        awk_calls = [l for l in (log.read_text().splitlines() if log.exists() else []) if l.startswith("awk ")]
+        self.assertEqual(awk_calls, [], awk_calls)
 
     def test_trash_estimate_whitelist_precomputed_and_parallel(self):
         # 6 whitelist entries, two of which protect files under .thumbnails.

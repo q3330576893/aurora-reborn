@@ -632,6 +632,23 @@ public final class Cleaner {
     }
 
     /**
+     * 从按大小排序的 `$T/sized.n` 只保留出现至少两次的大小组，写入 `$T/cand`。
+     * 与旧 awk 单次相邻分组等价（首次遇到组内第二行时补印首行），全程在 shell 内完成，
+     * 少启动一次 awk；用 `adgod_cur` 保留整行，路径字段不被重新拼接。
+     */
+    private static String groupSizesScript() {
+        return tabVar()
+            + ": > \"$T/cand\"; adgod_p=''; adgod_b=''; adgod_s=0; "
+            + "while IFS= read -r adgod_cur || [ -n \"$adgod_cur\" ]; do "
+            + "adgod_sz=${adgod_cur%%\"$ADGOD_TAB\"*}; "
+            + "if [ \"$adgod_sz\" = \"$adgod_p\" ]; then "
+            + "if [ \"$adgod_s\" = 0 ]; then printf '%s\\n' \"$adgod_b\"; adgod_s=1; fi; "
+            + "printf '%s\\n' \"$adgod_cur\"; "
+            + "else adgod_p=$adgod_sz; adgod_b=$adgod_cur; adgod_s=0; fi; "
+            + "done < \"$T/sized.n\" > \"$T/cand\"; ";
+    }
+
+    /**
      * 同大小候选的 4 路并行哈希。
      *
      * 串行 while-read 逐文件哈希时，每个候选要 fork 多个子进程（哈希、解码、截取），
@@ -1243,16 +1260,23 @@ public final class Cleaner {
         return head("重复文件扫描（SHA256，只报告）") + tmpInit()
             + ": > \"$T/sized\"; " + collectSizes(findArgs, "$T/sized")
             + "sort -n \"$T/sized\" > \"$T/sized.n\"; "
-            + "awk -F'\\t' '{if($1==p){if(!s){print b;s=1}print} else {p=$1;b=$0;s=0}}' \"$T/sized.n\" > \"$T/cand\"; "
+            + groupSizesScript()
             + hashShards("$T/cand", "sz f",
                 "[ -f \"$f\" ] || continue; "
                 + "h=$(sha256sum < \"$f\" 2>/dev/null) || exit 1; h=${h%% *}; [ \"${#h}\" -eq 64 ] || continue; "
                 + "case \"$h\" in *[!a-f0-9]*) continue;; esac; "
                 + "printf \"%s\\t%s\\t%s\\n\" \"$h\" \"$sz\" \"$f\" >> \"$T/hashed.$k\" || exit 1; ")
-            + "awk -F'\\t' '{if($1==ph){if(!shown){print \"组 \"substr(ph,1,12)\"… 首份保留: \"pf; shown=1} "
-            + "n++; b+=$2; print \"  重复: \"$3\" (\"$2\" 字节)\"} "
-            + "else {ph=$1; pf=$3; shown=0}} "
-            + "END{printf \"STAT=%d|%d\\n\", n, b}' \"$T/hsorted\"; "
+            // 分组输出在 shell 内完成：组首哈希前 12 位、每组保留首份，与旧 awk 输出/计数一致。
+            + "n=0; b=0; adgod_ph=''; adgod_pf=''; adgod_shown=0; "
+            + "while IFS=\"$ADGOD_TAB\" read -r adgod_h adgod_sz adgod_f || [ -n \"$adgod_h\" ]; do "
+            + "if [ \"$adgod_h\" = \"$adgod_ph\" ]; then "
+            + "if [ \"$adgod_shown\" = 0 ]; then "
+            + "adgod_tail=${adgod_ph#????????????}; adgod_p12=${adgod_ph%$adgod_tail}; "
+            + "printf '组 %s… 首份保留: %s\\n' \"$adgod_p12\" \"$adgod_pf\"; adgod_shown=1; fi; "
+            + "n=$((n+1)); b=$((b+adgod_sz)); "
+            + "printf '  重复: %s (%s 字节)\\n' \"$adgod_f\" \"$adgod_sz\"; "
+            + "else adgod_ph=$adgod_h; adgod_pf=$adgod_f; adgod_shown=0; fi; "
+            + "done < \"$T/hsorted\"; printf 'STAT=%s|%s\\n' \"$n\" \"$b\"; "
             + "echo '只报告未删除；保留每组首份，点「处理」可勾选删除其余'; rm -rf \"$T\"";
     }
 
@@ -1803,14 +1827,17 @@ public final class Cleaner {
                         + "printf '%s\\t%s\\n' \"$sz\" \"$e\" || exit 1; ")
                     + "} > \"$T/sized\" 2>/dev/null || exit 1; "
                     + "sort -n \"$T/sized\" > \"$T/sized.n\" || exit 1; "
-                    + "awk -F'\\t' '{if($1==p){if(!s){print b;s=1}print} else {p=$1;b=$0;s=0}}' \"$T/sized.n\" > \"$T/cand\"; "
+                    + groupSizesScript()
                     + hashShards("$T/cand", "sz e",
                         "adgod_decode_item \"$e\" || exit 1; "
                         + "f=$ADGOD_DECODED; [ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
                         + "h=$(sha256sum < \"$f\" 2>/dev/null) || exit 1; h=${h%% *}; [ \"${#h}\" -eq 64 ] || continue; "
                         + "case \"$h\" in *[!a-f0-9]*) continue;; esac; "
                         + "printf '%s\\t%s\\t%s\\n' \"$h\" \"$sz\" \"$e\" >> \"$T/hashed.$k\" || exit 1; ")
-                    + "awk -F'\\t' '{if($1==ph){printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $2, $3} else {ph=$1}}' \"$T/hsorted\"; ";
+                    + "adgod_ph=''; while IFS=\"$ADGOD_TAB\" read -r adgod_h adgod_sz adgod_e || [ -n \"$adgod_h\" ]; do "
+                    + "if [ \"$adgod_h\" = \"$adgod_ph\" ]; then "
+                    + "printf 'ADGOD_ITEM_B64\\t%s\\t%s\\n' \"$adgod_sz\" \"$adgod_e\" || exit 1; "
+                    + "else adgod_ph=$adgod_h; fi; done < \"$T/hsorted\"; ";
         } else if ("logfiles".equals(id)) {
             String predicate = "-maxdepth 6 -type f \\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7";
             body = selectionFind(SD + "/Download", predicate, false)

@@ -3978,3 +3978,22 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 3 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 159 轮（2026-12-19）— 主题 A：重复文件分组与输出在 shell 内完成，去掉 dupscan 全部 awk
+
+### 改动
+
+1. **`groupSizesScript` 取代 `$T/sized.n` 的 awk 相邻分组**
+   - 报告分支与勾选 `dupscan` 原先都对按大小排序后的候选表执行 `awk -F'\t'` 过滤出重复大小（保留整行）；改为共享 shell 函数：逐行 `IFS= read -r` 保留整行，取首个 TAB 前的字段作大小，相邻大小相同且首次重复时补印首行，写入 `$T/cand`。
+   - 单独使用 `tabVar()` 导出 TAB 常量，不新增 `printf` 子进程；`adgod_cur` 保留原始整行，路径不被重新拼接。
+2. **报告分组输出与勾选候选发射改 shell 循环**
+   - 报告末尾 awk 改为 shell 循环：组首哈希前 12 位用参数展开截取，打印组首份与每个重复项，累计 `n`/`b` 后输出同一 `STAT` 行与格式（含 `…`、空格与“字节”后缀）。
+   - 勾选分支末尾 awk 改为 shell 循环：相邻哈希相同（跳过每组首份）时输出原有 `ADGOD_ITEM_B64` 记录，解码/校验协议不变。
+3. **回归测试**
+   - `tools/test_cleanup_perf.py` 的 dupscan 勾选与报告用例收紧为 `awk` 调用数为 0（日志未生成时视为 0 次调用）；特殊文件名（空格/中文/TAB/换行）勾选与报告统计继续通过。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 2 项通过。
+- 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
+- `git diff --check` 通过。未做真机 Android shell 验证。
