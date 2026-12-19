@@ -7136,3 +7136,28 @@
 ### 后续
 
 - 第 273 轮候选：给 ScheduleReceiver 长任务做前台/持久化替代（JobScheduler）探查；或继续 Cleaner：`corpseScan`/`cacheTopScan` 批量 stat/du 预算、selectionFind 整盘超时；也可回到玻璃 GPU/UI 主题轮换。
+
+## 第 273 轮（2026-12-19）— 主题 Cleaner：回收站移动/列表路径剔除 `adgod_consume_index` 大函数
+
+### 调研
+
+- 第 243 轮把勾选删除脚本函数化后，`trashShellFunctions()` 仍把 `adgod_consume_index`（恢复/清空索引重写函数，约 20KB）与核心函数一起注入所有回收站入口。
+- 规则垃圾清理（`trash1`）与回收站列表（`trashlist`）只做 `adgod_trash_move_locked*`/读取索引，从不调用 `adgod_consume_index`；`prelude`/`adgod_rm_list` 的每条 `xargs -n 256 sh -c` worker 也重复携带该函数体，脚本体积与每个 worker 的解析开销被无谓放大。
+- 恢复（`trashrestore`）、清空（`trashempty`）、勾选删除/恢复（`trashSelectedScript`）仍需 consume，保持完整版。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：复用已有的 `trashCoreFunctions()` 拆分——
+  - `prelude(trash)`、`adgod_rm_list` 回收站 worker 的 `sh -c` 脚本、`trashListScript()` 改用 `trashCoreFunctions()`（线计数/Base64/路径校验/索引锁与移动均在其内）。
+  - `trashRestoreScript`/`trashEmptyScript`/`trashSelectedScript` 继续走 `trashShellFunctions()`（核心 + consume）。
+- `tools/test_cleanup_perf.py`：新增 `test_round273_trash_core_split_omits_consume_on_move_paths`：移动/列表/勾选删除脚本不含 `adgod_consume_index()` 与 `adgod_fast_n=$(awk…` 片段、回收站列表比完整版短 20KB 以上；移动 40 个文件仍全部入索引（V2 记录 40 条、`STAT=41|0`），恢复脚本仍携带 consume 并能全部恢复。
+
+### 验证
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：183 项通过（含新增用例），退出码 0。
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 183、code_quality 8、core_logic 60、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 274 轮候选：继续 Cleaner 脚本体积/worker 载荷（`rmListBatchBody`、`adgod_rmdir_list` worker 内联函数、`selectionFind` 整盘超时），或转向定时/后台（`ScheduleReceiver` 长任务）与玻璃渲染主题轮换。

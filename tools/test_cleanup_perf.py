@@ -3663,9 +3663,12 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.write_cfg("config.md", "回收站=1\n")
         trash_script = self.export("script", "trash1")
         self.assertIn(helper, trash_script)
-        self.assertIn('adgod_line_count "$adgod_pw.m"; adgod_pn=$ADGOD_LINE_COUNT', trash_script)
-        self.assertIn('adgod_line_count "$adgod_pw.s"; adgod_psn=$ADGOD_LINE_COUNT', trash_script)
+        # 移动路径只带核心函数：$adgod_pw 计数属于 consume（恢复/清空脚本）。
+        self.assertNotIn('adgod_line_count "$adgod_pw.m"', trash_script)
         self.assertIn('adgod_line_count "$adgod_tb.raw"; adgod_ln=$ADGOD_LINE_COUNT;', trash_script)
+        trash_empty = self.export("trashempty")
+        self.assertIn('adgod_line_count "$adgod_pw.m"; adgod_pn=$ADGOD_LINE_COUNT', trash_empty)
+        self.assertIn('adgod_line_count "$adgod_pw.s"; adgod_psn=$ADGOD_LINE_COUNT', trash_empty)
         for old in ('adgod_pn=$((adgod_pn+1))', 'adgod_psn=$((adgod_psn+1))'):
             self.assertNotIn(old, trash_script)
         trash_list = self.export("trashlist")
@@ -5421,6 +5424,60 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn(note, r3.stdout)
         self.assertIn("STAT=0|0", r3.stdout)
         self.assertEqual([l for l in log3.read_text().splitlines() if l.startswith("sqlite3 ")], [])
+
+
+    def test_round273_trash_core_split_omits_consume_on_move_paths(self):
+        # 规则垃圾移动/回收站列表只需核心函数：不再携带 adgod_consume_index（每条
+        # xargs worker 的 sh -c 脚本少约 20KB），恢复/清空/勾选仍走完整版。
+        import base64 as _b64
+        self.write_cfg("config.md", "回收站=1\n")
+        move = self.export("script", "trash1")
+        tl = self.export("trashlist")
+        restore = self.export("trashrestore")
+        empty = self.export("trashempty")
+        bulk = self.sd / ".thumbnails" / "bulk"
+        bulk.mkdir(parents=True)
+        dl = self.sd / "Download"
+        dl.mkdir()
+        target = dl / "pkg0.apk"
+        target.write_bytes(b"z")
+        selected_del = self.export("delete", "apkclean", "/storage/emulated/0/Download/pkg0.apk")
+        consume_mark = 'adgod_consume_index() {'
+        consume_body = 'adgod_fast_n=$(awk -F"$ADGOD_TAB" -v mf='
+
+        for name, script in (("move", move), ("trashlist", tl), ("delete", selected_del)):
+            self.assertIn("adgod_trash_move_locked", script, name)
+            self.assertNotIn(consume_mark, script, name)
+            self.assertNotIn(consume_body, script, name)
+            self.assertNotIn("adgod_selected()", script, name)
+        for name, script in (("trashrestore", restore), ("trashempty", empty)):
+            self.assertIn(consume_mark, script, name)
+            self.assertIn(consume_body, script, name)
+        # 只含核心函数的回收站列表脚本比完整版（含 consume）短 20KB 以上。
+        self.assertLess(len(tl) + 18000, len(restore))
+        self.assertLess(len(tl) + 18000, len(empty))
+
+        # 移动仍批量入索引：40 个文件全部进回收站并写出 V2 记录。
+        sources = set()
+        for i in range(40):
+            p = bulk / f"m{i}.tmp"
+            p.write_bytes(b"m")
+            sources.add(str(p))
+        result = self.run_script(move)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=41|0", result.stdout)
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 40, records)
+        moved_orig = {_b64.b64decode(l.split("\t")[2]).decode() for l in records}
+        self.assertTrue(sources.issubset(moved_orig))
+
+        # 恢复脚本仍携带 consume：全部恢复回原路径。
+        restored = self.run_script(restore)
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        for p in sources:
+            self.assertTrue(Path(p).exists(), p)
+        self.assertTrue(target.exists())
 
 
 if __name__ == "__main__":

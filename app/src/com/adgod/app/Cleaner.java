@@ -516,7 +516,7 @@ public final class Cleaner {
         return (trash ? "" : lineCountSh() + displayShFunction())
             + "ADGOD_EST=${ADGOD_EST:-0}; ADGOD_TAG=${ADGOD_TAG:-}; " + trashInit
             + "ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; "
-            + (trash ? trashShellFunctions() + "adgod_lock_index || exit 1; adgod_unlock_index; " : "")
+            + (trash ? trashCoreFunctions() + "adgod_lock_index || exit 1; adgod_unlock_index; " : "")
             + uniqueMvFunction()
             + findPrintfProbeFunction()
             + tabVar()
@@ -536,7 +536,7 @@ public final class Cleaner {
             +     " sh < \"$adgod_l\" 2>/dev/null; return 0; "
             +   "fi; "
             +   "if [ \"$ADGOD_TRASH\" = 1 ]; then ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 $adgod_p sh -c "
-            +     q((trash ? trashShellFunctions() : "") + trashMoveBatchBody())
+            +     q((trash ? trashCoreFunctions() : "") + trashMoveBatchBody())
             +     " sh < \"$adgod_l\" 2>/dev/null; "
             +   "else ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 $adgod_p sh -c " + q(rmListBatchBody(false))
             +     " sh < \"$adgod_l\" 2>/dev/null; fi; "
@@ -3185,7 +3185,7 @@ public final class Cleaner {
         // 一批交给 shell worker 校验 pair_safe 与存在性；非 V2/非法行或任一校验失败回退旧逐条循环。
         String worker = "for adgod_dd in \"$@\"; do adgod_u=$(du -sb \"$adgod_dd\" 2>/dev/null); adgod_sz=${adgod_u%%[!0-9]*}; "
             + "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; printf '%s\\n' \"$adgod_sz\"; done; ";
-        return trashShellFunctions()
+        return trashCoreFunctions()
             + "adgod_lock_index || exit 1; "
             + "adgod_tl=\"$ADGOD_INDEX_DIR/.work.$$.tl\"; "
             + ": > \"$adgod_tl.d\" || { adgod_unlock_index; exit 1; }; "
