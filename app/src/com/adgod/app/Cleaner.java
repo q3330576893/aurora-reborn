@@ -1916,7 +1916,7 @@ public final class Cleaner {
             if (i == len || s.charAt(i) == '/') {
                 int segLen = i - segStart;
                 if (segLen == 1 && s.charAt(segStart) == '.') return true;
-                if (segLen == 2 && s.charAt(segStart) == '.' && segStart + 1 < len
+                if (segLen == 2 && s.charAt(segStart) == '.'
                         && s.charAt(segStart + 1) == '.') return true;
                 segStart = i + 1;
             }
