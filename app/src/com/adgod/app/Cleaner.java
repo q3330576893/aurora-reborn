@@ -1938,14 +1938,17 @@ public final class Cleaner {
 
     private static boolean isWhite(List<String> white, String path) {
         String p = path.toLowerCase(java.util.Locale.US);
+        int plen = p.length();
         for (String w : white) {
-            if (w.length() == 0) continue;
+            if (w == null || w.length() == 0) continue;
             String x = w.toLowerCase(java.util.Locale.US);
-            if (p.equals(x)) return true;
-            if (x.length() > 0 && x.charAt(x.length() - 1) == '/') {
+            int xlen = x.length();
+            if (xlen == plen) {
                 if (p.startsWith(x)) return true;
-            } else if (p.startsWith(x)
-                    && (p.length() == x.length() || p.charAt(x.length()) == '/')) {
+            } else if (xlen > 0 && x.charAt(xlen - 1) == '/') {
+                if (plen >= xlen && p.startsWith(x)) return true;
+            } else if (plen >= xlen && p.startsWith(x)
+                    && (plen == xlen || p.charAt(xlen) == '/')) {
                 return true;
             }
         }
