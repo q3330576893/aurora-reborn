@@ -1552,10 +1552,11 @@ public final class Cleaner {
     private static void appendPackageCacheDirs(StringBuilder sb, String[] pkgs, boolean codeCache) {
         StringBuilder dirs = new StringBuilder();
         for (String pkg : pkgs) {
-            dirs.append(SD + "/Android/data/" + pkg + "/cache").append(" ")
-                .append(SD + "/Android/data/" + pkg + "/files/cache").append(" ");
+            if (dirs.length() > 0) dirs.append(' ');
+            dirs.append(SD + "/Android/data/" + pkg + "/cache").append(' ')
+                .append(SD + "/Android/data/" + pkg + "/files/cache");
         }
-        sb.append("adgod_dirs=").append(q(dirs.toString().trim())).append("; ");
+        sb.append("adgod_dirs=").append(q(dirs.toString())).append("; ");
         sb.append("for base in $bases; do ");
         for (String pkg : pkgs) {
             sb.append("adgod_dirs=\"$adgod_dirs $base/").append(pkg).append("/cache");
@@ -1799,7 +1800,7 @@ public final class Cleaner {
 
     private static int valInt(String text, String key, int def) {
         try {
-            int v = Integer.parseInt(val(text, key).trim());
+            int v = Integer.parseInt(val(text, key));
             return v > 0 ? v : def;
         } catch (Throwable t) {
             return def;
@@ -2470,7 +2471,8 @@ public final class Cleaner {
     /** 规则根必须在扫描和删除两端相同；拒绝路径别名、目录根和回收站。 */
     private static String selectionRoot(String id, String path) {
         if (!isSelectable(id) || path == null || !path.startsWith("/")
-                || path.indexOf('\0') >= 0 || path.contains("//") || path.endsWith("/")
+                || path.indexOf('\0') >= 0 || path.contains("//")
+                || (path.length() > 0 && path.charAt(path.length() - 1) == '/')
                 || hasUnsafeSelectionSegment(path)) return null;
         if ("apkclean".equals(id)) {
             return pathUnderRoot(path, SD + "/Download") ? SD + "/Download" : null;

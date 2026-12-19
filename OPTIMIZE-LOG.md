@@ -7223,3 +7223,18 @@
 ### 验证
 
 - `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 281 轮（2026-12-19）— 主题 E：微优化 endsWith/trim/分配
+
+### 改动
+
+- `Cleaner.selectionRoot`：尾斜线判定从 `String.endsWith("/")` 改为末字符比较。
+- `Cleaner.valInt`：移除对已 trim 结果的冗余 `trim()`。
+- `Cleaner.appendPackageCacheDirs`：避免 `dirs.toString().trim()` 的尾部空格与 trim 分配。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `git diff --check` 通过。
