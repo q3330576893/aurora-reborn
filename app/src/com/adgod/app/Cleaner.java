@@ -1233,15 +1233,8 @@ public final class Cleaner {
     /** 路径是否落在 Android/data 的专用 cache / files/cache 子树内。 */
     private static boolean isAndroidDataCacheRoot(String p) {
         int prefixLen = ANDROID_DATA_PREFIX.length();
-        if (p.length() <= prefixLen || !p.startsWith(SD)) return false;
-        int sdLen = SD.length();
-        if (p.charAt(sdLen) != '/' || p.charAt(sdLen + 1) != 'A' || p.charAt(sdLen + 2) != 'n'
-                || p.charAt(sdLen + 3) != 'd' || p.charAt(sdLen + 4) != 'r' || p.charAt(sdLen + 5) != 'o'
-                || p.charAt(sdLen + 6) != 'i' || p.charAt(sdLen + 7) != 'd' || p.charAt(sdLen + 8) != '/'
-                || p.charAt(sdLen + 9) != 'd' || p.charAt(sdLen + 10) != 'a' || p.charAt(sdLen + 11) != 't'
-                || p.charAt(sdLen + 12) != 'a' || p.charAt(sdLen + 13) != '/') return false;
-        String prefix = ANDROID_DATA_PREFIX;
-        int relStart = prefix.length();
+        if (p.length() <= prefixLen || !p.startsWith(ANDROID_DATA_PREFIX)) return false;
+        int relStart = prefixLen;
         if (p.length() < relStart + 7) return false;
         int slash = p.indexOf('/', relStart);
         if (slash <= relStart) return false;
