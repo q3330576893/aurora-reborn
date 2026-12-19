@@ -2024,9 +2024,9 @@ class CoreLogicTest(unittest.TestCase):
         calls = log.read_text().splitlines()
         du_calls = [l for l in calls if l.startswith("du ")]
         rm_calls = [l for l in calls if l.startswith("rm -rf -- ")]
-        # 40 objects: two batched du -sb calls (32+8) and three batched rm -rf calls (16+16+8).
-        self.assertEqual(len(du_calls), 2, du_calls)
-        self.assertEqual(len(rm_calls), 3, rm_calls)
+        # 40 objects: one batched du -sb call (64 limit covers all 40) and one batched rm -rf call.
+        self.assertEqual(len(du_calls), 1, du_calls)
+        self.assertEqual(len(rm_calls), 1, rm_calls)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
     def test_round150_trash_selected_delete_keeps_failed_record_and_retries(self):

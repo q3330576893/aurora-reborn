@@ -413,7 +413,7 @@ public final class Cleaner {
             +     "elif rm -f -- \"$f\" 2>/dev/null; then adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); fi; "
             +   "done; "
             +   "exec 3<&-; adgod_rrc=0; "
-            +   "if [ -s \"$adgod_pf\" ]; then xargs -0 -n 16 rm -f -- < \"$adgod_pf\" 2>/dev/null || adgod_rrc=1; fi; "
+            +   "if [ -s \"$adgod_pf\" ]; then xargs -0 -n 64 rm -f -- < \"$adgod_pf\" 2>/dev/null || adgod_rrc=1; fi; "
             +   "if [ \"$adgod_rrc\" = 0 ]; then "
             +     "while IFS=' ' read -r adgod_mi adgod_msz || [ -n \"$adgod_mi\" ]; do "
             +       "case \"$adgod_msz\" in ''|*[!0-9]*) adgod_msz=0;; esac; adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_msz)); "
@@ -483,7 +483,7 @@ public final class Cleaner {
             +       "for d in \"$@\"; do adgod_idx=$((adgod_idx+1)); [ -d \"$d\" ] || continue; f=$d; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
             +       "if printf '%s\\0' \"$d\" >> \"$adgod_rd\" 2>/dev/null && printf '%s\\n' \"$adgod_idx\" >> \"$adgod_rm\" 2>/dev/null; then :; "
             +       "else rmdir \"$d\" 2>/dev/null && adgod_rdn=$((adgod_rdn+1)); fi; done; "
-            +       "if [ -s \"$adgod_rd\" ]; then xargs -0 -n 16 rmdir -- < \"$adgod_rd\" >/dev/null 2>&1; fi; "
+            +       "if [ -s \"$adgod_rd\" ]; then xargs -0 -n 64 rmdir -- < \"$adgod_rd\" >/dev/null 2>&1; fi; "
             +       "if [ -s \"$adgod_rm\" ]; then exec 3< \"$adgod_rm\"; adgod_next=''; IFS= read -r adgod_next <&3 || adgod_next=''; "
             +       "adgod_nl=$(printf '\\nx'); adgod_nl=${adgod_nl%x}; adgod_seen=\"$adgod_nl\"; adgod_idx=0; "
             +       "for d in \"$@\"; do adgod_idx=$((adgod_idx+1)); [ -n \"$adgod_next\" ] || break; "
@@ -499,7 +499,7 @@ public final class Cleaner {
             + "}; "
             + "adgod_mv_list() { ADGOD_LIST_COUNT=0; adgod_l=$1; adgod_d=$2; [ -s \"$adgod_l\" ] || return 0; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_countv \"$adgod_l\"; ADGOD_LIST_COUNT=$ADGOD_COUNT; return 0; fi; "
-            +   "xargs -0 -n 32 sh -c " + q(uniqueMvFunction()
+            +   "xargs -0 -n 64 sh -c " + q(uniqueMvFunction()
             +     "dst=$1; shift; adgod_mc=0; adgod_fast=\"$T/mvfast.$$\"; adgod_fcnt=0; adgod_fopen=0; "
             +     ": > \"$adgod_fast\" 2>/dev/null && adgod_fopen=1; "
             +     "if [ \"$adgod_fopen\" = 1 ]; then for f in \"$@\"; do [ -f \"$f\" ] || continue; "
@@ -776,10 +776,10 @@ public final class Cleaner {
             + "    done < \"$ADGOD_INDEX_FILE\"\n"
             + "    if [ \"$adgod_purge\" = 1 ] && [ -s \"$adgod_pw.m\" ]; then\n"
             + "        adgod_pn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_pn=$((adgod_pn+1)); done < \"$adgod_pw.m\"; case \"$adgod_pn\" in ''|*[!0-9]*) adgod_pn=0;; esac\n"
-            + "        xargs -0 -n 32 sh -c " + q(purgeSizeWorker()) + " sh \"$adgod_pw\" < \"$adgod_pw.d\" > \"$adgod_pw.s\" 2>/dev/null\n"
+            + "        xargs -0 -n 64 sh -c " + q(purgeSizeWorker()) + " sh \"$adgod_pw\" < \"$adgod_pw.d\" > \"$adgod_pw.s\" 2>/dev/null\n"
             + "        adgod_psn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_psn=$((adgod_psn+1)); done < \"$adgod_pw.s\"; case \"$adgod_psn\" in ''|*[!0-9]*) adgod_psn=0;; esac\n"
             + "        adgod_prc=0\n"
-            + "        xargs -0 -n 16 rm -rf -- < \"$adgod_pw.d\" 2>/dev/null || adgod_prc=1\n"
+            + "        xargs -0 -n 64 rm -rf -- < \"$adgod_pw.d\" 2>/dev/null || adgod_prc=1\n"
             + "        if [ \"$adgod_prc\" = 0 ] && [ \"$adgod_psn\" = \"$adgod_pn\" ]; then\n"
             + "            exec 3< \"$adgod_pw.s\"\n"
             + "            while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do\n"
@@ -1307,7 +1307,7 @@ public final class Cleaner {
         sb.append("for base in $bases; do [ -d \"$base\" ] || continue; find \"$base\" -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 >> \"$L\" 2>/dev/null; done; ");
         sb.append("adgod_countv \"$L\"; total=$ADGOD_COUNT; ");
         sb.append("if [ \"$ADGOD_EST\" = 1 ]; then rm -rf \"$T\"; echo \"预估可优化数据库 $total 个\"; echo \"STAT=$total|0\"; else ");
-        sb.append("xargs -0 -n 16 sh -c 'adgod_dok=0; sq=$1; shift; for db in \"$@\"; do [ -f \"$db\" ] || continue; own=$(stat -c %u:%g \"$db\" 2>/dev/null); ");
+        sb.append("xargs -0 -n 64 sh -c 'adgod_dok=0; sq=$1; shift; for db in \"$@\"; do [ -f \"$db\" ] || continue; own=$(stat -c %u:%g \"$db\" 2>/dev/null); ");
         sb.append("if \"$sq\" \"$db\" \"").append(sql).append("\" >/dev/null 2>&1; then ");
         sb.append("case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; adgod_dok=$((adgod_dok+1)); fi; done; if [ \"$adgod_dok\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_dok\"; fi' sh \"$SQLITE\" < \"$L\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; ok=$ADGOD_COUNT_SUM; ");
         sb.append("rm -rf \"$T\"; echo \"扫描 $total 个库, 优化成功 $ok 个\"; echo \"STAT=$ok|0\"; fi; fi");
@@ -2254,7 +2254,7 @@ public final class Cleaner {
             + "printf '%s\\t%s\\n' \"$adgod_d64\" \"$adgod_o64\" >> \"$adgod_tl.m\" || { adgod_unlock_index; exit 1; }; "
             + "done < \"$ADGOD_INDEX_FILE\"; "
             + "if [ -s \"$adgod_tl.m\" ]; then "
-            +   "xargs -0 -n 32 sh -c " + q(worker) + " sh \"$adgod_tl\" < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; "
+            +   "xargs -0 -n 64 sh -c " + q(worker) + " sh \"$adgod_tl\" < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; "
             +   "exec 4< \"$adgod_tl.s\"; "
             +   "while IFS= read -r adgod_meta || [ -n \"$adgod_meta\" ]; do "
             +     "adgod_sz=''; IFS= read -r adgod_sz <&4 || adgod_sz=0; case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "

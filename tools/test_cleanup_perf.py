@@ -1178,7 +1178,7 @@ class CleanupPerfTest(CleanerSandboxTest):
             "exit 0\n")
         sqlite.chmod(0o755)
         script = self.export("script", "sjk")
-        self.assertIn("xargs -0 -n 16", script)
+        self.assertIn("xargs -0 -n 64", script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("扫描 18 个库, 优化成功 18 个", result.stdout)
@@ -1256,9 +1256,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(any(l.startswith("tr ") for l in calls), calls)
         self.assertFalse(any(l.startswith("wc -l") for l in calls), calls)
         xargs_calls = [l for l in calls if l.startswith("xargs ")]
-        # rm worker + rmdir worker + nested batched rmdir (round 152).
+        # rm worker + rmdir worker + nested batched rmdir (round 152/168).
         self.assertEqual(len(xargs_calls), 3, calls)
-        self.assertEqual(len([l for l in xargs_calls if l.startswith("xargs -0 -n 16 rmdir --")]), 1, calls)
+        self.assertEqual(len([l for l in xargs_calls if l.startswith("xargs -0 -n 64 rmdir --")]), 1, calls)
 
     # ------------------------------------------------ round 93 empty dir single find pass
 
@@ -1710,8 +1710,8 @@ class CleanupPerfTest(CleanerSandboxTest):
             decoded.append((base64.b64decode(fields[2]).decode("utf-8"), int(fields[1])))
         self.assertEqual(decoded, expected)
         du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
-        # 70 objects: three batched du -sb calls (32+32+6), not one per object.
-        self.assertEqual(len(du_calls), 3, du_calls[:5])
+        # 70 objects: two batched du -sb calls (64+6), not one per object.
+        self.assertEqual(len(du_calls), 2, du_calls[:5])
         self.assertTrue(all(len(l.split()) > 3 for l in du_calls), du_calls)
         self.assertIn("STAT=0|0", result.stdout)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
@@ -1837,8 +1837,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(list(cache.iterdir()), [])
         calls = log.read_text().splitlines()
         rm_calls = [l for l in calls if l.startswith("rm -f -- ")]
-        # 64+6 files: 4+1 batched rm invocations instead of one rm per file.
-        self.assertEqual(len(rm_calls), 5, rm_calls)
+        # 64+6 files: one batched rm invocation per worker batch (2 total).
+        self.assertEqual(len(rm_calls), 2, rm_calls)
         self.assertTrue(all(len(l.split()) > 3 for l in rm_calls), rm_calls)
         stats = [l for l in calls if l.startswith("stat ")]
         self.assertEqual(len(stats), 2, stats)
@@ -1871,8 +1871,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(bad.exists())
         self.assertEqual(len(list(cache.glob("f*.tmp"))), 0)
         rm_calls = [l for l in log.read_text().splitlines() if l.startswith("rm -f -- ")]
-        # Two batch invocations plus per-file retries for the failed batch
-        # (at least the 5-file remainder; already-removed files are counted by stat state).
+        # One batch invocation plus per-file retries for the failed batch
+        # (already-removed files are counted by stat state).
         self.assertGreaterEqual(len(rm_calls), 7, rm_calls)
         self.assertTrue(any(len(l.split()) > 3 for l in rm_calls), rm_calls)
 
@@ -1925,8 +1925,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         for d in dirs:
             self.assertFalse(d.exists())
         rmdir_calls = [l for l in log.read_text().splitlines() if l.startswith("rmdir ")]
-        # 40 empty dirs: three batched rmdir invocations (16+16+8) instead of one per dir.
-        self.assertEqual(len(rmdir_calls), 3, rmdir_calls)
+        # 40 empty dirs: one batched rmdir invocation (all 40 args) instead of one per dir.
+        self.assertEqual(len(rmdir_calls), 1, rmdir_calls)
         self.assertTrue(all(len(l.split()) > 4 for l in rmdir_calls), rmdir_calls)
 
     def test_round152_rmdir_list_batch_skips_protected_and_counts_removed(self):
@@ -2209,8 +2209,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(list(dst.iterdir())), 70)
         calls = log.read_text().splitlines()
         mv_calls = [l for l in calls if l.startswith("mv ")]
-        # 70 文件按 32 一批由外层 xargs 分成 3 批；每批一次批量 mv，不再逐文件 fork。
-        self.assertEqual(len(mv_calls), 3, mv_calls[:5])
+        # 70 文件按 64 一批由外层 xargs 分成 2 批；每批一次批量 mv，不再逐文件 fork。
+        self.assertEqual(len(mv_calls), 2, mv_calls[:5])
         self.assertTrue(all(len(l.split()) > 4 for l in mv_calls), mv_calls)
         self.assertEqual([l for l in calls if l.startswith("date ")], [])
 
@@ -2273,6 +2273,30 @@ class CleanupPerfTest(CleanerSandboxTest):
         mv_calls = [l for l in log.read_text().splitlines() if l.startswith("mv ")]
         # 1 failed batch + 10 per-file fallback moves.
         self.assertEqual(len(mv_calls), 11, mv_calls)
+
+
+    # ------------------------------------------------ round 168 tightened 64-item cleanup batches
+
+    def test_round168_rm_list_uses_one_rm_per_64_item_batch(self):
+        cache = self.sd / ".cache"
+        cache.mkdir(parents=True)
+        total = 0
+        for i in range(130):
+            payload = b"q" * (i % 7 + 1)
+            total += len(payload)
+            (cache / f"f{i:03d}.tmp").write_bytes(payload)
+        bindir, log = self.wrappers("rm", "stat")
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=130|{total}", result.stdout)
+        self.assertEqual(list(cache.iterdir()), [])
+        calls = log.read_text().splitlines()
+        rm_calls = [l for l in calls if l.startswith("rm -f -- ")]
+        # 130 files -> 64+64+2 worker batches, one batched rm each (was 9 with -n 16).
+        self.assertEqual(len(rm_calls), 3, rm_calls[:6])
+        self.assertTrue(all(len(l.split()) > 3 for l in rm_calls), rm_calls)
+        stats = [l for l in calls if l.startswith("stat ")]
+        self.assertEqual(len(stats), 3, stats)
 
 
 if __name__ == "__main__":

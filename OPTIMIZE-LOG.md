@@ -4576,3 +4576,33 @@
 ### 后续
 
 - 第 168 轮候选：清理引擎 rm/rmdir 内层批大小收紧（16→64）、回收站列表/恢复解码热点、或 UI/玻璃每帧路径轮换。
+
+## 第 168 轮（2026-12-19）— 主题 A：清理引擎内层批大小统一收紧到 64
+
+### 调研
+
+- 子代理探测 4 路（`subagents/round168/launch.sh`）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额用尽、omniai Astra 额度用尽；主代理完成。
+- 第 148/150/152/167 轮批量化后仍残留的每 16/32 项分叉：`rmListDeleteBody` 内层 rm 每 16 项一次、`adgod_rmdir_list` 内层 rmdir 每 16 项一次、`adgod_consume_index` 永久删除 rm 每 16 项一次、purge/trashlist du 每 32 项一次、`adgod_mv_list` 外层 worker 每 32 项一次、`dbScript` 每 16 库一次 sh。批处理 worker 自身已按 64 项分批，内层再切 16/32 只会增加 fork。
+
+### 改动
+
+- `Cleaner.java`：
+  - `adgod_rm_list` 删除内层 `xargs -0 -n 16 rm -f --` → `-n 64`。
+  - `adgod_rmdir_list` 内层 `xargs -0 -n 16 rmdir --` → `-n 64`。
+  - `adgod_mv_list` 外层 worker `xargs -0 -n 32 sh` → `-n 64`。
+  - `adgod_consume_index` purge 大小 `xargs -0 -n 32` → `-n 64`，永久删除 `xargs -0 -n 16 rm -rf --` → `-n 64`。
+  - `dbScript` 数据库优化 `xargs -0 -n 16 sh` → `-n 64`。
+  - `trashListScript` 回收站列表 du `xargs -0 -n 32` → `-n 64`。
+  - 语义不变：xargs 仍按系统参数上限自动拆分；对齐/失败回退逻辑与逐项计数口径不改。
+- 测试同步与新增：
+  - 更新既有批计数断言（round145 trashlist du 70 项 3→2、round148 rm 70 项 5→2、round152 rmdir 40 项 3→1、round150 core_logic du 40 项 2→1 / rm 3→1、round167 mv 70 项 3→2、sjk xargs 字面量 16→64）。
+  - `tools/test_cleanup_perf.py` 新增 round168：130 个文件清理按 64+64+2 三个 worker 批，每批恰好 1 次批量 rm（共 3 次，旧内层 16 需 9 次），字节统计与 stat 批次数一致。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 98、battery 12、core_logic 40、ui_details 86、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 169 轮候选：cachetop/corpse 外层 xargs 32→64、回收站列表/恢复解码热点、UI/玻璃每帧路径轮换。
