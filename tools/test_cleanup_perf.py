@@ -410,10 +410,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         (matched / "f").write_bytes(b"n")
         system = self.data / "data" / "com.android.foo"
         system.mkdir(parents=True)
-        bindir, log = self.wrappers("du")
+        bindir, log = self.wrappers("du", "sed", "tr", "sort")
         bindir.mkdir(exist_ok=True)
         pm = bindir / "pm"
-        pm.write_text("#!/bin/sh\necho package:com.new.app\n")
+        esc = chr(92)
+        pm.write_text("#!/bin/sh\nprintf 'package:com.new.app" + esc + "r" + esc + "n'\n")
         pm.chmod(0o755)
         result = self.run_script(self.export("scanlist", "corpse"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -428,6 +429,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         du_calls = [l for l in calls if l.startswith("du ")]
         # All candidate dirs go through one xargs batch (9 dirs < 256): one du, not per dir.
         self.assertEqual(len(du_calls), 1, du_calls)
+        self.assertFalse(any(l.startswith(("sed ", "tr ", "sort ")) for l in calls), calls)
 
     def test_corpse_scanlist_falls_back_when_du_lines_short(self):
         leftover = self.data / "data" / "com.only.app"
@@ -460,10 +462,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         leftover = self.data / "data" / "com.old.app"
         leftover.mkdir(parents=True)
         (leftover / "data.bin").write_bytes(b"o" * 4096)
-        bindir, log = self.wrappers("cut", "awk")
+        bindir, log = self.wrappers("cut", "awk", "sed", "tr", "sort")
         bindir.mkdir(exist_ok=True)
         pm = bindir / "pm"
-        pm.write_text("#!/bin/sh\necho package:com.new.app\n")
+        esc = chr(92)
+        pm.write_text("#!/bin/sh\nprintf 'package:com.new.app" + esc + "r" + esc + "n'\n")
         pm.chmod(0o755)
         result = self.run_script(self.export("script", "corpse"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -472,7 +475,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("STAT=1|0", result.stdout)
         self.assertNotIn("大小未知", result.stdout.split("com.old.app")[1].splitlines()[0])
         calls = log.read_text().splitlines() if log.exists() else []
-        self.assertFalse(any(l.startswith(("cut ", "awk ")) for l in calls), calls)
+        self.assertFalse(any(l.startswith(("cut ", "awk ", "sed ", "tr ", "sort ")) for l in calls), calls)
 
     # ------------------------------------------------ round 88 base64 -w 0 and no cut
 
@@ -867,6 +870,27 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue((bad / "cache" / "keep").exists())
         lines = log.read_text().splitlines()
         self.assertFalse([l for l in lines if l.startswith(("sed ", "tr "))], lines)
+
+    def test_dex2_pm_list_parses_without_sed_or_tr(self):
+        self.write_cfg("dex2oat.md",
+                       "编译模式=speed-profile\n编译应用=app\n"
+                       "强制重新编译=0\n加速编译=0\n")
+        for mode in ("script", "estimate"):
+            bindir, log = self.wrappers("sed", "tr")
+            esc = chr(92)
+            pm = bindir / "pm"
+            pm.write_text("#!/bin/sh\nprintf 'package:com.good.a" + esc + "r" + esc + "n"
+                          "package:com.good.b" + esc + "r" + esc + "n"
+                          "package:com.adgod.app" + esc + "r" + esc + "n'\n")
+            pm.chmod(0o755)
+            cmd = bindir / "cmd"
+            cmd.write_text("#!/bin/sh\nexit 0\n")
+            cmd.chmod(0o755)
+            result = self.run_script(self.export(mode, "dex2"), bindir)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("STAT=2|0", result.stdout)
+            calls = log.read_text().splitlines() if log.exists() else []
+            self.assertFalse(any(l.startswith(("sed ", "tr ")) for l in calls), calls)
 
     def test_video_cache_one_find_across_all_bases(self):
         pkg = "com.ss.android.ugc.aweme"

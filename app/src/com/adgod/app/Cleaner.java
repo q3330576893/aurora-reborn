@@ -963,14 +963,17 @@ public final class Cleaner {
         boolean accel = "1".equals(val(cfg, "加速编译"));
         String force = "0".equals(val(cfg, "强制重新编译")) ? "" : " -f";
         String patternCase = pattern == null ? "" : "case \"$p\" in " + pattern + ") ;; *) continue;; esac; ";
-        String pmListLoop = "for p in $(pm list packages -3 2>/dev/null | sed 's/^package://' | tr -d '\\r'); do ";
+        // 直接用 shell 参数展开过滤 pm 输出，不再为每个循环起 sed/tr 两个子进程。
+        String pmListLoop = "while IFS= read -r p; do [ -n \"$p\" ] || continue; p=${p#package:}; "
+                + "case \"$p\" in *\"$ADGOD_CR\") p=${p%?};; esac; ";
+        String pmFetch = "PM=\"$T/pm\"; pm list packages -3 2>/dev/null > \"$PM\"; ";
         String selfSkip = "case \"$p\" in com.adgod.app) continue;; esac; ";
         StringBuilder sb = new StringBuilder();
-        sb.append(head("Dex2oat 编译 (" + mode + ")"));
-        sb.append("if ! command -v cmd >/dev/null 2>&1; then echo 'cmd 不存在，跳过'; echo 'STAT=0|0'; ");
-        sb.append("elif [ \"$ADGOD_EST\" = 1 ]; then c=0; ");
+        sb.append(head("Dex2oat 编译 (" + mode + ")")).append(tmpInit());
+        sb.append("if ! command -v cmd >/dev/null 2>&1; then rm -rf \"$T\"; echo 'cmd 不存在，跳过'; echo 'STAT=0|0'; ");
+        sb.append("elif [ \"$ADGOD_EST\" = 1 ]; then c=0; ").append(pmFetch);
         sb.append(pmListLoop).append(selfSkip).append(patternCase);
-        sb.append("c=$((c+1)); done; echo \"预估可编译应用 $c 个\"; echo \"STAT=$c|0\"; else n=0; ");
+        sb.append("c=$((c+1)); done < \"$PM\"; rm -rf \"$T\"; echo \"预估可编译应用 $c 个\"; echo \"STAT=$c|0\"; else n=0; ").append(pmFetch);
         sb.append(pmListLoop).append(selfSkip).append(patternCase);
         sb.append("ok=0; ");
         if (accel) {
@@ -978,7 +981,7 @@ public final class Cleaner {
         }
         sb.append("[ \"$ok\" = 0 ] && cmd package compile -m ").append(mode).append(force).append(" \"$p\" >/dev/null 2>&1 && ok=1; ");
         sb.append("if [ \"$ok\" = 1 ]; then n=$((n+1)); echo \"  编译 $p\"; fi; ");
-        sb.append("done; echo \"已编译应用 $n 个\"; echo \"STAT=$n|0\"; fi");
+        sb.append("done < \"$PM\"; rm -rf \"$T\"; echo \"已编译应用 $n 个\"; echo \"STAT=$n|0\"; fi");
         return sb.toString();
     }
 
@@ -1234,6 +1237,15 @@ public final class Cleaner {
             + "END{printf \"STAT=%d|%d\\n\", n, b}' \"$T/top\"; rm -rf \"$T\"";
     }
 
+    /** 由 `$T/packages` 构建已安装包查找表；用 shell 参数展开代替 sed/tr/sort/cat。 */
+    private static String installedPackagesInit() {
+        return "ADGOD_INSTALLED=''; while IFS= read -r adgod_ip || [ -n \"$adgod_ip\" ]; do "
+            + "adgod_ip=${adgod_ip#package:}; case \"$adgod_ip\" in *\"$ADGOD_CR\") adgod_ip=${adgod_ip%?};; esac; "
+            + "[ -n \"$adgod_ip\" ] || continue; ADGOD_INSTALLED=\"$ADGOD_INSTALLED$ADGOD_LF$adgod_ip\"; "
+            + "done < \"$T/packages\"; ADGOD_INSTALLED=\"$ADGOD_LF$ADGOD_INSTALLED$ADGOD_LF\"; "
+            + "adgod_is_installed() { case \"$ADGOD_INSTALLED\" in *\"$ADGOD_LF$1$ADGOD_LF\"*) return 0;; *) return 1;; esac; }; ";
+    }
+
     /** 包名缺席只能作为疑似残留证据；包管理器查询失败时停止推断。 */
     private static String corpseScan() {
         return head("疑似残留扫描（归属未确认，只报告）")
@@ -1241,9 +1253,7 @@ public final class Cleaner {
             + "trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; "
             + "if ! pm list packages --user 0 > \"$T/packages\" 2>/dev/null || ! grep -q '^package:' \"$T/packages\"; then "
             + "echo '包名查询失败或结果为空，无法判断归属；未生成残留结论，未删除文件。'; echo 'STAT=0|0'; exit 1; fi; "
-            + "sed 's/^package://' \"$T/packages\" | tr -d '\\r' | sort -u > \"$T/installed\"; "
-            + "ADGOD_INSTALLED=$(cat \"$T/installed\") || ADGOD_INSTALLED=''; ADGOD_INSTALLED=\"$ADGOD_LF$ADGOD_INSTALLED$ADGOD_LF\"; "
-            + "adgod_is_installed() { case \"$ADGOD_INSTALLED\" in *\"$ADGOD_LF$1$ADGOD_LF\"*) return 0;; *) return 1;; esac; }; "
+            + installedPackagesInit()
             + "echo '范围：主用户（user 0）的 Android/data、Android/obb 和 /data/data 一级包名目录；不跟随符号链接。'; "
             + "echo '依据：目录名与 user 0 已安装包名精确比对；未匹配不代表可安全删除，可能是保留数据、其他用户数据或自定义目录。'; "
             + "echo '体积口径：du -sk 已分配空间估算；测量失败显示未知，不计入已知体积。'; "
@@ -1641,11 +1651,9 @@ public final class Cleaner {
                     + selectionFind(SD + "/Pictures/Screenshots", "-type f -mtime +" + shotDays, true)
                     + selectionWorker(regular);
         } else if ("corpse".equals(id)) {
-            body = "ADGOD_LF='\n'; pm list packages --user 0 > \"$T/packages\" 2>/dev/null || exit 1; "
+            body = "ADGOD_LF='\n'; ADGOD_CR='\r'; pm list packages --user 0 > \"$T/packages\" 2>/dev/null || exit 1; "
                     + "grep -q '^package:' \"$T/packages\" || exit 1; "
-                    + "sed 's/^package://' \"$T/packages\" | tr -d '\\r' | sort -u > \"$T/installed\"; "
-                    + "ADGOD_INSTALLED=$(cat \"$T/installed\") || ADGOD_INSTALLED=''; ADGOD_INSTALLED=\"$ADGOD_LF$ADGOD_INSTALLED$ADGOD_LF\"; "
-                    + "adgod_is_installed() { case \"$ADGOD_INSTALLED\" in *\"$ADGOD_LF$1$ADGOD_LF\"*) return 0;; *) return 1;; esac; }; "
+                    + installedPackagesInit()
                     + ": > \"$T/corpse_dirs\"; "
                     + "for base in '" + SD + "/Android/data' '" + SD + "/Android/obb' /data/data; do "
                     + "[ -d \"$base\" ] || continue; for f in \"$base\"/*; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "

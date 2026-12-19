@@ -3370,3 +3370,23 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**52 项通过**。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 52、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android `pm list packages` 输出验证。
+
+## 第 123 轮（2026-12-19）— 主题 A：包名列表统一在 shell 内解析，去除 sed/tr/sort/cat
+
+### 改动
+
+1. **`dex2Script` 包列表改用 shell `read` 循环解析**
+   - 原先 `for p in $(pm list packages -3 | sed 's/^package://' | tr -d '\r')` 额外启动 `sed` 与 `tr` 两个子进程，且依赖未加引号的命令替换分词。
+   - 改为写入 `$T/pm` 后 `while IFS= read -r p; do ... done < "$PM"`，循环内用 `p=${p#package:}` 与 `$ADGOD_CR` 去尾回车；预估与执行两个分支共用解析逻辑，结束时 `rm -rf "$T"` 清理临时目录；过滤与自跳过语义不变。
+2. **残留扫描报告与勾选扫描改用 `installedPackagesInit()`**
+   - 原先两处都用 `sed 's/^package://' | tr -d '\r' | sort -u` 再 `cat` 拼成 `ADGOD_INSTALLED`。
+   - 新 helper 直接在 shell 中逐行读 `$T/packages`、去掉 `package:` 前缀与尾部 CR、拼成换行包裹的已安装包名列表；成员查询仍是换行定界精确匹配，重复包名不影响结果。勾选扫描独立入口自行定义 `ADGOD_CR`，不依赖 prelude。
+3. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_dex2_pm_list_parses_without_sed_or_tr`：`pm` 输出带前缀与 CRLF，预估与执行模式均得到 `STAT=2|0` 且无 `sed`/`tr` 调用；扩展残留报告与勾选扫描测试包装 `sed`/`tr`/`sort` 并使用 CRLF `pm` 输出，断言无这些外部命令调用。
+   - `tools/test_code_quality.py` 更新 `pmListLoop` 源码断言。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**53 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 53、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android `pm list packages` 与 mksh 验证。
