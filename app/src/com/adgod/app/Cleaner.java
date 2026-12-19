@@ -1225,7 +1225,8 @@ public final class Cleaner {
 
     /** 路径是否落在 Android/data 的专用 cache / files/cache 子树内。 */
     private static boolean isAndroidDataCacheRoot(String p) {
-        if (!p.startsWith(ANDROID_DATA_PREFIX)) return false;
+        int prefixLen = ANDROID_DATA_PREFIX.length();
+        if (p.length() <= prefixLen || !p.startsWith(ANDROID_DATA_PREFIX)) return false;
         String prefix = ANDROID_DATA_PREFIX;
         int relStart = prefix.length();
         int slash = p.indexOf('/', relStart);

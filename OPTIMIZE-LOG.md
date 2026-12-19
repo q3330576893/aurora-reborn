@@ -7416,3 +7416,15 @@
 - `tools/test_core_logic.py` 60 tests OK。
 - `tools/test_security_safety.py` 12 tests OK。
 - `git diff --check` 通过。
+
+## 第 297 轮（2026-12-19）— 主题 E：Android/data 缓存根长度前置检查
+
+### 改动
+
+- `Cleaner.isAndroidDataCacheRoot`：在 `startsWith` 前先比较长度，避免对过短路径做前缀扫描。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
