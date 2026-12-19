@@ -842,8 +842,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue((self_pkg / "cache" / "self").exists())
         self.assertTrue((bad / "cache" / "x").exists())
         self.assertTrue((fileapp / "code_cache").exists())
-        # One batched find per base (user0 + user_de), no per-package finds.
-        self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
+        # One batched find across both bases (user0 + user_de), no per-package finds.
+        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
 
     def test_app_cache_parses_pm_output_without_sed_or_tr(self):
         # pm list output is filtered inside the read loop instead of piping

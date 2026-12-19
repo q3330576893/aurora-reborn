@@ -3423,3 +3423,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**54 项通过**。
 - 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 54、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
 - `git diff --check` 通过。未做真机 Android `find` 多根目录行为验证。
+
+## 第 126 轮（2026-12-19）— 主题 A：应用缓存清理跨 base 合并为一次 find 与一次批量删除
+
+### 改动
+
+1. **`appCacheScript` 合并 user0 / user_de 两个 base 的扫描与删除**
+   - 原先在每个存在的 base 循环内各自 `adgod_find` 一次、`adgod_rm_list` 一次（两次 find、两组 xargs worker）。
+   - 改为先在循环内累积所有 base 的 `cache`/`code_cache` 目录，再整个任务执行一次 `adgod_find` 与一次 `adgod_rm_list`；`pm` 为空时 `ls -1 "$base"` 回退与包名校验/自身包跳过逻辑保持不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 的 `test_app_cache_single_find_per_base_and_guards` 断言两个 base 合计仅 1 次 find。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**54 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 54、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android `find` 多路径验证。
