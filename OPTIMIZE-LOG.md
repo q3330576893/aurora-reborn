@@ -7462,3 +7462,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 302 轮（2026-12-19）— 主题 E：isCacheTopRelative 尾段比较避免 regionMatches
+
+### 改动
+
+- `Cleaner.isCacheTopRelative`：`cache`/`code_cache` 尾段改为字符比较，避免 `regionMatches`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
