@@ -2213,10 +2213,10 @@ public final class Cleaner {
         // 不支持 find -printf 的设备走裸路径兜底：先对整批裸记录做一次 xargs stat -c %s --，
         // 行数与裸记录数对齐时按顺序消费，否则回退逐记录 stat（与原口径一致）。
         return "xargs -0 -n 64 sh -c " + q(selectionProtocolFunctions() + selectionRecordSplit()
-                + "adgod_rec_open=0; adgod_rec_n=0; adgod_rec_szf=\"${ADGOD_SEL_TMP:-}/.rsz.$$\"; adgod_pre_enc=''; adgod_enc_on=0; adgod_enc_fd=0; "
+                + "adgod_rec_open=0; adgod_rec_n=0; adgod_rec_szf=\"${ADGOD_SEL_TMP:-}/.rsz.$$\"; adgod_pre_enc=''; adgod_enc_on=0; adgod_enc_fd=0; adgod_enc_wfd=0; "
                 + "adgod_enc_in=\"$adgod_rec_szf.b64in\"; adgod_enc_raw=\"$adgod_rec_szf.b64raw\"; "
                 + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && [ \"$#\" -gt 1 ] && [ \"${ADGOD_B64W:-0}\" = 1 ] && [ \"${ADGOD_BYTELEN:-0}\" = 1 ] "
-                +   "&& : > \"$adgod_enc_in\" 2>/dev/null; then adgod_enc_on=1; fi; "
+                +   "&& : > \"$adgod_enc_in\" 2>/dev/null; then exec 6>> \"$adgod_enc_in\"; adgod_enc_wfd=1; adgod_enc_on=1; fi; "
                 + "if [ -n \"${ADGOD_SEL_TMP:-}\" ]; then adgod_rec_bare=\"$adgod_rec_szf.bare\"; adgod_rec_bok=1; "
                 +   "for adgod_record in \"$@\"; do "
                 +     "case \"$adgod_record\" in S*) adgod_rp=${adgod_record#S}; adgod_rp=${adgod_rp#*\"$ADGOD_TAB\"};; "
@@ -2224,10 +2224,9 @@ public final class Cleaner {
                 +       "if [ \"$adgod_rec_n\" = 0 ]; then : > \"$adgod_rec_bare\" 2>/dev/null || adgod_rec_bok=0; fi; "
                 +       "if [ \"$adgod_rec_bok\" = 1 ] && printf '%s\\0' \"$adgod_record\" >> \"$adgod_rec_bare\" 2>/dev/null; then adgod_rec_n=$((adgod_rec_n+1)); else adgod_rec_bok=0; fi; fi;; esac; "
                 +     "if [ \"$adgod_enc_on\" = 1 ]; then adgod_l=${#adgod_rp}; "
-                +       "printf '%s' \"$adgod_rp\" >> \"$adgod_enc_in\" 2>/dev/null || adgod_enc_on=0; "
-                +       "adgod_pad=$(( (3 - adgod_l % 3) % 3 )); "
-                +       "if [ \"$adgod_enc_on\" = 1 ] && [ \"$adgod_pad\" -gt 0 ]; then printf '%*s' \"$adgod_pad\" '' >> \"$adgod_enc_in\" 2>/dev/null || adgod_enc_on=0; fi; "
+                +       "printf '%s%*s' \"$adgod_rp\" \"$(( (3 - adgod_l % 3) % 3 ))\" '' >&6 2>/dev/null || adgod_enc_on=0; "
                 +     "fi; done; "
+                +   "if [ \"$adgod_enc_wfd\" = 1 ]; then exec 6>&-; adgod_enc_wfd=0; fi; "
                 +   "if [ \"$adgod_rec_n\" -gt 0 ] && [ \"$adgod_rec_bok\" = 1 ]; then xargs -0 -n 64 stat -c %s -- < \"$adgod_rec_bare\" > \"$adgod_rec_szf\" 2>/dev/null; "
                 +     "adgod_rec_ln=0; while IFS= read -r adgod_szline; do adgod_rec_ln=$((adgod_rec_ln+1)); done < \"$adgod_rec_szf\"; "
                 +     "if [ \"$adgod_rec_ln\" = \"$adgod_rec_n\" ]; then exec 3< \"$adgod_rec_szf\"; adgod_rec_open=1; fi; fi; fi; "

@@ -3024,5 +3024,32 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_round217_selection_worker_reuses_append_fd_for_preencode_input(self):
+        script = self.export("scanlist", "apkclean")
+        self.assertIn('exec 6>> "$adgod_enc_in"; adgod_enc_wfd=1; adgod_enc_on=1; fi;', script)
+        self.assertIn("%s%*s", script)
+        self.assertIn('"$adgod_rp" "$(( (3 - adgod_l % 3) % 3 ))"', script)
+        self.assertIn(">&6 2>/dev/null || adgod_enc_on=0;", script)
+        self.assertIn('if [ "$adgod_enc_wfd" = 1 ]; then exec 6>&-; adgod_enc_wfd=0; fi;', script)
+        self.assertNotIn('>> "$adgod_enc_in" 2>/dev/null', script)
+        self.assertNotIn("adgod_pad=", script)
+        download = self.sd / "Download"
+        download.mkdir()
+        names = set()
+        for i in range(70):
+            p = download / f"空格 apk {i}.apk"
+            p.write_bytes(b"a" * (i + 1))
+            names.add(str(p))
+        bindir, log = self.wrappers("base64")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        self.assertEqual(self.parse_scan_items(result.stdout), names)
+        calls = log.read_text().splitlines() if log.exists() else []
+        b64_calls = [l for l in calls if l.startswith("base64 -w 4")]
+        self.assertEqual(len(b64_calls), 2, b64_calls)
+        self.assertEqual(list(Path(self.restricted).glob(".adgod-selection.*")), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

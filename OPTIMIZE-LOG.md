@@ -5766,3 +5766,27 @@
 ### 后续
 
 - 第 217 轮候选：`selectionWorker` 主循环、`MainActivity` 剩余格式化、或 `trashListScript` 输出/解码。
+
+## 第 217 轮（2026-12-19）— 主题 Cleaner：勾选 worker 预编码输入复用追加 FD 与单次写入
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（openminds/jarvisai 配额用尽、omniai 连接超时），主代理完成。
+- `selectionWorker` 预编码阶段（find -printf 支持、多记录批次）在第一遍循环里对每条记录执行 `printf '%s' >> "$adgod_enc_in"`，有 padding 时再执行一次 `printf '%*s' >> "$adgod_enc_in"`，每条记录 1-2 次重定向 open/close；64 条批次最多 128 次 open/close。目标文件在 base64 前只追加写入，可预开持久追加 FD 并合并为单次 printf（`%s%*s`）。
+
+### 改动
+
+- `Cleaner.java` `selectionWorker`：
+  - 初始化新增 `adgod_enc_wfd=0`；创建 `$adgod_enc_in` 成功后 `exec 6>> "$adgod_enc_in"`，置 `adgod_enc_wfd=1` 与 `adgod_enc_on=1`。
+  - 第一遍循环写入改为单次 `printf '%s%*s' "$adgod_rp" "$(( (3 - adgod_l % 3) % 3 ))" '' >&6 2>/dev/null || adgod_enc_on=0;`，去掉 `adgod_pad` 变量与第二次 printf。
+  - 第一遍循环结束立即 `exec 6>&-` 关闭（在任何 base64/stats 调用前），失败中途退出也能释放 FD。
+- 测试 `tools/test_cleanup_perf.py` 新增 round217：静态断言 FD 6 打开/写入/关闭、旧 `>> "$adgod_enc_in"` 写入与 `adgod_pad` 已移除；70 个含空格中文名 apk 回归全部输出，base64 `-w 4` 仅 2 次（两个 64 项批次），临时目录清理干净。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 125、core_logic 54、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 218 轮候选：`adgod_b64_batch_open`（cachetop/corpse 批量路径同样逐项 `>> $adgod_b64_batch_in`）、`selectionWorker` 第二遍循环、或 `MainActivity` 剩余格式化。
