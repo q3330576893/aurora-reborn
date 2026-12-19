@@ -1972,8 +1972,7 @@ public final class Cleaner {
                 || s.equals(SD_DOWNLOAD)) return false;
         if (startsWithSlashBoundary(s, SD_DOWNLOAD)
                 && !(s.equals(SD_DOWNLOAD_TMP) || startsWithSlashBoundary(s, SD_DOWNLOAD_TMP))) return false;
-        return (s.length() > SD.length() && s.startsWith(SD) && s.charAt(SD.length()) == '/')
-                || isDataLocalTmpPath(s);
+        return pathUnderRoot(s, SD) || isDataLocalTmpPath(s);
     }
 
     private static boolean safeRulePath(String p) {

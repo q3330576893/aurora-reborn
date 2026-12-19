@@ -7517,3 +7517,14 @@
 
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - `git diff --check` 通过。
+
+## 第 307 轮（2026-12-19）— 主题 E：safeJunkPath 复用 pathUnderRoot
+
+### 改动
+
+- `Cleaner.safeJunkPath`：SD 根判定改为复用 `pathUnderRoot(s, SD)`，减少重复边界检查。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
