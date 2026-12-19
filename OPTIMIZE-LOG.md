@@ -4069,3 +4069,29 @@
 
 - `adgod_consume_index` 永久删除分支仍逐项 `du -sb` + `rm -rf`，可评估在块缓冲下批量 du（需保持逐项失败保留索引语义）。
 - 继续巡查 glass/dock 每帧路径（`LiquidBottomTabs` 的 layout 阶段状态读取与语义块）以及安全/UI/启动相关项。
+
+## 第 147 轮（2026-12-19）— 主题 A：回收站父路径 realpath 按目录缓存
+
+### 调研
+
+- 子代理仍受上游配额限制不可用，本轮由主代理调研/编码/回归。
+- 审阅 `adgod_parent_safe`：它已按路径根缓存 `readlink -f "$ADGOD_PATH_ROOT"`（第 125 轮），但每次调用仍对最近存在的父目录执行一次 `readlink -f "$adgod_parent"`。
+- 调用点：`adgod_trash_move_locked`（回收站模式下每个移入对象一次）与 `adgod_consume_index` 恢复分支（每项两次：mkdir 前后各一次安全复验）。同一批 xargs worker 处理的文件通常在同一目录（缓存目录批量移入、恢复回原目录），第 144 轮已为勾选删除缓存父目录 realpath、第 135 轮为白名单候选缓存父目录 realpath，这里同样可缓存。
+- 缓存键用“攀爬后实际存在的父目录路径”（不是原始字符串），这样恢复时 mkdir 新建的目录会自然未命中并重新解析；失败路径不写缓存，仍按原语义返回失败。
+
+### 改动
+
+- `Cleaner.java` 的 `adgod_parent_safe` 增加父目录 realpath 缓存：命中 `ADGOD_REAL_PARENT_KEY == "$adgod_parent"` 时复用 `ADGOD_REAL_PARENT_VAL`，否则执行原 `readlink -f` 并写入缓存（解析失败仍直接 `return 1`，不写缓存）；根路径 realpath 缓存、`[ -d ]` 检查与根内包含判定不变。
+- 测试：`tools/test_common.py` 的 Export stub 增加 `trashrestore` 模式；`tools/test_cleanup_perf.py` 新增 round147 两条回归：
+  - `trash1` 回收站模式 40 个同目录文件：40 次移入只做 2 次 `readlink`（根 + 共享父目录），对象与索引完整；
+  - 恢复 8 个同目录对象：只做 2 次 `readlink`（原先每项两次父目录解析），全部恢复到原目录。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（cleanup_perf 78、core_logic 37、ui_details 81、security 10、trash_legacy 12 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；回收站回滚、旧索引迁移警告、恢复失败保留索引等既有回归均通过；未改版本、不发包、不 push。
+
+### 后续
+
+- 回收站移入每项仍有 2 次 `base64 -w 0`（dest/orig 各一次）与一次 `mv`，可评估在保持索引字段格式下能否合并编码进程或延迟批量写索引。
+- 继续巡查 glass/dock 每帧路径与启动/电池相关项。

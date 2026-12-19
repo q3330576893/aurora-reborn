@@ -1687,5 +1687,50 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(du_calls), 4, du_calls)
 
 
+    # ------------------------------------------------ round 147 parent realpath cache per directory
+
+    def test_round147_trash_move_caches_parent_realpath_per_directory(self):
+        self.write_cfg("config.md", "回收站=1\n")
+        bulk = self.sd / ".thumbnails" / "bulk"
+        bulk.mkdir(parents=True)
+        for i in range(40):
+            (bulk / f"f{i}.tmp").write_bytes(b"z")
+        bindir, log = self.wrappers("readlink", "flock", "mktemp")
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=41|0", result.stdout)
+        moved = [p for p in (self.sd / ".adgod-trash").iterdir() if p.is_file()]
+        self.assertEqual(len(moved), 40)
+        calls = log.read_text().splitlines()
+        readlinks = [l for l in calls if l.startswith("readlink ")]
+        # One root realpath + one shared parent directory realpath for all 40 moves.
+        self.assertEqual(len(readlinks), 2, readlinks)
+        self.assertEqual(len(set(readlinks)), 2, readlinks)
+
+    def test_round147_restore_caches_parent_realpath_per_directory(self):
+        from test_common import record
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        target_dir = self.sd / "restore-cache"
+        target_dir.mkdir()
+        records = []
+        for i in range(8):
+            dest = trash / f"obj{i}"
+            dest.write_text(f"p{i}", encoding="utf-8")
+            records.append(record(dest, target_dir / f"f{i}.txt"))
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        bindir, log = self.wrappers("readlink")
+        result = self.run_script(self.export("trashrestore"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=8|0", result.stdout)
+        for i in range(8):
+            self.assertEqual((target_dir / f"f{i}.txt").read_text(), f"p{i}")
+        calls = log.read_text().splitlines()
+        readlinks = [l for l in calls if l.startswith("readlink ")]
+        # Root realpath + the shared parent directory realpath only, not 2 per item.
+        self.assertEqual(len(readlinks), 2, readlinks)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

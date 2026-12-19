@@ -149,6 +149,8 @@ CLEANER_STUBS = {
         "      System.out.print(Cleaner.deleteSelectedScript(ctx, args[1], paths));\n"
         "    } else if (\"trashlist\".equals(mode)) {\n"
         "      System.out.print(Cleaner.trashListScript());\n"
+        "    } else if (\"trashrestore\".equals(mode)) {\n"
+        "      System.out.print(Cleaner.trashRestoreScript());\n"
         "    }\n"
         "  }\n}\n"
     ),
