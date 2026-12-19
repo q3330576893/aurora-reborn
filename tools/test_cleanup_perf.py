@@ -2710,6 +2710,56 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(dates), 1, dates)
         self.assertEqual(len(flocks), 2, flocks)
 
+    def test_round198_delete_selected_regular_batches_stat_and_falls_back(self):
+        from test_common import CLEANER
+        source = CLEANER.read_text()
+        self.assertIn("boolean batchStat = !trash && !dirs && !link;", source)
+        self.assertIn(r'xargs -0 -n 64 stat -c %s -- < \"$adgod_sfile\"', source)
+        self.assertIn(r'if [ \"$adgod_sfd\" = 1 ]; then exec 7<&-; fi;', source)
+
+        download = self.sd / "Download"
+        download.mkdir()
+        names = ["p0.apk", "空格 名.apk", "p2.apk", "p3.apk", "p4.apk"]
+        device_paths = []
+        total = 0
+        for i, name in enumerate(names):
+            size = i + 1
+            (download / name).write_bytes(b"a" * size)
+            total += size
+            device_paths.append("/storage/emulated/0/Download/" + name)
+        bindir, log = self.wrappers("stat", "find")
+        script = self.export("delete", "apkclean", *device_paths)
+        script = self.sandbox(script)
+        for name, device_path in zip(names, device_paths):
+            script = script.replace(base64.b64encode(device_path.encode()).decode(),
+                                    base64.b64encode(str(download / name).encode()).decode())
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=5|{total}", result.stdout)
+        for name in names:
+            self.assertFalse((download / name).exists())
+        calls = log.read_text().splitlines()
+        stat_calls = [line for line in calls if line.startswith("stat ")]
+        self.assertEqual(len(stat_calls), 1, stat_calls)
+        self.assertTrue(stat_calls[0].startswith("stat -c %s -- "), stat_calls)
+
+        for i, name in enumerate(names):
+            (download / name).write_bytes(b"b" * (i + 1))
+        missing = "/storage/emulated/0/Download/missing.apk"
+        log.unlink()
+        script = self.export("delete", "apkclean", *(device_paths + [missing]))
+        script = self.sandbox(script)
+        for name, device_path in zip(names, device_paths):
+            script = script.replace(base64.b64encode(device_path.encode()).decode(),
+                                    base64.b64encode(str(download / name).encode()).decode())
+        script = script.replace(base64.b64encode(missing.encode()).decode(),
+                                base64.b64encode(str(download / "missing.apk").encode()).decode())
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=5|{total}", result.stdout)
+        stat_calls = [line for line in log.read_text().splitlines() if line.startswith("stat ")]
+        self.assertGreaterEqual(len(stat_calls), 6, stat_calls)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
