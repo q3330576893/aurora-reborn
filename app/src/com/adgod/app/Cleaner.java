@@ -368,7 +368,8 @@ public final class Cleaner {
             + "adgod_d1=$((adgod_b/64)); adgod_d2=$(((adgod_b-adgod_d1*64)/8)); adgod_d3=$((adgod_b-adgod_d1*64-adgod_d2*8)); "
             + "adgod_e=\"$adgod_e\\\\$adgod_d1$adgod_d2$adgod_d3\"; fi; fi; "
             + "adgod_out=\"$adgod_out$adgod_e\"; done; "
-            + "printf '%b' \"$adgod_out\" > \"$adgod_bo\" || return 1; return 0; }; ";
+            + "adgod_marker=''; [ \"${3:-0}\" = 1 ] && adgod_marker='.'; "
+            + "printf '%b%s' \"$adgod_out\" \"$adgod_marker\" > \"$adgod_bo\" || return 1; return 0; }; ";
     }
 
     private static String tabVar() {
@@ -630,7 +631,7 @@ public final class Cleaner {
             + "adgod_decode_path() {\n"
             + "    adgod_b64_canon \"$1\" || return 1\n"
             + "    adgod_dout=\"$ADGOD_INDEX_DIR/.work.$$.dec.out\"\n"
-            + "    if adgod_b64_dec \"$1\" \"$adgod_dout\"; then printf '.' >> \"$adgod_dout\" || return 1; "
+            + "    if adgod_b64_dec \"$1\" \"$adgod_dout\" 1; then "
             + "adgod_read_var \"$adgod_dout\"; ADGOD_DECODED=${ADGOD_READ_RESULT%.}; "
             + "else ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null; printf '.'); ADGOD_DECODED=${ADGOD_DECODED%.}; fi\n"
             + "    [ -n \"$ADGOD_DECODED\" ]\n"

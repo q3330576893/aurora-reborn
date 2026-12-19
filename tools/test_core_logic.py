@@ -1002,7 +1002,8 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn("adgod_b64_dec", script)
         self.assertNotIn('base64 -d < "$adgod_din"', script)
         self.assertIn("adgod_read_var", script)
-        self.assertIn('printf \'.\' >> "$adgod_dout"', script)
+        self.assertIn('adgod_b64_dec "$1" "$adgod_dout" 1', script)
+        self.assertNotIn('printf \'.\' >> "$adgod_dout"', script)
         self.assertIn("adgod_cleanup_work", script)
         self.assertIn(".work.$$.in", script)
         self.assertIn(".work.$$.dec.out", script)
@@ -2235,7 +2236,7 @@ class CoreLogicTest(unittest.TestCase):
         protocol = self.java("protocol")
         self.assertIn("adgod_out=''; adgod_brem=$adgod_bin;", protocol)
         self.assertIn('adgod_out="$adgod_out$adgod_e"; done;', protocol)
-        self.assertIn('printf \'%b\' "$adgod_out" > "$adgod_bo" || return 1;', protocol)
+        self.assertIn('printf \'%b%s\' "$adgod_out" "$adgod_marker" > "$adgod_bo" || return 1;', protocol)
         self.assertNotIn('printf \'%b\' "$adgod_e" >> "$adgod_bo"', protocol)
         raw = bytes((i * 37 + 11) % 256 for i in range(4096)) + b"\n\t/\xff\x00"
         enc = _b64.b64encode(raw).decode()
@@ -2352,6 +2353,29 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn('done < "$ADGOD_INDEX_FILE"', script)
         self.assertIn('exec 7>&-\n    if ! mv -f "$adgod_next"', script)
         self.assertNotIn('>> "$adgod_next"', script)
+
+
+    def test_round202_trash_path_decode_writes_sentinel_with_payload(self):
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir()
+        self.index_dir.mkdir(parents=True)
+        dest = trash / "object\n"
+        orig = self.sd / "original\n"
+        dest.write_bytes(b"payload")
+        (self.index_dir / "index.tsv").write_text(record(dest, orig), encoding="utf-8")
+
+        script = self.sandbox(self.java("trashlist"))
+        self.assertIn("adgod_b64_dec \"$1\" \"$adgod_dout\" 1", script)
+        self.assertNotIn('printf \'.\' >> "$adgod_dout"', script)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = [line for line in result.stdout.splitlines()
+                 if line.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(items), 1, result.stdout)
+        fields = items[0].split("\t")
+        self.assertEqual(base64.b64decode(fields[2]).decode("utf-8"), str(dest))
+        self.assertEqual(base64.b64decode(fields[3]).decode("utf-8"), str(orig))
+        self.assertEqual([path.name for path in self.index_dir.glob(".work.*")], [])
 
 
     def test_round195_selection_root_avoids_per_call_arrays_and_concat(self):
