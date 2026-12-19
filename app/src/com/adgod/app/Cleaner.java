@@ -265,7 +265,7 @@ public final class Cleaner {
     /**
      * 公共 shell 前奏。trash=true 时删除改为移入 /storage/emulated/0/.adgod-trash，
      * 并在应用私有目录记录 Base64 路径索引，设置页可恢复/清空。
-     * 回收站模式串行执行，避免并行写索引互相覆盖。
+     * 回收站模式删除阶段串行执行，避免并行写索引互相覆盖；预估只读不写索引，仍可并行。
      */
     private static String prelude(boolean trash) {
         String trashInit = trash
@@ -284,7 +284,7 @@ public final class Cleaner {
             + "adgod_sum1() { adgod_n=0; while read -r adgod_x; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; adgod_n=$((adgod_n+adgod_x)); done; echo \"$adgod_n\"; }; "
             + "adgod_count() { [ -s \"$1\" ] || { echo 0; return 0; }; adgod_c=$(tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c); set -- $adgod_c; echo \"${1:-0}\"; }; "
             + "adgod_rm_list() { adgod_l=$1; adgod_r=$2; [ -s \"$adgod_l\" ] || return 0; "
-            +   "adgod_p=''; if [ \"$ADGOD_TRASH\" != 1 ] && printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then adgod_p='-P 4'; fi; "
+            +   "adgod_p=''; if [ \"$ADGOD_TRASH\" != 1 ] || [ \"$ADGOD_EST\" = 1 ]; then printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1 && adgod_p='-P 4'; fi; "
             +   "if [ \"$ADGOD_EST\" = 1 ]; then "
             +     "xargs -0 -n 256 $adgod_p sh -c " + q(selectionRecordSplit()
             +       "adgod_n=0; adgod_b=0; for r in \"$@\"; do adgod_rec \"$r\"; [ -f \"$f\" ] || continue; "

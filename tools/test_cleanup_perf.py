@@ -111,6 +111,26 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertLessEqual(len(trs), 6 * 3 + 90 * 2 + 10, len(trs))
         self.assertTrue(any(l.startswith("xargs -0 -n 256 -P 4 ") for l in lines), lines[:5])
 
+    def test_trash_mode_estimate_parallel_while_delete_stays_serial(self):
+        self.write_cfg("config.md", "回收站=1\n")
+        bulk = self.sd / ".thumbnails" / "bulk"
+        bulk.mkdir(parents=True)
+        for i in range(300):
+            (bulk / f"f{i}.tmp").write_bytes(b"x")
+        bindir, log = self.wrappers("xargs")
+        est = self.run_script(self.export("estimate", "trash1"), bindir)
+        self.assertEqual(est.returncode, 0, est.stderr)
+        self.assertIn("STAT=300|300", est.stdout)
+        est_calls = log.read_text().splitlines()
+        self.assertTrue(any(l.startswith("xargs -0 -n 256 -P 4 ") for l in est_calls), est_calls)
+        log.unlink()
+        run = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("STAT=301|0", run.stdout)
+        del_calls = log.read_text().splitlines()
+        self.assertFalse(any(" -P 4 " in l for l in del_calls), del_calls)
+        self.assertEqual(len([p for p in (self.sd / ".adgod-trash").iterdir() if p.is_file()]), 300)
+
     def test_trash_whitelist_skips_tr_for_lowercase_paths(self):
         (self.sd / ".thumbnails").mkdir()
         for i in range(30):

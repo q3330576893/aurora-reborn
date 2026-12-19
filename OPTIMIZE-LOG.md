@@ -4031,3 +4031,19 @@
 - `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py` 相关 5 项通过。
 - 串行全部 `tools/test_*.py` 均 rc=0（见本轮提交前回归）。
 - `git diff --check` 通过。未做真机 Android shell 验证。
+
+## 第 162 轮（2026-12-19）— 主题 A：回收站模式预估恢复并行分片
+
+### 改动
+
+1. **`adgod_rm_list` 预估分支在回收站模式下也启用 `-P 4`**
+   - 原先 `ADGOD_TRASH=1` 时整个 `adgod_rm_list` 都退为串行（目的是删除阶段避免多个 worker 并行写回收站索引）。但 `ADGOD_EST=1` 的预估分支只读、不写索引，也一起被迫串行。
+   - 改为仅在“非回收站模式”或“预估模式”下探测并使用 `xargs -P 4`；回收站删除阶段仍保持串行，索引写入互斥语义不变。默认开启回收站时，一键清理前的预估由 4 个 worker 分片统计文件，输出与 `STAT` 口径不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_trash_mode_estimate_parallel_while_delete_stays_serial`：300 个文件下，回收站预估使用 `xargs -0 -n 256 -P 4` 且 `STAT=300|300`；随后回收站实际删除仍为串行（无 `-P 4` 调用），`STAT=301|0`，300 个对象入回收站。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py CleanupPerfTest.test_trash_mode_estimate_parallel_while_delete_stays_serial CleanupPerfTest.test_trash_estimate_whitelist_precomputed_and_parallel`：2 项通过，退出码 0。
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。未做真机 Android shell 验证。
