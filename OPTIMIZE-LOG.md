@@ -3119,3 +3119,21 @@
 ### 后续
 
 - 可继续评估回收站列表/永久删除的逐条 `du -sb` 批量化，或轮换玻璃 GPU/UI/安全/电池后台。
+
+## 第 111 轮（2026-12-19）— 主题 A：回收站列表批量 `du -sb`
+
+### 改动
+
+1. **`trashListScript` 去除逐条 `du -sb`**
+   - 原实现对索引中每个回收站对象执行一次 `du -sb`，对象多时子进程数线性增长。
+   - 改为两阶段：第一阶段解析/校验索引、复用已校验 Base64 字段，把常规路径写入临时清单；第二阶段按每批 256 个路径执行 `du -sb "$@"`，输出大小按原顺序经 FD 读回并保持协议行顺序。含 TAB/换行/CR 的路径仍逐项 `du -sb` 回退。
+   - 批处理输出行数与安全路径数不一致（如并发删除导致缺项）时，自动逐项重测全部安全路径，保证 `size` 与对象对应及旧口径 `0` 兜底不变。临时目录用 `mktemp -d` 创建并在 EXIT trap 清理，索引锁与 `STAT=0|0` 输出不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_trash_list_batches_du_and_cleans_temp_dir`：4 个常规对象 + 1 个换行对象，大小与顺序正确，`du` 仅 2 次（1 次批处理 + 1 次单对象），临时目录无残留。
+   - 新增 `test_trash_list_batch_mismatch_falls_back_per_item`：模拟批处理少一行输出，验证逐项回退后 3 个对象大小仍正确。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**48 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_cleanup_perf` 48、`test_ui_details` 76、`test_core_logic` 32、`test_security_safety` 9、`test_trash_legacy_warnings` 12、`test_battery_background` 10、`test_code_quality` 7、`test_size_startup` 3、`test_module_installer` 7，`test_glass_render` ALL PASS。
+- `git diff --check` 通过。未做真机 Android toybox `du -sb` 多参数输出顺序与大量对象验证。

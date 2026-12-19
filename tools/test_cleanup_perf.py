@@ -486,6 +486,79 @@ class CleanupPerfTest(CleanerSandboxTest):
         # the legacy record's output edges; no extra output re-encode for V2.
         self.assertLessEqual(len(calls), 1 + 4 * 2 + 2, calls)
 
+    def test_trash_list_batches_du_and_cleans_temp_dir(self):
+        import shlex
+        from test_common import record
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir()
+        self.index_dir.mkdir(parents=True)
+        lines = []
+        expected = []
+        for i in range(4):
+            dest = trash / f"obj{i}"
+            size = 1000 + i * 111
+            dest.write_bytes(b"x" * size)
+            orig = self.sd / f"orig{i}.bin"
+            lines.append(record(dest, orig))
+            expected.append((str(dest), str(orig), size))
+        # Dest containing a newline must fall back to a single-item du without breaking order.
+        odd = trash / "odd\nname"
+        odd.write_bytes(b"y" * 777)
+        odd_orig = self.sd / "odd_orig.bin"
+        lines.insert(2, record(odd, odd_orig))
+        expected.insert(2, (str(odd), str(odd_orig), 777))
+        (self.index_dir / "index.tsv").write_text("".join(lines))
+        bindir, log = self.wrappers("du")
+        result = self.run_script(self.export("trashlist", "trashlist"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(out), len(expected), result.stdout)
+        for line, (dest, orig, size) in zip(out, expected):
+            fields = line.split("\t")
+            self.assertEqual(int(fields[1]), size, line)
+            self.assertEqual(base64.b64decode(fields[2]).decode(), dest)
+            self.assertEqual(base64.b64decode(fields[3]).decode(), orig)
+        du_calls = [shlex.split(l) for l in log.read_text().splitlines() if l.startswith("du ")]
+        # One single-item call for the newline path + one batch call for the 4 safe paths.
+        self.assertEqual(len(du_calls), 2, du_calls)
+        batch = [c for c in du_calls if len(c) > 3]
+        self.assertEqual(len(batch), 1, du_calls)
+        self.assertEqual(len(batch[0]) - 2, 4, batch[0])
+        leftovers = [p.name for p in self.restricted.iterdir() if p.name.startswith(".adgod-list")]
+        self.assertEqual(leftovers, [], leftovers)
+
+    def test_trash_list_batch_mismatch_falls_back_per_item(self):
+        import shutil
+        from test_common import record
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir()
+        self.index_dir.mkdir(parents=True)
+        lines = []
+        expected = []
+        for i in range(3):
+            dest = trash / f"obj{i}"
+            size = 500 + i * 37
+            dest.write_bytes(b"x" * size)
+            orig = self.sd / f"orig{i}.bin"
+            lines.append(record(dest, orig))
+            expected.append((str(dest), size))
+        (self.index_dir / "index.tsv").write_text("".join(lines))
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        (bindir / "du").write_text(
+            "#!/bin/sh\nif [ $# -gt 3 ]; then shift; shift; exec \""
+            + shutil.which("du") + "\" -sb \"$@\"; fi\nexec \""
+            + shutil.which("du") + "\" \"$@\"\n")
+        (bindir / "du").chmod(0o755)
+        result = self.run_script(self.export("trashlist", "trashlist"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(out), len(expected), result.stdout)
+        for line, (dest, size) in zip(out, expected):
+            fields = line.split("\t")
+            self.assertEqual(int(fields[1]), size, line)
+            self.assertEqual(base64.b64decode(fields[2]).decode(), dest)
+
     def test_trash_empty_skips_selection_key_encoding(self):
         from test_common import record
         trash = self.sd / ".adgod-trash"
