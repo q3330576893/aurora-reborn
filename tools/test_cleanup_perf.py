@@ -418,6 +418,22 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(body.count(r"done < \"$adgod_szf\""), 1)
         self.assertIn(r"for f in \"$@\"; do s=${adgod_szlist%% *};", body)
 
+    def test_round205_rm_list_caches_batch_sizes_for_estimate_and_rollback(self):
+        source = (Path(__file__).resolve().parents[1] / "app/src/com/adgod/app/Cleaner.java").read_text()
+        estimate = source.split("private static String rmListBatchBody(boolean estimate)", 1)[1].split(
+            "private static String rmListDeleteBody()", 1
+        )[0]
+        delete = source.split("private static String rmListDeleteBody()", 1)[1].split(
+            "private static String trashMoveBatchBody()", 1
+        )[0]
+        self.assertIn("adgod_szcache='';", estimate)
+        self.assertIn("adgod_szcache='';", delete)
+        self.assertEqual(estimate.count(r"done < \"$adgod_sf\""), 1)
+        self.assertEqual(delete.count(r"done < \"$adgod_sf\""), 1)
+        self.assertEqual(delete.count("adgod_szread=$adgod_szcache"), 2)
+        self.assertNotIn(r"exec 3< \"$adgod_sf\"", delete)
+        self.assertNotIn(r"read -r adgod_sz <&3", delete)
+
     def test_bigfiles_fallback_stat_misaligned_falls_back_per_file(self):
         import shlex
         import shutil
@@ -476,6 +492,33 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(list(thumb.iterdir()), [])
         stats = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
         self.assertEqual(len(stats), 3, stats[:5])
+
+    def test_round205_rm_list_keeps_invalid_size_rows_aligned(self):
+        import shlex
+        import shutil
+        self.write_cfg("config.md", "回收站=0\n")
+        thumb = self.sd / ".thumbnails"
+        thumb.mkdir()
+        paths = [thumb / f"f{i}.tmp" for i in range(3)]
+        for i, path in enumerate(paths, start=5):
+            path.write_bytes(b"x" * i)
+        bindir, _ = self.wrappers("stat")
+        real_stat = shutil.which("stat")
+        wrapper = bindir / "stat"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            "if [ $# -gt 4 ]; then printf 'not a size\\n6\\n7\\n'; exit 0; fi\n"
+            f"exec {shlex.quote(real_stat)} \"$@\"\n"
+        )
+        wrapper.chmod(0o755)
+        estimate = self.run_script(self.export("estimate", "trash1"), bindir)
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=3|13", estimate.stdout)
+        self.assertTrue(all(path.exists() for path in paths))
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=3|13", result.stdout)
+        self.assertTrue(all(not path.exists() for path in paths))
 
     def test_rm_list_batch_stat_failure_falls_back_to_per_file(self):
         import shlex
