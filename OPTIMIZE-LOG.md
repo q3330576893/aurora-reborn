@@ -4389,3 +4389,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 187 轮（2026-12-19）— 主题 E：escape 单遍扫描
+
+### 改动
+
+1. **`escape` 由 `String.replace` 改为单遍 `indexOf` + `StringBuilder`**
+   - 仅在存在单引号时构建结果，减少无引号路径的分配。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。

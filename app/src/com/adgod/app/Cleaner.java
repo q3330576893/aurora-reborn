@@ -1344,7 +1344,18 @@ public final class Cleaner {
     }
 
     private static String escape(String s) {
-        return s.replace("'", "'\\''");
+        // 单遍扫描，避免 String.replace 的整串扫描与中间字符串。
+        int idx = s.indexOf("'");
+        if (idx < 0) return s;
+        StringBuilder sb = new StringBuilder(s.length() + 8);
+        int start = 0;
+        while (idx >= 0) {
+            sb.append(s, start, idx).append("'\\''");
+            start = idx + 1;
+            idx = s.indexOf("'", start);
+        }
+        sb.append(s, start, s.length());
+        return sb.toString();
     }
 
     private static String q(String s) {
