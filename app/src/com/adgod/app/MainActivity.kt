@@ -1476,10 +1476,10 @@ private fun ListEmptyState(icon: String, title: String, message: String) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         GoldIcon(icon)
-        Text(title, color = GoldLight, style = MochiTheme.textStyles.titleMedium,
-            textAlign = TextAlign.Center)
+        Text(title, color = GoldLight,
+            style = MochiTheme.textStyles.titleMedium.copy(textAlign = TextAlign.Center))
         Text(message, color = MochiTheme.colorScheme.onSurfaceVariant,
-            style = MochiTheme.textStyles.footnote, textAlign = TextAlign.Center)
+            style = MochiTheme.textStyles.footnote.copy(textAlign = TextAlign.Center))
     }
 }
 
@@ -1624,7 +1624,7 @@ private fun Hero(state: AppState) {
     val releasedSemanticText = remember(state.totalBytes) {
         "释放 ${AppState.human(state.totalBytes)}"
     }
-    val cleanButtonModifier = remember { Modifier.fillMaxWidth().minHeight(54.dp) }
+    val cleanButtonModifier: Modifier = remember { Modifier.fillMaxWidth().heightIn(min = 54.dp) }
     val startClean = remember(state) {
         { if (state.running) state.toast("正在执行，请稍候") else state.confirmAll() }
     }
@@ -2875,10 +2875,11 @@ private fun FolderDialog(target: File, close: () -> Unit) {
             }
             val folderFontScale = LocalDensity.current.fontScale
             BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val boxMaxWidth = maxWidth
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FlowRow(
                         Modifier.fillMaxWidth(),
-                        maxItemsInEachRow = if (maxWidth >= 260.dp * folderFontScale) 2 else 1,
+                        maxItemsInEachRow = if (boxMaxWidth >= 260.dp * folderFontScale) 2 else 1,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -3339,10 +3340,11 @@ private fun Dialogs(state: AppState) {
             }
             val actionFontScale = LocalDensity.current.fontScale
             BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+                val boxMaxWidth = maxWidth
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FlowRow(
                         Modifier.fillMaxWidth(),
-                        maxItemsInEachRow = if (maxWidth >= 240.dp * actionFontScale) 2 else 1,
+                        maxItemsInEachRow = if (boxMaxWidth >= 240.dp * actionFontScale) 2 else 1,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -3538,10 +3540,11 @@ private fun TrashDialog(state: AppState) {
         }
         val trashFontScale = LocalDensity.current.fontScale
         BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val boxMaxWidth = maxWidth
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FlowRow(
                     Modifier.fillMaxWidth(),
-                    maxItemsInEachRow = if (maxWidth >= 260.dp * trashFontScale) 2 else 1,
+                    maxItemsInEachRow = if (boxMaxWidth >= 260.dp * trashFontScale) 2 else 1,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {

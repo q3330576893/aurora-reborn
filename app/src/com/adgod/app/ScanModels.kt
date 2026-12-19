@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
+import java.nio.charset.CharsetDecoder
 import java.nio.charset.CodingErrorAction
 import java.util.concurrent.atomic.AtomicLong
 
