@@ -6619,3 +6619,29 @@
 ### 后续
 
 - 第 253 轮候选：审计 `adgod_index_drop_record_locked` / 旧索引迁移逐条解码路径，或优化 `trashSelectedScript` 勾选 key 生成/匹配与 `adgod_index_key` 回退；也可继续回收站列表/扫描脚本热点。
+
+## 第 253 轮（2026-12-19）— 主题 Cleaner：勾选恢复接入批量解码与 marks 顺序保留
+
+### 调研
+
+- 本轮未引入外部代码，主代理本地基准 `trashSelectedScript(restore=true)`：100 条 V2 索引中勾选 60 条恢复，测短文件名与 80 个中文字符长路径。
+- round251 的批量恢复快路径仅覆盖 `all=1`（整库恢复）；勾选恢复仍走 `adgod_consume_index restore 0` 的旧逐条循环，即使 round248 已生成 marks 标记精确命中，仍要逐条纯 shell 解码 dest/orig。将该快路径扩展到勾选模式可复用同一 `restoreWorkerSh` 与 marks 文件。
+- 与删除快路径不同，恢复 worker 会实际移动文件，因此预扫描阶段只要有一条选中行不是规范 V2 或 marks 为 2 就不启动 worker、直接回退旧循环；marks=0 的未勾选行不进入解码流，第二遍按 marks 原位置原样写回。
+
+### 改动
+
+- `Cleaner.java` `adgod_consume_index`：
+  - 恢复快路径启用条件扩展为 `mode=restore` 且（`all=1` 或 `use_fast=1 && marks=1 && marks_file 可用`）；新增 `adgod_rp_marks` 标记，预扫描在勾选模式下从 marks FD 读取标记：0 跳过不参与批量解码，非 1 则放弃快路径并回退。
+  - 预扫描后关闭/按需重开 marks FD，保证回退旧循环与快路径第二遍都能从 marks 头部顺序消费；快路径第二遍对 marks=0 行直接原样写入新索引，对选中行按序消费 worker 状态并保持原有恢复/跳过/失败文案与索引顺序。
+  - 恢复快路径仍要求选中项 >=32 且 worker 结果行数对齐，否则走旧逐条循环；清理 marks 状态与 `.work.$$.fb64/.fres`。
+- `tools/test_core_logic.py` 新增 round253：100 条索引勾选 60 条（含空格/TAB/换行/中文/长路径、缺失对象、原位置冲突、越界原路径），断言仅 1 次 `base64 -d`、57 项恢复、未勾选与失败/缺失/越界记录按原顺序逐行保留；另测 40 条中勾选 20 条(<32) 回退旧逐条循环且不调用 `base64 -d`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（cleanup_perf 155、core_logic 59、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7、module_installer 通过），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地基准（100 条勾选 60 条恢复，3 轮取最好）：短路径 0.131s -> 0.111s（约 -15%）；80 个中文字符长路径 0.259s -> 0.174s（约 -33%）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 254 轮候选：优化 `trashSelectedScript` 大批量勾选 key 的脚本生成/写入（目前按键逐个拼进 Java 字符串与 `printf` 参数，脚本体积随勾选项线性膨胀），或审计 `adgod_index_drop_record_locked` / 旧索引迁移逐条解码路径。

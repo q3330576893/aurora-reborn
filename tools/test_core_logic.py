@@ -2697,5 +2697,120 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_round253_selected_restore_batches_decode_and_preserves_order(self):
+        import shlex
+        import shutil
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        records = []
+        selected = []
+        expected_restored = []
+        expected_remaining = []
+        conflict_orig = self.sd / "conflict-file.txt"
+        conflict_orig.write_text("existing", encoding="utf-8")
+        for i in range(100):
+            dest = trash / f"selr{i}"
+            if i % 17 == 0:
+                name = f"恢复 中文 {i}\t名\n尾.txt"
+            elif i % 17 == 1:
+                name = ("长" * (30 + i % 5)) + f"-{i}.dat"
+            else:
+                name = f"restore-{i}.txt"
+            orig = self.sd / name
+            rec = record(dest, orig)
+            records.append(rec)
+            if i < 57:
+                dest.write_bytes(b"p-%d" % i)
+                selected.append((dest, orig))
+                expected_restored.append((dest, orig))
+            elif i == 57:
+                selected.append((dest, orig))
+                expected_remaining.append((i, rec))
+            elif i == 58:
+                dest.write_bytes(b"conflict")
+                conflict_rec = record(dest, conflict_orig)
+                records[-1] = conflict_rec
+                selected.append((dest, conflict_orig))
+                expected_remaining.append((i, conflict_rec))
+            elif i == 59:
+                dest.write_bytes(b"escape")
+                escape_orig = str(self.sd) + "/m/../escape.txt"
+                escape_rec = record(dest, escape_orig)
+                records[-1] = escape_rec
+                selected.append((dest, escape_orig))
+                expected_remaining.append((i, escape_rec))
+            else:
+                dest.write_bytes(b"keep")
+                expected_remaining.append((i, rec))
+        index.write_text("".join(records), encoding="utf-8")
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        log = self.root / "calls.log"
+        real = shutil.which("base64")
+        wrapper = bindir / "base64"
+        wrapper.write_text("#!/bin/sh\n"
+                           f"printf 'base64 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+                           f"exec {shlex.quote(real)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        args = ["trashselected", "true"]
+        for dest, orig in selected:
+            args.append(b64(self.device_path(dest) + "\u001f" + self.device_path(Path(orig))))
+        script = self.java(*args)
+        script = self.sandbox(script)
+        for dest, orig in selected:
+            script = script.replace(b64(self.device_path(dest)), b64(str(dest)))
+            script = script.replace(b64(self.device_path(Path(orig))), b64(str(orig)))
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=57|0", result.stdout)
+        self.assertEqual(result.stdout.count("已恢复 "), 57)
+        self.assertIn(f"跳过（回收站对象不存在）{self.sd / 'restore-57.txt'}", result.stderr)
+        self.assertIn(f"跳过（原位置已有文件）{conflict_orig}", result.stdout)
+        for dest, orig in expected_restored:
+            self.assertFalse(dest.exists())
+            self.assertTrue(orig.exists())
+        self.assertEqual(conflict_orig.read_text(encoding="utf-8"), "existing")
+        self.assertTrue((trash / "selr58").exists())
+        self.assertTrue((trash / "selr59").exists())
+        remaining = index.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(remaining, [rec.strip() for _, rec in expected_remaining])
+        calls = log.read_text().splitlines()
+        self.assertEqual(sum(1 for l in calls if l.startswith("base64 -d")), 1, calls)
+        self.assertEqual(sum(1 for l in calls if l.startswith("base64 -w 0")), 1, calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 少于 32 条勾选恢复回退旧逐条循环，不调用外部 base64 -d。
+        records = []
+        pairs = []
+        for i in range(40):
+            dest = trash / f"small{i}"
+            orig = self.sd / f"small-{i}.txt"
+            dest.write_bytes(b"s")
+            records.append(record(dest, orig))
+            pairs.append((dest, orig))
+        index.write_text("".join(records), encoding="utf-8")
+        small_args = ["trashselected", "true"]
+        for dest, orig in pairs[:20]:
+            small_args.append(b64(self.device_path(dest) + "\u001f" + self.device_path(orig)))
+        small_script = self.sandbox(self.java(*small_args))
+        for dest, orig in pairs[:20]:
+            small_script = small_script.replace(b64(self.device_path(dest)), b64(str(dest)))
+            small_script = small_script.replace(b64(self.device_path(orig)), b64(str(orig)))
+        log.write_text("")
+        result2 = self.run_script(small_script, bindir)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        self.assertIn("STAT=20|0", result2.stdout)
+        for dest, orig in pairs[:20]:
+            self.assertFalse(dest.exists())
+            self.assertTrue(orig.exists())
+        calls2 = log.read_text().splitlines()
+        self.assertEqual(sum(1 for l in calls2 if l.startswith("base64 -d")), 0, calls2)
+        self.assertEqual(index.read_text(encoding="utf-8"), "".join(records[20:]))
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
