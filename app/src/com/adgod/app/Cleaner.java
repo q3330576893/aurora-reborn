@@ -1293,7 +1293,7 @@ public final class Cleaner {
                 if (ag && bg) return true;
                 if (ag && b.startsWith(aprefix)) return true;
                 if (bg && a.startsWith(bprefix)) return true;
-                if (!ag && (startsWithSlashBoundary(a, b) || startsWithSlashBoundary(b, a))) return true;
+                if (!ag && (pathUnderRoot(a, b) || pathUnderRoot(b, a))) return true;
             }
         }
         return false;

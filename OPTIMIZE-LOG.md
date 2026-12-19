@@ -7683,3 +7683,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 322 轮（2026-12-19）— 主题 E：trashNeedsDedupe 边界判定复用 pathUnderRoot
+
+### 改动
+
+- `Cleaner.trashNeedsDedupe`：`startsWithSlashBoundary` 改为 `pathUnderRoot`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
