@@ -70,6 +70,7 @@ import androidx.compose.ui.util.lerp
 import androidx.compose.ui.zIndex
 import io.github.allenyelgerhash.liquiddock.DockGeometry
 import io.github.allenyelgerhash.liquiddock.dockContainerColor
+import io.github.allenyelgerhash.liquiddock.drawDockFallbackSurface
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
