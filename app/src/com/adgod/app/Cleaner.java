@@ -1753,7 +1753,7 @@ public final class Cleaner {
             }
             if (!safeRulePath(src) || !safeRulePath(dst)) continue;
             String ns = norm(src), nd = norm(dst);
-            if (nd.equals(ns) || startsWithSlashBoundary(nd, ns)) continue;
+            if (nd.equals(ns) || pathUnderRoot(nd, ns)) continue;
 
             sb.append("if [ ! -e \"$T/stop\" ]; then ");
             sb.append("if [ -e ").append(q(ns)).append(" ]; then ");

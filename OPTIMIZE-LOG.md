@@ -7694,3 +7694,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 323 轮（2026-12-19）— 主题 E：sortScript 边界判定复用 pathUnderRoot
+
+### 改动
+
+- `Cleaner.sortScript`：`startsWithSlashBoundary(nd, ns)` 改为 `pathUnderRoot(nd, ns)`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
