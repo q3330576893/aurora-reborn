@@ -149,7 +149,8 @@ public final class Cleaner {
      * 的出口守卫逐项报失败，保持逐任务隔离与退出码展示（`exit 1` 在子 shell 中只结束该任务）。
      */
     private static String preludeForBatch(boolean trash, boolean white, boolean rmdir, boolean mv) {
-        String p = prelude(trash, white, rmdir, mv);
+        // 批量任务体统一 ADGOD_EST=0，不注入预估分支。
+        String p = prelude(trash, white, rmdir, mv, false);
         if (!trash) return p;
         String probe = "adgod_lock_index || exit 1; adgod_unlock_index; ";
         return p.replace(probe,
@@ -260,9 +261,10 @@ public final class Cleaner {
         boolean white = "trash1".equals(id);
         boolean rmdir = "empty".equals(id) || "emptydir".equals(id) || "trash1".equals(id);
         boolean mv = "guilei".equals(id) || "mover".equals(id);
-        if (estimate || reportOnly)
-            return prelude(false, white, rmdir, mv) + "ADGOD_EST=1; ADGOD_TAG='[分析] '; " + body;
-        return prelude(trash, white, rmdir, mv) + "ADGOD_EST=0; ADGOD_TAG=''; " + body;
+        boolean est = estimate || reportOnly;
+        if (est)
+            return prelude(false, white, rmdir, mv, true) + "ADGOD_EST=1; ADGOD_TAG='[分析] '; " + body;
+        return prelude(trash, white, rmdir, mv, false) + "ADGOD_EST=0; ADGOD_TAG=''; " + body;
     }
 
     /** 单项任务体（不含公共函数前奏）；未知 id 返回 null。 */
@@ -576,8 +578,8 @@ public final class Cleaner {
      * adgod_mv_list() 仅 guilei/mover 使用，其余脚本不注入这两个定义（约 6.2KB）。
      * 两者在 prelude 末尾按固定顺序紧邻输出，按定义头标记裁剪。
      */
-    private static String prelude(boolean trash, boolean white, boolean rmdir, boolean mv) {
-        String p = preludeCore(trash, white);
+    private static String prelude(boolean trash, boolean white, boolean rmdir, boolean mv, boolean est) {
+        String p = preludeCore(trash, white, est);
         if (!rmdir) p = dropDefinition(p, "adgod_rmdir_list() {", "adgod_mv_list() {");
         if (!mv) p = dropDefinition(p, "adgod_mv_list() {", null);
         return p;
@@ -591,7 +593,7 @@ public final class Cleaner {
         return script.substring(0, i) + script.substring(j);
     }
 
-    private static String preludeCore(boolean trash, boolean white) {
+    private static String preludeCore(boolean trash, boolean white, boolean est) {
         String trashInit = trash
             ? "ADGOD_TRASH=1; ADGOD_TRASH_DIR='" + SD + "/.adgod-trash'; "
               + "mkdir -p \"$ADGOD_TRASH_DIR\" 2>/dev/null; export ADGOD_TRASH ADGOD_TRASH_DIR; "
@@ -618,11 +620,13 @@ public final class Cleaner {
             :   "adgod_p=''; "
             +       "if [ -z \"${ADGOD_XARGS_P:-}\" ]; then if printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then ADGOD_XARGS_P=1; else ADGOD_XARGS_P=0; fi; fi; "
             +       "[ \"$ADGOD_XARGS_P\" = 1 ] && adgod_p='-P 4'; ")
-            +   "if [ \"$ADGOD_EST\" = 1 ]; then "
+            // 预估分支（含仅预估可达的 rmListBatchBody(true)）只在可能以 ADGOD_EST=1 运行的
+            // 脚本（分析/预估）里注入；执行脚本固定 ADGOD_EST=0。
+            +   (est ? "if [ \"$ADGOD_EST\" = 1 ]; then "
             +     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 "
             +     (trash ? "" : "$adgod_p ") + "sh -c " + q(rmListBatchBody(true, white))
             +     " sh < \"$adgod_l\" 2>/dev/null; return 0; "
-            +   "fi; "
+            +   "fi; " : "")
             +   (trash
             ?     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 sh -c "
             +       q(trashCoreFunctions() + trashMoveBatchBody(white))
@@ -632,9 +636,9 @@ public final class Cleaner {
             +       " sh < \"$adgod_l\" 2>/dev/null; ")
             + "}; "
             + "adgod_rmdir_list() { ADGOD_LIST_COUNT=0; adgod_l=$1; [ -s \"$adgod_l\" ] || return 0; "
-            +   "if [ \"$ADGOD_EST\" = 1 ]; then ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + "adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + whiteSkip(white)
+            +   (est ? "if [ \"$ADGOD_EST\" = 1 ]; then ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + "adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + whiteSkip(white)
             +     "adgod_rcn=$((adgod_rcn+1)); done; if [ \"$adgod_rcn\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_rcn\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_rcn\"; fi") + " sh < \"$adgod_l\" 2>/dev/null; "
-            +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; return 0; fi; "
+            +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; return 0; fi; " : "")
             +   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + "adgod_rdn=0; adgod_tmp=$1; shift; adgod_rd=\"$adgod_tmp/rd.$$\"; adgod_rm=\"$adgod_tmp/rdm.$$\"; adgod_idx=0; "
             +     "if : > \"$adgod_rd\" 2>/dev/null && : > \"$adgod_rm\" 2>/dev/null; then exec 6>> \"$adgod_rd\"; exec 7>> \"$adgod_rm\"; "
             +       "for d in \"$@\"; do adgod_idx=$((adgod_idx+1)); [ -d \"$d\" ] || continue; f=$d; " + RMDIR_SKIP_CASE + whiteSkip(white)
@@ -655,7 +659,7 @@ public final class Cleaner {
             +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; "
             + "}; "
             + "adgod_mv_list() { ADGOD_LIST_COUNT=0; adgod_l=$1; adgod_d=$2; [ -s \"$adgod_l\" ] || return 0; "
-            +   "if [ \"$ADGOD_EST\" = 1 ]; then adgod_countv \"$adgod_l\"; ADGOD_LIST_COUNT=$ADGOD_COUNT; return 0; fi; "
+            +   (est ? "if [ \"$ADGOD_EST\" = 1 ]; then adgod_countv \"$adgod_l\"; ADGOD_LIST_COUNT=$ADGOD_COUNT; return 0; fi; " : "")
             +   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + uniqueMvFunction()
             +     "dst=$1; shift; adgod_mc=0; adgod_fast=\"$T/mvfast.$$\"; adgod_fcnt=0; adgod_fopen=0; "
             +     ": > \"$adgod_fast\" 2>/dev/null && adgod_fopen=1; "
@@ -2786,7 +2790,7 @@ public final class Cleaner {
         boolean trash = "1".equals(val(cfg(c, "config.md", cfgCache), "回收站"));
         boolean dirs = "corpse".equals(id) || "cachetop".equals(id);
         boolean link = "brokenlink".equals(id);
-        StringBuilder sb = new StringBuilder(prelude(trash, false, false, false));
+        StringBuilder sb = new StringBuilder(prelude(trash, false, false, false, false));
         sb.append(selectionPathGuard());
         sb.append("ADGOD_SELECTION_DIR=$(mktemp -d /data/local/tmp/.adgod-delete.XXXXXX 2>/dev/null) || ADGOD_SELECTION_DIR=$(mktemp -d /tmp/.adgod-delete.XXXXXX) || exit 1; ");
         sb.append("trap 'rm -rf \"$ADGOD_SELECTION_DIR\"")

@@ -5792,5 +5792,84 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse((self.sd / "deep" / "a").exists())
 
 
+    def test_round278_estimate_branch_only_in_estimate_scripts(self):
+        # 预估分支只在可能以 ADGOD_EST=1 运行的脚本（分析/预估）里注入；
+        # 执行脚本固定 ADGOD_EST=0，adgod_rm_list/adgod_rmdir_list/adgod_mv_list
+        # 的预估 worker 不再注入。
+        est_rm = 'ADGOD_EST" = 1 ]; then ADGOD_RM_TMP="$T" ADGOD_RM_RES="$adgod_r"'
+        est_rmdir = "adgod_rcn="
+        est_mv = 'adgod_countv "$adgod_l"'
+        exec_tasks = ("scan", "memtrim", "logcat", "app", "system", "wx", "qq",
+                      "dy", "dex2", "sjk", "f2fs", "thumbclean", "dbvacuum")
+        rmdir_tasks = ("empty", "emptydir", "trash1")
+        mv_tasks = ("guilei", "mover")
+        for trash in ("0", "1"):
+            self.write_cfg("config.md", f"回收站={trash}\n")
+            for task in exec_tasks + rmdir_tasks + mv_tasks:
+                script = self.export("script", task)
+                self.assertNotIn(est_rm, script, f"{task}:{trash}")
+                self.assertNotIn(est_rmdir, script, f"{task}:{trash}")
+                self.assertNotIn(est_mv, script, f"{task}:{trash}")
+                self.assertIn("ADGOD_EST=0; ADGOD_TAG=''; ", script, f"{task}:{trash}")
+            # 分析/勾选任务在 scriptFor 里强制 est=true，仍带预估分支。
+            for task in ("dupscan", "apkclean", "oldfile", "bigfiles"):
+                self.assertIn(est_rm, self.export("script", task), f"{task}:{trash}")
+            # 预估脚本按需保留各自用到的预估分支。
+            est_scan = self.export("estimate", "scan")
+            self.assertIn(est_rm, est_scan)
+            self.assertNotIn(est_rmdir, est_scan)
+            self.assertNotIn(est_mv, est_scan)
+            for task in rmdir_tasks:
+                est = self.export("estimate", task)
+                self.assertIn(est_rm, est, f"{task}:{trash}")
+                self.assertIn(est_rmdir, est, f"{task}:{trash}")
+                self.assertNotIn(est_mv, est, f"{task}:{trash}")
+            for task in mv_tasks:
+                est = self.export("estimate", task)
+                self.assertIn(est_rm, est, f"{task}:{trash}")
+                self.assertNotIn(est_rmdir, est, f"{task}:{trash}")
+                self.assertIn(est_mv, est, f"{task}:{trash}")
+            # 批处理与勾选删除固定 ADGOD_EST=0，不带预估分支。
+            batch_all = self.export("batch", "scan", "empty", "guilei", "trash1")
+            self.assertNotIn(est_rm, batch_all)
+            self.assertNotIn(est_rmdir, batch_all)
+            self.assertNotIn(est_mv, batch_all)
+            delete = self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")
+            self.assertNotIn(est_rm, delete)
+            self.assertNotIn(est_rmdir, delete)
+            self.assertNotIn(est_mv, delete)
+
+        # 体积：执行脚本每份再省约 2.4KB（trash1 更多，含白名单预估 worker 约 15KB）。
+        self.write_cfg("config.md", "回收站=0\n")
+        self.assertLess(len(self.export("script", "scan")), 9500)
+        self.assertLess(len(self.export("script", "memtrim")), 7800)
+        self.assertLess(len(self.export("script", "trash1")), 33000)
+        self.assertLess(len(self.export("batch", "scan", "memtrim", "logcat")), 12000)
+        self.write_cfg("config.md", "回收站=1\n")
+        self.assertLess(len(self.export("script", "scan")), 50500)
+        self.assertLess(len(self.export("script", "trash1")), 73500)
+
+        # 行为：预估分支仍在预估脚本里生效（guilei 只统计不移动）。
+        self.write_cfg("config.md", "回收站=0\n")
+        gsrc = self.sd / "Download" / "g_src"
+        gdst = self.sd / "Download" / "g_dst"
+        gsrc.mkdir(parents=True)
+        for i in range(3):
+            (gsrc / f"g{i}.txt").write_text(f"g{i}")
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/g_src|/storage/emulated/0/Download/g_dst\n")
+        rg = self.run_script(self.export("estimate", "guilei"))
+        self.assertEqual(rg.returncode, 0, rg.stderr)
+        self.assertEqual(len(list(gsrc.iterdir())), 3)
+        self.assertFalse(gdst.exists())
+        self.assertIn("STAT=3|0", rg.stdout)
+        # 执行脚本（无预估分支）仍按规则移动文件。
+        rm = self.run_script(self.export("script", "guilei"))
+        self.assertEqual(rm.returncode, 0, rm.stderr)
+        self.assertEqual(list(gsrc.iterdir()), [])
+        self.assertEqual(len(list(gdst.iterdir())), 3)
+        self.assertIn("STAT=3|0", rm.stdout)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -7278,3 +7278,32 @@
 ### 后续
 
 - 第 278 轮候选：`adgod_rm_list` 的预估分支在非预估脚本中不可达（再约 3.2KB/脚本）；`prelude` 中 `uniqueMvFunction()`/`adgod_scan_flush`/`adgod_countv` 等也可按任务裁剪；`trash` 模式脚本仍内嵌两份 `trashCoreFunctions`（顶层 + worker），可评估把函数库写入私有目录文件后 source 去重；也可转向玻璃渲染/定时后台/UI 主题轮换。
+
+## 第 278 轮（2026-12-19）— 主题 Cleaner：预估分支只注入可能以 ADGOD_EST=1 运行的脚本
+
+### 调研
+
+- 第 277 轮把 `adgod_rmdir_list`/`adgod_mv_list` 按任务裁剪后，剩余最大死载荷是三个列表函数里的 `ADGOD_EST=1` 预估分支：`adgod_rm_list` 的预估 worker（内嵌 `rmListBatchBody(true)`，约 2.1KB）、`adgod_rmdir_list` 的计数 worker（约 0.25KB）、`adgod_mv_list` 的 `adgod_countv` 分支。
+- `scriptFor` 里只有 `estimate || reportOnly`（分析任务与勾选删除任务）的脚本会写 `ADGOD_EST=1`；其余执行脚本在 body 前固定写 `ADGOD_EST=0`，`batchScriptFor`（`preludeForBatch`）与 `deleteSelectedScript` 同样固定 0。这些执行脚本永远走不到预估分支，却仍携带并解析它们（trash1 回收站变体因白名单块更大，单脚本约 15KB）。
+- 预估脚本（`estimate` 与 `reportOnly`）的 `ADGOD_EST=1` 分支仍全部保留，语义不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `preludeCore(trash, white, est)` 与 `prelude(trash, white, rmdir, mv, est)` 新增 `est` 参数；`est=true` 时保留 `adgod_rm_list`/`adgod_rmdir_list`/`adgod_mv_list` 三处 `if [ "$ADGOD_EST" = 1 ]` 预估分支，`est=false` 时整段不注入。
+  - `scriptFor`：`est = estimate || reportOnly`，分别传 `est=true`（`prelude(false, ...)` + `ADGOD_EST=1`）与 `est=false`。
+  - `preludeForBatch`、`deleteSelectedScript` 传入 `est=false`（两者脚本体固定 `ADGOD_EST=0`）。
+- 测试 `tools/test_cleanup_perf.py` 新增 `test_round278_estimate_branch_only_in_estimate_scripts`：
+  - 两种回收站配置下：全部执行任务脚本（含 empty/emptydir/trash1/guilei/mover）与批量、勾选删除脚本均不含三处预估分支标记且含 `ADGOD_EST=0; ADGOD_TAG=''; `；分析任务（dupscan/apkclean/oldfile/bigfiles）脚本保留 `adgod_rm_list` 预估分支；`estimate` 脚本按其所需定义保留对应预估分支。
+  - 体积上限：`回收站=0` scan < 9.5KB、memtrim < 7.8KB、trash1 < 33KB、三任务批 < 12KB；`回收站=1` scan < 50.5KB、trash1 < 73.5KB。
+  - 行为：`estimate guilei` 只统计不移动（STAT=3|0，源文件保留、目标目录不创建）；`script guilei` 正常移动。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 188、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（真实 `Cleaner.java` 导出，第 277 轮后 → 本轮）：`回收站=0` scan 11,613→9,211、memtrim 9,926→7,524、trash1 46,660→31,724（-14,936，含白名单预估 worker）、guilei 13,065→10,563；`回收站=1` scan 52,048→49,655、trash1 87,095→72,168；三任务批 14,195→11,793（`回收站=0`）；estimate 脚本不变（scan 11,681、trash1 46,728）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 279 轮候选：任务体内 `if [ "$ADGOD_EST" = 1 ]` 分支在固定 `ADGOD_EST=0` 的执行脚本与批处理里同样不可达（scan/memtrim/app/system/wx/qq/dy/sjk/dbvacuum 等都有），可按 est 裁剪任务体；`adgod_countv`/`adgod_sum_count`/`uniqueMvFunction` 定义可按任务裁剪；`trash` 模式脚本仍内嵌两份 `trashCoreFunctions`（顶层 + worker），可评估文件 source 去重；也可转向玻璃渲染/定时后台/UI 主题轮换。
