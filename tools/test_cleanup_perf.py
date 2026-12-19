@@ -841,6 +841,33 @@ class CleanupPerfTest(CleanerSandboxTest):
         # One batched find per base (user0 + user_de), no per-package finds.
         self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
 
+    def test_app_cache_parses_pm_output_without_sed_or_tr(self):
+        # pm list output is filtered inside the read loop instead of piping
+        # through sed + tr: package: prefix and trailing CR are stripped,
+        # unsafe package names are still rejected.
+        good = self.user0 / "com.good.app"
+        (good / "cache").mkdir(parents=True)
+        (good / "cache" / "f1").write_bytes(b"1" * 3)
+        other = self.user0 / "com.other.app"
+        (other / "cache").mkdir(parents=True)
+        (other / "cache" / "f2").write_bytes(b"2" * 5)
+        bad = self.user0 / "com.bad pkg"
+        (bad / "cache").mkdir(parents=True)
+        (bad / "cache" / "keep").write_bytes(b"k" * 7)
+        bindir, log = self.wrappers("find", "sed", "tr")
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'package:com.good.app\\r\\n"
+                      "package:com.other.app\\r\\npackage:com.bad pkg\\r\\n'\n")
+        pm.chmod(0o755)
+        result = self.run_script(self.export("script", "app"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|8", result.stdout)
+        self.assertFalse((good / "cache" / "f1").exists())
+        self.assertFalse((other / "cache" / "f2").exists())
+        self.assertTrue((bad / "cache" / "keep").exists())
+        lines = log.read_text().splitlines()
+        self.assertFalse([l for l in lines if l.startswith(("sed ", "tr "))], lines)
+
     def test_video_cache_one_find_across_all_bases(self):
         pkg = "com.ss.android.ugc.aweme"
         ext = self.sd / "Android" / "data" / pkg

@@ -3353,3 +3353,20 @@
 ### 后续
 
 - 继续性能与清理引擎：可评估勾选删除输出 `adgod_disp` 子 shell、归档批量移动、或轮换安全/UI/电池。
+
+## 第 122 轮（2026-12-19）— 主题 A：应用缓存列表去除 `sed`/`tr` 子进程
+
+### 改动
+
+1. **`appCacheScript` 不再用 `sed` + `tr` 过滤 `pm list packages -3`**
+   - 原先 `pm list packages -3 | sed 's/^package://' | tr -d '\r' > "$PK"` 每次执行多起两个子进程。
+   - 改为直接重定向到 `$PK`，在 `while read` 循环内用参数展开 `p=${p#package:}` 去掉前缀；若行尾为 `$ADGOD_CR`（`$ADGOD_CR` 已由公共 `displayShFunction` 定义）则用 `p=${p%?}` 去掉尾部回车；后续包名字符集校验与自身包跳过逻辑不变。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 新增 `test_app_cache_parses_pm_output_without_sed_or_tr`：`pm` 输出带 `package:` 前缀与 CRLF，仍能正确清理两个合法包缓存、跳过含空格包名，且全程无 `sed`/`tr` 调用。
+   - `tools/test_common.py` 的 `export()` 改为按字节解码输出：原先 `text=True` 会把生成脚本里 `ADGOD_CR='<CR>'` 的 CR 转成 LF，导致测试无法覆盖回车处理。
+
+### 验证结果
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：**52 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 52、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android `pm list packages` 输出验证。

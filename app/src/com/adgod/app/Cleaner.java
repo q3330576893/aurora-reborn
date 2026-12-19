@@ -843,12 +843,13 @@ public final class Cleaner {
     private static String appCacheScript() {
         StringBuilder sb = new StringBuilder();
         sb.append(head("应用缓存清理")).append(tmpInit());
-        sb.append("PK=\"$T/pkgs\"; pm list packages -3 2>/dev/null | sed 's/^package://' | tr -d '\\r' > \"$PK\"; ");
+        sb.append("PK=\"$T/pkgs\"; pm list packages -3 2>/dev/null > \"$PK\"; ");
         sb.append(APP_DATA_BASES);
         sb.append("for base in $bases; do [ -d \"$base\" ] || continue; ");
         sb.append("if [ ! -s \"$PK\" ]; then ls -1 \"$base\" 2>/dev/null > \"$PK\"; fi; ");
         sb.append(": > \"$L\"; adgod_dirs=''; ");
-        sb.append("while IFS= read -r p; do [ -n \"$p\" ] || continue; ");
+        sb.append("while IFS= read -r p; do [ -n \"$p\" ] || continue; p=${p#package:}; ");
+        sb.append("case \"$p\" in *\"$ADGOD_CR\") p=${p%?};; esac; ");
         sb.append("case \"$p\" in com.adgod.app) continue;; esac; ");
         // 包名只含 [A-Za-z0-9_.]，不含 IFS 字符；非此字符集的行跳过，保证下面
         // find $adgod_dirs 无引号展开按词切分安全（有意为之：数百包各 2 次 find

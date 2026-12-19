@@ -253,9 +253,11 @@ class CleanerSandboxTest(unittest.TestCase):
         r = subprocess.run(
             ["java", "-Dadgod.cfg.dir=" + str(self.cfg_dir),
              "-cp", str(self.classes), "com.adgod.app.Export"] + list(args),
-            check=True, capture_output=True, text=True,
+            check=True, capture_output=True,
         )
-        return r.stdout
+        # Decode bytes directly: text mode translates the literal CR inside the
+        # generated shell (ADGOD_CR) into LF, which breaks CR-stripping tests.
+        return r.stdout.decode("utf-8")
 
     def sandbox(self, script):
         mapping = {
