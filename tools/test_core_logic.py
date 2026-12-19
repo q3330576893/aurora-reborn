@@ -2233,6 +2233,27 @@ class CoreLogicTest(unittest.TestCase):
             digits = str(frac) if frac >= 100 else (f"0{frac}" if frac >= 10 else f"00{frac}")
             self.assertEqual(f"{whole}.{digits}", expected, nanos)
 
+    def test_round184_frame_export_preallocates_builder_capacity(self):
+        source = FRAME_METRICS.read_text(encoding="utf-8")
+        self.assertIn("return buildString(1024 + snapshot.size * 320) {", source)
+        self.assertIn("const val DEFAULT_MAX_SAMPLES = 1_200", source)
+        self.assertIn("const val MILLIS_EXACT_LIMIT = 9_007_199_254_740_992L", source)
+
+    def test_round184_trash_cleanup_work_includes_batch_temp_files(self):
+        script = self.java("trashfuncs")
+        for suffix in ("in", "raw", "mk"):
+            self.assertIn(f".work.$$.tb.{suffix}", script)
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        shell = self.sandbox(script) + chr(10) + (
+            'for adgod_s in in raw mk; do printf x > "$ADGOD_INDEX_DIR/.work.$$.tb.$adgod_s"; done' + chr(10) +
+            'adgod_cleanup_work' + chr(10) +
+            'for adgod_s in in raw mk; do [ ! -e "$ADGOD_INDEX_DIR/.work.$$.tb.$adgod_s" ] || exit 7; done' + chr(10))
+        result = self.run_script(shell)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -216,7 +216,7 @@ internal class FrameMetricsRecorder(
 
         val startedAt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
             .format(Date(sessionStartWallMillis))
-        return buildString {
+        return buildString(1024 + snapshot.size * 320) {
             appendLine("[帧时间记录]")
             appendLine("started_at=" + startedAt)
             appendLine("enabled=" + captured.enabled)

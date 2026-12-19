@@ -4982,3 +4982,28 @@
 ### 后续
 
 - 第 184 轮候选：`FrameMetricsRecorder` 导出表头/行循环小优化、`Cleaner.java` 回收站或勾选协议剩余 fork、或 UI 重组热路径。
+
+## 第 184 轮（2026-12-19）— 主题 G+A：帧导出预分配容量与回收站批处理临时文件清理
+
+### 调研
+
+- 子代理探测 3 路（`subagents/round184/launch.sh`）：openminds/jarvisai/jarvisai2 gpt-6.1-sol 当日配额仍不可用；主代理完成。
+- `FrameMetricsRecorder.formatForExport()` 默认 `buildString` 从 16 字符容量增长到导出 1200 样本约 300KB，会反复扩容复制；第 180 轮新增的回收站批编码临时文件 `.work.$$.tb.in/.raw/.mk` 不在 `adgod_cleanup_work` 清理清单，worker 被中断时可能遗留。
+
+### 改动
+
+- `FrameMetricsRecorder.kt`：
+  - `formatForExport` 使用 `buildString(1024 + snapshot.size * 320)` 预分配（每样本约 22 列、约 320 字节），减少大导出时的 StringBuilder 扩容复制。
+- `Cleaner.java`：
+  - `adgod_cleanup_work` 追加删除 `.work.$$.tb.in`、`.work.$$.tb.raw`、`.work.$$.tb.mk`，与 round180 批处理临时文件对应。
+- 测试 `tools/test_core_logic.py`：
+  - 新增 round184 两测：断言帧导出预分配容量表达式；断言回收站清理函数包含三个批处理临时文件，并在沙箱内创建这三个文件后调用 `adgod_cleanup_work` 验证全部删除。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py` 通过（core_logic 45、battery 14、cleanup_perf 105、ui_details 93、security_safety 12、trash_legacy 13、size_startup 3 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 185 轮候选：`FrameMetricsRecorder` 导出表头常量/回调热路径、`Cleaner.java` 存储分析或回收站恢复剩余优化、UI 重组热路径。
