@@ -4299,3 +4299,15 @@
 
 - 串行全部 `tools/test_*.py` 均 rc=0。
 - `git diff --check` 通过。
+
+## 第 180 轮（2026-12-19）— 主题 E：norm 尾斜线剥离零 substring 循环
+
+### 改动
+
+1. **`norm` 改为计算尾斜线位置后单次 substring**
+   - 原 `while endsWith("/")` 每轮创建新字符串；现从尾部扫描非斜线位置，单次切片，语义不变。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。

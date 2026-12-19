@@ -1315,8 +1315,9 @@ public final class Cleaner {
 
     private static String norm(String p) {
         String s = p.trim();
-        while (s.endsWith("/") && s.length() > 1) s = s.substring(0, s.length() - 1);
-        return s;
+        int end = s.length();
+        while (end > 1 && s.charAt(end - 1) == '/') end--;
+        return end == s.length() ? s : s.substring(0, end);
     }
 
     private static String escape(String s) {
