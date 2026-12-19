@@ -218,7 +218,7 @@ public final class AdgodScheduler {
         while (start <= len) {
             int end = configLineEnd(text, start);
             String line = text.substring(start, end).trim();
-            if (!line.startsWith("#")) {
+            if (line.length() == 0 || line.charAt(0) != '#') {
                 int eq = configEquals(line);
                 if (eq >= 0) {
                     String key = line.substring(0, eq).trim();
@@ -238,7 +238,7 @@ public final class AdgodScheduler {
         while (start <= len) {
             int end = configLineEnd(text, start);
             String line = text.substring(start, end).trim();
-            if (!line.startsWith("#")) {
+            if (line.length() == 0 || line.charAt(0) != '#') {
                 int eq = configEquals(line);
                 if (eq >= 0 && line.substring(0, eq).trim().equals(key)) {
                     return line.substring(eq + 1).trim();
