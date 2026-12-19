@@ -131,7 +131,8 @@ public final class Cleaner {
         // 白名单保护只对 trash1 生效；批次里有 trash1 时才注入白名单块。
         return runAllScript(safeIds, skippedIds, bodies,
                 preludeForBatch(trash, safeIds.contains("trash1"),
-                        needsRmdirList(safeIds), needsMvList(safeIds)));
+                        needsRmdirList(safeIds), needsMvList(safeIds),
+                        String.join("\n", bodies)));
     }
 
     /** 只有 empty / emptydir / trash1 的任务体会调用 adgod_rmdir_list。 */
@@ -148,9 +149,10 @@ public final class Cleaner {
      * 批量共享前奏：回收站锁探测失败时不再 `exit 1` 中断整个批次，而是交给各任务子 shell
      * 的出口守卫逐项报失败，保持逐任务隔离与退出码展示（`exit 1` 在子 shell 中只结束该任务）。
      */
-    private static String preludeForBatch(boolean trash, boolean white, boolean rmdir, boolean mv) {
+    private static String preludeForBatch(boolean trash, boolean white, boolean rmdir, boolean mv,
+                                          String consumer) {
         // 批量任务体统一 ADGOD_EST=0，不注入预估分支。
-        String p = prelude(trash, white, rmdir, mv, false);
+        String p = prelude(trash, white, rmdir, mv, false, consumer);
         if (!trash) return p;
         String probe = "adgod_lock_index || exit 1; adgod_unlock_index; ";
         return p.replace(probe,
@@ -264,8 +266,8 @@ public final class Cleaner {
         boolean rmdir = "empty".equals(id) || "emptydir".equals(id) || "trash1".equals(id);
         boolean mv = "guilei".equals(id) || "mover".equals(id);
         if (est)
-            return prelude(false, white, rmdir, mv, true) + "ADGOD_EST=1; ADGOD_TAG='[分析] '; " + body;
-        return prelude(trash, white, rmdir, mv, false) + "ADGOD_EST=0; ADGOD_TAG=''; " + body;
+            return prelude(false, white, rmdir, mv, true, body) + "ADGOD_EST=1; ADGOD_TAG='[分析] '; " + body;
+        return prelude(trash, white, rmdir, mv, false, body) + "ADGOD_EST=0; ADGOD_TAG=''; " + body;
     }
 
     /** 单项任务体（不含公共函数前奏）；未知 id 返回 null。 */
@@ -579,11 +581,118 @@ public final class Cleaner {
      * adgod_mv_list() 仅 guilei/mover 使用，其余脚本不注入这两个定义（约 6.2KB）。
      * 两者在 prelude 末尾按固定顺序紧邻输出，按定义头标记裁剪。
      */
-    private static String prelude(boolean trash, boolean white, boolean rmdir, boolean mv, boolean est) {
+    private static String prelude(boolean trash, boolean white, boolean rmdir, boolean mv, boolean est,
+                                  String consumer) {
         String p = preludeCore(trash, white, est);
         if (!rmdir) p = dropDefinition(p, "adgod_rmdir_list() {", "adgod_mv_list() {");
         if (!mv) p = dropDefinition(p, "adgod_mv_list() {", null);
-        return p;
+        return pruneHelpers(p, consumer, trash);
+    }
+
+    /** shell 标识符字符判定（用于函数名/变量名引用边界检查）。 */
+    private static boolean isIdentChar(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9') || c == '_';
+    }
+
+    /**
+     * 定义引用检查：disp 定义同时提供 ADGOD_LF/ADGOD_CR 两个共享变量（白名单匹配 worker 使用），
+     * 任一个被引用都要保留；其余定义按主标识符判断。
+     */
+    private static boolean refsIdent(String text, int defIndex, String ident) {
+        if (containsIdent(text, ident)) return true;
+        return defIndex == 1 && (containsIdent(text, "ADGOD_LF") || containsIdent(text, "ADGOD_CR"));
+    }
+
+    /** 按标识符边界检查 text 是否引用了 ident。 */
+    private static boolean containsIdent(String text, String ident) {
+        if (text == null || text.length() == 0) return false;
+        int from = 0;
+        while (true) {
+            int idx = text.indexOf(ident, from);
+            if (idx < 0) return false;
+            int before = idx - 1;
+            int after = idx + ident.length();
+            boolean leftOk = before < 0 || !isIdentChar(text.charAt(before));
+            boolean rightOk = after >= text.length() || !isIdentChar(text.charAt(after));
+            if (leftOk && rightOk) return true;
+            from = idx + 1;
+        }
+    }
+
+    /**
+     * 按实际引用裁剪通用辅助定义：任务体（及保留的前奏函数）都不引用的定义不再注入。
+     * 例如 f2fs/dex2/memtrim 不调 adgod_rm_list（约 4.1KB）、delete 脚本不调大部分辅助函数。
+     */
+    private static String pruneHelpers(String p, String consumer, boolean trash) {
+        // 定义按输出顺序排列：{键名, 定义起点标记, 可选定义终点哨兵, shell 标识符}。
+        // 终点哨兵为 null 时取下一个现存定义的起点。
+        String[][] defs = {
+            {"line_count", "adgod_line_count() {", "ADGOD_LF=", "adgod_line_count"},
+            {"disp", "ADGOD_LF=", "ADGOD_EST=${ADGOD_EST:-0};", "adgod_disp"},
+            {"unique_dest", "adgod_unique_dest() {", null, "adgod_unique_dest"},
+            {"pf", "adgod_pf() {", null, "adgod_pf"},
+            {"tab", "ADGOD_TAB=${ADGOD_TAB-}", null, "ADGOD_TAB"},
+            {"sumv", "adgod_sumv() {", null, "adgod_sumv"},
+            {"timeout", "adgod_timeout() {", null, "adgod_timeout"},
+            {"deadline_hit", "adgod_deadline_hit() {", null, "adgod_deadline_hit"},
+            {"progress_flush", "adgod_progress_flush() {", null, "adgod_progress_flush"},
+            {"scan_flush", "adgod_scan_flush() {", null, "adgod_scan_flush"},
+            {"countv", "adgod_countv() {", null, "adgod_countv"},
+            {"sum_count", "adgod_sum_count() {", null, "adgod_sum_count"},
+            {"rm_list", "adgod_rm_list() {", null, "adgod_rm_list"},
+            {"rmdir_list", "adgod_rmdir_list() {", null, "adgod_rmdir_list"},
+            {"mv_list", "adgod_mv_list() {", null, "adgod_mv_list"},
+        };
+        int n = defs.length;
+        int[] start = new int[n];
+        java.util.List<Integer> present = new java.util.ArrayList<Integer>();
+        int last = -1;
+        for (int i = 0; i < n; i++) {
+            // 回收站模式的 line_count/disp 在函数库串里（已被单引号包裹），不做顶层裁剪。
+            if (trash && i < 2) { start[i] = -1; continue; }
+            start[i] = p.indexOf(defs[i][1]);
+            if (start[i] < 0) continue;
+            if (start[i] <= last) return p; // 顺序异常时保持原样，保守不裁剪
+            last = start[i];
+            present.add(i);
+        }
+        if (present.isEmpty()) return p;
+        java.util.LinkedHashMap<Integer, String> span = new java.util.LinkedHashMap<Integer, String>();
+        for (int k = 0; k < present.size(); k++) {
+            int i = present.get(k);
+            int end = -1;
+            if (defs[i][2] != null) {
+                end = p.indexOf(defs[i][2], start[i] + defs[i][1].length());
+            }
+            if (end < 0) end = k + 1 < present.size() ? start[present.get(k + 1)] : p.length();
+            span.put(i, p.substring(start[i], end));
+        }
+        java.util.Set<Integer> kept = new java.util.LinkedHashSet<Integer>(present);
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (int i : new java.util.ArrayList<Integer>(kept)) {
+                String ident = defs[i][3];
+                boolean used = refsIdent(consumer, i, ident);
+                if (!used) {
+                    for (int j : kept) {
+                        if (j == i) continue;
+                        if (refsIdent(span.get(j), i, ident)) { used = true; break; }
+                    }
+                }
+                if (!used) { kept.remove(i); changed = true; }
+            }
+        }
+        StringBuilder out = new StringBuilder(p.length());
+        int cursor = 0;
+        for (int i : present) {
+            out.append(p, cursor, start[i]);
+            if (kept.contains(i)) out.append(span.get(i));
+            cursor = start[i] + span.get(i).length();
+        }
+        out.append(p, cursor, p.length());
+        return out.toString();
     }
 
     private static String dropDefinition(String script, String from, String to) {
@@ -2840,7 +2949,7 @@ public final class Cleaner {
         boolean trash = "1".equals(val(cfg(c, "config.md", cfgCache), "回收站"));
         boolean dirs = "corpse".equals(id) || "cachetop".equals(id);
         boolean link = "brokenlink".equals(id);
-        StringBuilder sb = new StringBuilder(prelude(trash, false, false, false, false));
+        StringBuilder sb = new StringBuilder();
         sb.append(selectionPathGuard());
         sb.append("ADGOD_SELECTION_DIR=$(mktemp -d /data/local/tmp/.adgod-delete.XXXXXX 2>/dev/null) || ADGOD_SELECTION_DIR=$(mktemp -d /tmp/.adgod-delete.XXXXXX) || exit 1; ");
         sb.append("trap 'rm -rf \"$ADGOD_SELECTION_DIR\"")
@@ -3013,7 +3122,8 @@ public final class Cleaner {
         }
         if (batchSize && !entries.isEmpty()) sb.append("if [ \"$adgod_sfd\" = 1 ]; then exec 7<&-; fi; ");
         sb.append("echo \"处理 $n 项, $b 字节\"; echo \"STAT=$n|$b\"; [ \"$adgod_selection_failed\" = 0 ]");
-        return sb.toString();
+        String delBody = sb.toString();
+        return prelude(trash, false, false, false, false, delBody) + delBody;
     }
 
 

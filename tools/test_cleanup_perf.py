@@ -1232,9 +1232,16 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("$(adgod_count", sjk)
 
     def test_rmdir_and_mv_list_set_global_count_without_subshell(self):
-        for task in ("trash1", "empty", "guilei"):
+        # 第 283 轮：未引用的定义会被裁剪，这里用会调用列表函数的任务/规则配置验证。
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/src|/storage/emulated/0/Download/dst\n")
+        self.write_cfg("mounter_mover.md",
+                       "/storage/emulated/0/Download/jsrc|/storage/emulated/0/Download/jdst\n")
+        for task in ("empty", "guilei"):
             script = self.export("script", task)
             self.assertIn("ADGOD_LIST_COUNT", script)
+        for args in (("script", "empty"), ("script", "guilei"), ("estimate", "trash1")):
+            script = self.export(*args)
             self.assertNotIn("$(adgod_rmdir_list", script)
             self.assertNotIn("$(adgod_mv_list", script)
 
@@ -5628,7 +5635,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("adgod_p='-P 4'", est)
         del_plain = self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")
         self.assertNotIn(marker_trash, del_plain)
-        self.assertIn(marker_rm, del_plain)
+        # 第 283 轮：勾选删除脚本自带删除路径，不再携带未引用的 adgod_rm_list 执行 worker。
+        self.assertNotIn(marker_rm, del_plain)
         self.write_cfg("config.md", "回收站=1\n")
         del_trash = self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")
         self.assertIn(marker_trash, del_trash)
@@ -5730,10 +5738,14 @@ class CleanupPerfTest(CleanerSandboxTest):
 
 
     def test_round277_prune_rmdir_and_mv_list_per_task(self):
-        # adgod_rmdir_list 只被 empty/emptydir/trash1 调用，adgod_mv_list 只被
-        # guilei/mover 调用；其余任务与勾选脚本不再携带这两个定义（共约 6.2KB）。
+        # adgod_rmdir_list 只被 empty/emptydir（以及预估 trash1 对应分支）调用，adgod_mv_list 只被
+        # guilei/mover 规则体调用；其余任务与勾选脚本不再携带这两个定义（共约 6.2KB）。
         rmdir_def = "adgod_rmdir_list() {"
         mv_def = "adgod_mv_list() {"
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/q_src|/storage/emulated/0/Download/q_dst\n")
+        self.write_cfg("mounter_mover.md",
+                       "/storage/emulated/0/Download/j_src|/storage/emulated/0/Download/j_dst\n")
         for trash in ("0", "1"):
             self.write_cfg("config.md", f"回收站={trash}\n")
             for task in ("scan", "logcat", "app", "system", "wx", "qq", "dy",
@@ -5741,11 +5753,19 @@ class CleanupPerfTest(CleanerSandboxTest):
                 script = self.export("script", task)
                 self.assertNotIn(rmdir_def, script, f"{task}:{trash}")
                 self.assertNotIn(mv_def, script, f"{task}:{trash}")
+            # empty 执行/预估都调用 adgod_rmdir_list；emptydir/trash1 执行脚本第 279 轮起
+            # 改走各自的爬升 worker，仅预估脚本调用 adgod_rmdir_list（第 283 轮按引用裁剪）。
+            empty_script = self.export("script", "empty")
+            self.assertIn(rmdir_def, empty_script, f"empty:{trash}")
+            self.assertNotIn(mv_def, empty_script, f"empty:{trash}")
             for task in ("empty", "emptydir", "trash1"):
+                est = self.export("estimate", task)
+                self.assertIn(rmdir_def, est, f"{task}:{trash}")
+                self.assertNotIn(mv_def, est, f"{task}:{trash}")
+            for task in ("emptydir", "trash1"):
                 script = self.export("script", task)
-                self.assertIn(rmdir_def, script, f"{task}:{trash}")
+                self.assertNotIn(rmdir_def, script, f"{task}:{trash}")
                 self.assertNotIn(mv_def, script, f"{task}:{trash}")
-                self.assertIn(rmdir_def, self.export("estimate", task), f"{task}:{trash}")
             for task in ("guilei", "mover"):
                 script = self.export("script", task)
                 self.assertIn(mv_def, script, f"{task}:{trash}")
@@ -5808,6 +5828,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         est_rm = "= 1 ]; then while IFS= read -r adgod_sz; do f=$1; shift;"
         est_rmdir = "adgod_rcn="
         est_mv = 'adgod_countv "$adgod_l"'
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/g_src|/storage/emulated/0/Download/g_dst\n")
+        self.write_cfg("mounter_mover.md",
+                       "/storage/emulated/0/Download/j_src|/storage/emulated/0/Download/j_dst\n")
         exec_tasks = ("scan", "memtrim", "logcat", "app", "system", "wx", "qq",
                       "dy", "dex2", "sjk", "f2fs", "thumbclean", "dbvacuum")
         rmdir_tasks = ("empty", "emptydir", "trash1")
@@ -5820,9 +5844,11 @@ class CleanupPerfTest(CleanerSandboxTest):
                 self.assertNotIn(est_rmdir, script, f"{task}:{trash}")
                 self.assertNotIn(est_mv, script, f"{task}:{trash}")
                 self.assertIn("ADGOD_EST=0; ADGOD_TAG=''; ", script, f"{task}:{trash}")
-            # 分析/勾选任务在 scriptFor 里强制 est=true，仍带预估分支。
-            for task in ("dupscan", "apkclean", "oldfile", "bigfiles"):
-                self.assertIn(est_rm, self.export("script", task), f"{task}:{trash}")
+            # 分析/勾选任务在 scriptFor 里强制 est=true；第 283 轮起只保留实际调用的定义：
+            # apkclean 会调 adgod_rm_list，dupscan/oldfile/bigfiles 不调（其预估 worker 不再注入）。
+            self.assertIn(est_rm, self.export("script", "apkclean"), f"apkclean:{trash}")
+            for task in ("dupscan", "oldfile", "bigfiles"):
+                self.assertNotIn(est_rm, self.export("script", task), f"{task}:{trash}")
             # 预估脚本按需保留各自用到的预估分支。
             est_scan = self.export("estimate", "scan")
             self.assertIn(est_rm, est_scan)
@@ -5830,12 +5856,15 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn(est_mv, est_scan)
             for task in rmdir_tasks:
                 est = self.export("estimate", task)
-                self.assertIn(est_rm, est, f"{task}:{trash}")
                 self.assertIn(est_rmdir, est, f"{task}:{trash}")
                 self.assertNotIn(est_mv, est, f"{task}:{trash}")
+                if task in ("empty", "trash1"):
+                    self.assertIn(est_rm, est, f"{task}:{trash}")
+                else:
+                    self.assertNotIn(est_rm, est, f"{task}:{trash}")
             for task in mv_tasks:
                 est = self.export("estimate", task)
-                self.assertIn(est_rm, est, f"{task}:{trash}")
+                self.assertNotIn(est_rm, est, f"{task}:{trash}")
                 self.assertNotIn(est_rmdir, est, f"{task}:{trash}")
                 self.assertIn(est_mv, est, f"{task}:{trash}")
             # 批处理与勾选删除固定 ADGOD_EST=0，不带预估分支。
@@ -6002,12 +6031,14 @@ class CleanupPerfTest(CleanerSandboxTest):
                     self.assertNotIn(mark, script, f"{task}:{trash}:{mark}")
         self.write_cfg("config.md", "回收站=0\n")
         for trash in ("0",):
-            # 执行脚本仍保留各自需要的执行 worker。
+            # 执行脚本仍保留各自需要的执行 worker；第 283 轮起未引用的定义会被裁剪。
+            self.write_cfg("file_sort.md",
+                           "/storage/emulated/0/Download/g_src|/storage/emulated/0/Download/g_dst\n")
             scan = self.export("script", "scan")
             self.assertIn(exec_workers[0], scan)
             empty = self.export("script", "empty")
             self.assertIn(exec_workers[1], empty)
-            self.assertIn(exec_workers[3], empty)
+            self.assertNotIn(exec_workers[3], empty)
             guilei = self.export("script", "guilei")
             self.assertIn(exec_workers[2], guilei)
             self.assertIn(exec_workers[3], guilei)
@@ -6015,8 +6046,9 @@ class CleanupPerfTest(CleanerSandboxTest):
             batch = self.export("batch", "scan", "empty", "guilei")
             for mark in exec_workers:
                 self.assertIn(mark, batch, mark)
+            # 勾选删除脚本自带删除路径，不再携带 adgod_rm_list 执行 worker。
             delete = self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")
-            self.assertIn(exec_workers[0], delete)
+            self.assertNotIn(exec_workers[0], delete)
         # 体积：预估脚本去掉执行 worker 后大幅缩小。
         self.write_cfg("config.md", "回收站=0\n")
         self.assertLess(len(self.export("estimate", "scan")), 7200)
@@ -6139,6 +6171,84 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(normal.exists())
         self.assertTrue(odd.exists())
         self.assertIn("STAT=1|4", r.stdout)
+
+
+    def test_round283_prune_unused_helper_definitions_per_script(self):
+        # 第 283 轮：前奏通用辅助定义按实际引用裁剪（任务体与保留的函数都不引用的不再注入）。
+        rm_def = "adgod_rm_list() {"
+        sumv_def = "adgod_sumv() {"
+        timeout_def = "adgod_timeout() {"
+        unique_def = "adgod_unique_dest() {"
+        rmdir_def = "adgod_rmdir_list() {"
+        countv_def = "adgod_countv() {"
+        pf_def = "adgod_pf() {"
+        tab_set = "ADGOD_TAB=${ADGOD_TAB-}"
+        line_def = "adgod_line_count() {"
+        for trash in ("0", "1"):
+            self.write_cfg("config.md", f"回收站={trash}\n")
+            # 不调用列表函数的任务不再携带 4.1KB 的 adgod_rm_list 与其他未用辅助。
+            for task in ("memtrim", "f2fs", "guilei", "mover"):
+                s = self.export("script", task)
+                self.assertNotIn(rm_def, s, f"{task}:{trash}")
+                self.assertNotIn(sumv_def, s, f"{task}:{trash}")
+                self.assertNotIn(unique_def, s, f"{task}:{trash}")
+                self.assertNotIn(rmdir_def, s, f"{task}:{trash}")
+            dex2 = self.export("script", "dex2")
+            self.assertNotIn(rm_def, dex2, f"dex2:{trash}")
+            self.assertIn(timeout_def, dex2, f"dex2:{trash}")
+            sjk = self.export("script", "sjk")
+            self.assertNotIn(rm_def, sjk, f"sjk:{trash}")
+            self.assertIn(countv_def, sjk, f"sjk:{trash}")
+            empty = self.export("script", "empty")
+            self.assertIn(rmdir_def, empty, f"empty:{trash}")
+            self.assertNotIn(unique_def, empty, f"empty:{trash}")
+            scan = self.export("script", "scan")
+            self.assertIn(rm_def, scan, f"scan:{trash}")
+            self.assertIn(sumv_def, scan, f"scan:{trash}")
+            # 勾选删除脚本只用 line_count/pf/tab 与勾选协议库，不再携带其余前奏。
+            delete = self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")
+            self.assertIn(line_def, delete, f"delete:{trash}")
+            self.assertIn(pf_def, delete, f"delete:{trash}")
+            self.assertIn(tab_set, delete, f"delete:{trash}")
+            for miss in (rm_def, sumv_def, timeout_def, unique_def, rmdir_def, countv_def):
+                self.assertNotIn(miss, delete, f"delete:{trash}:{miss}")
+            # 分析脚本只保留实际引用的。
+            corpse = self.export("script", "corpse")
+            self.assertIn(line_def, corpse, f"corpse:{trash}")
+            self.assertNotIn(rm_def, corpse, f"corpse:{trash}")
+            dupscan = self.export("script", "dupscan")
+            self.assertIn(pf_def, dupscan, f"dupscan:{trash}")
+            self.assertIn(tab_set, dupscan, f"dupscan:{trash}")
+            self.assertNotIn(rm_def, dupscan, f"dupscan:{trash}")
+            # 批量：并集引用，含 empty 则带 rmdir_list。
+            batch = self.export("batch", "scan", "memtrim", "logcat")
+            self.assertIn(rm_def, batch, f"batch:{trash}")
+        # 体积：回收站=0 下不调用列表函数的脚本降到 <1KB~2.6KB。
+        self.write_cfg("config.md", "回收站=0\n")
+        self.assertLess(len(self.export("script", "memtrim")), 800)
+        self.assertLess(len(self.export("script", "f2fs")), 1400)
+        self.assertLess(len(self.export("script", "emptydir")), 2700)
+        self.assertLess(len(self.export("script", "guilei")), 900)
+        self.assertLess(len(self.export("script", "scan")), 7600)
+        self.assertLess(len(self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")), 24000)
+        self.write_cfg("config.md", "回收站=1\n")
+        self.assertLess(len(self.export("script", "scan")), 30000)
+        self.assertLess(len(self.export("script", "trash1")), 42000)
+
+        # 行为：裁剪后估计算与执行均正常。
+        em = self.run_script(self.export("estimate", "memtrim"))
+        self.assertEqual(em.returncode, 0, em.stderr)
+        self.assertIn("STAT=0|0", em.stdout)
+        (self.sd / "tmp").mkdir(parents=True, exist_ok=True)
+        zero = self.sd / "tmp" / "z283.bin"
+        zero.write_bytes(b"")
+        lonely = self.sd / "tmp" / "lonely283"
+        lonely.mkdir(parents=True, exist_ok=True)
+        self.write_cfg("config.md", "回收站=0\n")
+        r = self.run_script(self.export("script", "empty"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(zero.exists())
+        self.assertFalse(lonely.exists())
 
 
 if __name__ == "__main__":

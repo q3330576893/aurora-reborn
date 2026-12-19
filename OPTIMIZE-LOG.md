@@ -7419,3 +7419,30 @@
 ### 后续
 
 - 第 283 轮候选：`trashCoreFunctions` 拆分移动必需子集（prelude 只带移动/索引追加函数，恢复/清空脚本单独带完整集）可再省数 KB；`deleteSelectedScript` 非回收站 batchSize 分支的 `base64DecodeFunction`/`adgod_read_var` 与勾选协议库重名可评估复用（需保证父 shell 可用）；执行前奏按任务的 `adgod_countv`/`adgod_sum_count` 等裁剪；也可转向玻璃渲染/定时后台/UI 主题轮换。
+
+## 第 283 轮（2026-12-19）— 主题 Cleaner：前奏通用辅助定义按实际引用裁剪
+
+### 调研
+
+- 第 276~282 轮把列表函数与协议函数按模式/任务裁剪后，前奏里剩余约 6~7KB 的通用辅助定义（`adgod_line_count`、`adgod_disp`、`adgod_unique_dest`、`adgod_pf`、`ADGOD_TAB`、`adgod_sumv`、`adgod_timeout`、`adgod_deadline_hit`、`adgod_progress_flush`、`adgod_scan_flush`、`adgod_countv`、`adgod_sum_count`、`adgod_rm_list` 约 4.1KB）仍然无条件注入所有任务。实际上 f2fs/memtrim/guilei(无规则)/dex2/sjk 等任务从不调用 `adgod_rm_list`，delete 脚本只用 `adgod_line_count`/`adgod_pf`/`ADGOD_TAB`，分析脚本也只引用少数辅助。
+- 任务体与函数之间的引用是静态可判定的（Java 侧生成 body 文本后按标识符边界查找），可用不动点算法：一个定义只在其主标识符（`adgod_disp` 额外含共享变量 `ADGOD_LF`/`ADGOD_CR`）被 consumer（任务体/批处理体）或其它保留定义引用时才保留。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `pruneHelpers(p, consumer, trash)`、`containsIdent`/`isIdentChar`/`refsIdent`：在 `prelude(...)` 末尾按定义标记计算各辅助段范围，按引用不动点裁剪后重组；`prelude`/`preludeForBatch` 新增 consumer 参数，`scriptFor` 传任务体、`batchScriptFor` 传拼接后的批量体、`deleteSelectedScript` 先构建任务体再拼接裁剪后的前奏。
+  - 安全边界：`回收站=1` 时 `adgod_line_count`/`adgod_disp` 在函数库串内（单引号包裹）不做顶层裁剪；定义顺序异常时保守返回原前奏；`adgod_disp` 段同时提供 `ADGOD_LF`/`ADGOD_CR`，白名单匹配 worker 引用其中任一即保留（本轮实测踩到，已由回归拦截并修正）。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round283_prune_unused_helper_definitions_per_script`：两种回收站配置下 memtrim/f2fs/guilei/mover 无 `adgod_rm_list` 等未用定义，dex2 保留 `adgod_timeout`、sjk 保留 `adgod_countv`、empty 保留 `adgod_rmdir_list` 但不带 `adgod_unique_dest`，delete 脚本只留 `line_count`/`pf`/`tab`，corpse/dupscan 只留各自引用，批量取并集；体积上限（memtrim < 800、f2fs < 1.4KB、emptydir < 2.7KB、guilei < 900、scan < 7.6KB、delete < 24KB、`回收站=1` scan < 30KB、trash1 < 42KB）；动态验证 estimate memtrim 与 empty 清理仍正常。
+  - 更新旧静态断言：`test_rmdir_and_mv_list_set_global_count_without_subshell`（改用有规则配置的 empty/guilei 与 estimate trash1）、`test_round275`（delete 脚本不再携带 `adgod_rm_list` 执行 worker）、`test_round277`（trash1/emptydir 执行脚本不再带 `adgod_rmdir_list` 定义，预估仍带）、`test_round278`（apkclean 保留预估 rm worker，dupscan/oldfile/bigfiles 裁剪；guilei/mover 需规则才保留 mv 预估分支）、`test_round280`（empty 不再带 `adgod_unique_dest`，delete 不带删除 worker）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 193、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 282 轮后 → 本轮，`回收站=0`）：memtrim 7,448→676、f2fs 7,970→1,198、emptydir 10,977→2,407、guilei(无规则) 10,563→638、dex2 8,407→1,997、sjk 8,647→2,364、trash1 31,640→19,983、scan 9,211→7,358、logcat 8,126→6,043、delete apkclean 27,051→20,918、batch(scan+memtrim+logcat) 11,682→9,829；`回收站=1`：memtrim 28,666→21,476、empty 33,090→31,461、delete apkclean 45,218→38,274、batch 32,963→31,349。
+- 所有任务 script/estimate/scanlist/delete 导出脚本经 `sh -n` 语法检查通过（两种回收站配置 × 28 模式）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 284 轮候选：`trashCoreFunctions` 按恢复/清空 vs 仅移动拆分（prelude 回收站脚本与恢复/清空脚本共用同一大库，恢复/清空特有函数可拆出）；`adgod_rm_list` 执行 worker 的 `rmListDeleteBody` 仍占约 4KB×2（est/execute），可评估更紧的内嵌；`runAllScript` 的 batch 任务每项还可能带重复 `adgod_pf` 等；也可转向玻璃 GPU 渲染/定时后台/UI 动效轮换（OPTIMIZE-LOG 已连续多轮 Cleaner，考虑换主题）。
