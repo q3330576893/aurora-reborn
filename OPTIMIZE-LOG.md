@@ -7250,3 +7250,15 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 283 轮（2026-12-19）— 主题 E：配置解析首字符判定
+
+### 改动
+
+- `Cleaner.readList` / `val` / `sortScript`：`startsWith("#"|"="|"-")` 改为首字符比较，避免方法调用与前缀扫描。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。

@@ -1689,7 +1689,7 @@ public final class Cleaner {
         sb.append(head(label)).append(tmpInit()).append(deadlineInit(150)).append("moved=0; ");
         for (String raw : configLines(rules)) {
             String line = raw.trim();
-            if (line.length() == 0 || line.startsWith("#")) continue;
+            if (line.length() == 0 || line.charAt(0) == '#') continue;
             String src, dst;
             int bar = line.indexOf('|');
             if (bar < 0) bar = line.indexOf('｜');
@@ -1789,7 +1789,7 @@ public final class Cleaner {
         if (text == null) return "";
         for (String raw : configLines(text)) {
             String line = raw.trim();
-            if (line.startsWith("#")) continue;
+            if (line.length() > 0 && line.charAt(0) == '#') continue;
             int eq = line.indexOf('=');
             if (eq < 0) eq = line.indexOf('＝');
             if (eq < 0) continue;
@@ -1812,7 +1812,9 @@ public final class Cleaner {
         if (text == null) return l;
         for (String raw : configLines(text)) {
             String s = raw.trim();
-            if (s.length() == 0 || s.startsWith("#") || s.startsWith("=")) continue;
+            if (s.length() == 0) continue;
+            char first = s.charAt(0);
+            if (first == '#' || first == '=') continue;
             int eq = s.indexOf('=');
             if (eq > 0) {
                 String key = s.substring(0, eq).trim();
@@ -1822,7 +1824,7 @@ public final class Cleaner {
                     continue;
                 }
             }
-            if (s.startsWith("-")) s = s.substring(1).trim();
+            if (first == '-') s = s.substring(1).trim();
             if (s.length() > 0) l.add(s);
         }
         return l;
