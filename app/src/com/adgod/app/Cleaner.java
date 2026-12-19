@@ -1420,7 +1420,7 @@ public final class Cleaner {
             + "rm -rf \"$T\"; else "
             + "n=0; b=0; for db in /data/data/*/databases/*.db; do [ -f \"$db\" ] || continue; "
             + "case \"$db\" in *com.adgod.app*) continue;; esac; "
-            + "ok=$(sqlite3 \"$db\" 'PRAGMA integrity_check;' 2>/dev/null | head -n 1); "
+            + "ok=$(sqlite3 \"$db\" 'PRAGMA integrity_check;' 2>/dev/null); "
             + "[ \"$ok\" = ok ] || { echo \"  跳过(校验失败) $db\"; continue; }; "
             + "meta=$(stat -c '%s %u:%g' \"$db\" 2>/dev/null); before=${meta%% *}; own=${meta#* }; [ \"$own\" = \"$meta\" ] && own=''; "
             + "sqlite3 \"$db\" 'PRAGMA wal_checkpoint(TRUNCATE); VACUUM;' >/dev/null 2>&1 || continue; "

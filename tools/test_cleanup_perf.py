@@ -1038,7 +1038,7 @@ class CleanupPerfTest(CleanerSandboxTest):
             d = dbs / f"com.app{i}" / "databases"
             d.mkdir(parents=True)
             (d / "main.db").write_bytes(b"db" * 10)
-        bindir, log = self.wrappers("sqlite3", "stat")
+        bindir, log = self.wrappers("sqlite3", "stat", "head")
         sqlite3 = bindir / "sqlite3"
         sqlite3.write_text(
             "#!/bin/sh\n"
@@ -1060,6 +1060,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         # Per DB: one combined size+owner stat before VACUUM + one size stat after (old 3).
         self.assertEqual(len(stat_calls), 4, stat_calls)
         self.assertTrue(all("%s %u:%g" in l for l in stat_calls[::2]), stat_calls)
+        # integrity_check output is compared as a whole; no extra head subprocess per DB.
+        head_calls = [l for l in log.read_text().splitlines() if l.startswith("head ")]
+        self.assertEqual(head_calls, [])
 
     def test_sjk_batches_sqlite_workers_and_avoids_tr_trim(self):
         for i in range(3):

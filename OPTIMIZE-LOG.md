@@ -3333,3 +3333,23 @@
 ### 后续
 
 - 继续性能与清理引擎。
+
+## 第 121 轮（2026-12-19）— 主题 A：数据库瘦身去除逐库 `head` 管道
+
+### 改动
+
+1. **`dbVacuum` 的 `PRAGMA integrity_check` 不再接 `| head -n 1`**
+   - 原先每个数据库 `ok=$(sqlite3 "$db" 'PRAGMA integrity_check;' | head -n 1)` 多起一个 `head` 进程；健康库输出只有一行 `ok`，损坏库的多行结果不会等于 `ok`，整体比较与原首行比较等价。
+   - 改为直接比较完整输出，每库少一次子进程，校验失败仍跳过 VACUUM 并保留文件。
+2. **回归测试**
+   - `tools/test_cleanup_perf.py` 的 dbvacuum 测试增加 `head` 包装器并断言没有 `head` 调用，原有 2 库 4 次 sqlite3、4 次 stat 断言保留。
+
+### 验证结果
+
+- `python3 tools/test_cleanup_perf.py`：**51 项通过**。
+- 串行全部 `tools/test_*.py` 均 rc=0：`test_battery_background` 11、`test_cleanup_perf` 51、`test_code_quality` 7、`test_core_logic` 32、`test_glass_render` ALL PASS、`test_module_installer` 校验通过、`test_security_safety` 9、`test_size_startup` 3、`test_trash_legacy_warnings` 12、`test_ui_details` 78。
+- `git diff --check` 通过。未做真机 Android SQLite 损坏库输出验证。
+
+### 后续
+
+- 继续性能与清理引擎：可评估勾选删除输出 `adgod_disp` 子 shell、归档批量移动、或轮换安全/UI/电池。
