@@ -2421,6 +2421,53 @@ class CleanupPerfTest(CleanerSandboxTest):
 
     # ------------------------------------------------ round 180 batched trash index base64
 
+    def test_round203_trash_batch_buffers_temp_streams_for_single_writes(self):
+        source = (Path(__file__).resolve().parents[1] / "app/src/com/adgod/app/Cleaner.java").read_text()
+        body = source.split("private static String trashMoveBatchBody()", 1)[1].split(
+            "private static String prelude(", 1
+        )[0]
+        self.assertIn("adgod_tbin=''; adgod_tbmk='';", body)
+        self.assertIn('${adgod_tbmk}0\\\\n', body)
+        self.assertIn('${adgod_tbmk}1\\\\n', body)
+        self.assertEqual(body.count('> \\"$adgod_tb.in\\"'), 1)
+        self.assertEqual(body.count('> \\"$adgod_tb.mk\\"'), 1)
+        self.assertNotIn('>> \\"$adgod_tb.in\\"', body)
+        self.assertNotIn('>> \\"$adgod_tb.mk\\"', body)
+
+    def test_round203_trash_batch_temp_write_failure_falls_back_per_file(self):
+        import base64 as _b64
+        import shlex
+        import shutil
+        self.write_cfg("config.md", "回收站=1\n")
+        bulk = self.sd / ".thumbnails" / "bulk"
+        bulk.mkdir(parents=True)
+        sources = {bulk / f"f{i}.tmp" for i in range(4)}
+        for path in sources:
+            path.write_bytes(b"fallback")
+        bindir, _ = self.wrappers("base64", "flock", "mktemp", "date", "sh")
+        real_sh = shutil.which("sh")
+        wrapper = bindir / "sh"
+        work_prefix = shlex.quote(str(self.index_dir / ".work."))
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            "case \"$2\" in *tb.in*)\n"
+            f"  ln -s /dev/full {work_prefix}$$'.tb.in' 2>/dev/null || :;;\n"
+            "esac\n"
+            f"exec {shlex.quote(real_sh)} \"$@\"\n"
+        )
+        wrapper.chmod(0o755)
+        result = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=5|0", result.stdout)
+        trash = self.sd / ".adgod-trash"
+        records = [line for line in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if line.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), len(sources), records)
+        decoded = {_b64.b64decode(line.split("\t")[2]).decode() for line in records}
+        self.assertEqual(decoded, {str(path) for path in sources})
+        self.assertEqual(len([path for path in trash.iterdir() if path.is_file()]), len(sources))
+        self.assertEqual([path.name for path in self.index_dir.glob(".work.*")], [])
+
     def test_round180_trash_move_batches_index_base64_and_preserves_special_names(self):
         import base64 as _b64
         import shlex
