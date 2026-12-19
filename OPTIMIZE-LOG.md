@@ -5962,3 +5962,24 @@
 ### 后续
 
 - 第 226 轮候选：勾选回收站批量 dest 预编码循环（`$adgod_din` 逐项 open/close + 两次 printf）复用追加 FD（避开 9）与合并写入。
+
+## 第 226 轮（2026-12-19）— 主题 Cleaner：勾选回收站批量 dest 预编码复用追加 FD 与单次写入
+
+### 调研
+
+- 子代理沿用 round215 四路探测结论（配额用尽/连接超时），主代理完成。
+- `deleteSelectedScript` 回收站批量 dest 预编码循环对每个勾选项执行 `printf '%s' >> "$adgod_din"` 与有 padding 时第二条 `printf '%*s' >> "$adgod_din"`，N 项产生最多 2N 次 open/close。该阶段 6 号 FD 空闲（5 号用于后面的 dest.raw 读取、9 号是索引锁），可复用并合并为单次 printf。
+
+### 改动
+
+- `Cleaner.java` `deleteSelectedScript` 回收站预编码：`if : > "$adgod_din" ... then exec 6>> "$adgod_din";`，循环写入合并为 `printf '%s%*s' "$adgod_tbd" "$adgod_tbpad" '' >&6 2>/dev/null || { adgod_dprep=0; break; }`，循环后 `exec 6>&-`（base64 前关闭）。
+- 测试 `tools/test_cleanup_perf.py` 新增 round226：静态断言 FD 6 打开/写入/关闭、旧 `>> "$adgod_din"` 与单独 padding printf 已移除；4 个勾选文件含中文空格名回收站回归全部入索引、`base64 -w 4` 仅 2 次（扫描批次 + dest 批次）。
+
+### 验证
+
+- 串行全部 12 个 `tools/test_*.py` 通过（cleanup_perf 132、core_logic 55、ui_details 98、battery 14、security_safety 12、trash_legacy 13、size_startup 3、code_quality 7 等），`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 227 轮候选：`adgod_rm_list` 估计分支（estimate 模式 worker 逐文件 stat/readlink）、`selectionWorker` 第二遍循环、或 `MainActivity` 剩余格式化。

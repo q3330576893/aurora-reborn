@@ -3207,5 +3207,49 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertFalse((download / name).exists())
 
 
+    def test_round226_delete_selected_trash_reuses_append_fd_for_dest_preencode(self):
+        import shlex
+        import shutil
+        self.write_cfg("config.md", "回收站=1\n")
+        download = self.sd / "Download"
+        download.mkdir()
+        names = ["pkg0.apk", "中文 名.apk", "n2.apk", "n3.apk"]
+        device_paths = []
+        for name in names:
+            (download / name).write_bytes(b"apk")
+            device_paths.append("/storage/emulated/0/Download/" + name)
+        bindir, log = self.wrappers("base64", "date", "flock")
+        real_base64 = shutil.which("base64")
+        wrapper = bindir / "base64"
+        wrapper.write_text(
+            "#!/bin/sh" + chr(10) +
+            f"printf 'base64 %s\\n' \"$*\" >> {shlex.quote(str(log))}" + chr(10) +
+            f"exec {shlex.quote(real_base64)} \"$@\"" + chr(10))
+        wrapper.chmod(0o755)
+        script = self.export("delete", "apkclean", *device_paths)
+        self.assertIn('if : > "$adgod_din" 2>/dev/null; then exec 6>> "$adgod_din";', script)
+        self.assertIn("%s%*s", script)
+        self.assertIn('"$adgod_tbd" "$adgod_tbpad"', script)
+        self.assertIn(">&6 2>/dev/null || { adgod_dprep=0; break; }; done; exec 6>&-;", script)
+        self.assertNotIn('>> "$adgod_din" 2>/dev/null', script)
+        self.assertNotIn('if [ "$adgod_tbpad" -gt 0 ]; then printf', script)
+        script = self.sandbox(script)
+        for name, dev in zip(names, device_paths):
+            old = base64.b64encode(dev.encode()).decode()
+            new = base64.b64encode(str(download / name).encode()).decode()
+            script = script.replace(old, new)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=4|0", result.stdout)
+        trash = self.sd / ".adgod-trash"
+        self.assertEqual(len([p for p in trash.iterdir() if p.is_file()]), 4)
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        decoded = {base64.b64decode(l.split("\t")[2]).decode() for l in records}
+        self.assertEqual(decoded, {str(download / n) for n in names})
+        w4 = [l for l in log.read_text().splitlines() if l == "base64 -w 4"]
+        self.assertEqual(len(w4), 2, w4)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

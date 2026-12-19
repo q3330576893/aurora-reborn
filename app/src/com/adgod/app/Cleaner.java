@@ -2433,14 +2433,13 @@ public final class Cleaner {
             sb.append("if [ \"${ADGOD_B64W:-0}\" = 1 ]; then ");
             sb.append("adgod_din=\"$ADGOD_SELECTION_DIR/dest.in\"; adgod_draw=\"$ADGOD_SELECTION_DIR/dest.raw\"; ");
             sb.append("adgod_di=0; adgod_dgroups=0; adgod_dprep=1; ");
-            sb.append("if : > \"$adgod_din\" 2>/dev/null; then ");
+            sb.append("if : > \"$adgod_din\" 2>/dev/null; then exec 6>> \"$adgod_din\"; ");
             sb.append("while [ \"$adgod_di\" -lt ").append(entries.size()).append(" ]; do ");
             sb.append("adgod_di=$((adgod_di+1)); adgod_tbd=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${adgod_di}\"; ");
             sb.append("adgod_tbl=${#adgod_tbd}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); ");
             sb.append("adgod_dgroups=$((adgod_dgroups + (adgod_tbl + adgod_tbpad) / 3)); ");
-            sb.append("printf '%s' \"$adgod_tbd\" >> \"$adgod_din\" 2>/dev/null || { adgod_dprep=0; break; }; ");
-            sb.append("if [ \"$adgod_tbpad\" -gt 0 ]; then printf '%*s' \"$adgod_tbpad\" '' >> \"$adgod_din\" 2>/dev/null || { adgod_dprep=0; break; }; fi; ");
-            sb.append("done; ");
+            sb.append("printf '%s%*s' \"$adgod_tbd\" \"$adgod_tbpad\" '' >&6 2>/dev/null || { adgod_dprep=0; break; }; ");
+            sb.append("done; exec 6>&-; ");
             sb.append("if [ \"$adgod_dprep\" = 1 ] && base64 -w 4 < \"$adgod_din\" > \"$adgod_draw\" 2>/dev/null; then ");
             sb.append("adgod_ln=0; while IFS= read -r adgod_x || [ -n \"$adgod_x\" ]; do adgod_ln=$((adgod_ln+1)); done < \"$adgod_draw\"; ");
             sb.append("if [ \"$adgod_ln\" = \"$adgod_dgroups\" ]; then exec 5< \"$adgod_draw\"; adgod_dfd=1; adgod_dbatch=1; fi; ");
