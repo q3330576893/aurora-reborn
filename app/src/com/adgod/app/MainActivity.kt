@@ -1710,6 +1710,8 @@ private fun Modifier.pressRebound(
 @Composable
 private fun Modifier.enterRise(order: Int, animate: Boolean): Modifier {
     if (!animate || mochiReduceMotion()) return this
+    val density = LocalDensity.current
+    val risePx = remember(density) { with(density) { 14.dp.toPx() } }
     val progress = remember { Animatable(0f) }
     LaunchedEffect(progress) {
         delay((order.coerceIn(0, 6) * 45).toLong())
@@ -1718,7 +1720,7 @@ private fun Modifier.enterRise(order: Int, animate: Boolean): Modifier {
     return graphicsLayer {
         val p = progress.value.coerceIn(0f, 1f)
         alpha = p
-        translationY = (1f - p) * 14.dp.toPx()
+        translationY = (1f - p) * risePx
         val scale = 0.98f + 0.02f * p
         scaleX = scale
         scaleY = scale
@@ -1759,6 +1761,8 @@ private fun rollingCount(target: Long): Long {
 @Composable
 private fun Modifier.tabSwap(key: Any): Modifier {
     val reduceMotion = mochiReduceMotion()
+    val density = LocalDensity.current
+    val swapPx = remember(density) { with(density) { 6.dp.toPx() } }
     val progress = remember { Animatable(1f) }
     val first = remember { booleanArrayOf(true) }
     LaunchedEffect(key, reduceMotion) {
@@ -1778,7 +1782,7 @@ private fun Modifier.tabSwap(key: Any): Modifier {
     return graphicsLayer {
         val p = progress.value.coerceIn(0f, 1f)
         alpha = 0.25f + 0.75f * p
-        translationY = (1f - p) * 6.dp.toPx()
+        translationY = (1f - p) * swapPx
     }
 }
 

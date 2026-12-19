@@ -1174,6 +1174,13 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn('adgod_countv "$L"; total=$ADGOD_COUNT', sjk)
         self.assertNotIn("$(adgod_count", sjk)
 
+    def test_rmdir_and_mv_list_set_global_count_without_subshell(self):
+        for task in ("trash1", "empty", "guilei"):
+            script = self.export("script", task)
+            self.assertIn("ADGOD_LIST_COUNT", script)
+            self.assertNotIn("$(adgod_rmdir_list", script)
+            self.assertNotIn("$(adgod_mv_list", script)
+
     # ------------------------------------------------ round 101 wc trim and empty dir pass merge
 
     def test_empty_script_merges_dir_lists_and_trims_counts_without_tr(self):

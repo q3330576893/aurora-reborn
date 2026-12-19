@@ -3968,3 +3968,26 @@
 ### 后续
 
 - 继续巡查 Compose 绘制路径中每帧构造的临时对象（如 shader wrapper、Brush、Path）与重复密度换算。
+
+## 第 143 轮（2026-12-19）— 主题 A/D：列表计数改全局变量，入场/换页位移像素预计算
+
+### 调研
+
+- `adgod_rmdir_list` 与 `adgod_mv_list` 通过 stdout 回传计数，调用点（空目录预估/删除、回收站空目录预估、文件整理每规则）都用 `c=$(...)` 命令替换子壳；函数本身只在当前 shell 做统计，直接写变量可省子壳与 echo。
+- `MainActivity.enterRise` 与 `tabSwap` 的 `graphicsLayer` lambda 每帧执行 `14.dp.toPx()` / `6.dp.toPx()`，位移像素只依赖 `LocalDensity`。
+
+### 改动
+
+- `Cleaner.java`：`adgod_rmdir_list`/`adgod_mv_list` 改为写入 `ADGOD_LIST_COUNT` 并保持 `return 0`/空列表归零语义；`adgod_mv_list` 预估分支改用 `adgod_countv` + `ADGOD_COUNT`，不再输出计数到 stdout。4 处调用点改为读取 `ADGOD_LIST_COUNT`，去掉命令替换子壳。
+- `MainActivity.kt`：`enterRise`/`tabSwap` 在组合层按 `LocalDensity` 预计算 `risePx`（14dp）与 `swapPx`（6dp）并用于 `graphicsLayer`。
+- `tools/test_cleanup_perf.py` 新增 `test_rmdir_and_mv_list_set_global_count_without_subshell` 校验生成脚本使用全局计数且无 `$(adgod_rmdir_list`/`$(adgod_mv_list`；`tools/test_ui_details.py` 新增 round143 测试校验两处位移预计算，并把 round 15/16 两条旧断言同步到预计算契约（`risePx`/`swapPx`）。
+
+### 验证
+
+- 串行全部 11 个 `tools/test_*.py`（含无测试的 test_common）通过；文件整理/清空空目录/回收站空目录回归均通过；`git diff --check` 通过。
+- 未构建/未真机验收（本机无 Android 工具链）；未改版本、不发包、不 push。
+
+### 后续
+
+- 继续巡查列表/批次 worker 的 stdout 回传是否可以改为同 shell 全局变量（注意并行子进程不适用）。
+- 巡查剩余组合层固定 Dp 换算与每帧 lambda 捕获。

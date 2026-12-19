@@ -410,7 +410,8 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("if (!animate || mochiReduceMotion()) return this", rise)
         self.assertIn("delay((order.coerceIn(0, 6) * 45).toLong())", rise)
         self.assertIn("progress.animateTo(1f, EntrySpring)", rise)
-        self.assertIn("translationY = (1f - p) * 14.dp.toPx()", rise)
+        self.assertIn("val risePx = remember(density) { with(density) { 14.dp.toPx() } }", rise)
+        self.assertIn("translationY = (1f - p) * risePx", rise)
         self.assertIn("alpha = p", rise)
         self.assertNotIn("Modifier.height", rise)
 
@@ -558,7 +559,8 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("progress.snapTo(0f)", swap)
         self.assertIn("progress.animateTo(1f, TabSwap)", swap)
         self.assertIn("alpha = 0.25f + 0.75f * p", swap)
-        self.assertIn("translationY = (1f - p) * 6.dp.toPx()", swap)
+        self.assertIn("val swapPx = remember(density) { with(density) { 6.dp.toPx() } }", swap)
+        self.assertIn("translationY = (1f - p) * swapPx", swap)
 
         # 5) 执行中状态点：仅在 running 时接 statusPulse；呼吸走图层，无模糊。
         hero = extract_fun_body(main, "Hero", marker="private fun ")
@@ -2431,6 +2433,15 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("val reviewStroke = remember(density) { Stroke(width = with(density) { 1.dp.toPx() }) }", tabs)
         self.assertIn("style = reviewStroke", tabs)
         self.assertNotIn("Stroke(width = 1.dp.toPx())", tabs)
+
+    def test_round143_entry_and_tab_swap_layer_offsets_precomputed(self):
+        main = MAIN.read_text()
+        self.assertIn("val risePx = remember(density) { with(density) { 14.dp.toPx() } }", main)
+        self.assertIn("val swapPx = remember(density) { with(density) { 6.dp.toPx() } }", main)
+        self.assertIn("translationY = (1f - p) * risePx", main)
+        self.assertIn("translationY = (1f - p) * swapPx", main)
+        self.assertNotIn("(1f - p) * 14.dp.toPx()", main)
+        self.assertNotIn("(1f - p) * 6.dp.toPx()", main)
 
     def test_round140_dock_fallback_pill_metrics_precomputed(self):
         tabs = (REPO / "liquid-dock/src/main/java/io/github/allenyelgerhash/liquiddock/internal/LiquidBottomTabs.kt").read_text()
