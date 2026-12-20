@@ -2526,11 +2526,12 @@ class CoreLogicTest(unittest.TestCase):
             self.assertIn(call, script_body)
         self.assertNotIn('cfg(c, "config.md")', source)
         self.assertNotIn('cfg(c, "scan.md")', source)
-        scan_list = source.split("private static String scanListScript(Context c, String id, java.util.Map<String, String> cfgCache)", 1)[1].split("\n    }", 1)[0]
+        scan_list = source.split("private static String scanListScript(Context c, String id, java.util.Map<String, String> cfgCache,", 1)[1].split("\n    }", 1)[0]
         self.assertIn("cfg(c, \"scan.md\", cfgCache)", scan_list)
         delete_sel = source.split("private static String deleteSelectedScript(Context c, String id, List<String> paths, java.util.Map<String, String> cfgCache)", 1)[1].split("\n    }", 1)[0]
         self.assertIn("cfg(c, \"config.md\", cfgCache)", delete_sel)
-        self.assertIn("scanListScript(c, id, cfgCache)", delete_sel)
+        # 第 289 轮：勾选删除内嵌扫描不再重复带 adgod_pf 定义（前奏已提供）。
+        self.assertIn("scanListScript(c, id, cfgCache, false)", delete_sel)
 
 
     def test_round248_trash_selected_precomputes_awk_index_marks(self):

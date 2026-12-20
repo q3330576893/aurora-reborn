@@ -335,8 +335,10 @@ class CodeQualityTest(unittest.TestCase):
         self.assertEqual(
             source.count('String pmListLoop = "while IFS= read -r p; do '), 1)
         self.assertEqual(source.count("sb.append(pmListLoop)"), 2)
-        self.assertIn("private static String packageParseSh()", source)
-        self.assertEqual(source.count("packageParseSh()"), 5)
+        # 第 289 轮：packageParseSh 拆成 packageLinesSh（app/dex2）与 packageIndexSh（corpse）两变体。
+        self.assertNotIn("packageParseSh()", source)
+        self.assertEqual(source.count("packageLinesSh()"), 3)
+        self.assertEqual(source.count("packageIndexSh()"), 3)
         self.assertEqual(
             source.count('String selfSkip = "case \\"$p\\" in com.adgod.app) continue;; esac; "'), 1)
         self.assertEqual(source.count("append(selfSkip)"), 2)

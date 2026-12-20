@@ -376,6 +376,15 @@ public final class Cleaner {
      * 仅尾部最多 2 个 '='、末位字符未用低位为 0；每字段省掉一次 base64 编码子进程。
      */
     private static String base64CanonFunction() {
+        return base64CanonOnlyFunction() + base64PadFunction();
+    }
+
+    /** 第 289 轮：回收站核心库只需要 canon；补位改写函数只被批量 Base64 编码路径（移动 worker、勾选回收站删除）用到。 */
+    private static String base64PadFunction() {
+        return " adgod_b64_pad1() { adgod_pb=${1%??}; adgod_pc=${adgod_pb#\"${adgod_pb%?}\"}; case \"$adgod_pc\" in [A-P]) adgod_pc=A;; [Q-Za-f]) adgod_pc=Q;; [g-v]) adgod_pc=g;; *) adgod_pc=w;; esac; ADGOD_B64_PAD=\"${adgod_pb%?}$adgod_pc==\"; }; adgod_b64_pad2() { adgod_pb=${1%?}; adgod_pc=${adgod_pb#\"${adgod_pb%?}\"}; case \"$adgod_pc\" in [A-D]) adgod_pc=A;; [E-H]) adgod_pc=E;; [I-L]) adgod_pc=I;; [M-P]) adgod_pc=M;; [Q-T]) adgod_pc=Q;; [U-X]) adgod_pc=U;; [Y-Za-b]) adgod_pc=Y;; [c-f]) adgod_pc=c;; [g-j]) adgod_pc=g;; [k-n]) adgod_pc=k;; [o-r]) adgod_pc=o;; [s-v]) adgod_pc=s;; [w-z]) adgod_pc=w;; [0-3]) adgod_pc=0;; [4-7]) adgod_pc=4;; *) adgod_pc=8;; esac; ADGOD_B64_PAD=\"${adgod_pb%?}$adgod_pc=\"; }; ";
+    }
+
+    private static String base64CanonOnlyFunction() {
         return "adgod_b64_canon() { adgod_bc=$1; [ -n \"$adgod_bc\" ] || return 1; "
             + "case \"$adgod_bc\" in *[!A-Za-z0-9+/=]*) return 1;; esac; "
             + "adgod_bcn=${#adgod_bc}; [ $((adgod_bcn % 4)) -eq 0 ] || return 1; "
@@ -387,8 +396,7 @@ public final class Cleaner {
             + "adgod_bca='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'; "
             + "adgod_bcpf=${adgod_bca%%\"$adgod_bcl\"*}; adgod_bci=${#adgod_bcpf}; "
             + "if [ \"$adgod_bcp\" = 2 ]; then [ $((adgod_bci % 16)) -eq 0 ] || return 1; else [ $((adgod_bci % 4)) -eq 0 ] || return 1; fi; "
-            + "fi; return 0; };"
-            + " adgod_b64_pad1() { adgod_pb=${1%??}; adgod_pc=${adgod_pb#\"${adgod_pb%?}\"}; case \"$adgod_pc\" in [A-P]) adgod_pc=A;; [Q-Za-f]) adgod_pc=Q;; [g-v]) adgod_pc=g;; *) adgod_pc=w;; esac; ADGOD_B64_PAD=\"${adgod_pb%?}$adgod_pc==\"; }; adgod_b64_pad2() { adgod_pb=${1%?}; adgod_pc=${adgod_pb#\"${adgod_pb%?}\"}; case \"$adgod_pc\" in [A-D]) adgod_pc=A;; [E-H]) adgod_pc=E;; [I-L]) adgod_pc=I;; [M-P]) adgod_pc=M;; [Q-T]) adgod_pc=Q;; [U-X]) adgod_pc=U;; [Y-Za-b]) adgod_pc=Y;; [c-f]) adgod_pc=c;; [g-j]) adgod_pc=g;; [k-n]) adgod_pc=k;; [o-r]) adgod_pc=o;; [s-v]) adgod_pc=s;; [w-z]) adgod_pc=w;; [0-3]) adgod_pc=0;; [4-7]) adgod_pc=4;; *) adgod_pc=8;; esac; ADGOD_B64_PAD=\"${adgod_pb%?}$adgod_pc=\"; }; ";
+            + "fi; return 0; };";
     }
 
     /** Pure-shell canonical Base64 decode to a file: 4-char groups, printf %b octal bytes, zero forks. */
@@ -422,10 +430,15 @@ public final class Cleaner {
     }
 
     /** 解析 `pm list packages` 输出：shell 内建按行去 package: 前缀与行尾 CR，避免 sed/tr 管道。 */
-    private static String packageParseSh() {
+    /** 第 289 轮：包名列表输出（app/dex2 用）与包名索引（corpse 用）拆开，不需要的不再携带。 */
+    private static String packageLinesSh() {
         return "adgod_pcr=$(printf '\\r'); "
             + "adgod_pkg_lines() { while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do "
-            + "adgod_pl=${adgod_pl#package:}; adgod_pl=${adgod_pl%\"$adgod_pcr\"}; printf '%s\\n' \"$adgod_pl\"; done < \"$1\"; }; "
+            + "adgod_pl=${adgod_pl#package:}; adgod_pl=${adgod_pl%\"$adgod_pcr\"}; printf '%s\\n' \"$adgod_pl\"; done < \"$1\"; }; ";
+    }
+
+    private static String packageIndexSh() {
+        return "adgod_pcr=$(printf '\\r'); "
             + "adgod_pkg_index() { adgod_pi='|'; while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do "
             + "adgod_pl=${adgod_pl#package:}; adgod_pl=${adgod_pl%\"$adgod_pcr\"}; adgod_pi=\"$adgod_pi$adgod_pl|\"; done < \"$1\"; ADGOD_PKGS=$adgod_pi; }; ";
     }
@@ -847,7 +860,7 @@ public final class Cleaner {
             + "ADGOD_SD='/storage/emulated/0'\n"
             + "ADGOD_TAB=$(printf '\\t')\n"
             + base64Probe() + "\n"
-            + base64CanonFunction() + "\n"
+            + base64CanonOnlyFunction() + "\n"
             + base64DecodeFunction() + "\n"
             + "adgod_cleanup_work() { rm -f \"$ADGOD_INDEX_DIR/.work.$$.in\" \"$ADGOD_INDEX_DIR/.work.$$.out\" \"$ADGOD_INDEX_DIR/.work.$$.dec\" \"$ADGOD_INDEX_DIR/.work.$$.dec.out\" \"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" \"$ADGOD_INDEX_DIR/.work.$$.tb.in\" \"$ADGOD_INDEX_DIR/.work.$$.tb.raw\" \"$ADGOD_INDEX_DIR/.work.$$.tb.mk\" \"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" \"$ADGOD_INDEX_DIR/.work.$$.purge.s\" \"$ADGOD_INDEX_DIR/.work.$$.purge.b\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.bin\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" \"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" \"$ADGOD_INDEX_DIR/.work.$$.tl.all\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" \"$ADGOD_INDEX_DIR/.work.$$.fout\" \"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.fnext\" \"$ADGOD_INDEX_DIR/.work.$$.fradd\" \"$ADGOD_INDEX_DIR/.work.$$.fmadd\" \"$ADGOD_INDEX_DIR/.work.$$.pout\" \"$ADGOD_INDEX_DIR/.work.$$.fb64\" \"$ADGOD_INDEX_DIR/.work.$$.fres\" \"$ADGOD_INDEX_DIR/.work.$$.fb64.\"* \"$ADGOD_INDEX_DIR/.work.$$.fres.\"* 2>/dev/null; [ -n \"${ADGOD_TRASH_WORKER:-}\" ] || { rm -f \"$ADGOD_TRASH_LIB\" 2>/dev/null; if [ -n \"${ADGOD_WL_LIB:-}\" ]; then rm -f \"$ADGOD_WL_LIB\" 2>/dev/null; fi; }; }\n"
             + "trap 'adgod_cleanup_work' EXIT\n"
@@ -1016,7 +1029,8 @@ public final class Cleaner {
      * 勾选删除脚本与移动 worker 需要；恢复/清空/不含移动任务不再携带（约 3.4KB）。
      */
     private static String trashMoveFunctions() {
-        return "adgod_index_append_open() { if [ \"${ADGOD_IDX_WFD:-0}\" = 1 ]; then return 0; fi; exec 3>> \"$ADGOD_INDEX_FILE\" || return 1; ADGOD_IDX_WFD=1; }\n"
+        return base64PadFunction()
+            + "adgod_index_append_open() { if [ \"${ADGOD_IDX_WFD:-0}\" = 1 ]; then return 0; fi; exec 3>> \"$ADGOD_INDEX_FILE\" || return 1; ADGOD_IDX_WFD=1; }\n"
             + "adgod_index_append_close() { if [ \"${ADGOD_IDX_WFD:-0}\" = 1 ]; then exec 3>&-; ADGOD_IDX_WFD=0; fi; }\n"
             + "adgod_index_append_locked() {\n"
             + "    adgod_pair_b64 \"$1\" \"$2\" || return 1\n"
@@ -1809,7 +1823,7 @@ public final class Cleaner {
 
     private static String appCacheScript() {
         StringBuilder sb = new StringBuilder();
-        sb.append(head("应用缓存清理")).append(tmpInit()).append(deadlineInit(150)).append(packageParseSh());
+        sb.append(head("应用缓存清理")).append(tmpInit()).append(deadlineInit(150)).append(packageLinesSh());
         sb.append("PK=\"$T/pkgs\"; adgod_timeout 10 pm list packages -3 2>/dev/null > \"$T/pkgs.raw\"; adgod_pkg_lines \"$T/pkgs.raw\" > \"$PK\"; ");
         sb.append(APP_DATA_BASES);
         sb.append(": > \"$L\"; ");
@@ -1944,7 +1958,7 @@ public final class Cleaner {
         String pmListLoop = "while IFS= read -r p; do ";
         String selfSkip = "case \"$p\" in com.adgod.app) continue;; esac; ";
         StringBuilder sb = new StringBuilder();
-        sb.append(head("Dex2oat 编译 (" + mode + ")")).append(tmpInit()).append(deadlineInit(200)).append(packageParseSh());
+        sb.append(head("Dex2oat 编译 (" + mode + ")")).append(tmpInit()).append(deadlineInit(200)).append(packageLinesSh());
         sb.append("if ! command -v cmd >/dev/null 2>&1; then echo 'cmd 不存在，跳过'; echo 'STAT=0|0'; rm -rf \"$T\"; else ");
         if (est) {
             sb.append("adgod_timeout 10 pm list packages -3 2>/dev/null > \"$T/pmraw\"; adgod_pkg_lines \"$T/pmraw\" > \"$T/pkgs\"; c=0; ");
@@ -2306,7 +2320,7 @@ public final class Cleaner {
     /** 包名缺席只能作为疑似残留证据；包管理器查询失败时停止推断。 */
     private static String corpseScan() {
         return head("疑似残留扫描（归属未确认，只报告）") + deadlineInit(200)
-            + packageParseSh()
+            + packageIndexSh()
             + lineCountSh()
             + "T=$(mktemp -d /data/local/tmp/.adgod-corpse.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-corpse.XXXXXX) || exit 1; "
             + "trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; "
@@ -2946,10 +2960,15 @@ public final class Cleaner {
 
     /** 返回完整、无歧义的当前候选；不做任何文件处理。 */
     public static String scanListScript(Context c, String id) {
-        return scanListScript(c, id, new java.util.HashMap<String, String>());
+        return scanListScript(c, id, new java.util.HashMap<String, String>(), true);
     }
 
-    private static String scanListScript(Context c, String id, java.util.Map<String, String> cfgCache) {
+    /**
+     * ensureProbe：独立扫描脚本需要自己的 adgod_pf 定义；勾选删除脚本的前奏已提供 adgod_pf
+     *（子 shell 继承函数定义），不再重复内嵌（第 289 轮）。
+     */
+    private static String scanListScript(Context c, String id, java.util.Map<String, String> cfgCache,
+                                        boolean ensureProbe) {
         if (!isSelectable(id)) return "echo '该任务不支持勾选处理' >&2; exit 1";
         String item = "adgod_emit_item \"$sz\" \"$f\" || exit 1; ";
         String regular = "[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; " + item;
@@ -2965,7 +2984,7 @@ public final class Cleaner {
                     + selectionFind(SD + "/Pictures/Screenshots", "-type f -mtime +" + shotDays, true)
                     + selectionWorker(regular);
         } else if ("corpse".equals(id)) {
-            body = packageParseSh()
+            body = packageIndexSh()
                     + "pm list packages --user 0 > \"$T/packages\" 2>/dev/null || exit 1; "
                     + "grep -q '^package:' \"$T/packages\" || exit 1; "
                     + "adgod_pkg_index \"$T/packages\"; installed=$ADGOD_PKGS; "
@@ -3010,7 +3029,8 @@ public final class Cleaner {
             body = selectionFind(SD, "-type l", false)
                     + selectionWorker("[ -L \"$f\" ] && [ ! -e \"$f\" ] || continue; adgod_emit_item 0 \"$f\" || exit 1; ");
         }
-        return selectionTmpInit() + ensureSizeProbe() + tabVar() + selectionLibPrelude() + body + "printf 'ADGOD_SCAN_DONE\\n'; ";
+        return selectionTmpInit() + (ensureProbe ? ensureSizeProbe() : "") + tabVar()
+            + selectionLibPrelude() + body + "printf 'ADGOD_SCAN_DONE\\n'; ";
     }
 
     /** 仅处理本任务当前候选中的勾选路径；不接受旧的 dirs 布尔授权。 */
@@ -3029,7 +3049,7 @@ public final class Cleaner {
         sb.append("trap 'rm -rf \"$ADGOD_SELECTION_DIR\"")
                 .append(trash ? "; adgod_cleanup_work" : "")
                 .append("' EXIT; trap 'exit 1' HUP INT TERM; ");
-        sb.append("if ( ").append(scanListScript(c, id, cfgCache)).append(" ) > \"$ADGOD_SELECTION_DIR/current\"; then :; else echo '候选复验失败，未处理文件' >&2; exit 1; fi; ");
+        sb.append("if ( ").append(scanListScript(c, id, cfgCache, false)).append(" ) > \"$ADGOD_SELECTION_DIR/current\"; then :; else echo '候选复验失败，未处理文件' >&2; exit 1; fi; ");
         sb.append("grep -Fxq 'ADGOD_SCAN_DONE' \"$ADGOD_SELECTION_DIR/current\" || { echo '候选复验不完整' >&2; exit 1; }; ");
         sb.append("awk -F'\\t' '$1==\"ADGOD_ITEM_B64\" && NF==3 {print $3}' \"$ADGOD_SELECTION_DIR/current\" > \"$ADGOD_SELECTION_DIR/allowed\" || exit 1; n=0; b=0; i=0; adgod_selection_failed=0; ");
         if (trash) sb.append("adgod_stamp=$(date +%Y%m%d%H%M%S); ");

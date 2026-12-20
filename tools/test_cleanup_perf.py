@@ -6270,6 +6270,63 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(zero.exists())
         self.assertFalse(lonely.exists())
 
+    def test_round289_trim_pad_and_pkg_helpers_and_duplicate_pf(self):
+        # 第 289 轮：回收站核心库不再携带批量 Base64 补位函数（下放到 move 库），
+        # 包名解析按需只带 pkg_lines 或 pkg_index，勾选删除内嵌扫描不再重复 adgod_pf。
+        for trash in ("0", "1"):
+            self.write_cfg("config.md", f"回收站={trash}\n")
+            # app/dex2 只需要 adgod_pkg_lines，corpse 只需要 adgod_pkg_index。
+            for task in ("app", "dex2"):
+                s = self.export("script", task)
+                self.assertIn("adgod_pkg_lines() {", s, f"{task}:{trash}")
+                self.assertNotIn("adgod_pkg_index() {", s, f"{task}:{trash}")
+            corpse = self.export("script", "corpse")
+            self.assertIn("adgod_pkg_index() {", corpse, trash)
+            self.assertNotIn("adgod_pkg_lines() {", corpse, trash)
+            # 勾选删除脚本只保留前奏的一份 adgod_pf。
+            delete = self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")
+            self.assertEqual(delete.replace("'\\''", "'").count("adgod_pf() {"), 1, trash)
+            self.assertIn("adgod_pf() {", delete, trash)
+        # 回收站核心库不再带补位函数：只读/恢复/清空/列表不再付费，移动库仍保留。
+        for m in ("trashlist", "trashrestore", "trashempty"):
+            s = self.export(m).replace("'\\''", "'")
+            self.assertEqual(s.count("adgod_b64_pad1() {"), 0, m)
+            self.assertNotIn("adgod_b64_pad2() {", s, m)
+            self.assertIn("adgod_b64_canon() {", s, m)
+        self.write_cfg("config.md", "回收站=1\n")
+        # 回收站=1：移动脚本仍从 move 库拿到补位函数；无移动任务不带。
+        t1 = self.export("script", "trash1").replace("'\\''", "'")
+        self.assertEqual(t1.count("adgod_b64_pad1() {"), 1)
+        self.assertIn("adgod_b64_pad2() {", t1)
+        mem = self.export("script", "memtrim").replace("'\\''", "'")
+        self.assertEqual(mem.count("adgod_b64_pad1() {"), 0)
+        self.assertNotIn("adgod_b64_pad2() {", mem)
+        # 体积上限。
+        self.assertLess(len(self.export("trashlist")), 22100)
+        self.assertLess(len(self.export("trashrestore")), 31000)
+        self.assertLess(len(self.export("trashempty")), 32100)
+        self.assertLess(len(self.export("script", "memtrim")), 16700)
+        self.write_cfg("config.md", "回收站=0\n")
+        self.assertLess(len(self.export("script", "dex2")), 1800)
+        self.assertLess(len(self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")), 20700)
+        # 行为：回收站恢复/清空仍正常（move 库补位函数不影响恢复路径）。
+        from test_common import record as _record
+        import shutil as _shutil
+        trash_dir = self.sd / ".adgod-trash"
+        _shutil.rmtree(self.sd, ignore_errors=True)
+        self.sd.mkdir(parents=True)
+        _shutil.rmtree(self.index_dir, ignore_errors=True)
+        self.index_dir.mkdir(parents=True)
+        trash_dir.mkdir(parents=True)
+        dest = trash_dir / "r289"
+        orig = self.sd / "r289.bin"
+        dest.write_bytes(b"v")
+        (self.index_dir / "index.tsv").write_text(_record(dest, orig))
+        r = self.run_script(self.export("trashrestore"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=1|0", r.stdout)
+        self.assertTrue(orig.exists())
+
     def test_round288_batch_white_skip_lib_shared(self):
         # 第 288 轮：含 trash1 的批量脚本在前奏写一次白名单跳过库（/data/local/tmp/.adgod-wl.$$），
         # 批次内每个任务的 worker 与目录爬升共用；不含 trash1 的批次不写。

@@ -7592,3 +7592,33 @@
 ### 后续
 
 - 第 289 轮候选：`trashCoreFunctions`（15.6KB）里 `adgod_read_var`/`adgod_b64_dec` 等慢速解码可按入口裁剪；`adgod_rmdir_list` estimate 分支仍单份内嵌 RMDIR+whiteSkip（非白名单任务不受影响）；也可转向玻璃 GPU 渲染/定时后台/UI 动效/启动性能轮换换主题（Cleaner 已连续第 280~288 轮）。
+
+## 第 289 轮（2026-12-20）— 主题 Cleaner：核心库补位函数下放到移动库、包名解析按需、勾选删除去重复 pf
+
+### 调研
+
+- 逐脚本扫描函数定义/引用发现三处 284~288 轮后仍残留的通用定义（按入口裁剪不彻底）：
+  1. `adgod_b64_pad1`/`adgod_b64_pad2`（约 690B）在 `trashCoreFunctions` 里随 `base64CanonFunction()` 注入所有回收站脚本，但只被批量 Base64 编码路径调用（`trashMoveBatchBody` 的 `adgod_tb_dec` 与勾选回收站删除）；`trashlist`/`trashrestore`/`trashempty`、无移动任务的回收站脚本都零引用。
+  2. `packageParseSh()` 同时定义 `adgod_pkg_lines`（app/dex2 用）与 `adgod_pkg_index`（corpse/corpse 扫描用），各任务都多带另一份（约 220~280B）。
+  3. `deleteSelectedScript` 内嵌 `scanListScript`，而前奏已定义 `adgod_pf`（子 shell 继承函数），`ensureSizeProbe()` 又完整内嵌一份定义（约 200B/脚本）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `base64CanonFunction()` 拆为 `base64CanonOnlyFunction()` + `base64PadFunction()`（组合输出与原串字节一致）；`trashCoreFunctions()` 改用 `base64CanonOnlyFunction()`，`trashMoveFunctions()` 开头拼 `base64PadFunction()`（移动 worker 与勾选回收站删除都经广告源库拿到）。
+  - `packageParseSh()` 拆为 `packageLinesSh()` / `packageIndexSh()` 并删除无调用方的 `packageParseSh()`；`appCacheScript`/`dex2Script` 用 `packageLinesSh()`，`corpseScan`/`scanListScript` corpse 分支用 `packageIndexSh()`。
+  - `scanListScript(..., boolean ensureProbe)`：公开入口传 `true`，`deleteSelectedScript` 传 `false`（前奏已有 `adgod_pf`）。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round289_trim_pad_and_pkg_helpers_and_duplicate_pf`：app/dex2 只带 `adgod_pkg_lines`、corpse 只带 `adgod_pkg_index`；两种回收站配置下 delete 脚本 `adgod_pf() {` 只 1 份；trashlist/trashrestore/trashempty 无 `adgod_b64_pad1/2` 定义但保留 `adgod_b64_canon`；回收站=1 的 trash1 仍从 move 库拿到补位函数、memtrim 不带；体积上限（trashlist<22.1K、trashrestore<31K、trashempty<32.1K、memtrim<16.7K、dex2<1.8K、delete<20.7K）；动态验证回收站恢复仍正常。
+  - 适配：`tools/test_common.py`（canon 抽取补 `base64PadFunction`/`base64CanonOnlyFunction`）、`test_core_logic.py::test_round196`（scanListScript 新签名、deleteSelected 调 `scanListScript(c, id, cfgCache, false)`）、`test_code_quality.py`（`packageParseSh` 改为断言 `packageLinesSh`/`packageIndexSh` 各 3 处）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 199、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 288 轮→本轮）：trashlist 22,691→22,002、trashrestore 31,588→30,899、trashempty 32,704→32,015、memtrim（回收站1）17,167→16,558、dex2（回收站1）18,493→17,580、dex2（回收站0）1,976→1,752、delete apkclean 回收站0 20,764→20,566 / 回收站1 37,461→37,263；app/corpse 各 -220~280B。
+- 209 份导出脚本（trashlist/trashrestore/trashempty + 两种回收站配置 × 34 任务 × script/estimate/scanlist + delete）经 `sh -n` 全部通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 290 轮候选：`trashCoreFunctions` 里 `adgod_line_count`/`displayShFunction` 在无 consume/移动的回收站任务（f2fs/sjk/dex2/emptydir/guilei…）仍零引用可再按入口裁剪；`adgod_read_var`/`adgod_b64_dec` 等慢速路径可评估按入口拆；或轮换到玻璃 GPU 渲染/定时后台/启动性能主题（Cleaner 已连续第 280~289 轮 10 轮）。
