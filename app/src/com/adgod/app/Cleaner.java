@@ -1990,8 +1990,9 @@ public final class Cleaner {
     /** a 是否以 b + "/" 为前缀，避免 b + "/" 的中间字符串分配。 */
     private static boolean startsWithSlashBoundary(String a, String b) {
         if (a == null || b == null) return false;
+        int alen = a.length();
         int blen = b.length();
-        if (a.length() <= blen || blen == 0) return false;
+        if (alen == 0 || blen == 0 || alen <= blen) return false;
         if (a.charAt(0) != b.charAt(0)) return false;
         if (a.charAt(blen) != '/') return false;
         return a.startsWith(b);
@@ -2586,7 +2587,7 @@ public final class Cleaner {
     /** 拒绝空段、. / .. 与回收站路径段，不切分整条路径。 */
     /** 单遍扫描路径段，避免 indexOf 重复扫描。 */
     private static boolean hasUnsafeSelectionSegment(String path) {
-        if (path == null) return true;
+        if (path == null || path.length() == 0) return true;
         int len = path.length();
         int segStart = 1;
         for (int i = 1; i <= len; i++) {
