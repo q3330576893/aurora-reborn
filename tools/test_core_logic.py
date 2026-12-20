@@ -3051,6 +3051,36 @@ class CoreLogicTest(unittest.TestCase):
             self.assertIn('exec 6>> "$T/hashed.$k" || exit 1;', script)
             self.assertNotIn('sort "$T/hashed"', script)
 
+    def test_round297_android_data_deadline_checked_per_batch_and_every_64_dirs(self):
+        # 第 297 轮：Android/data 缓存枚举循环不再每个目录取一次 date。
+        #  - androidDataCacheBatches：预算检查移到每 16 目录一批的 find 前与最后一批 find 前；
+        #  - thumbClean：每 64 个应用目录检查一次，find 前再查一次。
+        batch_check = ('if [ "$#" -ge 16 ]; then if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; '
+                       'then adgod_expired=1; adgod_ad_stop=1; break; fi; adgod_timeout 10 find')
+        old_per_dir = ('|| continue; if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; '
+                       'then adgod_expired=1; adgod_ad_stop=1; break; fi; set --')
+        for task in ("scan", "empty", "logfiles"):
+            script = self.java("script", task)
+            self.assertIn(batch_check, script, task)
+            self.assertNotIn(old_per_dir, script, task)
+            self.assertIn('if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else adgod_timeout 10 find', script, task)
+        # 每 16 目录一批：循环体内只在批次边界前查 date，收集目录的 `set --` 后紧跟批次判断。
+        scan = self.java("script", "scan")
+        self.assertIn('set -- "$@" "$adgod_ac"; if [ "$#" -ge 16 ]; then if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then '
+                      'adgod_expired=1; adgod_ad_stop=1; break; fi; adgod_timeout 10 find', scan)
+        self.assertEqual(scan.count('if [ "$adgod_ad_stop" != 1 ] && [ "$#" -gt 0 ]; then if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; '
+                                  'then adgod_expired=1; else adgod_timeout 10 find'), 1, scan)
+        self.assertNotIn('continue; if [ "$(date +%s)"', scan)
+        thumb = self.java("script", "thumbclean")
+        self.assertIn('adgod_img_n=$((adgod_img_n+1)); if [ $((adgod_img_n % 64)) -eq 0 ]', thumb)
+        self.assertNotIn('|| continue; if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; adgod_img_stop=1; break; fi; ', thumb)
+        self.assertIn('if [ "$adgod_img_stop" != 1 ] && [ "$#" -gt 0 ] && [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; elif', thumb)
+        # 动态：预算已用完时 scan 不跑任何 find，直接返回部分结果提示。
+        result = self.run_script(self.sandbox("ADGOD_DEADLINE=1; export ADGOD_DEADLINE; " + scan))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", result.stdout)
+        self.assertIn("STAT=0|0", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

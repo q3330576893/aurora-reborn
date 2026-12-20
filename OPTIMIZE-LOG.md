@@ -7790,3 +7790,25 @@
 ### 后续
 
 - 第 297 轮候选：`androidDataCacheBatches` / `thumbClean` 的 Android/data 枚举循环里每个缓存目录都 `$(date +%s)` 一次（外进程），可改为每个 16 目录批次 / 每轮 find 前检查一次，语义等价（两次 find 之间只有 shell 内建操作）；或 `storageScan` TOP30 循环每项一个 awk + base64 进程，可考虑合并；或轮换主题 D/G/B。
+
+## 第 297 轮（2026-12-20）— 主题 G/A：Android/data 缓存枚举的预算检查由每目录一次 date 改为每批/每 64 目录一次
+
+### 调研
+
+- grep `date +%s` 发现两类循环内的外进程：`androidDataCacheBatches` 在 `for adgod_ac ...` 内对每个存在的缓存目录（每个应用最多 cache/code_cache/files/cache 三个）调一次 `date +%s`，`thumbClean` 在 `for adgod_ad` 内对每个 Android/data 一级应用目录调一次 `date +%s`（数百个应用就是数百次 fork+exec toybox date；Android 上每次外进程约 5~10ms）。
+- 两次 find 之间循环体只有 `[ -d ]`/`case`/`set --` 等 shell 内建操作（微秒级），预算判定的粒度从“每目录”降到“每批 find 前”（androidDataCacheBatches 每 16 目录一批）与“每 64 目录 + find 前”（thumbClean）对实际截止时间没有可感知差异。
+- 成熟做法（xargs/find 批处理、GNU parallel 的调度粒度）：时间/资源检查按“工作单元（批）”而不是按“枚举项”做，检查次数与真正耗时的外进程数同阶。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `androidDataCacheBatches`：抽出 `expiredSh`（批次边界用，含 `break`），循环体内去掉 `set --` 前的每目录 date；改为 `set -- "$@" "$adgod_ac"; if [ "$#" -ge 16 ]; then <预算检查> adgod_timeout 10 find ...`；最后一批 find 前同样检查一次（`... then adgod_expired=1; else adgod_timeout 10 find ...`）。因调用脚本都由 `deadlineInit` 导出 `ADGOD_DEADLINE`，去掉多余的 `${ADGOD_DEADLINE:-}` 空值保护（旧写法两处共 72B），scan 脚本体积回到 7,045B（第 286 轮上限 7100）。
+  - `thumbClean`：`adgod_img_n` 计数，每 64 个应用目录检查一次；循环后 find 前再检查一次（`adgod_img_stop` 语义保留，预算耗尽时不跑 find 并置 `adgod_expired=1`）。
+- 测试：`tools/test_core_logic.py` 新增 `test_round297_android_data_deadline_checked_per_batch_and_every_64_dirs`：对 scan/empty/logfiles 断言批次边界检查形式、旧的每目录检查已移除、最后一批的 else 分支检查；thumbclean 断言 64 目录计数与 find 前检查；动态跑一次 `ADGOD_DEADLINE=1` 的 scan，确认不跑任何 find、输出部分结果提示与 `STAT=0|0`。
+- 外进程：`androidDataCacheBatches` 从每缓存目录 1 次 date 降到每 16 目录 1 次（+最后一批 1 次）；`thumbClean` 从每应用目录 1 次降到每 64 目录 1 次 + 1 次。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 200、core_logic 65、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 298 轮候选：`trashConsumeCore` 慢速回退循环里与快路径重复的 v2 行选择/`marks` 判定可合并（第 291 轮后续清单遗留）；`corpseScan` 报告循环对每个疑似目录调 `adgod_deadline_hit`（内含 date 外进程，可每 32 条检查一次）；或轮换主题 E/D/F。

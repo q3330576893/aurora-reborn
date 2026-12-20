@@ -1790,16 +1790,23 @@ public final class Cleaner {
      * 只枚举 Android/data 一级应用目录下的 cache / code_cache / files/cache，每 16 个根一批有界 find，
      * 避免全盘遍历 Android/data；可注入 afterFind 做增量处理，设置了 ADGOD_DEADLINE 时在线检查预算。
      */
+    /**
+     * Android/data 一级应用目录下的 cache/code_cache/files/cache 按 16 个一批 find。
+     * 第 297 轮：预算检查从“每个缓存目录一次 `date +%s`”改为“每批 find 前一次”
+     * （两次 find 之间只有 shell 内建操作，耗时在微秒级），外部 date 进程从每目录降到每批
+     * （至多 1/16）；两批之间若超时，剩余目录只会停在未扫描状态，输出与旧实现一致。
+     */
     private static String androidDataCacheBatches(String findTail, String redirect, String afterFind) {
+        String expiredSh = "if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_ad_stop=1; break; fi; ";
         return "set --; adgod_ad_stop=0; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
             + "[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; "
             + "for adgod_ac in \"$adgod_ad/cache\" \"$adgod_ad/code_cache\" \"$adgod_ad/files/cache\"; do "
             + "[ -d \"$adgod_ac\" ] && [ ! -L \"$adgod_ac\" ] || continue; "
-            + "if [ \"${ADGOD_DEADLINE:-}\" != \"\" ] && [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_ad_stop=1; break; fi; "
             + "set -- \"$@\" \"$adgod_ac\"; "
-            + "if [ \"$#\" -ge 16 ]; then adgod_timeout 10 find \"$@\" " + findTail + " " + redirect + "; " + afterFind + "set --; fi; "
+            + "if [ \"$#\" -ge 16 ]; then " + expiredSh + "adgod_timeout 10 find \"$@\" " + findTail + " " + redirect + "; " + afterFind + "set --; fi; "
             + "done; [ \"$adgod_ad_stop\" = 1 ] && break; done; "
-            + "if [ \"$adgod_ad_stop\" != 1 ] && [ \"$#\" -gt 0 ]; then adgod_timeout 10 find \"$@\" " + findTail + " " + redirect + "; " + afterFind + "fi; ";
+            + "if [ \"$adgod_ad_stop\" != 1 ] && [ \"$#\" -gt 0 ]; then "
+            + "if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; else adgod_timeout 10 find \"$@\" " + findTail + " " + redirect + "; " + afterFind + "fi; fi; ";
     }
 
     private static String scanScript() {
@@ -2575,12 +2582,14 @@ public final class Cleaner {
             + "adgod_timeout 10 find '" + SD + "/.thumbnails' '" + SD + "/DCIM/.thumbnails' "
             + "'" + SD + "/Pictures/.thumbnails' -mindepth 1 -maxdepth 8 -type f -print0 2>/dev/null >> \"$L\"; "
             // 不再遍历整棵 Android/data：逐个一级应用目录检查已知 image_manager_disk_cache 位置。
-            + "set --; adgod_img_stop=0; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
+            // 第 297 轮：枚举循环每 64 个应用目录才取一次时间（原每目录一次 date 外进程），
+            // 循环内只有内建测试；实际耗时在随后的 find（已由 adgod_timeout 15 限时）。
+            + "set --; adgod_img_stop=0; adgod_img_n=0; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
             + "[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; "
-            + "if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_img_stop=1; break; fi; "
+            + "adgod_img_n=$((adgod_img_n+1)); if [ $((adgod_img_n % 64)) -eq 0 ] && [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_img_stop=1; break; fi; "
             + "for adgod_ic in \"$adgod_ad/image_manager_disk_cache\" \"$adgod_ad/cache/image_manager_disk_cache\" \"$adgod_ad/code_cache/image_manager_disk_cache\" \"$adgod_ad/files/cache/image_manager_disk_cache\" \"$adgod_ad/files/image_manager_disk_cache\"; do "
             + "[ -d \"$adgod_ic\" ] && [ ! -L \"$adgod_ic\" ] || continue; set -- \"$@\" \"$adgod_ic\"; done; done; "
-            + "if [ \"$#\" -gt 0 ]; then adgod_timeout 15 find \"$@\" -maxdepth 0 -exec sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 8 find \"$@\" -type f -print0 2>/dev/null; else find \"$@\" -type f -print0 2>/dev/null; fi' sh {} + >> \"$L\" 2>/dev/null; fi; "
+            + "if [ \"$adgod_img_stop\" != 1 ] && [ \"$#\" -gt 0 ] && [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; elif [ \"$adgod_img_stop\" != 1 ] && [ \"$#\" -gt 0 ]; then adgod_timeout 15 find \"$@\" -maxdepth 0 -exec sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 8 find \"$@\" -type f -print0 2>/dev/null; else find \"$@\" -type f -print0 2>/dev/null; fi' sh {} + >> \"$L\" 2>/dev/null; fi; "
             + "adgod_rm_list \"$L\" \"$R\"; " + tailFiles();
     }
 
