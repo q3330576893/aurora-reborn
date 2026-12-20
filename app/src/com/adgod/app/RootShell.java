@@ -233,6 +233,7 @@ public final class RootShell {
         Result r = execRaw("id -u", 6000L);
         if (!r.ok() || r.truncated) return false;
         String s = r.out.trim();
+        if (s.length() == 0) return false;
         int nl = s.lastIndexOf('\n');
         if (nl >= 0) s = s.substring(nl + 1).trim();
         return "0".equals(s);
