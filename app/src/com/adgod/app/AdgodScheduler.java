@@ -212,7 +212,7 @@ public final class AdgodScheduler {
     /** 一次遍历解析整份配置；同名键保留首次出现，与 configValue 的逐键扫描口径一致。 */
     static Map<String, String> configValues(String text) {
         Map<String, String> values = new HashMap<>();
-        if (text == null) return values;
+        if (text == null || text.length() == 0) return values;
         int len = text.length();
         int start = 0;
         while (start <= len) {
@@ -232,7 +232,7 @@ public final class AdgodScheduler {
     }
 
     static String configValue(String text, String key) {
-        if (text == null) return "";
+        if (text == null || text.length() == 0) return "";
         int len = text.length();
         int start = 0;
         while (start <= len) {
