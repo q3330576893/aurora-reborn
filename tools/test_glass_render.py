@@ -732,6 +732,12 @@ def test_recomposition_modifier_factories_remembered():
     assert "Modifier.matchParentSize().then(baseShadowModifier)" in tabs
     assert "Modifier.matchParentSize().then(labelsSurfaceModifier)" in tabs
     assert ".then(baseGlassModifier)" in tabs
+    # Round 294: the two foreground-lens drawPlainBackdrop chains are remembered too.
+    assert "val lensBackdropModifier = remember(" in tabs
+    assert "val labelBackdropModifier = remember(" in tabs
+    assert "Modifier.matchParentSize().then(lensBackdropModifier)" in tabs
+    assert "Modifier.matchParentSize().then(labelBackdropModifier)" in tabs
+    assert tabs.count("Modifier.drawPlainBackdrop(") == 2
     assert tabs.count(".then(panelLayerModifier)") == 2
     # The borrowed lens draw modifier reuses the remembered lens frame instead of a new chain.
     assert "Box(lensShadowModifier)" in tabs

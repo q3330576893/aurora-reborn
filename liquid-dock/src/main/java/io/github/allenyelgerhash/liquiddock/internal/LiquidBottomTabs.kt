@@ -574,31 +574,43 @@ internal fun LiquidBottomTabs(
             }
             // Opaque backdrop replaces the raw glyphs inside the clip. Only the second pass
             // puts glyphs back inside the lens, including during the spring handoff.
-            if (lensMounted) {
+            // 第 294 轮：前景透镜的两个 drawPlainBackdrop 也改为 remembered Modifier，挂载/重组时
+            // 不再重建 effects/shape lambda，effects 内的透镜参数仍每帧从 animation.frame 计算。
+            val lensBd = lensBackdrop
+            val labelBd = recordedLabels
+            if (lensMounted && lensBd != null && labelBd != null) {
+                val lensBackdropModifier = remember(
+                    lensBd, baseHeightPx, bodyWidth, animation, geometry, dimensions, isLtr,
+                ) {
+                    Modifier.drawPlainBackdrop(
+                        backdrop = lensBd,
+                        shape = { DockLensShape },
+                        effects = {
+                            val baseCenter = Offset(
+                                bodyWidth * 0.5f + panelX() - (lensLeftPx() + lensWidthPx() * 0.5f), 0f)
+                            val baseHalf = Offset(bodyWidth * sx() * 0.5f, baseHeightPx * sy() * 0.5f)
+                            dockLens(mix(), baseHeightPx, baseCenter, baseHalf)
+                        },
+                    )
+                }
+                val labelBackdropModifier = remember(
+                    labelBd, baseHeightPx, bodyWidth, tabWidth, tabsCount,
+                    animation, geometry, dimensions, isLtr, direction,
+                ) {
+                    Modifier.drawPlainBackdrop(
+                        backdrop = labelBd,
+                        shape = { DockLensShape },
+                        effects = {
+                            val step = direction * tabWidth * sx()
+                            val slotOrigin = bodyWidth * 0.5f + panelX() -
+                                (lensLeftPx() + lensWidthPx() * 0.5f) - step * (tabsCount - 1) * 0.5f
+                            dockLabelLens(mix(), baseHeightPx, slotOrigin, step, tabsCount)
+                        },
+                    )
+                }
                 Box(lensFrameModifier) {
-                    fun lensCenter() = lensLeftPx() + lensWidthPx() * 0.5f
-                    val basePosition = {
-                        Offset(bodyWidth * 0.5f + panelX() - lensCenter(), 0f)
-                    }
-                    val baseSize = { Offset(bodyWidth * sx() * 0.5f, baseHeightPx * sy() * 0.5f) }
-                    Box(
-                        Modifier.matchParentSize().drawPlainBackdrop(
-                            backdrop = lensBackdrop,
-                            shape = { DockLensShape },
-                            effects = { dockLens(mix(), baseHeightPx, basePosition(), baseSize()) },
-                        ),
-                    )
-                    Box(
-                        Modifier.matchParentSize().drawPlainBackdrop(
-                            backdrop = recordedLabels,
-                            shape = { DockLensShape },
-                            effects = {
-                                val step = direction * tabWidth * sx()
-                                val slotOrigin = basePosition().x - step * (tabsCount - 1) * 0.5f
-                                dockLabelLens(mix(), baseHeightPx, slotOrigin, step, tabsCount)
-                            },
-                        ),
-                    )
+                    Box(Modifier.matchParentSize().then(lensBackdropModifier))
+                    Box(Modifier.matchParentSize().then(labelBackdropModifier))
                 }
             }
         }

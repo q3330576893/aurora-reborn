@@ -7721,3 +7721,21 @@
 ### 后续
 
 - 第 294 轮候选：`adgod_parent_safe` 的 realpath 4 槽缓存在核心库被所有入口携带，但 trashmove/list 之外仍有可裁剪空间；或把 `adgod_b64_fill`/`adgod_decode_path` 等核心函数按入口进一步拆分；或轮换到启动性能/后台电池主题（如 `ScheduleReceiver` 通知格式化器复用、`AdgodScheduler.onAlarm` 复用 configValues Map 避免重复扫描）。
+
+## 第 294 轮（2026-12-20）— 主题 B：前景透镜两个 drawPlainBackdrop 改为 remembered Modifier
+
+### 调研
+
+- 第 292 轮后续：`LiquidBottomTabs` 中 `if (lensMounted)` 内的前景透镜底座/标签两个 `Modifier.drawPlainBackdrop`（各带 `shape` 与 `effects` lambda，内部还有 `lensCenter`/`basePosition`/`baseSize` 三个局部闭包）仍在每次挂载/重组时重建；依赖的 animation、geometry、dimensions、lensBackdrop、recordedLabels 都是稳定对象。
+- 查看本地参考仓库 `research-repo-wb/android-liquid-glass/backdrop/src/commonMain/kotlin/com/kyant/backdrop/DrawBackdropModifier.kt`：`drawPlainBackdrop` 接收的 `shape`/`effects` 是普通 lambda，没有任何内部缓存；每次调用还会构造 `ShapeProvider` 和 `DrawBackdropElement`。因此在 Compose 侧 remember 整个 Modifier 能避免元素/闭包重建，effects 仍每帧读取 `animation.frame`。
+
+### 改动
+
+- `liquid-dock/.../internal/LiquidBottomTabs.kt`：在 `if (lensMounted && lensBd != null && labelBd != null)` 内新增 `lensBackdropModifier` 与 `labelBackdropModifier` 两个 `remember(...)` 工厂（键覆盖 backdrop、高度、宽度、tab 宽度/数量、animation、geometry、dimensions、isLtr、direction），把原两个 `drawPlainBackdrop` 与 `basePosition`/`baseSize`/`lensCenter` 闭包收进工厂；effects 内公式与原实现一致。
+- 测试：`tools/test_glass_render.py::test_recomposition_modifier_factories_remembered` 补充断言两个透镜 backdrop 工厂存在、树中使用 remembered modifier、`Modifier.drawPlainBackdrop(` 仍为 2 处。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 200、core_logic 62、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收（Kotlin 改动仅静态与现有测试校验）；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 295 轮候选：轮换回 Cleaner/后台/启动主题——`AdgodScheduler.onAlarm` 仍创建新 Calendar 与重复扫描 config（可复用 `configValues` 与 `Calendar.getInstance()` 局部复用）；`MainActivity` 的 `openLogPaths`/`LogAnnotationCache` 可避免整段重建；或为 `storageScan` TOP30 的单次 awk 输出做安全批量化（保留路径编码/转义）。
