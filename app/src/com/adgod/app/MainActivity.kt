@@ -1180,6 +1180,7 @@ class AppState(private val activity: ComponentActivity) {
         private const val LOG_KEEP_BYTES = 1_000_000
 
         fun parseKeyValue(line: String): Pair<String, String>? {
+            if (line.isEmpty()) return null
             val ascii = line.indexOf('=')
             val full = line.indexOf('＝')
             val idx = when {
@@ -1194,6 +1195,7 @@ class AppState(private val activity: ComponentActivity) {
         }
 
         fun valueOf(cfg: String, key: String): String {
+            if (cfg.isEmpty() || key.isEmpty()) return ""
             for (line in cfg.lines()) {
                 val t = line.trim()
                 if (t.isEmpty() || t.startsWith("#")) continue

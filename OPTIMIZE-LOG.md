@@ -9126,3 +9126,23 @@
 - `tools/test_trash_legacy_warnings.py` 13 tests OK。
 - `tools/test_glass_render.py` ALL PASS。
 - `tools/test_module_installer.py` OK。
+
+## 第 451 轮（2026-12-20）— 主题 E：MainActivity valueOf/parseKeyValue 空串快速返回
+
+### 改动
+
+- `MainActivity.valueOf`：cfg 或 key 为空时直接返回空串。
+- `MainActivity.parseKeyValue`：空行直接返回 null。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
