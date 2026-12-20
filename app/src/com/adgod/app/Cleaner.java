@@ -1824,7 +1824,7 @@ public final class Cleaner {
         if (text == null) return lines;
         // 单遍扫描：拆行与去掉 CR 合并，避免 substring + replace 的整串扫描与中间字符串。
         int len = text.length();
-        StringBuilder cur = new StringBuilder();
+        StringBuilder cur = new StringBuilder(len > 64 ? 64 : len);
         for (int i = 0; i <= len; i++) {
             char c = (i < len) ? text.charAt(i) : '\n';
             if (c == '\n') {
@@ -1910,7 +1910,7 @@ public final class Cleaner {
     private static String normalizeWhitePath(String path) {
         if (path == null || path.length() == 0 || path.charAt(0) != '/') return null;
         int len = path.length();
-        StringBuilder sb = new StringBuilder();
+        StringBuilder sb = new StringBuilder(len);
         int i = 0;
         while (i < len) {
             while (i < len && path.charAt(i) == '/') i++;
