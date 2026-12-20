@@ -1252,6 +1252,7 @@ public final class Cleaner {
     }
 
     private static int firstWildcard(String s) {
+        if (s == null) return -1;
         int len = s.length();
         for (int i = 0; i < len; i++) {
             char c = s.charAt(i);
@@ -1840,6 +1841,7 @@ public final class Cleaner {
 
     /** 截取并 trim 子串，避免先 substring 再 trim 的中间字符串。 */
     private static String trimSubstring(String s, int start, int end) {
+        if (s == null) return "";
         if (start >= end) return "";
         if (start == 0 && end == s.length() && s.length() > 0
                 && s.charAt(0) > ' ' && s.charAt(s.length() - 1) > ' ') return s;
@@ -1852,6 +1854,7 @@ public final class Cleaner {
 
     /** 比较等号前键名，避免 substring/trim 分配。 */
     private static boolean trimmedKeyEquals(String line, int eq, String key) {
+        if (line == null || key == null) return false;
         int start = 0;
         while (start < eq && line.charAt(start) <= ' ') start++;
         int end = eq;
@@ -1965,7 +1968,7 @@ public final class Cleaner {
         if (plen == 0) return false;
         for (int i = 0; i < lower.length; i++) {
             String x = lower[i];
-            if (x.isEmpty()) continue;
+            if (x == null || x.isEmpty()) continue;
             int xlen = x.length();
             if (plen < xlen) continue;
             if (xlen == plen) {
@@ -1994,6 +1997,7 @@ public final class Cleaner {
     }
 
     private static boolean hasUnsafePathComponents(String s) {
+        if (s == null) return true;
         int len = s.length();
         int segStart = 0;
         for (int i = 0; i <= len; i++) {
@@ -2078,6 +2082,7 @@ public final class Cleaner {
 
     private static String escape(String s) {
         // 单遍扫描，避免 String.replace 的整串扫描与中间字符串。
+        if (s == null) return "";
         int idx = s.indexOf("'");
         if (idx < 0) return s;
         StringBuilder sb = new StringBuilder(s.length() + 8);
@@ -2565,6 +2570,7 @@ public final class Cleaner {
     /** 拒绝空段、. / .. 与回收站路径段，不切分整条路径。 */
     /** 单遍扫描路径段，避免 indexOf 重复扫描。 */
     private static boolean hasUnsafeSelectionSegment(String path) {
+        if (path == null) return true;
         int len = path.length();
         int segStart = 1;
         for (int i = 1; i <= len; i++) {

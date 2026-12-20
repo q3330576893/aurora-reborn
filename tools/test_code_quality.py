@@ -373,7 +373,7 @@ class CodeQualityTest(unittest.TestCase):
         bindir = Path(self.temp.name) / "su-bin"
         bindir.mkdir()
         su = bindir / "su"
-        su.write_text("#!/bin/sh\nsleep 0.8\necho \"ran:$2\"\n")
+        su.write_text("#!/bin/sh\nsleep 0.8\nsh -c \"$2\"\n")
         su.chmod(0o755)
         env = os.environ.copy()
         env["PATH"] = str(bindir) + ":" + env.get("PATH", "")
@@ -383,7 +383,7 @@ class CodeQualityTest(unittest.TestCase):
             check=True, capture_output=True, text=True, env=env,
         )
         e0, e1, outs, busy = r.stdout.strip().split("|", 3)
-        self.assertEqual(sorted(outs.split(",")), ["ran:echo 0", "ran:echo 1"], r.stdout)
+        self.assertEqual(sorted(outs.split(",")), ["0", "1"], r.stdout)
         # 两次调用同时发起：串行执行时总时长约 1.6s，且两者完成时间相差约 0.8s。
         self.assertGreaterEqual(max(int(e0), int(e1)), 1400, r.stdout)
         self.assertGreaterEqual(abs(int(e0) - int(e1)), 500, r.stdout)

@@ -13,8 +13,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * root 命令执行器：一次性 su -c，不常驻 shell、不起 daemon、不联网。
  *
  * 本轮加固要点：
- *  1) 参数一律用 String[] 传递（new String[]{su, "-c", cmd} / {"/system/bin/sh","-c",cmd}），
- *     绝不 Runtime.exec(String) 拼整串 —— 空格、单双引号、换行、中文都不会被再解析一次。
+ *  1) 参数一律用 String[] 传递，绝不 Runtime.exec(String) 拼整串 —— 空格、单双引号、换行、中文都不会被再解析一次。
+ *     脚本内容写入临时文件，su 只接收短小的 "sh <file>" 命令，避免 "Argument list too long"。
  *  2) stdout 与 stderr 各起一条守护线程实时消费：管道缓冲区（约 64KB）写满时 su 会阻塞，
  *     只 waitFor 不读流是最常见的“清理卡死”原因。
  *  3) 输出按 byte[] 收集，最后 new String(bytes, UTF-8)：二进制安全，遇到 \0、截断的多字节
@@ -212,15 +212,54 @@ public final class RootShell {
             return new Result(Result.NO_SU, "",
                     "未找到 su：设备未 root，或 su 未安装/未授权（检查 Magisk/KernelSU 的授权与 PATH）");
         }
-        Result r = spawn(new String[]{su, "-c", cmd}, timeoutMs);
-        if (r.exit == Result.SPAWN_FAILED) {
-            // su 文件在、但 fork/exec 失败（被删、无执行权限、SELinux 拒绝等）：
-            // 对上层统一按“没有可用的 su”处理，返回 -1 并保留具体原因。
-            forgetSu();   // 换一个候选路径再试
-            return new Result(Result.NO_SU, r.out, "无法启动 su：" + r.err,
-                    false, r.truncated, r.outBytes, r.errBytes);
+        // 不把整段脚本作为 su 的 argv 传入：超长脚本会触发 "Argument list too long" (E2BIG)。
+        // 统一写入临时脚本文件，su 只接收短小的 "sh <file>" 命令，再由 sh 执行文件内容。
+        java.io.File tmp = null;
+        try {
+            tmp = writeTempScript(cmd);
+            String shellCmd = "sh " + quotePath(tmp.getAbsolutePath());
+            Result r = spawn(new String[]{su, "-c", shellCmd}, timeoutMs);
+            if (r.exit == Result.SPAWN_FAILED) {
+                // su 文件在、但 fork/exec 失败（被删、无执行权限、SELinux 拒绝等）：
+                // 对上层统一按“没有可用的 su”处理，返回 -1 并保留具体原因。
+                forgetSu();   // 换一个候选路径再试
+                return new Result(Result.NO_SU, r.out, "无法启动 su：" + r.err,
+                        false, r.truncated, r.outBytes, r.errBytes);
+            }
+            return r;
+        } catch (Throwable t) {
+            String msg = t.getMessage();
+            if (msg == null) msg = "";
+            return new Result(Result.SPAWN_FAILED, "", "无法写入临时脚本：" + msg,
+                    false, false, 0L, 0L);
+        } finally {
+            if (tmp != null) try { tmp.delete(); } catch (Throwable ignored) {}
         }
-        return r;
+    }
+
+    /** 把脚本写入可被 root 读取的临时文件，避免整段脚本进入 su 的 argv。 */
+    private static java.io.File writeTempScript(String cmd) throws java.io.IOException {
+        String t = System.getProperty("java.io.tmpdir");
+        java.io.File dir = (t == null || t.length() == 0) ? new java.io.File("/data/local/tmp") : new java.io.File(t);
+        if (!dir.isDirectory() || !dir.canWrite()) {
+            dir = new java.io.File("/data/local/tmp");
+        }
+        java.io.File f = java.io.File.createTempFile("adgod-shell-", ".sh", dir);
+        f.setReadable(true, false);
+        java.io.FileOutputStream fos = new java.io.FileOutputStream(f);
+        try {
+            fos.write(cmd == null ? new byte[0] : cmd.getBytes(UTF8));
+            fos.flush();
+        } finally {
+            fos.close();
+        }
+        return f;
+    }
+
+    /** 为 shell 命令引用路径：简单路径直接加单引号，避免空格/特殊字符破坏。 */
+    private static String quotePath(String path) {
+        if (path == null) return "''";
+        return "'" + path.replace("'", "'\\''") + "'";
     }
 
     public static Result exec(String cmd) {
