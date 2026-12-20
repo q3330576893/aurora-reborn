@@ -2587,8 +2587,8 @@ public final class Cleaner {
         if (slash <= 0 || rel.length() < slash + 6 || !isPackageLike(rel, slash)) return false;
         int tailStart = slash + 1;
         int tailLen = rel.length() - tailStart;
-        return (tailLen == 5 && rel.regionMatches(tailStart, "cache", 0, 5))
-                || (tailLen == 10 && rel.regionMatches(tailStart, "code_cache", 0, 10));
+        return (tailLen == 5 && rel.charAt(tailStart) == 'c' && rel.regionMatches(tailStart, "cache", 0, 5))
+                || (tailLen == 10 && rel.charAt(tailStart) == 'c' && rel.regionMatches(tailStart, "code_cache", 0, 10));
     }
 
     /** path 必须严格位于 root 之下（分隔符为 '/'）；避免每候选拼接 root + "/"。 */
