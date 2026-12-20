@@ -9087,3 +9087,22 @@
 - `tools/test_trash_legacy_warnings.py` 13 tests OK。
 - `tools/test_glass_render.py` ALL PASS。
 - `tools/test_module_installer.py` OK。
+
+## 第 449 轮（2026-12-20）— 主题 E：hasUnsafePathComponents 空串视为不安全
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：空串与 null 一样返回 true（调用方均在更早阶段拦截空串，语义保持不变）。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。

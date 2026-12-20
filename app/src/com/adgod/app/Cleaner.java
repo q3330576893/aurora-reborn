@@ -2007,9 +2007,8 @@ public final class Cleaner {
     }
 
     private static boolean hasUnsafePathComponents(String s) {
-        if (s == null) return true;
+        if (s == null || s.length() == 0) return true;
         int len = s.length();
-        if (len == 0) return false;
         int segStart = 0;
         for (int i = 0; i <= len; i++) {
             if (i < len) {
