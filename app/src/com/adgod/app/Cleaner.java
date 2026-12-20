@@ -2437,7 +2437,10 @@ public final class Cleaner {
             + "adgod_line_count \"$T/szs\"; adgod_ns=$ADGOD_LINE_COUNT; fi; "
             + "[ \"$adgod_ns\" = \"$adgod_nf\" ] && adgod_sz_ok=1; fi; "
             + "if [ \"$adgod_sz_ok\" = 1 ]; then exec 5< \"$T/szs\"; else exec 5< /dev/null; fi; "
-            + "while IFS= read -r d; do [ -n \"$d\" ] || continue; if adgod_deadline_hit; then break; fi; pkg=${d##*/}; "
+            // 第 298 轮：批量 stat/du 可用时循环体无外进程，预算检查改为每 32 条一次（首条即查）；
+            // 任一快路径失败回退逐目录命令时仍每条都查，不拉长可能单条 10 秒的耗时。
+            + "adgod_dh_n=0; while IFS= read -r d; do [ -n \"$d\" ] || continue; adgod_dh_n=$((adgod_dh_n+1)); "
+            + "if [ \"$adgod_sz_ok$adgod_mt_ok\" = 11 ] && [ $((adgod_dh_n % 32)) -ne 1 ]; then :; elif adgod_deadline_hit; then break; fi; pkg=${d##*/}; "
             + "size_label='大小未知（不可读、命令失败或超时）'; "
             + "adgod_kb=''; if [ \"$adgod_sz_ok\" = 1 ]; then IFS= read -r adgod_kb <&5 || adgod_kb='?'; adgod_kb=${adgod_kb%%[!0-9]*}; "
             + "else adgod_u=$(timeout 10 du -sk \"$d\" 2>/dev/null); adgod_kb=${adgod_u%%[!0-9]*}; fi; "

@@ -6685,5 +6685,26 @@ class CleanupPerfTest(CleanerSandboxTest):
         if self.restricted.exists():
             self.assertEqual([q.name for q in self.restricted.glob(".adgod-tl.*")], [])
 
+    def test_round298_corpse_report_throttles_deadline_checks(self):
+        # 第 298 轮：批量 stat/du 可用时报告循环每 32 条才取一次时间，不再每条 date 外进程。
+        data = self.sd / "Android" / "data"
+        for i in range(40):
+            d = data / f"com.stale.n{i}"
+            d.mkdir(parents=True)
+            (d / "p").write_bytes(b"x")
+        bindir, log = self.wrappers("date")
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'package:com.keep.app\\n'\n")
+        pm.chmod(0o755)
+        script = self.export("script", "corpse")
+        self.assertIn('adgod_dh_n=$((adgod_dh_n+1)); if [ "$adgod_sz_ok$adgod_mt_ok" = 11 ] && [ $((adgod_dh_n % 32)) -ne 1 ]', script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("疑似残留 40 处", result.stdout)
+        dates = [l for l in log.read_text().splitlines() if l.startswith("date +%s")]
+        # 预算起始 1 次 + 循环第 1/33 条各 1 次（共 2 次），40 条远少于逐条一次。
+        self.assertLessEqual(len(dates), 4, dates)
+        self.assertGreaterEqual(len(dates), 3, dates)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -7812,3 +7812,23 @@
 ### 后续
 
 - 第 298 轮候选：`trashConsumeCore` 慢速回退循环里与快路径重复的 v2 行选择/`marks` 判定可合并（第 291 轮后续清单遗留）；`corpseScan` 报告循环对每个疑似目录调 `adgod_deadline_hit`（内含 date 外进程，可每 32 条检查一次）；或轮换主题 E/D/F。
+
+## 第 298 轮（2026-12-20）— 主题 G/A：corpse 报告循环的预算检查每 32 条一次（快路径无外进程时）
+
+### 调研
+
+- 第 297 轮后续清单：`corpseScan` 报告循环对每个疑似残留目录调 `adgod_deadline_hit`，其内部是 `date +%s`（外进程）。批量 `stat`/`du`（第 102/145 轮）已把循环体变成纯内建操作（`read -r <&4`/`<&5` + `printf`），此时每目录一次 date 完全没必要：数百个疑似目录就是数百次 fork+exec。
+- 但该循环在快路径失败时会回退逐目录 `timeout 10 du -sk` / `stat -c %y`（每条可达数秒），因此不能无条件降频。
+- 做法：只有 `$adgod_sz_ok$adgod_mt_ok = 11`（两条批量路径都可用）时按 32 条一次检查（首条立即查）；任一快路径不可用则保持每条都查——与成熟批处理“按工作单元节流检查”一致，不放大最坏延迟。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `corpseScan` 报告循环：
+  - 新增计数器 `adgod_dh_n=0;`，循环内 `adgod_dh_n=$((adgod_dh_n+1)); if [ "$adgod_sz_ok$adgod_mt_ok" = 11 ] && [ $((adgod_dh_n % 32)) -ne 1 ]; then :; elif adgod_deadline_hit; then break; fi;` 取代原 `if adgod_deadline_hit; then break; fi;`。
+- 测试：`tools/test_cleanup_perf.py` 新增 `test_round298_corpse_report_throttles_deadline_checks`：40 个疑似残留目录 + date 包装器计数，断言脚本含节流条件、报告 40 处，且 `date +%s` 调用 ≤4 次（预算起始 1 次 + 循环第 1/33 条各 1 次），远少于逐条 41 次。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 201（含本轮新增）、core_logic 65、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 299 轮候选：`dupScan` 与 `scanListScript("dupscan")` 的 sha 校验 worker 体、分组 awk 头仍是两处几乎相同的 Java 字符串，可抽出一份 Java 源帮助方法避免漂移（纯 E 主题）；或轮换主题 B/D/F（玻璃、UI、启动/体积）。
