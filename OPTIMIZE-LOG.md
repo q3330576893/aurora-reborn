@@ -8379,3 +8379,14 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 406 轮（2026-12-20）— 主题 E：pathUnderRoot 首字符快速拒绝
+
+### 改动
+
+- `Cleaner.pathUnderRoot`：在 `startsWith` 前先比较首字符，避免对首字符不匹配的候选做前缀扫描；空 root 直接拒绝；语义保持不变。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。

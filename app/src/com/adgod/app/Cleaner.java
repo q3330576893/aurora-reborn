@@ -2632,7 +2632,8 @@ public final class Cleaner {
     private static boolean pathUnderRoot(String path, String root) {
         if (path == null || root == null) return false;
         int rootLen = root.length();
-        if (path.length() <= rootLen) return false;
+        if (path.length() <= rootLen || rootLen == 0) return false;
+        if (path.charAt(0) != root.charAt(0)) return false;
         if (!(path.charAt(root.length()) == '/')) return false;
         return path.startsWith(root);
     }
