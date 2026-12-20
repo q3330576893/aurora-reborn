@@ -1283,20 +1283,10 @@ public final class Cleaner {
                 String b = items[j];
                 boolean bg = hasWc[j];
                 if (ag && bg) return true;
-                if (ag) {
-                    boolean ok = true;
-                    for (int c = 0; c < aprefix.length(); c++) {
-                        if (b.length() <= c || b.charAt(c) != aprefix.charAt(c)) { ok = false; break; }
-                    }
-                    if (ok) return true;
-                }
+                if (ag && b.startsWith(aprefix)) return true;
                 if (bg) {
                     String pfx = prefix[j];
-                    boolean ok = true;
-                    for (int c = 0; c < pfx.length(); c++) {
-                        if (a.length() <= c || a.charAt(c) != pfx.charAt(c)) { ok = false; break; }
-                    }
-                    if (ok) return true;
+                    if (a.startsWith(pfx)) return true;
                 }
                 if (!ag && (pathUnderRoot(a, b) || pathUnderRoot(b, a))) return true;
             }
