@@ -170,8 +170,9 @@ public final class AdgodScheduler {
     }
 
     private static long nextTrigger(String hhmm, Calendar cal, long now) {
-        if (hhmm == null) return -1;
+        if (hhmm == null || hhmm.length() == 0) return -1;
         String trimmed = hhmm.trim();
+        if (trimmed.length() == 0) return -1;
         int colon = trimmed.indexOf(':');
         int len = trimmed.length();
         if (colon < 1 || colon > 2 || len != colon + 3) return -1;

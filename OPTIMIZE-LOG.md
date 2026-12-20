@@ -8873,3 +8873,14 @@
 - `tools/test_trash_legacy_warnings.py` 13 tests OK。
 - `tools/test_glass_render.py` ALL PASS。
 - `tools/test_module_installer.py` OK。
+
+## 第 438 轮（2026-12-20）— 主题 E：AdgodScheduler.nextTrigger 空输入快速返回
+
+### 改动
+
+- `AdgodScheduler.nextTrigger`：输入为 null 或空串时直接返回 -1，跳过 trim 与后续解析；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
