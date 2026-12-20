@@ -8318,3 +8318,29 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - 其余 `tools/*.py` 串行全过。
 - `git diff --check` 通过。
+
+## 第 401 轮（2026-12-20）— 主题 C：补完 su stdin 迁移与参数长度回归
+
+### 改动
+
+- `RootShell`：完成 su 脚本经 stdin 管道写入（argv 恒定 `{su}`），移除临时脚本文件路径；`isRoot`/`quote`/`describe` 简化。
+- `Cleaner.isPackageLike`：首字符查表快速拒绝。
+- `tools/test_code_quality.py`：并发 su 桩改为校验 argv 为空并从 stdin 读脚本；新增 `SuArgLengthRegressionTest`（禁止 `-c` 传脚本）。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- 其余 `tools/*.py` 串行全过。
+
+## 第 402 轮（2026-12-20）— 主题 E：移除已保证非空路径的冗余长度检查
+
+### 改动
+
+- `Cleaner.safeGlobPath`/`safeJunkPath`/`safeRulePath`/`selectionRoot`：此前已校验长度，去掉 `length() > 0 &&` 冗余判断；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。

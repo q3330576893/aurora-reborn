@@ -2026,7 +2026,7 @@ public final class Cleaner {
 
     private static boolean safeGlobPath(String p) {
         if (p == null || p.length() == 0 || p.charAt(0) != '/' || !isDataLocalTmpPath(p)) return false;
-        if ((p.length() > 0 && p.charAt(p.length() - 1) == '/') || hasUnsafePathComponents(p)) return false;
+        if (p.charAt(p.length() - 1) == '/' || hasUnsafePathComponents(p)) return false;
         int len = p.length();
         for (int i = 0; i < len; i++) {
             char c = p.charAt(i);
@@ -2042,7 +2042,7 @@ public final class Cleaner {
             s = trimSubstring(s, 0, s.length());
         if (s.length() < 2) return false;
         if (s.charAt(0) != '/') return false;
-        if (s.length() > 0 && s.charAt(s.length() - 1) == '/') return false;
+        if (s.charAt(s.length() - 1) == '/') return false;
         if (hasUnsafePathComponents(s)) return false;
         if (s.equals("/") || s.equals("/data") || s.equals("/system") || s.equals("/vendor")
                 || s.equals("/storage") || s.equals("/storage/emulated") || s.equals(SD) || s.equals("/sdcard")) return false;
@@ -2066,7 +2066,7 @@ public final class Cleaner {
             s = trimSubstring(s, 0, s.length());
         if (s.length() < 2) return false;
         if (s.charAt(0) != '/') return false;
-        if (s.length() > 0 && s.charAt(s.length() - 1) == '/') return false;
+        if (s.charAt(s.length() - 1) == '/') return false;
         if (hasUnsafePathComponents(s)) return false;
         if (s.equals(SD) || s.equals("/") || s.equals("/sdcard")) return false;
         return pathUnderRoot(s, SD);
@@ -2640,7 +2640,7 @@ public final class Cleaner {
     private static String selectionRoot(String id, String path) {
         if (!isSelectable(id) || path == null || path.length() == 0 || path.charAt(0) != '/'
                                 || path.contains("\u0000") || path.contains("//")
-                                || (path.length() > 0 && path.charAt(path.length() - 1) == '/')
+                                || path.charAt(path.length() - 1) == '/'
                 || hasUnsafeSelectionSegment(path)) return null;
         if ("apkclean".equals(id)) {
             return pathUnderRoot(path, SD + "/Download") ? SD + "/Download" : null;
