@@ -1937,6 +1937,7 @@ public final class Cleaner {
     }
 
     private static boolean isWhite(List<String> white, String path) {
+        if (white == null || white.isEmpty() || path == null) return false;
         String p = path.toLowerCase(java.util.Locale.US);
         int plen = p.length();
         for (String w : white) {
@@ -1955,6 +1956,7 @@ public final class Cleaner {
 
     /** 已预计算小写白名单与带 "/" 前缀的版本，候选只需 lowercase 一次。 */
     private static boolean isWhitePrepared(String[] lower, String[] prefix, String path) {
+        if (lower == null || lower.length == 0 || path == null) return false;
         String p = path.toLowerCase(java.util.Locale.US);
         int plen = p.length();
         for (int i = 0; i < lower.length; i++) {
