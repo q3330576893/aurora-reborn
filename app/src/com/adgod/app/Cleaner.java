@@ -1847,7 +1847,7 @@ public final class Cleaner {
 
     /** 截取并 trim 子串，避免先 substring 再 trim 的中间字符串。 */
     private static String trimSubstring(String s, int start, int end) {
-        if (s == null) return "";
+        if (s == null || s.length() == 0) return "";
         if (start >= end) return "";
         if (start == 0 && end == s.length() && s.length() > 0
                 && s.charAt(0) > ' ' && s.charAt(s.length() - 1) > ' ') return s;
