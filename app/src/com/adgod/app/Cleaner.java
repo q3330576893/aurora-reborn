@@ -2419,16 +2419,28 @@ public final class Cleaner {
             + "END{printf \"STAT=%d|%d\\n\", n, b}'; rm -rf \"$T\"";
     }
 
+    /**
+     * 第 303 轮：逐项 du 回退 worker 单一模板 —— 回收站永久删除（du -sb，无效归 0）与
+     * 残留报告（timeout 10 du -sk，无效/失败输出 '?'）只差 du 命令、变量名与失败口径。
+     */
+    private static String duSizeWorkerSh(String duExpr, String var, boolean unknown) {
+        String parse = var + "=${adgod_u%%[!0-9]*}; ";
+        if (unknown) {
+            return "for adgod_dd in \"$@\"; do adgod_u=$(" + duExpr + " \"$adgod_dd\" 2>/dev/null) || { printf '%s\\n' '?'; continue; }; "
+                + parse + "case \"$" + var + "\" in ''|*[!0-9]*) printf '%s\\n' '?';; *) printf '%s\\n' \"$" + var + "\";; esac; done; ";
+        }
+        return "for adgod_dd in \"$@\"; do adgod_u=$(" + duExpr + " \"$adgod_dd\" 2>/dev/null); "
+            + parse + "case \"$" + var + "\" in ''|*[!0-9]*) " + var + "=0;; esac; printf '%s\\n' \"$" + var + "\"; done; ";
+    }
+
     /** 回收站永久删除大小回退：总量行数不对齐时逐项 du -sb，每项固定输出一行数字（失败为 0）。 */
     private static String purgeSizeWorker() {
-        return "for adgod_dd in \"$@\"; do adgod_u=$(du -sb \"$adgod_dd\" 2>/dev/null); adgod_sz=${adgod_u%%[!0-9]*}; "
-            + "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; printf '%s\\n' \"$adgod_sz\"; done; ";
+        return duSizeWorkerSh("du -sb", "adgod_sz", false);
     }
 
     /** 残留报告大小回退：总量行数不对齐时逐项 timeout 10 du -sk，每项输出一行，'?' 表未知。 */
     private static String corpseSizeWorker() {
-        return "for adgod_dd in \"$@\"; do adgod_u=$(timeout 10 du -sk \"$adgod_dd\" 2>/dev/null) || { printf '%s\\n' '?'; continue; }; "
-            + "adgod_kb=${adgod_u%%[!0-9]*}; case \"$adgod_kb\" in ''|*[!0-9]*) printf '%s\\n' '?';; *) printf '%s\\n' \"$adgod_kb\";; esac; done; ";
+        return duSizeWorkerSh("timeout 10 du -sk", "adgod_kb", true);
     }
 
     /** 包名缺席只能作为疑似残留证据；包管理器查询失败时停止推断。 */
@@ -3591,8 +3603,8 @@ public final class Cleaner {
         // 总行数与记录数对齐才按序消费，否则回退逐项 du 补齐；输出顺序与逐项口径不变。
         // 大索引（>=64 条）走批处理快路径：一次 base64 -d 解码全部 V2 字段，按 256 项
         // 一批交给 shell worker 校验 pair_safe 与存在性；非 V2/非法行或任一校验失败回退旧逐条循环。
-        String worker = "for adgod_dd in \"$@\"; do adgod_u=$(du -sb \"$adgod_dd\" 2>/dev/null); adgod_sz=${adgod_u%%[!0-9]*}; "
-            + "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; printf '%s\\n' \"$adgod_sz\"; done; ";
+        // 第 303 轮：与回收站永久删除回退共用同一 du 回退 worker 模板。
+        String worker = purgeSizeWorker();
         return lineCountSh() + trashCoreFunctions(false, false, true)
             + "adgod_lock_index || exit 1; "
             + "adgod_tl=\"$ADGOD_INDEX_DIR/.work.$$.tl\"; "

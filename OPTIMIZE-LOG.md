@@ -7927,3 +7927,30 @@
 ### 后续
 
 - 第 303 轮候选：`purgeSizeWorker`/`corpseSizeWorker` 的 du 循环骨架；`trashConsumeCore` 慢速回退与快路径的 v2 选择判定；或轮换主题 B（玻璃渲染）/ D（UI）/ F（体积启动）/ G（后台电池）。
+
+## 第 303 轮（2026-12-20）— 主题 E：回收站永久删除 / 残留报告 du 逐项回退 worker 收敛为单一 Java 源模板
+
+### 调研
+
+- 工单接续项（第 302 轮日志的候选）：`purgeSizeWorker`（回收站永久删除回退，`du -sb`，无效归 0）与 `corpseSizeWorker`（残留报告回退，`timeout 10 du -sk`，失败/无效输出 `?`）的 shell 循环骨架逐字相同，只差 du 命令、结果变量名和无效值口径；`adgod_trash_purge_list` 里的大索引批量快路径又内联了第三份 `du -sb` 循环。
+- 与第 299/300/302 轮一致的单一源原则：一处循环骨架只保留一份 Java 生成源，差异用参数表达。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `duSizeWorkerSh(String duExpr, String var, boolean unknown)`：参数化 du 命令、结果变量名和失败口径（`unknown=false` → 无效归 0 并打印数字；`unknown=true` → du 非零退出或无效输出打印 `?`）。
+  - `purgeSizeWorker()` → `duSizeWorkerSh("du -sb", "adgod_sz", false)`；`corpseSizeWorker()` → `duSizeWorkerSh("timeout 10 du -sk", "adgod_kb", true)`。
+  - `adgod_trash_purge_list` 批量快路径的 `worker` 由内联字符串改为 `purgeSizeWorker()`。
+- 测试/工具：
+  - `tools/test_core_logic.py` 新增 `test_round303_du_size_workers_single_template`（`duSizeWorkerSh(` 定义+调用 3 处、源内 du 循环 `for adgod_dd in "$@"; do adgod_u=$(` 仅 2 处、两处调用参数断言、corpse 生成脚本中 `?` 兜底仍在）。
+  - `tools/test_common.py::trash_shell_helper` 抽取方法清单加入 `duSizeWorkerSh(String, String, boolean)`（测试用 TrashShell 需要编译它）。
+- 生成脚本：`purgeSizeWorker` / `corpseSizeWorker` 输出与第 302 轮逐字符一致（纯 Java 源去重，无行为/体积变化）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（`/home/hatch/workspace/jdk17/bin` 加入 PATH）：cleanup_perf 201、core_logic 71、code_quality 8（含 SuArgLengthRegressionTest）、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 304 轮候选：`trashConsumeCore` 慢速回退与快路径的 v2 选择判定；或 `trashListPreAwkScript` 与消费侧 canon 段去重；或轮换主题 A（清理引擎性能，如批量而非逐项 spawn）/ B（玻璃渲染）/ D（UI）/ F（体积启动）/ G（后台电池）。

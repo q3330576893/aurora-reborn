@@ -3186,6 +3186,20 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(scan.count("stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "), 1, scan)
         self.assertIn("adgod_pf=\"$ADGOD_RM_TMP/rm.$$\"; adgod_mf=\"$ADGOD_RM_TMP/meta.$$\"; adgod_n=$#; adgod_bok=0; adgod_idx=0; stat -c %s", scan)
 
+    def test_round303_du_size_workers_single_template(self):
+        # 第 303 轮（纯 Java 源去重，生成脚本文本与第 302 轮逐字节一致）：
+        # purgeSizeWorker / corpseSizeWorker 共用 duSizeWorkerSh，只传 du 命令、变量名与失败口径。
+        src = CLEANER.read_text(encoding="utf-8")
+        self.assertEqual(src.count("duSizeWorkerSh("), 3, src.count("duSizeWorkerSh("))
+        self.assertEqual(src.count(r'for adgod_dd in \"$@\"; do adgod_u=$('), 2)
+        self.assertIn('duSizeWorkerSh("du -sb", "adgod_sz", false)', src)
+        self.assertIn('duSizeWorkerSh("timeout 10 du -sk", "adgod_kb", true)', src)
+        # 生成脚本里的回退 worker 仍保留各自的无效值处理。
+        corpse = self.java("script", "corpse")
+        snippet = "adgod_kb=${adgod_u%%[!0-9]*}; case \"$adgod_kb\" in ''|*[!0-9]*) printf '%s\\n' '?';;"
+        # worker 体经 q() 单引号转义后内嵌在 sh -c 参数里。
+        self.assertIn(snippet.replace("'", "'\\''"), corpse)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

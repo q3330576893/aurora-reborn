@@ -217,8 +217,12 @@ def trash_shell_helper(include_move: bool = True) -> str:
         r"    private static String base64DecodeFunction\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
+    # 第 303 轮：purgeSizeWorker/corpseSizeWorker 共用 duSizeWorkerSh 模板。
     purge = re.search(
         r"    private static String purgeSizeWorker\(\) \{\n.*?^    \}",
+        source, re.M | re.S,
+    ).group() + "\n" + re.search(
+        r"    private static String duSizeWorkerSh\(String duExpr, String var, boolean unknown\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
     restore_worker = re.search(
