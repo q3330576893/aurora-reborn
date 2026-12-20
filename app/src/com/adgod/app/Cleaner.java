@@ -2106,6 +2106,7 @@ public final class Cleaner {
     }
 
     private static String q(String s) {
+        if (s == null) return "''";
         return "'" + escape(s) + "'";
     }
 
