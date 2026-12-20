@@ -7853,3 +7853,24 @@
 ### 后续
 
 - 第 300 轮候选：扫描生成脚本里“定义了但本任务从不引用”的前奏函数（第 277~285 轮做过一轮裁剪，可复查剩余）；或 `storageScan` TOP30 格式化/转义的每项 awk 进程；或轮换主题 B/D/G/F。
+
+## 第 300 轮（2026-12-20）— 主题 E：cachetop / corpse 勾选候选的 du 批处理 worker 骨架收敛为单一 Java 源
+
+### 调研
+
+- 对 `Cleaner.java` 做“单处引用”静态扫描（生成脚本里的 `adgod_*` 函数定义、私有 Java 方法全部有引用或仅被测试反射引用），确认前几轮裁剪后已无未使用前奏函数。
+- 逐段比对勾选候选批处理 worker：`cacheTopBatchBody` 与 `corpseBatchBody` 的 du 批处理骨架逐字相同（`adgod_tmp/adgod_n/adgod_dup` 初始化、`adgod_b64_batch_open`、一次 `du -sk "$@"` 写临时文件、内建 `read` 数行、`case` 数字校验、行数=参数数判定、按行 `while ... adgod_b64_batch_next`、对齐失败时逐目录回退 `du -sk`、收尾 `adgod_b64_batch_close` + `rm -f`），只有每行的处理语句不同（缓存排行要阈值过滤+编码输出，残留要把 KB 转字节+`adgod_emit_item`）。两份 15 行 Java 拼接只差中间两行，修改回退/对齐逻辑要同步两处。
+- 与第 293/299 轮相同的思路：把共享 shell 骨架收到一个生成方法，参数化差异行。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `duBatchBodySh(String batchLine, String fallbackLine)`，承载 du 批处理骨架，两处 per-line 段作为参数传入。
+  - `cacheTopBatchBody()` / `corpseBatchBody()` 改为各只提供快路径行与回退行两段文本，调用 `duBatchBodySh`；生成的脚本与改前逐字一致。
+- 测试：`tools/test_core_logic.py` 新增 `test_round300_cachetop_and_corpse_du_batch_bodies_single_source`：Java 源里 `duBatchBodySh(` 3 处（1 定义 + 2 调用）、`adgod_tmp/du.$$` 只剩 1 处；生成的两份 scanlist 脚本各含一份骨架与对应的快/回退 per-line 段（按 `q()` 单引号转义后断言）。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 201、core_logic 67、code_quality 8（含 SuArgLengthRegressionTest 2 项）、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 301 轮候选：继续做 Java 源近重复段收敛（如 `purgeSizeWorker`/`corpseSizeWorker`、`trashListPreAwkScript` 与消费侧 canon 段）；或回到性能主题——`storageScan` TOP30 格式化/转义的每项 awk 改为批量；或轮换主题 B/D/F/G。

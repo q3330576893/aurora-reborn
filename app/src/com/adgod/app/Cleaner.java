@@ -3025,7 +3025,12 @@ public final class Cleaner {
     }
 
     /** cachetop 勾选候选：每批 32 个 cache 目录一次 du -sk，行数与参数数一致才按位置消费，否则逐目录回退。 */
-    private static String cacheTopBatchBody() {
+    /**
+     * 第 300 轮：勾选候选 du 批处理 worker 骨架（cachetop / corpse 共用）—— 一批目录一次
+     * du -sk，输出行数与参数个数对齐才按位消费，否则逐目录回退；每行交给 perLine（含快/回退
+     * 两种变体）处理。没有目录时跳过 du，收尾关闭批编码并删临时文件。
+     */
+    private static String duBatchBodySh(String batchLine, String fallbackLine) {
         return "adgod_tmp=$1; shift; adgod_n=$#; adgod_dup=\"$adgod_tmp/du.$$\"; adgod_ok=0; "
             + "adgod_b64_batch_open \"$adgod_tmp\" \"$@\"; "
             + "if [ \"$adgod_n\" -gt 0 ]; then du -sk \"$@\" > \"$adgod_dup\" 2>/dev/null; "
@@ -3034,32 +3039,31 @@ public final class Cleaner {
             + "[ \"$adgod_lines\" = \"$adgod_n\" ] && adgod_ok=1; fi; "
             + "if [ \"$adgod_ok\" = 1 ]; then "
             + "while IFS= read -r adgod_line; do f=$1; shift; adgod_b64_batch_next \"$f\"; "
-            + "sz=${adgod_line%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
-            + "[ \"$sz\" -gt 1024 ] || continue; adgod_path_b64 \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
-            + "printf '%s\\t%s\\n' \"$((sz*1024))\" \"$e\"; done < \"$adgod_dup\"; "
+            + batchLine
+            + "done < \"$adgod_dup\"; "
             + "else for f in \"$@\"; do adgod_b64_batch_next \"$f\"; usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; "
-            + "case \"$sz\" in ''|*[!0-9]*) continue;; esac; [ \"$sz\" -gt 1024 ] || continue; "
-            + "adgod_path_b64 \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
-            + "printf '%s\\t%s\\n' \"$((sz*1024))\" \"$e\"; done; fi; "
+            + fallbackLine
+            + "done; fi; "
             + "adgod_b64_batch_close; rm -f \"$adgod_dup\" 2>/dev/null; ";
+    }
+
+    private static String cacheTopBatchBody() {
+        return duBatchBodySh(
+            "sz=${adgod_line%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; "
+                + "[ \"$sz\" -gt 1024 ] || continue; adgod_path_b64 \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
+                + "printf '%s\\t%s\\n' \"$((sz*1024))\" \"$e\"; ",
+            "case \"$sz\" in ''|*[!0-9]*) continue;; esac; [ \"$sz\" -gt 1024 ] || continue; "
+                + "adgod_path_b64 \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
+                + "printf '%s\\t%s\\n' \"$((sz*1024))\" \"$e\"; ");
     }
 
     /** corpse 勾选候选：每批 32 个残留目录一次 du -sk，行数逐项对齐失败则逐目录回退（失败目录仍报 0）。 */
     private static String corpseBatchBody() {
-        return "adgod_tmp=$1; shift; adgod_n=$#; adgod_dup=\"$adgod_tmp/du.$$\"; adgod_ok=0; "
-            + "adgod_b64_batch_open \"$adgod_tmp\" \"$@\"; "
-            + "if [ \"$adgod_n\" -gt 0 ]; then du -sk \"$@\" > \"$adgod_dup\" 2>/dev/null; "
-            + "adgod_lines=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_lines=$((adgod_lines+1)); done < \"$adgod_dup\"; "
-            + "case \"$adgod_lines\" in ''|*[!0-9]*) adgod_lines=0;; esac; "
-            + "[ \"$adgod_lines\" = \"$adgod_n\" ] && adgod_ok=1; fi; "
-            + "if [ \"$adgod_ok\" = 1 ]; then "
-            + "while IFS= read -r adgod_line; do f=$1; shift; adgod_b64_batch_next \"$f\"; "
-            + "sz=${adgod_line%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
-            + "adgod_emit_item \"$sz\" \"$f\" || exit 1; done < \"$adgod_dup\"; "
-            + "else for f in \"$@\"; do adgod_b64_batch_next \"$f\"; usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; "
-            + "case \"$sz\" in ''|*[!0-9]*) sz=0;; *) sz=$((sz*1024));; esac; "
-            + "adgod_emit_item \"$sz\" \"$f\" || exit 1; done; fi; "
-            + "adgod_b64_batch_close; rm -f \"$adgod_dup\" 2>/dev/null; ";
+        return duBatchBodySh(
+            "sz=${adgod_line%%[!0-9]*}; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; sz=$((sz*1024)); "
+                + "adgod_emit_item \"$sz\" \"$f\" || exit 1; ",
+            "case \"$sz\" in ''|*[!0-9]*) sz=0;; *) sz=$((sz*1024));; esac; "
+                + "adgod_emit_item \"$sz\" \"$f\" || exit 1; ");
     }
 
     /** 返回完整、无歧义的当前候选；不做任何文件处理。 */
