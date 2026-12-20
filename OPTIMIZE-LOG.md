@@ -8042,3 +8042,15 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 353 轮（2026-12-19）— 主题 E：isAndroidDataCacheRoot 使用 regionMatches
+
+### 改动
+
+- `Cleaner.isAndroidDataCacheRoot`：缓存目录名判定改用 `regionMatches`。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
