@@ -2025,7 +2025,7 @@ public final class Cleaner {
     }
 
     private static boolean safeGlobPath(String p) {
-        if (p == null || !isDataLocalTmpPath(p)) return false;
+        if (p == null || p.length() == 0 || p.charAt(0) != '/' || !isDataLocalTmpPath(p)) return false;
         if ((p.length() > 0 && p.charAt(p.length() - 1) == '/') || hasUnsafePathComponents(p)) return false;
         int len = p.length();
         for (int i = 0; i < len; i++) {
@@ -2041,6 +2041,7 @@ public final class Cleaner {
         if (s.length() > 0 && (s.charAt(0) <= ' ' || s.charAt(s.length() - 1) <= ' '))
             s = trimSubstring(s, 0, s.length());
         if (s.length() < 2) return false;
+        if (s.charAt(0) != '/') return false;
         if (s.length() > 0 && s.charAt(s.length() - 1) == '/') return false;
         if (hasUnsafePathComponents(s)) return false;
         if (s.equals("/") || s.equals("/data") || s.equals("/system") || s.equals("/vendor")
@@ -2064,6 +2065,7 @@ public final class Cleaner {
         if (s.length() > 0 && (s.charAt(0) <= ' ' || s.charAt(s.length() - 1) <= ' '))
             s = trimSubstring(s, 0, s.length());
         if (s.length() < 2) return false;
+        if (s.charAt(0) != '/') return false;
         if (s.length() > 0 && s.charAt(s.length() - 1) == '/') return false;
         if (hasUnsafePathComponents(s)) return false;
         if (s.equals(SD) || s.equals("/") || s.equals("/sdcard")) return false;
