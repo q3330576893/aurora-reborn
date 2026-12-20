@@ -8007,3 +8007,15 @@
 
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 350 轮（2026-12-19）— 主题 E：isSelectable 使用静态集合
+
+### 改动
+
+- `Cleaner.isSelectable`：改为静态 `HashSet` 包含判定，避免链式 `equals`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_code_quality.py` 8 tests OK。
+- `git diff --check` 通过。
