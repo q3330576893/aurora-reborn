@@ -2008,10 +2008,10 @@ public final class Cleaner {
     }
 
     private static boolean hasUnsafePathComponents(String s) {
-        if (s.indexOf("//") >= 0) return true;
         int len = s.length();
         int segStart = 0;
         for (int i = 0; i <= len; i++) {
+            if (i > 0 && i < len && s.charAt(i) == '/' && s.charAt(i - 1) == '/') return true;
             if (i == len || s.charAt(i) == '/') {
                 int segLen = i - segStart;
                 if (segLen == 1 && s.charAt(segStart) == '.') return true;

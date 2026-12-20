@@ -8248,3 +8248,17 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - 其余 `tools/*.py` 串行全过。
 - `git diff --check` 通过。
+
+## 第 369 轮（2026-12-20）— 主题 E：不安全路径组件检测单遍扫描
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：把独立的 `//` 检测合并进同一遍历循环，避免二次字符串扫描；检测语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
