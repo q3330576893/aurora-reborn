@@ -1944,6 +1944,7 @@ public final class Cleaner {
             if (w == null || w.isEmpty()) continue;
             String x = w.toLowerCase(java.util.Locale.US);
             int xlen = x.length();
+            if (plen < xlen) continue;
             if (xlen == plen) {
                 if (p.equals(x)) return true;
             } else if (xlen > 0 && x.charAt(xlen - 1) == '/') {
