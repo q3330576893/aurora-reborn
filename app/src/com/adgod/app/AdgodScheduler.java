@@ -55,6 +55,7 @@ public final class AdgodScheduler {
      * 不用 assets 默认值（定时任务=0）静默取消用户排程。
      */
     public static synchronized int rescheduleAll(Context c) {
+        if (c == null) return -1;
         String cfg;
         try {
             cfg = RootEnv.readForTask(c, "config.md");
