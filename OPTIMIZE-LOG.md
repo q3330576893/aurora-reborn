@@ -8400,3 +8400,13 @@
 ### 验证
 
 - `tools/test_core_logic.py` 60 tests OK。
+
+## 第 408 轮（2026-12-20）— 主题 E：isAndroidDataCacheRoot 首字符快速拒绝
+
+### 改动
+
+- `Cleaner.isAndroidDataCacheRoot`：空/非斜杠路径直接拒绝，避免对过短/非法路径做前缀扫描；语义保持不变。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
