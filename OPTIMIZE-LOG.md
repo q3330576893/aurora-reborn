@@ -7476,3 +7476,35 @@
 ### 后续
 
 - 第 285 轮候选：`回收站=1` 下恢复/清空脚本携带完整 `trashCoreFunctions` + `trashConsumeFunction` + 恢复/删除 worker，仍是最大单份（empty ~30KB）；`trashCoreFunctions` 里只被恢复/清空用的 worker 脚本可再按入口裁；`batch` 仍共享单前奏但每任务体重复 `adgod_pf` 等；或转向玻璃 GPU 渲染/定时后台/UI 动效轮换（已连续第 280~284 轮 Cleaner，可考虑换主题）。
+
+## 第 285 轮（2026-12-20）— 主题 Cleaner：回收站消费函数按模式生成（恢复/清空各去约 12~13KB）
+
+### 调研
+
+- 第 284 轮后，恢复/清空/勾选回收站脚本仍内嵌完整 `adgod_consume_index`（约 29KB，加上核心库合计 44.7KB），但每次调用只用一个模式（`adgod_consume_index restore 1` / `delete 1` / `restore|delete 0`）。函数体同时携带：
+  - 恢复快路径：`batchDecodeAwkScript`（1.4KB）+ `restoreWorkerSh`（4.4KB）+ `restoreSecondPassAwkScript`（0.8KB）+ 分块/合并/提交壳 ~3KB；
+  - 删除/清空快路径：`batchDecodeAwkScript`（1.4KB）+ `deleteWorkerSh`（1.9KB）+ `deleteSecondPassAwkScript`（0.8KB）+ purge 清理 `purgeSizeWorker`/`purgeOutputAwkScript`（~0.3KB）+ 壳 ~5KB；
+  - 慢路径里的 `elif [ "$adgod_mode" = restore ] … else … fi` 两支。
+- 调用点模式都是编译期常量（MainActivity 的 恢复全部 / 清空 / 勾选恢复 / 勾选删除），可按模式生成两份互斥的最小函数体。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashConsumeFunction()` 拆成 `trashConsumeCore(boolean restore, boolean delete)` 生成器 + 两个包装：`trashConsumeFunction()`（双模式，测试/兼容用）与 `trashConsumeFunction(boolean restore)`（单模式）。
+  - `trashConsumeCore` 按标志拼接：`delete` 才输出 purge 初始化（`adgod_pw`/`exec 6/7/4`）、删除快路径（`adgod_del_fast` 预扫+二段+慢路径外层的 `if [ "$adgod_del_fast" != 1 ]` 包装）与末尾 purge 清理块；`restore` 才输出恢复快路径（`adgod_fast` 预扫、`restoreWorkerSh` 分块、`restoreSecondPassAwkScript` 与快路径内提交）；慢路径 `adgod_mode` 分支按标志生成：单模式时直接 `else <该模式体> fi`，双模式保持原 `elif … else … fi`。
+  - 新增 `trashShellFunctions(boolean restore)`；`trashRestoreScript()` 用 `trashShellFunctions(true)`、`trashEmptyScript()` 用 `trashShellFunctions(false)`、`trashSelectedScript(items, restore)` 用 `trashShellFunctions(restore)`。
+- 测试：
+  - `tools/test_common.py`：`trash_shell_helper` 的 Java 抽取改为同时带入 `trashConsumeFunction()`/`trashConsumeFunction(boolean)`/`trashConsumeCore(boolean,boolean)` 三段（帮助函数仍取双模式完整版）。
+  - `tools/test_cleanup_perf.py` 新增 `test_round285_consume_function_split_by_mode`：恢复脚本含恢复 worker/恢复二段 awk/`adgod_rp_marks`，不含删除 worker/purge/`adgod_del_fast`/`已永久删除`；清空脚本含删除 worker/purge/`adgod_purge`，不含恢复快路径/`adgod_rp_marks`/`chunkv=128`/`已恢复`；体积上限 trashrestore<32KB、trashempty<33KB；动态验证恢复两条记录后文件回到原位置且索引清空、清空脚本删除两条记录并清索引。
+  - 更新 `test_round273_trash_core_split_omits_consume_on_move_paths`：按模式分别断言恢复/删除快路径标记，体积差阈值 18KB→8KB。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 195、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 284 轮→本轮）：trashrestore 44,706→31,508（-13,198）、trashempty 44,705→32,624（-12,081）、trashSelected(restore=true) 31,849、trashSelected(restore=false) 32,965；trashlist 22,611、任务脚本/delete 脚本不变。
+- 139 份导出脚本（trashlist/trashrestore/trashempty + 两种回收站配置 × 34 任务 × script/estimate）经 `sh -n` 全部通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 286 轮候选：`trashCoreFunctions`（15.6KB）里 `adgod_read_var`/`adgod_b64_dec` 等仅恢复/列表路径用到的慢速 Base64 解码可评估按需拆分；恢复/清空脚本仍内嵌两份 `adgod_pair_safe`/`adgod_parent_safe`（worker 各自一份，合计 ~3KB）可考虑 worker 只 source 库文件；`回收站=1` 的 trash1 脚本 40.3KB 仍是最大单份（移动 worker + 规则垃圾体），可分析 trashMoveBatchBody/rmListDeleteBody 内嵌；或转向玻璃 GPU 渲染/定时后台/UI 动效轮换换主题。

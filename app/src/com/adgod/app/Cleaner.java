@@ -809,6 +809,11 @@ public final class Cleaner {
         return trashCoreFunctions() + trashConsumeFunction();
     }
 
+    /** 单模式消费函数：恢复脚本只带恢复路径，清空/删除脚本只带删除与清理路径。 */
+    private static String trashShellFunctions(boolean restore) {
+        return trashCoreFunctions() + trashConsumeFunction(restore);
+    }
+
     /**
      * 回收站核心函数库入口：脚本只内嵌一份 trashCoreFunctions 文本，先写入私有临时文件，
      * 当前 shell 与 xargs 移动 worker 都 source 该文件，避免前奏再内嵌第二份（约 20KB）。
@@ -1057,6 +1062,15 @@ public final class Cleaner {
 
     /** 回收站消费（列表恢复/删除/清空）：只被回收站弹窗脚本使用，规则垃圾移动 worker 不需要。 */
     private static String trashConsumeFunction() {
+        return trashConsumeCore(true, true);
+    }
+
+    /** 按模式裁剪的消费函数：恢复脚本只带恢复路径，清空/删除脚本只带删除与清理路径。 */
+    private static String trashConsumeFunction(boolean restore) {
+        return trashConsumeCore(restore, !restore);
+    }
+
+    private static String trashConsumeCore(boolean restore, boolean delete) {
         return "adgod_index_key() {\n"
             + "    adgod_kd=$ADGOD_PARSED_DEST_B64; adgod_ko=$ADGOD_PARSED_ORIG_B64\n"
             + "    if [ -z \"$adgod_kd\" ]; then adgod_b64_fill \"$ADGOD_PARSED_DEST\" || return 1; adgod_kd=$ADGOD_B64_RESULT; fi\n"
@@ -1069,8 +1083,8 @@ public final class Cleaner {
             + "    adgod_lock_index || { echo '回收站索引加锁失败' >&2; return 1; }\n"
             + "    adgod_next=$(mktemp \"$ADGOD_INDEX_DIR/.index.XXXXXX\") || { adgod_unlock_index; return 1; }\n"
             + "    exec 8>> \"$adgod_next\" || { rm -f \"$adgod_next\"; adgod_unlock_index; return 1; }\n"
-            + "    adgod_pw=\"$ADGOD_INDEX_DIR/.work.$$.purge\"; adgod_purge=0\n"
-            + "    if [ \"$adgod_mode\" = delete ] && : > \"$adgod_pw.d\" 2>/dev/null && : > \"$adgod_pw.r\" 2>/dev/null && : > \"$adgod_pw.m\" 2>/dev/null; then adgod_purge=1; exec 6>> \"$adgod_pw.d\"; exec 7>> \"$adgod_pw.r\"; exec 4>> \"$adgod_pw.m\"; fi\n"
+            + (delete ? "    adgod_pw=\"$ADGOD_INDEX_DIR/.work.$$.purge\"; adgod_purge=0\n"
+            + "    if [ \"$adgod_mode\" = delete ] && : > \"$adgod_pw.d\" 2>/dev/null && : > \"$adgod_pw.r\" 2>/dev/null && : > \"$adgod_pw.m\" 2>/dev/null; then adgod_purge=1; exec 6>> \"$adgod_pw.d\"; exec 7>> \"$adgod_pw.r\"; exec 4>> \"$adgod_pw.m\"; fi\n" : "")
             + "    adgod_marks=0\n"
             + "    if [ \"$adgod_all\" != 1 ] && [ \"$adgod_use_fast\" = 1 ] && [ -n \"${ADGOD_SEL_CHOSEN:-}\" ] && [ -r \"$ADGOD_SEL_CHOSEN\" ]; then\n"
             + "        adgod_marks_file=\"$ADGOD_INDEX_DIR/.work.$$.marks\"\n"
@@ -1078,9 +1092,10 @@ public final class Cleaner {
             + "            if exec 3< \"$adgod_marks_file\"; then adgod_marks=1; fi\n"
             + "        fi\n"
             + "    fi\n"
-            + "    adgod_fast=0; adgod_fast_n=0; adgod_chunks=0; adgod_self=sh;\n"
+            + (restore ? "    adgod_fast=0; adgod_fast_n=0; adgod_chunks=0;\n" : "")
+            + "    adgod_self=sh;\n"
             + "    adgod_fb64=\"$ADGOD_INDEX_DIR/.work.$$.fb64\"; adgod_fres=\"$ADGOD_INDEX_DIR/.work.$$.fres\"\n"
-            + "    adgod_rp_marks=0\n"
+            + (restore ? "    adgod_rp_marks=0\n"
             + "    if [ \"$adgod_mode\" = restore ] && [ -r \"$ADGOD_INDEX_FILE\" ] && { [ \"$adgod_all\" = 1 ] || { [ \"$adgod_use_fast\" = 1 ] && [ \"$adgod_marks\" = 1 ] && [ -n \"${adgod_marks_file:-}\" ]; }; } && : > \"$adgod_fb64\" 2>/dev/null && : > \"$adgod_fres\" 2>/dev/null; then\n"
             + "        adgod_fp_ok=1; adgod_mf=''\n"
             + "        if [ \"$adgod_all\" != 1 ]; then adgod_rp_marks=1; adgod_mf=\"$adgod_marks_file\"; fi\n"
@@ -1147,8 +1162,8 @@ public final class Cleaner {
             + "        if ! mv -f \"$adgod_next\" \"$ADGOD_INDEX_FILE\"; then rm -f \"$adgod_next\"; adgod_unlock_index; echo '索引提交失败，旧索引已保留' >&2; return 1; fi\n"
             + "        adgod_unlock_index\n"
             + "        echo \"处理 $n 项\"; echo \"STAT=$n|$b\"; [ \"$adgod_failure\" = 0 ]; return $?\n"
-            + "    fi\n"
-            + "    adgod_del_fast=0; adgod_fp_n=0\n"
+            + "    fi\n" : "")
+            + (delete ? "    adgod_del_fast=0; adgod_fp_n=0\n"
             + "    if [ \"$adgod_mode\" = delete ] && [ \"$adgod_purge\" = 1 ] && [ -r \"$ADGOD_INDEX_FILE\" ] && { [ \"$adgod_all\" = 1 ] || { [ \"$adgod_use_fast\" = 1 ] && [ \"$adgod_marks\" = 1 ] && [ -n \"${adgod_marks_file:-}\" ]; }; } && : > \"$adgod_fb64\" 2>/dev/null && : > \"$adgod_fres\" 2>/dev/null; then\n"
             + "        adgod_fp_ok=1; adgod_fp_marks=0; adgod_mf=''\n"
             + "        if [ \"$adgod_all\" != 1 ]; then adgod_fp_marks=1; adgod_mf=\"$adgod_marks_file\"; fi\n"
@@ -1198,8 +1213,8 @@ public final class Cleaner {
             + "        fi\n"
             + "        if [ \"$adgod_fp_marks\" = 1 ]; then exec 3<&-; adgod_marks=0; fi\n"
             + "        rm -f \"$adgod_fb64\" \"$adgod_fres\" 2>/dev/null\n"
-            + "    fi\n"
-            + "    if [ \"$adgod_del_fast\" != 1 ]; then\n"
+            + "    fi\n" : "")
+            + (delete ? "    if [ \"$adgod_del_fast\" != 1 ]; then\n" : "")
             + "    while IFS= read -r adgod_raw || [ -n \"$adgod_raw\" ]; do\n"
             + "        adgod_keep=1\n"
             + "        adgod_mark=''\n"
@@ -1233,13 +1248,13 @@ public final class Cleaner {
             + "            if [ \"$adgod_pick\" = 1 ]; then\n"
             + "                adgod_name=$orig; adgod_name=${adgod_name%%\"$ADGOD_LF\"*}; adgod_name=${adgod_name%%\"$ADGOD_CR\"*}\n"
             + "                if ! adgod_path_present \"$dest\"; then echo \"跳过（回收站对象不存在）$adgod_name\" >&2\n"
-            + "                elif [ \"$adgod_mode\" = restore ]; then\n"
-            + "                    if adgod_path_present \"$orig\"; then echo \"跳过（原位置已有文件）$adgod_name\"\n"
+            + (restore && delete ? "                elif [ \"$adgod_mode\" = restore ]; then\n" : "                else\n")
+            + (restore ? "                    if adgod_path_present \"$orig\"; then echo \"跳过（原位置已有文件）$adgod_name\"\n"
             + "                    elif adgod_parent_safe \"$orig\" && { [ -d \"${orig%/*}\" ] || { mkdir -p \"${orig%/*}\" 2>/dev/null && adgod_parent_safe \"$orig\"; }; } && mv -n \"$dest\" \"$orig\" 2>/dev/null && ! adgod_path_present \"$dest\" && adgod_path_present \"$orig\"; then\n"
             + "                        n=$((n+1)); adgod_keep=0; echo \"已恢复 $adgod_name\"\n"
-            + "                    else adgod_failure=1; echo \"恢复失败，索引已保留 $adgod_name\" >&2; fi\n"
-            + "                else\n"
-            + "                    adgod_d64=$ADGOD_PARSED_DEST_B64\n"
+            + "                    else adgod_failure=1; echo \"恢复失败，索引已保留 $adgod_name\" >&2; fi\n" : "")
+            + (restore && delete ? "                else\n" : "")
+            + (delete ? "                    adgod_d64=$ADGOD_PARSED_DEST_B64\n"
             + "                    if [ -z \"$adgod_d64\" ]; then if adgod_b64_fill \"$dest\"; then adgod_d64=$ADGOD_B64_RESULT; fi; fi\n"
             + "                    if [ \"$adgod_purge\" = 1 ] && [ -n \"$adgod_d64\" ] && printf '%s\\0' \"$dest\" >&6 2>/dev/null && printf '%s\\n' \"$adgod_raw\" >&7 2>/dev/null && printf '%s\\t%s\\n' \"$adgod_d64\" \"$adgod_name\" >&4 2>/dev/null; then\n"
             + "                        adgod_keep=0\n"
@@ -1248,7 +1263,7 @@ public final class Cleaner {
             + "                        if rm -rf \"$dest\" 2>/dev/null && ! adgod_path_present \"$dest\"; then\n"
             + "                            n=$((n+1)); b=$((b+adgod_sz)); adgod_keep=0; echo \"已永久删除 $adgod_name\"\n"
             + "                        else adgod_failure=1; echo \"删除失败，索引已保留 $adgod_name\" >&2; fi\n"
-            + "                    fi\n"
+            + "                    fi\n" : "")
             + "                fi\n"
             + "            fi\n"
             + "        fi\n"
@@ -1256,9 +1271,9 @@ public final class Cleaner {
             + "            printf '%s\\n' \"$adgod_raw\" >&8 || { rm -f \"$adgod_next\"; adgod_unlock_index; return 1; }\n"
             + "        fi\n"
             + "    done < \"$ADGOD_INDEX_FILE\"\n"
-            + "    fi\n"
+            + (delete ? "    fi\n" : "")
             + "    if [ \"$adgod_marks\" = 1 ]; then exec 3<&-; adgod_marks=0; fi\n"
-            + "    if [ \"$adgod_purge\" = 1 ]; then exec 6>&- 7>&- 4>&-; fi\n"
+            + (delete ? "    if [ \"$adgod_purge\" = 1 ]; then exec 6>&- 7>&- 4>&-; fi\n"
             + "    if [ \"$adgod_purge\" = 1 ] && [ -s \"$adgod_pw.m\" ]; then\n"
             + "        adgod_line_count \"$adgod_pw.m\"; adgod_pn=$ADGOD_LINE_COUNT\n"
             + "        xargs -0 -n 256 du -sb < \"$adgod_pw.d\" > \"$adgod_pw.s\" 2>/dev/null\n"
@@ -1311,7 +1326,7 @@ public final class Cleaner {
             + "            done\n"
             + "            exec 3<&-; exec 4<&-; exec 5<&-\n"
             + "        fi\n"
-            + "    fi\n"
+            + "    fi\n" : "")
             + "    exec 8>&-\n"
             + "    if ! mv -f \"$adgod_next\" \"$ADGOD_INDEX_FILE\"; then\n"
             + "        rm -f \"$adgod_next\"; adgod_unlock_index; echo '索引提交失败，旧索引已保留' >&2; return 1\n"
@@ -3126,12 +3141,12 @@ public final class Cleaner {
     // ------------------------------------------------- 回收站恢复 / 清空
 
     public static String trashRestoreScript() {
-        return trashShellFunctions() + "adgod_selected() { return 1; }; adgod_consume_index restore 1";
+        return trashShellFunctions(true) + "adgod_selected() { return 1; }; adgod_consume_index restore 1";
     }
 
     /** 清空也逐项消费索引，任何失败条目仍可查看及重试。 */
     public static String trashEmptyScript() {
-        return trashShellFunctions() + "adgod_selected() { return 1; }; adgod_consume_index delete 1";
+        return trashShellFunctions(false) + "adgod_selected() { return 1; }; adgod_consume_index delete 1";
     }
 
     /** 批量解码预扫描：校验规范 V2 行（及可选 marks）并写出 NUL 分隔解码输入流，末尾输出记录数。 */
@@ -3503,7 +3518,7 @@ public final class Cleaner {
 
     /** 只处理权威索引中与勾选路径对精确匹配的条目。 */
     public static String trashSelectedScript(java.util.List<String[]> items, boolean restore) {
-        StringBuilder sb = new StringBuilder(trashShellFunctions());
+        StringBuilder sb = new StringBuilder(trashShellFunctions(restore));
         sb.append("adgod_fast_select=1; ");
         StringBuilder keys = new StringBuilder();
         if (items != null) for (String[] item : items) {

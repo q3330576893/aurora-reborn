@@ -244,10 +244,16 @@ def trash_shell_helper(include_move: bool = True) -> str:
         r"    private static String trashCoreFunctions\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
-    consume = re.search(
-        r"    private static String trashConsumeFunction\(\) \{\n.*?^    \}",
-        source, re.M | re.S,
-    ).group()
+    # 第 285 轮：trashConsumeFunction 拆成两个包装 + trashConsumeCore(true,true) 生成器，
+    # 三段都要带入测试用 TrashShell（帮助函数取双模式完整版）。
+    consume = "\n".join(
+        re.search(pat, source, re.M | re.S).group()
+        for pat in (
+            r"    private static String trashConsumeFunction\(\) \{\n.*?^    \}",
+            r"    private static String trashConsumeFunction\(boolean restore\) \{\n.*?^    \}",
+            r"    private static String trashConsumeCore\(boolean restore, boolean delete\) \{\n.*?^    \}",
+        )
+    )
     move = re.search(
         r"    private static String trashMoveFunctions\(\) \{\n.*?^    \}",
         source, re.M | re.S,

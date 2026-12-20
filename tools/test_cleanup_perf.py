@@ -5476,10 +5476,19 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("adgod_selected()", tl)
         for name, script in (("trashrestore", restore), ("trashempty", empty)):
             self.assertIn(consume_mark, script, name)
-            self.assertIn(consume_body, script, name)
-        # 只含核心函数的回收站列表脚本比完整版（含 consume）短 20KB 以上。
-        self.assertLess(len(tl) + 18000, len(restore))
-        self.assertLess(len(tl) + 18000, len(empty))
+        # 第 285 轮：消费函数按模式生成——restore 只带恢复快路径，delete/empty 只带删除与清理路径。
+        restore_body = 'adgod_fast_n=$(awk -F"$ADGOD_TAB" -v mf='
+        delete_body = 'adgod_fp_n=$(awk -F"$ADGOD_TAB" -v mf='
+        self.assertIn(restore_body, restore)
+        self.assertNotIn(delete_body, restore)
+        self.assertNotIn('adgod_del_fast', restore)
+        self.assertNotIn('adgod_purge=1', restore)
+        self.assertIn(delete_body, empty)
+        self.assertNotIn(restore_body, empty)
+        self.assertNotIn('adgod_rp_marks', empty)
+        # 只含核心函数的回收站列表脚本比恢复/清空脚本短 8KB 以上。
+        self.assertLess(len(tl) + 8000, len(restore))
+        self.assertLess(len(tl) + 8000, len(empty))
 
         # 移动仍批量入索引：40 个文件全部进回收站并写出 V2 记录。
         sources = set()
@@ -6257,6 +6266,75 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(zero.exists())
         self.assertFalse(lonely.exists())
+
+    def test_round285_consume_function_split_by_mode(self):
+        # 第 285 轮：adgod_consume_index 按模式生成——恢复脚本不再内嵌删除 worker、
+        # 删除清理（purge）与删除分支；清空/删除脚本不再内嵌恢复 worker 与恢复分支。
+        from test_common import record as _record
+        restore = self.export("trashrestore")
+        empty = self.export("trashempty")
+        for name, script in (("trashrestore", restore), ("trashempty", empty)):
+            self.assertIn("adgod_consume_index() {", script, name)
+            self.assertIn("adgod_index_key() {", script, name)
+            self.assertIn("adgod_lock_index() {", script, name)
+        # 恢复专用：保留恢复 worker 与二段 awk，不带删除 worker/purge/删除文案。
+        self.assertIn('xargs -0 -n 512 "$adgod_self" -c', restore)
+        self.assertIn('adgod_fast_n=$(awk -F"$ADGOD_TAB" -v mf=', restore)
+        self.assertIn("adgod_rp_marks", restore)
+        self.assertIn("已恢复 $adgod_name", restore)
+        self.assertNotIn("已永久删除", restore)
+        self.assertNotIn("adgod_del_fast", restore)
+        self.assertNotIn("adgod_purge", restore)
+        self.assertNotIn("xargs -0 -n 256 du -sb", restore)
+        self.assertNotIn("adgod_dfile=$1", restore)
+        # 清空/删除专用：保留删除 worker 与 purge 清理，不带恢复快路径/恢复分支。
+        self.assertIn("adgod_dfile=$1", empty)
+        self.assertIn('adgod_fp_n=$(awk -F"$ADGOD_TAB" -v mf=', empty)
+        self.assertIn("adgod_purge", empty)
+        self.assertIn("xargs -0 -n 256 du -sb", empty)
+        self.assertIn("已永久删除 $adgod_name", empty)
+        self.assertNotIn("adgod_rp_marks", empty)
+        self.assertNotIn("已恢复", empty)
+        self.assertNotIn('adgod_fast_n=$(awk -F"$ADGOD_TAB" -v mf=', empty)
+        self.assertNotIn('chunkv=128', empty)
+        # 体积：恢复/清空脚本从约 44.7KB 降到 31.5/32.6KB。
+        self.assertLess(len(restore), 32000)
+        self.assertLess(len(empty), 33000)
+        # 动态：恢复脚本恢复两条记录并保留索引外的文件；清空脚本删除两条记录并清索引。
+        import shutil as _shutil
+        trash = self.sd / ".adgod-trash"
+
+        def seed():
+            _shutil.rmtree(self.sd, ignore_errors=True)
+            self.sd.mkdir(parents=True)
+            _shutil.rmtree(self.index_dir, ignore_errors=True)
+            self.index_dir.mkdir(parents=True)
+            trash.mkdir(parents=True)
+            recs = []
+            for i in range(2):
+                dest = trash / f"c285-{i}"
+                orig = self.sd / f"c285-{i}.bin"
+                dest.write_bytes(b"v")
+                recs.append(_record(dest, orig))
+            (self.index_dir / "index.tsv").write_text("".join(recs))
+            return [self.sd / f"c285-{i}.bin" for i in range(2)]
+
+        or1 = seed()
+        r = self.run_script(self.export("trashrestore"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=2|0", r.stdout)
+        for p in or1:
+            self.assertTrue(p.exists(), p)
+        self.assertEqual([l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                          if l.startswith("ADGOD_TRASH_V2\t")], [])
+        seed()
+        r2 = self.run_script(self.export("trashempty"))
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("处理 2 项", r2.stdout)
+        self.assertFalse((trash / "c285-0").exists())
+        self.assertFalse((trash / "c285-1").exists())
+        self.assertEqual([l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                          if l.startswith("ADGOD_TRASH_V2\t")], [])
 
     def test_round284_trash_lib_omits_move_functions_and_dead_helpers(self):
         # 第 284 轮：回收站函数库按实际需要裁剪——不移动文件的回收站脚本不再内嵌
