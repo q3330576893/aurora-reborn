@@ -8192,3 +8192,17 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - 其余 `tools/*.py` 串行全过。
 - `git diff --check` 通过。
+
+## 第 365 轮（2026-12-20）— 主题 E：白名单前缀匹配改为字符比较
+
+### 改动
+
+- `Cleaner.isWhite` 与 `Cleaner.isWhitePrepared`：等长比较改用 `equals`，前缀比较改用显式字符循环，避免 `startsWith` 调用开销；匹配语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。

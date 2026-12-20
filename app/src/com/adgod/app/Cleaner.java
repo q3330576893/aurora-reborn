@@ -1926,12 +1926,21 @@ public final class Cleaner {
             String x = w.toLowerCase(java.util.Locale.US);
             int xlen = x.length();
             if (xlen == plen) {
-                if (p.startsWith(x)) return true;
+                if (p.equals(x)) return true;
             } else if (xlen > 0 && x.charAt(xlen - 1) == '/') {
-                if (plen >= xlen && p.startsWith(x)) return true;
-            } else if (plen >= xlen && p.startsWith(x)
-                    && (plen == xlen || p.charAt(xlen) == '/')) {
-                return true;
+                if (plen >= xlen) {
+                    boolean ok = true;
+                    for (int i = 0; i < xlen; i++) {
+                        if (p.charAt(i) != x.charAt(i)) { ok = false; break; }
+                    }
+                    if (ok) return true;
+                }
+            } else if (plen >= xlen) {
+                boolean ok = true;
+                for (int i = 0; i < xlen; i++) {
+                    if (p.charAt(i) != x.charAt(i)) { ok = false; break; }
+                }
+                if (ok && (plen == xlen || p.charAt(xlen) == '/')) return true;
             }
         }
         return false;
@@ -1947,9 +1956,17 @@ public final class Cleaner {
             int xlen = x.length();
             if (plen < xlen) continue;
             if (xlen == plen) {
-                if (p.startsWith(x)) return true;
-            } else if (plen >= prefix[i].length() && p.startsWith(prefix[i])) {
-                return true;
+                if (p.equals(x)) return true;
+            } else {
+                String px = prefix[i];
+                int pxlen = px.length();
+                if (plen >= pxlen) {
+                    boolean ok = true;
+                    for (int j = 0; j < pxlen; j++) {
+                        if (p.charAt(j) != px.charAt(j)) { ok = false; break; }
+                    }
+                    if (ok) return true;
+                }
             }
         }
         return false;
