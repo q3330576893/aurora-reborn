@@ -1264,7 +1264,7 @@ public final class Cleaner {
     /** 仅当黑名单/内置根可能重叠时插入去重步骤，无重叠配置不增加排序开销。 */
     private static boolean trashNeedsDedupe(List<String> junk) {
         int n = junk.size();
-        String[] items = junk.toArray(new String[0]);
+        String[] items = junk.toArray(new String[n]);
         boolean[] hasWc = new boolean[n];
         String[] prefix = new String[n];
         for (int k = 0; k < n; k++) {
