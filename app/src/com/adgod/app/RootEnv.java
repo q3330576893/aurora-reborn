@@ -81,6 +81,7 @@ public final class RootEnv {
 
     /** 是否是内置的 7 份配置之一。 */
     public static boolean isKnown(String name) {
+        if (name == null || name.length() == 0) return false;
         String n = resolveName(name);
         for (String[] p : CONF) if (p[0].equals(n)) return true;
         return false;
