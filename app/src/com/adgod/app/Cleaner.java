@@ -1940,6 +1940,7 @@ public final class Cleaner {
         if (white == null || white.isEmpty() || path == null) return false;
         String p = path.toLowerCase(java.util.Locale.US);
         int plen = p.length();
+        if (plen == 0) return false;
         for (String w : white) {
             if (w == null || w.isEmpty()) continue;
             String x = w.toLowerCase(java.util.Locale.US);
@@ -1960,6 +1961,7 @@ public final class Cleaner {
         if (lower == null || lower.length == 0 || path == null) return false;
         String p = path.toLowerCase(java.util.Locale.US);
         int plen = p.length();
+        if (plen == 0) return false;
         for (int i = 0; i < lower.length; i++) {
             String x = lower[i];
             if (x.isEmpty()) continue;
