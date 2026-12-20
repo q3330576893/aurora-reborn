@@ -99,7 +99,7 @@ public final class Cleaner {
 
     public static RootShell.Result run(Context c, String id) {
         String script = scriptFor(c, id);
-        if (script == null) return new RootShell.Result(-1, "", "未知任务: " + id);
+        if (script == null || script.length() == 0) return new RootShell.Result(-1, "", "未知任务: " + id);
         return RootShell.run(script, timeoutFor(id));
     }
 
