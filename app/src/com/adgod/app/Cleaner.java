@@ -203,6 +203,7 @@ public final class Cleaner {
 
     // 统计计数与字节均为非负值；UI 累计与解析使用同一溢出边界。
     static long saturatingAdd(long a, long b) {
+        if (b == 0) return a;
         return a > Long.MAX_VALUE - b ? Long.MAX_VALUE : a + b;
     }
 
