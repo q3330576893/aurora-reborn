@@ -2056,17 +2056,23 @@ public final class Cleaner {
             + "case \"$pkg\" in android|com.android.*|com.google.android.*) system=$((system+1)); continue;; esac; "
             + "printf '%s\\n' \"$d\" >&6 || exit 1; done; done; exec 6>&-; "
             + "adgod_line_count \"$T/found\"; adgod_nf=$ADGOD_LINE_COUNT; "
-            + "adgod_mt_ok=0; : > \"$T/mt\"; "
-            + "if [ \"$adgod_nf\" -gt 0 ]; then xargs -n 256 stat -c %y -- < \"$T/found\" > \"$T/mt\" 2>/dev/null; "
+            // 统计阶段也受任务预算约束：xargs 内部仍按 256 分批，但整段批处理用一个
+            // timeout 包住（最多跑到 ADGOD_DEADLINE），避免预算耗尽后还继续起新批次。
+            + "adgod_mt_ok=0; : > \"$T/mt\"; adgod_left=$(( ADGOD_DEADLINE - $(date +%s) )); "
+            + "if [ \"$adgod_nf\" -gt 0 ] && [ \"$adgod_left\" -gt 0 ]; then timeout \"$adgod_left\" xargs -n 256 stat -c %y -- < \"$T/found\" > \"$T/mt\" 2>/dev/null; "
             + "adgod_line_count \"$T/mt\"; adgod_nm=$ADGOD_LINE_COUNT; "
             + "[ \"$adgod_nm\" = \"$adgod_nf\" ] && adgod_mt_ok=1; fi; "
             + "if [ \"$adgod_mt_ok\" = 1 ]; then exec 4< \"$T/mt\"; else exec 4< /dev/null; fi; "
-            + "adgod_sz_ok=0; : > \"$T/szs\"; "
-            + "if [ \"$adgod_nf\" -gt 0 ]; then xargs -n 256 timeout 30 du -sk < \"$T/found\" > \"$T/szs\" 2>/dev/null; "
+            + "adgod_sz_ok=0; : > \"$T/szs\"; adgod_du_rc=0; "
+            + "if [ \"$adgod_nf\" -gt 0 ]; then adgod_left=$(( ADGOD_DEADLINE - $(date +%s) )); "
+            + "if [ \"$adgod_left\" -gt 0 ]; then timeout \"$adgod_left\" xargs -n 256 timeout 30 du -sk < \"$T/found\" > \"$T/szs\" 2>/dev/null; adgod_du_rc=$?; fi; "
             + "adgod_line_count \"$T/szs\"; adgod_ns=$ADGOD_LINE_COUNT; "
-            + "if [ \"$adgod_ns\" != \"$adgod_nf\" ]; then xargs -n 256 sh -c " + q(corpseSizeWorker())
+            // 外层 timeout 杀掉批处理（124）说明预算已经用完：此时绝不能再启动逐项回退，
+            // 否则每个残留目录最多再跑 10 秒 du，反而把预算拖得更长。
+            + "if [ \"$adgod_ns\" != \"$adgod_nf\" ] && [ \"$adgod_du_rc\" != 124 ]; then adgod_left=$(( ADGOD_DEADLINE - $(date +%s) )); "
+            + "if [ \"$adgod_left\" -gt 0 ]; then timeout \"$adgod_left\" xargs -n 256 sh -c " + q(corpseSizeWorker())
             + " sh < \"$T/found\" > \"$T/szs\" 2>/dev/null; "
-            + "adgod_line_count \"$T/szs\"; adgod_ns=$ADGOD_LINE_COUNT; fi; "
+            + "adgod_line_count \"$T/szs\"; adgod_ns=$ADGOD_LINE_COUNT; fi; fi; "
             + "[ \"$adgod_ns\" = \"$adgod_nf\" ] && adgod_sz_ok=1; fi; "
             + "if [ \"$adgod_sz_ok\" = 1 ]; then exec 5< \"$T/szs\"; else exec 5< /dev/null; fi; "
             + "while IFS= read -r d; do [ -n \"$d\" ] || continue; if adgod_deadline_hit; then break; fi; pkg=${d##*/}; "

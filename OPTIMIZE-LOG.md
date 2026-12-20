@@ -7270,3 +7270,33 @@
 - 定向 prune 回归通过；串行运行全部 `tools/test_*.py` 通过：battery 14、cleanup 187、code quality 8、core logic 60、security 12、size/startup 3、trash legacy 13、UI 98；module installer 通过，glass render ALL PASS；`test_common.py` 无独立测试入口。
 - 串行运行 `tools/bench_cleanup.py` 七项基准均通过；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+## 第 279 轮（newsites round 212，2026-12-20）— 主题 A：残留报告统计批处理接入任务预算
+
+### 调研
+
+- 阅读本地 ncdu（`~/workspace/adgod-codex-loop/research-repo-ncdu`，HEAD `a216bc2`，MIT）`src/dir_scan.c`：一次 `readdir` 枚举目录项、逐项 `lstat` 后立即累计 `st_blocks * S_BLKSIZE`（磁盘占用）与 `st_size`（表观大小），不在后续阶段重复遍历或重复测量；帮助文档也把两种口径分开。
+- 借鉴点：尺寸统计是整条报告最昂贵的阶段，必须在枚举后尽快完成且有界，不能先把整份目录列表攒起来再无上限地测量；不复制其 C 代码或遍历器。
+- 复核 GNU/Toybox `timeout`（本地 Toybox，0BSD；round209 已读 `toys/other/timeout.c`）：超时向命令进程组发信号、超时退出码 124，可用于把一整段 xargs 批处理限制在剩余预算内。
+- 审计 `appTopScan`：内部/外部两次 `timeout 30 du -sk` 各自有上限、没有 xargs 批循环，最坏 60 秒，已满足「预算后不再起新批次」，本轮不改。
+
+### 改动
+
+- `Cleaner.java` `corpseScan`：
+  - mtime（`stat -c %y`）与尺寸（`timeout 30 du -sk`）两段 xargs 批处理都改为 `timeout "$adgod_left" xargs ...`，其中 `adgod_left = ADGOD_DEADLINE - $(date +%s)`；预算不足（<=0）时直接跳过该段，不再启动新批。
+  - 保留 round207 的「xargs 直接执行 du、不再套 sh」快路径与 256 分批，不引入每批一个 sh 的额外开销。
+  - 尺寸批处理记录退出码；若外层 timeout 杀掉整个 xargs（124），跳过逐项 `du` 回退，避免预算耗尽后每个残留目录再各跑最多 10 秒；逐项回退本身也受剩余预算 timeout 约束。
+- `tools/test_cleanup_perf.py`：新增 round279 两项回归：
+  - 静态：两段批处理都带 `timeout "$adgod_left"`、保留直接 xargs、124 时跳过回退；
+  - 行为：递增时钟让 mtime 阶段跑完、尺寸阶段开始时预算刚好耗尽，断言 stat 批处理仍为 1 次、du 调用为 0、输出预算提示且不启动回退。
+
+### 验证
+
+- 串行运行 `tools/test_cleanup_perf.py`：**190 项通过**（新增 2 项）；corpse 相关 17 项全过。
+- 串行其余：code quality 8、core logic 60、security 12、size/startup 3、battery 14、trash legacy 13、module installer 7、glass render ALL PASS。
+- `bench_cleanup.py` 七项基准通过；`make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 280 轮候选：审计 `storageScan` 的 210 秒预算与逐项 `du` 交错是否把最慢分区留到最后、以及 `appTopScan` 超时后的部分结果提示；或继续把 `cacheTopScan`/`corpseScan` 的「已知缓存根/残留根枚举」抽成共享 shell helper 以减少重复逻辑。

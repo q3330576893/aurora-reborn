@@ -5602,6 +5602,34 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=0|0", r3.stdout)
         self.assertEqual([l for l in log3.read_text().splitlines() if l.startswith("sqlite3 ")], [])
 
+    def test_round279_corpse_size_batches_are_deadline_wrapped(self):
+        corpse = self.export("script", "corpse")
+        # 直接 xargs 快路径保留（不再为每批包一层 sh），但整段批处理由 timeout
+        # 限制在剩余预算内，预算耗尽后不再启动新的批。
+        self.assertIn('timeout "$adgod_left" xargs -n 256 stat -c %y -- < "$T/found"', corpse)
+        self.assertIn('timeout "$adgod_left" xargs -n 256 timeout 30 du -sk < "$T/found" > "$T/szs"', corpse)
+        self.assertIn("adgod_du_rc=$?", corpse)
+        # 批处理被外层 timeout 杀掉(124)时不得再启动逐项 du 回退。
+        self.assertIn('[ "$adgod_du_rc" != 124 ]', corpse)
+        self.assertIn('if [ "$adgod_left" -gt 0 ]', corpse)
+
+    def test_round279_corpse_report_size_phase_skips_after_deadline(self):
+        # 递增时钟：deadlineInit(200) 后 stat 批处理尚有预算、du 批处理开始时预算已耗尽。
+        # 验证 mtime 阶段照常一次批处理，而尺寸阶段不再启动（也不启动逐项回退）。
+        bindir, _ = self._corpse_fixture()
+        self._incrementing_date_wrapper(start=1000, step=120)
+        self.wrappers("stat", "du")
+        log = self.root / "calls.log"
+        result = self.run_script(self.export("script", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", result.stdout)
+        self.assertIn("疑似残留 0 处", result.stdout)
+        lines = log.read_text().splitlines()
+        stat_calls = [l for l in lines if l.startswith("stat ")]
+        du_calls = [l for l in lines if l.startswith("du ")]
+        self.assertEqual(len(stat_calls), 1, stat_calls)
+        self.assertEqual(du_calls, [], du_calls)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
