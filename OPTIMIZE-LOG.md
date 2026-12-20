@@ -8481,3 +8481,13 @@
 ### 验证
 
 - `tools/test_core_logic.py` 60 tests OK。
+
+## 第 416 轮（2026-12-20）— 主题 E：isWhite 相等引用快速命中
+
+### 改动
+
+- `Cleaner.isWhite`：精确匹配先做引用相等判断，再调用 `equals`；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
