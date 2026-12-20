@@ -373,7 +373,7 @@ class CodeQualityTest(unittest.TestCase):
         bindir = Path(self.temp.name) / "su-bin"
         bindir.mkdir()
         su = bindir / "su"
-        su.write_text("#!/bin/sh\nsleep 0.8\necho \"ran:$2\"\n")
+        su.write_text("#!/bin/sh\n[ $# -eq 0 ] || { echo \"argv-too-long:$#\" >&2; exit 7; }\ncmd=$(cat)\nsleep 0.8\necho \"ran:$cmd\"\n")
         su.chmod(0o755)
         env = os.environ.copy()
         env["PATH"] = str(bindir) + ":" + env.get("PATH", "")
@@ -514,8 +514,8 @@ class CodeQualityTest(unittest.TestCase):
         self.assertNotIn("{http://schemas.android.com/apk/res/android}versionCode", manifest.attrib)
         self.assertNotIn("{http://schemas.android.com/apk/res/android}versionName", manifest.attrib)
         gradle = (REPO / "app/build.gradle.kts").read_text()
-        self.assertIn('versionName = "3.5.0"', gradle)
-        self.assertIn("versionCode = 53", gradle)
+        self.assertIn('versionName = "3.5.1"', gradle)
+        self.assertIn("versionCode = 54", gradle)
         perms = {el.attrib.get("{http://schemas.android.com/apk/res/android}name") for el in manifest.findall("uses-permission")}
         self.assertIn("android.permission.RECEIVE_BOOT_COMPLETED", perms)
         self.assertIn("android.permission.POST_NOTIFICATIONS", perms)
@@ -714,3 +714,21 @@ class CodeQualityTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class SuArgLengthRegressionTest(unittest.TestCase):
+    """v3.5.0 真机全任务 error=7: 脚本整段作 su -c 参数超长。死规矩回归。"""
+
+    def test_script_never_in_argv(self):
+        src = (REPO / "app/src/com/adgod/app/RootShell.java").read_text()
+        self.assertNotIn('"-c", cmd', src)
+        self.assertNotIn('"-c",cmd', src)
+        self.assertIn('spawn(new String[]{su}, cmd, timeoutMs)', src)
+        # 脚本经 stdin 写入
+        self.assertIn('p.getOutputStream()', src)
+        self.assertIn('stdin.write(scriptBytes)', src)
+
+    def test_no_other_process_spawn_with_dash_c(self):
+        for f in (REPO / "app/src").rglob("*"):
+            if f.suffix in (".java", ".kt"):
+                self.assertNotIn('"-c"', f.read_text(), str(f))
