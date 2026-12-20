@@ -8358,3 +8358,13 @@
 - `tools/test_security_safety.py` 12 tests OK。
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - `tools/test_code_quality.py` 10 tests OK。
+
+## 第 404 轮（2026-12-20）— 主题 E：白名单前缀末字符判定去冗余长度检查
+
+### 改动
+
+- `Cleaner` 白名单前缀生成：白名单项经 `normalizeWhitePath` 保证非空，去掉 `wl.length() > 0 &&` 冗余判断；语义保持不变。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
