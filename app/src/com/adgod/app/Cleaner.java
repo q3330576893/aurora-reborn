@@ -1957,6 +1957,7 @@ public final class Cleaner {
             String x = w.toLowerCase(java.util.Locale.US);
             int xlen = x.length();
             if (plen < xlen) continue;
+            if (p.charAt(0) != x.charAt(0)) continue;
             if (xlen == plen) {
                 if (p == x || p.equals(x)) return true;
             } else if (x.charAt(xlen - 1) == '/') {
@@ -1978,6 +1979,7 @@ public final class Cleaner {
             if (x == null || x.isEmpty()) continue;
             int xlen = x.length();
             if (plen < xlen) continue;
+            if (p.charAt(0) != x.charAt(0)) continue;
             if (xlen == plen) {
                 if (p == x || p.equals(x)) return true;
             } else {
