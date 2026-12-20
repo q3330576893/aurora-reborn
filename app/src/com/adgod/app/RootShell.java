@@ -316,7 +316,18 @@ public final class RootShell {
     /** 单引号转义，供拼 shell 片段的调用方使用。 */
     public static String quote(String s) {
         if (s == null) return "''";
-        return "'" + s.replace("'", "'\\''") + "'";
+        int idx = s.indexOf('\'');
+        if (idx < 0) return "'" + s + "'";
+        StringBuilder sb = new StringBuilder(s.length() + 8);
+        sb.append('\'');
+        int start = 0;
+        while (idx >= 0) {
+            sb.append(s, start, idx).append("'\\''");
+            start = idx + 1;
+            idx = s.indexOf('\'', start);
+        }
+        sb.append(s, start, s.length()).append('\'');
+        return sb.toString();
     }
 
     // ---------------------------------------------------------------- 进程细节
