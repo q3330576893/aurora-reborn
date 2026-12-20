@@ -1259,22 +1259,23 @@ public final class Cleaner {
     /** 仅当黑名单/内置根可能重叠时插入去重步骤，无重叠配置不增加排序开销。 */
     private static boolean trashNeedsDedupe(List<String> junk) {
         int n = junk.size();
+        String[] items = junk.toArray(new String[0]);
         boolean[] hasWc = new boolean[n];
         String[] prefix = new String[n];
         for (int k = 0; k < n; k++) {
-            String s = junk.get(k);
+            String s = items[k];
             int first = firstWildcard(s);
             boolean g = first >= 0;
             hasWc[k] = g;
             prefix[k] = g ? s.substring(0, first) : "";
         }
         for (int i = 0; i < n; i++) {
-            String a = junk.get(i);
+            String a = items[i];
             boolean ag = hasWc[i];
             if (!ag && isAndroidDataCacheRoot(a)) return true;
             String aprefix = ag ? prefix[i] : "";
             for (int j = i + 1; j < n; j++) {
-                String b = junk.get(j);
+                String b = items[j];
                 boolean bg = hasWc[j];
                 if (ag && bg) return true;
                 if (ag && b.startsWith(aprefix)) return true;

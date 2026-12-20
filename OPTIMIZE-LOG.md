@@ -8090,3 +8090,15 @@
 - `tools/test_security_safety.py` 12 tests OK。
 - `tools/test_core_logic.py` 60 tests OK。
 - `git diff --check` 通过。
+
+## 第 357 轮（2026-12-19）— 主题 E：trashNeedsDedupe 数组缓存
+
+### 改动
+
+- `Cleaner.trashNeedsDedupe`：列表转数组，避免循环中重复 `get` 调用。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
