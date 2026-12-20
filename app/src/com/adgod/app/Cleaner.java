@@ -1974,11 +1974,7 @@ public final class Cleaner {
     /** `/data/local/tmp/` 前缀判定，避免重复 startsWith 字符串扫描。 */
     private static boolean isDataLocalTmpPath(String s) {
         if (s.length() < 16) return false;
-        String p = "/data/local/tmp/";
-        for (int i = 0; i < p.length(); i++) {
-            if (s.charAt(i) != p.charAt(i)) return false;
-        }
-        return true;
+        return s.startsWith("/data/local/tmp/");
     }
 
     private static boolean hasUnsafePathComponents(String s) {
