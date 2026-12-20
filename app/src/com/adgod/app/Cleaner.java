@@ -1349,7 +1349,7 @@ public final class Cleaner {
         } else {
             StringBuilder whiteLines = new StringBuilder();
             for (String w : white) {
-                if (w.length() > 0 && w.charAt(0) == '/' && w.indexOf('\0') < 0) {
+                if (w.charAt(0) == '/') {
                     whiteLines.append(' ').append(q(w));
                 }
             }

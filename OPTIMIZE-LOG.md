@@ -8420,3 +8420,13 @@
 ### 验证
 
 - `tools/test_core_logic.py` 60 tests OK。
+
+## 第 410 轮（2026-12-20）— 主题 E：白名单条目输出去冗余校验
+
+### 改动
+
+- `Cleaner` trash 脚本白名单输出：白名单经规范化与去重，去掉长度/NUL 冗余校验，只保留首字符 `'/'` 判定；语义保持不变。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
