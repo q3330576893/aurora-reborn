@@ -8491,3 +8491,13 @@
 ### 验证
 
 - `tools/test_core_logic.py` 60 tests OK。
+
+## 第 417 轮（2026-12-20）— 主题 E：hasUnsafePathComponents 空路径快速返回
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：空字符串直接返回 false，跳过扫描；语义保持不变。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
