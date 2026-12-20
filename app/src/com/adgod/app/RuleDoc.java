@@ -49,6 +49,7 @@ public final class RuleDoc {
     }
 
     public static String docFor(String displayName) {
+        if (displayName == null || displayName.length() == 0) return intro();
         String key = toDisplay(displayName);
         if ("配置文件.md".equals(key)) return config();
         if ("Dex2oat.md".equals(key)) return dex();
