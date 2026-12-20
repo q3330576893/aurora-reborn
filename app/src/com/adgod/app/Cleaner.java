@@ -263,10 +263,17 @@ public final class Cleaner {
     }
 
     private static long timeoutFor(String id) {
-        if ("dex2".equals(id) || "f2fs".equals(id) || "sjk".equals(id)) return 240000L;
-        if ("app".equals(id) || "system".equals(id) || "guilei".equals(id) || "mover".equals(id)) return 180000L;
-        if ("dupscan".equals(id) || "bigfiles".equals(id) || "corpse".equals(id) || "storage".equals(id) || "oldfile".equals(id) || "dbvacuum".equals(id) || "cachetop".equals(id) || "apptop".equals(id) || "emptydir".equals(id) || "logfiles".equals(id)) return 240000L;
-        return 90000L;
+        if (id == null) return 90000L;
+        switch (id) {
+            case "dex2": case "f2fs": case "sjk":
+            case "dupscan": case "bigfiles": case "corpse": case "storage": case "oldfile":
+            case "dbvacuum": case "cachetop": case "apptop": case "emptydir": case "logfiles":
+                return 240000L;
+            case "app": case "system": case "guilei": case "mover":
+                return 180000L;
+            default:
+                return 90000L;
+        }
     }
 
     // ------------------------------------------------------------- shell 公共片段

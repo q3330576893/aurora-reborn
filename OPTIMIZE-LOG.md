@@ -8440,3 +8440,13 @@
 ### 验证
 
 - `tools/test_core_logic.py` 60 tests OK。
+
+## 第 412 轮（2026-12-20）— 主题 E：timeoutFor 改用 switch 分派
+
+### 改动
+
+- `Cleaner.timeoutFor`：由多条字符串 `equals` 链改为 `switch` 分派，语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
