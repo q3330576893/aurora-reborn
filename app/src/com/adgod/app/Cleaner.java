@@ -1341,7 +1341,7 @@ public final class Cleaner {
         List<String> extra = readList(cfg(c, "blacklist.md", cfgCache));
         for (String e : extra) {
             if (!safeJunkPath(e)) continue;
-            if (e.indexOf('*') >= 0 || e.indexOf('?') >= 0) {
+            if (firstWildcard(e) >= 0) {
                 if (!safeGlobPath(e)) continue;
             }
             if (isWhitePrepared(whiteLower, whitePrefix, e)) continue;
@@ -1384,7 +1384,7 @@ public final class Cleaner {
         List<String> roots = new ArrayList<String>();
         StringBuilder findArgs = new StringBuilder();
         for (String d : junk) {
-            boolean glob = d.indexOf('*') >= 0 || d.indexOf('?') >= 0;
+            boolean glob = firstWildcard(d) >= 0;
             if (glob) findArgs.append(d).append(" ");
             else {
                 roots.add(d);

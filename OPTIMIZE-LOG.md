@@ -8460,3 +8460,14 @@
 ### 验证
 
 - `tools/test_code_quality.py` 10 tests OK。
+
+## 第 414 轮（2026-12-20）— 主题 E：通配符检测复用 firstWildcard
+
+### 改动
+
+- `Cleaner` 黑名单/勾选处理：两处 `indexOf('*')/indexOf('?')` 改为复用 `firstWildcard` 单遍扫描；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
