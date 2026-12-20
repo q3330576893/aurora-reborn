@@ -110,6 +110,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
@@ -417,7 +419,7 @@ class AppState(private val activity: ComponentActivity) {
                 activity.runOnUiThread {
                     if (generation == logGeneration) logLines = recent
                 }
-                log("adgod 3.6.0 就绪 · 28 项任务 · 全部本地执行")
+                log("adgod 3.6.1 就绪 · 28 项任务 · 全部本地执行")
             } catch (_: Throwable) {
             }
         }, "adgod-startup-log").apply { isDaemon = true }.start()
@@ -1389,7 +1391,7 @@ private fun TopBar(state: AppState) {
             Column(Modifier.weight(1f).align(Alignment.CenterVertically)) {
                 Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge,
                     modifier = Modifier.tabSwap(state.tab).semantics { heading() })
-                Text("adgod 3.6.0 · 全部本地执行",
+                Text("adgod 3.6.1 · 全部本地执行",
                     style = MochiTheme.textStyles.footnote,
                     color = MochiTheme.colorScheme.onSurfaceVariant)
             }
@@ -1781,8 +1783,8 @@ private fun taskIcon(id: String): String = when (id) {
     "system" -> "settings"; "wx" -> "chatbubble"; "qq" -> "chatbubbles"
     "dy" -> "play"; "dex2" -> "flash"; "sjk" -> "server"; "guilei" -> "folder-open"
     "mover" -> "archive"; "apkclean" -> "cube"; "thumbclean" -> "image"
-    "dbvacuum" -> "database"; "memtrim" -> "memory-stick"; "emptydir" -> "folder"
-    "logfiles" -> "document-text"; "dupscan" -> "copy"; "bigfiles" -> "file-box"
+    "dbvacuum" -> "layers"; "memtrim" -> "speedometer"; "emptydir" -> "folder"
+    "logfiles" -> "document-text"; "dupscan" -> "copy"; "bigfiles" -> "file-tray-full"
     "corpse" -> "skull"; "storage" -> "pie-chart"; "oldfile" -> "time"
     "cachetop" -> "trophy"; "apptop" -> "bar-chart"; "brokenlink" -> "unlink"
     else -> "help-circle"
@@ -2289,7 +2291,7 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
             val intro = remember { state.claimIntro("settings.rules") }
             MochiListSection(modifier = Modifier.enterRise(0, intro), header = "规则与配置") {
                 MochiListRow(title = "规则说明与模板", subtitle = "7 份配置文件的填写说明",
-                    leading = { GoldIcon("book-open") }, chevron = true,
+                    leading = { GoldIcon("book") }, chevron = true,
                     onClick = { state.textDialogTitle = RULE_DOC_TITLE })
                 MochiListRow(title = "编辑配置文件", subtitle = "规则、名单与清理参数",
                     leading = { GoldIcon("pencil") }, chevron = true,
@@ -2316,7 +2318,7 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
             MochiListSection(modifier = Modifier.enterRise(1, intro), header = "定时与通知") {
                 MochiListRow(title = "重新排程定时任务",
                     subtitle = "按配置文件设定时间重新排程，保存配置时自动更新",
-                    leading = { GoldIcon("clock") }, chevron = true,
+                    leading = { GoldIcon("alarm") }, chevron = true,
                     onClick = {
                         val n = AdgodScheduler.rescheduleAll(ctx)
                         val msg = when {
@@ -2327,7 +2329,7 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
                         state.toast(msg); state.log("⏰ $msg")
                     })
                 MochiListRow(title = "通知权限", subtitle = "清理完成通知所需权限",
-                    leading = { GoldIcon("bell") }, chevron = true,
+                    leading = { GoldIcon("notifications") }, chevron = true,
                     onClick = { state.requestNotify() })
             }
         }
@@ -2370,7 +2372,7 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
                     },
                     onClick = { state.openTrash() })
                 MochiListRow(title = "恢复回收站全部", subtitle = "按索引把文件移回原位置",
-                    leading = { GoldIcon("recycle") }, chevron = true,
+                    leading = { GoldIcon("refresh") }, chevron = true,
                     onClick = {
                         state.confirm("恢复回收站",
                             "把有索引的回收站文件移回原位置。\n同名冲突或恢复失败的条目会保留，之后可重试。是否继续？", actionLabel = "恢复全部") {
@@ -2391,7 +2393,7 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
             val intro = remember { state.claimIntro("settings.danger") }
             MochiListSection(modifier = Modifier.enterRise(4, intro), header = "危险操作") {
                 MochiListRow(title = "恢复全部默认", subtitle = "覆盖 7 份配置文件的全部修改",
-                    leading = { GoldIcon("rotate-ccw") }, chevron = true,
+                    leading = { GoldIcon("refresh-circle") }, chevron = true,
                     destructive = true,
                     onClick = {
                         state.confirm("恢复全部默认", "覆盖 7 份配置文件的全部修改，不可撤销。", actionLabel = "覆盖配置", destructive = true) {
@@ -2402,7 +2404,7 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
                         }
                     })
                 MochiListRow(title = "查看日志预览", subtitle = "最近 20 万字符；全部本地记录可导出",
-                    leading = { GoldIcon("file-text") }, chevron = true,
+                    leading = { GoldIcon("document-text") }, chevron = true,
                     onClick = { state.openFullLog() })
                 MochiListRow(title = "导出日志到 Download",
                     subtitle = if (state.exportInProgress) "正在导出，请稍候…"
@@ -2423,7 +2425,7 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
             val intro = remember { state.claimIntro("settings.about") }
             StaticCard(modifier = Modifier.enterRise(5, intro), rim = true) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("adgod 3.6.0", style = MochiTheme.textStyles.titleMedium,
+                    Text("adgod 3.6.1", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
                     Text("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" +
                         "界面：mochi-compose + LiquidDock（Apache-2.0）\n" +
@@ -2440,7 +2442,6 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
 private fun CheckRow(path: String, subtitle: String, checked: Boolean, enabled: Boolean = true,
                      onBrowse: (() -> Unit)? = null, onCheckedChange: (Boolean) -> Unit) {
     val source = remember { MutableInteractionSource() }
-    val indication = LocalIndication.current
     StaticRow(
         title = displayCandidatePath(path.substringAfterLast('/').ifEmpty { path }),
         subtitle = subtitle,
@@ -2459,11 +2460,25 @@ private fun CheckRow(path: String, subtitle: String, checked: Boolean, enabled: 
                 }
             }
         },
-        modifier = Modifier.toggleable(value = checked, role = Role.Checkbox, enabled = enabled,
-            interactionSource = source, indication = indication, onValueChange = onCheckedChange),
+        // 整行点击切换 + 勾选框独立 48dp 点击区：不依赖 toggleable 手势，
+        // 真机上单点勾选框无反应时两条路径任一命中都能切换。
+        modifier = Modifier.semantics {
+            role = Role.Checkbox
+            toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
+        },
         interactionSource = source,
         highlighted = checked,
-        trailing = { CheckMark(checked) },
+        onClick = if (enabled) ({ onCheckedChange(!checked) }) else null,
+        trailing = {
+            Box(
+                Modifier.size(48.dp)
+                    .clickable(enabled = enabled, role = Role.Checkbox,
+                        onClickLabel = if (checked) "取消勾选" else "勾选") {
+                        onCheckedChange(!checked)
+                    },
+                contentAlignment = Alignment.Center,
+            ) { CheckMark(checked) }
+        },
     )
 }
 
@@ -3168,7 +3183,7 @@ private fun Dialogs(state: AppState) {
                         contentDescription = "日志读取进度"
                         progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
                     }.statusPulse().clip(CircleShape).background(Cyan))
-                    ListEmptyState("file-text", "正在读取本地日志",
+                    ListEmptyState("document-text", "正在读取本地日志",
                         "只读取日志与帧时间记录，不会修改或清空日志。")
                 }
             } else {

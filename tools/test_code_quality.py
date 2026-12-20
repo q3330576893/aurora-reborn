@@ -522,8 +522,8 @@ class CodeQualityTest(unittest.TestCase):
         self.assertNotIn("{http://schemas.android.com/apk/res/android}versionCode", manifest.attrib)
         self.assertNotIn("{http://schemas.android.com/apk/res/android}versionName", manifest.attrib)
         gradle = (REPO / "app/build.gradle.kts").read_text()
-        self.assertIn('versionName = "3.6.0"', gradle)
-        self.assertIn("versionCode = 55", gradle)
+        self.assertIn('versionName = "3.6.1"', gradle)
+        self.assertIn("versionCode = 56", gradle)
         perms = {el.attrib.get("{http://schemas.android.com/apk/res/android}name") for el in manifest.findall("uses-permission")}
         self.assertIn("android.permission.RECEIVE_BOOT_COMPLETED", perms)
         self.assertIn("android.permission.POST_NOTIFICATIONS", perms)

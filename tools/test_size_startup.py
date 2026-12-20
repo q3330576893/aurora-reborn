@@ -123,7 +123,7 @@ class SizeStartupTest(unittest.TestCase):
         self.assertIn("initStartupLog()", init)
         self.assertNotIn("loadRecentLogLines()", init)
         self.assertNotIn("checkRoot()", init)
-        self.assertNotIn("log(\"adgod 3.6.0 就绪", init)
+        self.assertNotIn("log(\"adgod 3.6.1 就绪", init)
 
         self.assertNotIn('RootEnv.read(activity, "config.md")', init)
         self.assertIn("resetStatsIfRequested()", init)
@@ -138,7 +138,7 @@ class SizeStartupTest(unittest.TestCase):
         self.assertIn("Thread({", startup_log)
         self.assertIn("val recent = loadRecentLogLines()", startup_log)
         self.assertIn("if (generation == logGeneration) logLines = recent", startup_log)
-        self.assertIn('log("adgod 3.6.0 就绪 · 28 项任务 · 全部本地执行")', startup_log)
+        self.assertIn('log("adgod 3.6.1 就绪 · 28 项任务 · 全部本地执行")', startup_log)
         self.assertIn("isDaemon = true", startup_log)
         self.assertIn("catch (_: Throwable)", startup_log)
 

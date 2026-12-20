@@ -278,9 +278,9 @@ class UiDetailsTest(unittest.TestCase):
         for task_id in ids:
             self.assertIn(task_id, pairs, f"missing icon for {task_id}")
             self.assertNotEqual(pairs[task_id], "help-circle")
-        self.assertEqual(pairs["bigfiles"], "file-box")
-        self.assertEqual(pairs["dbvacuum"], "database")
-        self.assertEqual(pairs["memtrim"], "memory-stick")
+        self.assertEqual(pairs["bigfiles"], "file-tray-full")
+        self.assertEqual(pairs["dbvacuum"], "layers")
+        self.assertEqual(pairs["memtrim"], "speedometer")
         self.assertNotEqual(pairs["mover"], pairs["bigfiles"])
         self.assertNotEqual(pairs["sjk"], pairs["dbvacuum"])
         self.assertNotEqual(pairs["f2fs"], pairs["memtrim"])
@@ -541,8 +541,8 @@ class UiDetailsTest(unittest.TestCase):
         # 3) 勾选框：CheckSpring + drawBehind 插值 + 图层缩放，不再写死 Text(if(checked) "✓")。
         self.assertNotIn('Text(if (checked) "✓" else "", color = GoldLight)', main)
         check_row = extract_fun_body(main, "CheckRow", marker="private fun ")
-        self.assertIn("trailing = { CheckMark(checked) }", check_row)
-        self.assertIn("Modifier.toggleable(value = checked, role = Role.Checkbox", check_row)
+        self.assertIn(") { CheckMark(checked) }", check_row)
+        self.assertIn("onClick = if (enabled) ({ onCheckedChange(!checked) }) else null", check_row)
         mark = extract_fun_body(main, "CheckMark", marker="private fun ")
         self.assertIn("animationSpec = if (reduceMotion) snap() else CheckSpring", mark)
         self.assertIn("val progress = animateFloatAsState(", mark)
@@ -716,11 +716,10 @@ class UiDetailsTest(unittest.TestCase):
         main = MAIN.read_text()
         check_row = extract_fun_body(main, "CheckRow", marker="private fun ")
         self.assertIn("val source = remember { MutableInteractionSource() }", check_row)
-        self.assertIn("val indication = LocalIndication.current", check_row)
-        self.assertIn("interactionSource = source, indication = indication, onValueChange = onCheckedChange", check_row)
+        self.assertIn("onClick = if (enabled) ({ onCheckedChange(!checked) }) else null", check_row)
         self.assertIn("interactionSource = source,\n        highlighted = checked", check_row)
-        self.assertEqual(check_row.count("Modifier.toggleable("), 1)
-        self.assertEqual(check_row.count(".clickable("), 1)  # only the nested browse link
+        self.assertEqual(check_row.count("Modifier.toggleable("), 0)
+        self.assertEqual(check_row.count(".clickable("), 2)  # browse link + checkbox target
         self.assertIn('onClickLabel = "浏览所在目录", onClick = onBrowse', check_row)
         self.assertIn("role = Role.Checkbox", check_row)
         row = extract_fun_body(main, "StaticRow", marker="private fun ")
@@ -892,7 +891,7 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("Modifier.drawWithCache {", mark)
         self.assertIn('"✓"', mark)
         row = extract_fun_body(main, "CheckRow", marker="private fun ")
-        self.assertIn("Modifier.toggleable(value = checked, role = Role.Checkbox", row)
+        self.assertIn("toggleableState = if (checked) ToggleableState.On else ToggleableState.Off", row)
         self.assertNotIn("clearAndSetSemantics", row)
         self.assertIn('onClickLabel = "浏览所在目录"', row)
 
@@ -912,9 +911,9 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn("TextDecoration.Underline", link)
         for removed_behavior in ("onCheckedChange", "toggleable", "pointerInput", "maxLines", "ellipsis"):
             self.assertNotIn(removed_behavior, link)
-        self.assertEqual(row.count(".clickable("), 1)
-        self.assertEqual(row.count(".toggleable("), 1)
-        self.assertIn("onValueChange = onCheckedChange", row)
+        self.assertEqual(row.count(".clickable("), 2)
+        self.assertEqual(row.count(".toggleable("), 0)
+        self.assertIn("onCheckedChange(!checked)", row)
         self.assertIn("interactionSource = source", row)
         static_row = extract_fun_body(main, "StaticRow", marker="private fun ")
         self.assertLess(static_row.index("Text(title,"), static_row.index("pathLink?.invoke()"))
@@ -2065,7 +2064,7 @@ class UiDetailsTest(unittest.TestCase):
             self.assertNotIn(forbidden, row)
         check = extract_fun_body(MAIN.read_text(), "CheckRow", marker="private fun ")
         self.assertIn("interactionSource = source", check)
-        self.assertIn("role = Role.Checkbox, enabled = enabled", check)
+        self.assertIn(".clickable(enabled = enabled, role = Role.Checkbox,", check)
 
     def test_round79_readonly_rows_keep_context_and_native_click_action_labels(self):
         main = MAIN.read_text()
