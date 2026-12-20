@@ -6624,5 +6624,64 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(r3.returncode, 0, r3.stderr)
 
 
+    def test_round290_trash_work_names_and_line_count_trimmed_per_entry(self):
+        # 第 290 轮：adgod_cleanup_work 的 .work.$$.* 清单与 adgod_line_count 按入口裁剪。
+        # base 组（b64 编解码 in/out/dec）所有回收站脚本保留；tb 组只给移动任务，
+        # purge/fres/fb64 组只给恢复/清空/删除，tl 组只给回收站列表。
+        self.write_cfg("config.md", "回收站=1\n")
+        move_script = self.export("script", "scan")
+        self.assertIn(".work.$$.tb.in", move_script)
+        self.assertIn("adgod_line_count() {", move_script)
+        for miss in (".work.$$.tl.d", ".work.$$.purge.d", ".work.$$.fb64", ".work.$$.fres"):
+            self.assertNotIn(miss, move_script, miss)
+        for task in ("memtrim", "f2fs", "dex2", "sjk", "guilei", "mover", "emptydir"):
+            s = self.export("script", task)
+            self.assertIn(".work.$$.in", s, task)
+            self.assertNotIn("adgod_line_count() {", s, task)
+            for miss in (".work.$$.tb.in", ".work.$$.tl.d", ".work.$$.purge.d", ".work.$$.fres"):
+                self.assertNotIn(miss, s, f"{task}:{miss}")
+        self.assertLess(len(self.export("script", "memtrim")), 16000)
+        self.assertLess(len(self.export("script", "dex2")), 17000)
+        self.assertLess(len(self.export("script", "emptydir")), 17700)
+        restore = self.export("trashrestore")
+        empty = self.export("trashempty")
+        for s, name in ((restore, "trashrestore"), (empty, "trashempty")):
+            self.assertIn("adgod_line_count() {", s, name)
+            self.assertIn(".work.$$.purge.d", s, name)
+            self.assertIn(".work.$$.fb64.", s, name)
+            for miss in (".work.$$.tb.in", ".work.$$.tl.d"):
+                self.assertNotIn(miss, s, f"{name}:{miss}")
+        self.assertLess(len(restore), 30800)
+        self.assertLess(len(empty), 31900)
+        tl = self.export("trashlist")
+        self.assertIn("adgod_line_count() {", tl)
+        self.assertIn(".work.$$.tl.d", tl)
+        for miss in (".work.$$.tb.in", ".work.$$.purge.d", ".work.$$.fres"):
+            self.assertNotIn(miss, tl, miss)
+        self.assertLess(len(tl), 21700)
+        batch = self.export("batch", "scan", "empty", "guilei")
+        self.assertIn(".work.$$.tb.in", batch)
+        self.assertNotIn(".work.$$.tl.d", batch)
+
+        # 动态：恢复与清空后索引目录不残留 .work 临时文件；列表脚本仍正常输出。
+        (self.sd / "tmp").mkdir(parents=True, exist_ok=True)
+        f1 = self.sd / "tmp" / "t290a.tmp"
+        f1.write_bytes(b"b" * 13)
+        scan = self.run_script(move_script)
+        self.assertEqual(scan.returncode, 0, scan.stderr)
+        self.assertFalse(f1.exists())
+        self.assertIn("STAT=1|0", scan.stdout)
+        listed = self.run_script(tl)
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        import base64 as _b64
+        origs = [_b64.b64decode(l.split("\t")[3]).decode("utf-8", "replace")
+                 for l in listed.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertTrue(any(o.endswith("/tmp/t290a.tmp") for o in origs), origs)
+        empt = self.run_script(empty)
+        self.assertEqual(empt.returncode, 0, empt.stderr)
+        self.assertEqual([q.name for q in self.index_dir.glob(".work.*")], [])
+        if self.restricted.exists():
+            self.assertEqual([q.name for q in self.restricted.glob(".adgod-tl.*")], [])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

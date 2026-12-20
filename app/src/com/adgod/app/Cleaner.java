@@ -827,12 +827,13 @@ public final class Cleaner {
     }
 
     private static String trashShellFunctions() {
-        return trashCoreFunctions() + trashConsumeFunction();
+        // 测试帮助函数：带全部 work 文件名（move/consume/list 全开）。
+        return trashCoreFunctions(true, true, true) + trashConsumeFunction();
     }
 
     /** 单模式消费函数：恢复脚本只带恢复路径，清空/删除脚本只带删除与清理路径。 */
     private static String trashShellFunctions(boolean restore) {
-        return trashCoreFunctions() + trashConsumeFunction(restore);
+        return trashCoreFunctions(false, true, false) + trashConsumeFunction(restore);
     }
 
     /**
@@ -840,7 +841,8 @@ public final class Cleaner {
      * 当前 shell 与 xargs 移动 worker 都 source 该文件，避免前奏再内嵌第二份（约 20KB）。
      */
     private static String trashLibPrelude(boolean includeMove) {
-        String lib = includeMove ? trashCoreFunctions() + trashMoveFunctions() : trashCoreFunctions();
+        String lib = includeMove ? trashCoreFunctions(true, false, false) + trashMoveFunctions()
+                                 : trashCoreFunctions(false, false, false);
         return "adgod_tl_src=" + q(lib) + "; "
             + "ADGOD_TRASH_LIB=/data/local/tmp/.adgod-tl.$$; "
             + "rm -f \"$ADGOD_TRASH_LIB\" 2>/dev/null; "
@@ -852,9 +854,41 @@ public final class Cleaner {
             + ". \"$ADGOD_TRASH_LIB\" 2>/dev/null; ";
     }
 
+    /**
+     * 回收站 .work.$$.* 清理清单（第 290 轮）：按脚本入口只列出可能创建的文件名。
+     * base（b64 编解码 in/out/dec）所有回收站脚本都需要；move=tb 批移动、consume=恢复/清空/删除、
+     * list=回收站列表各自一组，不再无条件全列（约 1KB）。
+     */
+    private static String cleanupWorkFn(boolean move, boolean consume, boolean list) {
+        StringBuilder names = new StringBuilder();
+        names.append("\"$ADGOD_INDEX_DIR/.work.$$.in\" \"$ADGOD_INDEX_DIR/.work.$$.out\" ")
+             .append("\"$ADGOD_INDEX_DIR/.work.$$.dec\" \"$ADGOD_INDEX_DIR/.work.$$.dec.out\" ");
+        if (move) {
+            names.append("\"$ADGOD_INDEX_DIR/.work.$$.tb.in\" \"$ADGOD_INDEX_DIR/.work.$$.tb.raw\" \"$ADGOD_INDEX_DIR/.work.$$.tb.mk\" ");
+        }
+        if (consume) {
+            names.append("\"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.purge.s\" \"$ADGOD_INDEX_DIR/.work.$$.purge.b\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.fout\" \"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.fnext\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.fradd\" \"$ADGOD_INDEX_DIR/.work.$$.fmadd\" \"$ADGOD_INDEX_DIR/.work.$$.pout\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.fb64\" \"$ADGOD_INDEX_DIR/.work.$$.fres\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.fb64.\"* \"$ADGOD_INDEX_DIR/.work.$$.fres.\"* ");
+        }
+        if (list) {
+            names.append("\"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.bin\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.tl.all\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" ");
+        }
+        return "adgod_cleanup_work() { rm -f " + names + "2>/dev/null; "
+             + "[ -n \"${ADGOD_TRASH_WORKER:-}\" ] || { rm -f \"$ADGOD_TRASH_LIB\" 2>/dev/null; "
+             + "if [ -n \"${ADGOD_WL_LIB:-}\" ]; then rm -f \"$ADGOD_WL_LIB\" 2>/dev/null; fi; }; }\n";
+    }
+
     /** 回收站核心：路径校验、Base64 编码、索引锁/追加与移动；回收站各入口与移动 worker 共用。 */
-    private static String trashCoreFunctions() {
-        return lineCountSh() + displayShFunction()
+    private static String trashCoreFunctions(boolean move, boolean consume, boolean list) {
+        // 第 290 轮：adgod_line_count 与 cleanup_work 的文件名清单按入口裁剪（move/tb、consume、list/tl）。
+        return displayShFunction()
             + "ADGOD_TRASH_DIR='/storage/emulated/0/.adgod-trash'\n"
             + "ADGOD_INDEX_DIR='/data/data/com.adgod.app/files/.adgod-recycle'\n"
             + "ADGOD_SD='/storage/emulated/0'\n"
@@ -862,7 +896,7 @@ public final class Cleaner {
             + base64Probe() + "\n"
             + base64CanonOnlyFunction() + "\n"
             + base64DecodeFunction() + "\n"
-            + "adgod_cleanup_work() { rm -f \"$ADGOD_INDEX_DIR/.work.$$.in\" \"$ADGOD_INDEX_DIR/.work.$$.out\" \"$ADGOD_INDEX_DIR/.work.$$.dec\" \"$ADGOD_INDEX_DIR/.work.$$.dec.out\" \"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" \"$ADGOD_INDEX_DIR/.work.$$.tb.in\" \"$ADGOD_INDEX_DIR/.work.$$.tb.raw\" \"$ADGOD_INDEX_DIR/.work.$$.tb.mk\" \"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" \"$ADGOD_INDEX_DIR/.work.$$.purge.s\" \"$ADGOD_INDEX_DIR/.work.$$.purge.b\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.bin\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" \"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" \"$ADGOD_INDEX_DIR/.work.$$.tl.all\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" \"$ADGOD_INDEX_DIR/.work.$$.fout\" \"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.fnext\" \"$ADGOD_INDEX_DIR/.work.$$.fradd\" \"$ADGOD_INDEX_DIR/.work.$$.fmadd\" \"$ADGOD_INDEX_DIR/.work.$$.pout\" \"$ADGOD_INDEX_DIR/.work.$$.fb64\" \"$ADGOD_INDEX_DIR/.work.$$.fres\" \"$ADGOD_INDEX_DIR/.work.$$.fb64.\"* \"$ADGOD_INDEX_DIR/.work.$$.fres.\"* 2>/dev/null; [ -n \"${ADGOD_TRASH_WORKER:-}\" ] || { rm -f \"$ADGOD_TRASH_LIB\" 2>/dev/null; if [ -n \"${ADGOD_WL_LIB:-}\" ]; then rm -f \"$ADGOD_WL_LIB\" 2>/dev/null; fi; }; }\n"
+            + cleanupWorkFn(move, consume, list)
             + "trap 'adgod_cleanup_work' EXIT\n"
             + "adgod_b64_fill() { ADGOD_B64_RESULT=''; adgod_bin=\"$ADGOD_INDEX_DIR/.work.$$.in\"; adgod_bout=\"$ADGOD_INDEX_DIR/.work.$$.out\"; "
             + "if printf '%s' \"$1\" > \"$adgod_bin\" 2>/dev/null; then "
@@ -1029,7 +1063,7 @@ public final class Cleaner {
      * 勾选删除脚本与移动 worker 需要；恢复/清空/不含移动任务不再携带（约 3.4KB）。
      */
     private static String trashMoveFunctions() {
-        return base64PadFunction()
+        return base64PadFunction() + lineCountSh()
             + "adgod_index_append_open() { if [ \"${ADGOD_IDX_WFD:-0}\" = 1 ]; then return 0; fi; exec 3>> \"$ADGOD_INDEX_FILE\" || return 1; ADGOD_IDX_WFD=1; }\n"
             + "adgod_index_append_close() { if [ \"${ADGOD_IDX_WFD:-0}\" = 1 ]; then exec 3>&-; ADGOD_IDX_WFD=0; fi; }\n"
             + "adgod_index_append_locked() {\n"
@@ -1093,7 +1127,7 @@ public final class Cleaner {
     }
 
     private static String trashConsumeCore(boolean restore, boolean delete) {
-        return "adgod_index_key() {\n"
+        return lineCountSh() + "adgod_index_key() {\n"
             + "    adgod_kd=$ADGOD_PARSED_DEST_B64; adgod_ko=$ADGOD_PARSED_ORIG_B64\n"
             + "    if [ -z \"$adgod_kd\" ]; then adgod_b64_fill \"$ADGOD_PARSED_DEST\" || return 1; adgod_kd=$ADGOD_B64_RESULT; fi\n"
             + "    if [ -z \"$adgod_ko\" ]; then adgod_b64_fill \"$ADGOD_PARSED_ORIG\" || return 1; adgod_ko=$ADGOD_B64_RESULT; fi\n"
@@ -3542,7 +3576,7 @@ public final class Cleaner {
         // 一批交给 shell worker 校验 pair_safe 与存在性；非 V2/非法行或任一校验失败回退旧逐条循环。
         String worker = "for adgod_dd in \"$@\"; do adgod_u=$(du -sb \"$adgod_dd\" 2>/dev/null); adgod_sz=${adgod_u%%[!0-9]*}; "
             + "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; printf '%s\\n' \"$adgod_sz\"; done; ";
-        return trashCoreFunctions()
+        return lineCountSh() + trashCoreFunctions(false, false, true)
             + "adgod_lock_index || exit 1; "
             + "adgod_tl=\"$ADGOD_INDEX_DIR/.work.$$.tl\"; "
             + ": > \"$adgod_tl.d\" || { adgod_unlock_index; exit 1; }; "

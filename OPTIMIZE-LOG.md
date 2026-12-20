@@ -7622,3 +7622,33 @@
 ### 后续
 
 - 第 290 轮候选：`trashCoreFunctions` 里 `adgod_line_count`/`displayShFunction` 在无 consume/移动的回收站任务（f2fs/sjk/dex2/emptydir/guilei…）仍零引用可再按入口裁剪；`adgod_read_var`/`adgod_b64_dec` 等慢速路径可评估按入口拆；或轮换到玻璃 GPU 渲染/定时后台/启动性能主题（Cleaner 已连续第 280~289 轮 10 轮）。
+
+## 第 290 轮（2026-12-20）— 主题 Cleaner：按入口裁剪 adgod_line_count 与 cleanup_work 临时文件名清单
+
+### 调研
+
+- 第 289 轮后逐脚本扫描定义/引用，`trashCoreFunctions`（约 15.6KB）里仍有两处“一份通用定义服务所有入口”的残留：
+  1. `adgod_line_count`（191B，`lineCountSh()`）随核心库注入所有回收站脚本，但 7 个无移动/消费/列表路径的回收站任务（emptydir/memtrim/f2fs/dex2/sjk/guilei/mover）完全零引用；真正需要它的只有 move worker（`trashMoveBatchBody` 的 `.tb.raw` 与 move 批记录）、消费脚本（`adgod_consume_index` 统计 `.fres`）和 `trashlist`。
+  2. `adgod_cleanup_work`（1,243B）无条件 `rm -f` 33 个 `.work.$$.*` 临时文件：base 组（`.in/.out/.dec/.dec.out`，b64 编解码，所有回收站脚本用）、tb 组（`.tb.in/.raw/.mk`，仅移动 worker 创建，注意 worker 的 `$$` 是子进程 PID）、consume 组（`.purge.d/.r/.m/.s/.b`、`.chosen/.marks/.fout/.ferr/.fnext/.fradd/.fmadd/.pout/.fb64/.fres/.fb64.*/.fres.*`）、list 组（`.tl.d/.m/.s/.b64/.bin/.st/.cnt/.all/.out`）。其它组对不经过该路径的入口是纯冗余（约 0.4~1.0KB/脚本）。
+- 调研成熟 OSS（Termux `termux-exec`/`libtermux` 的 per-entry 最小脚本、Android toybox `mkfs`/`rm` 包装和 AOSP `init` 的 workdir 清理）都采用“只清自己会建的文件”这一最小清理面思路，既减字节也缩小误删面。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `cleanupWorkFn(boolean move, boolean consume, boolean list)`：按入口拼 base + 可选 tb / consume / list 文件名组，尾部统一处理 `ADGOD_TRASH_WORKER` 与 `$ADGOD_TRASH_LIB`/`$ADGOD_WL_LIB` 清理。
+  - `trashCoreFunctions(boolean move, boolean consume, boolean list)` 取代无参版本，改用 `cleanupWorkFn(...)`；`lineCountSh()` 从核心库移出：`trashMoveFunctions()`（连同 `base64PadFunction()`）与 `trashConsumeCore(...)`、`trashListScript()` 各自按需拼入。
+  - 调用方：`trashLibPrelude(includeMove)` → `trashCoreFunctions(includeMove, false, false)`；`trashShellFunctions()`（测试帮助函数）→ `(true, true, true)`；`trashShellFunctions(boolean restore)` → `(false, true, false)`；`trashListScript()` → `(false, false, true) + lineCountSh()`。
+- 测试：
+  - `tools/test_common.py` 抽取 `cleanupWorkFn` 并把 `trashCoreFunctions` 正则改为新签名。
+  - `tools/test_cleanup_perf.py` 新增 `test_round290_trash_work_names_and_line_count_trimmed_per_entry`：move 脚本（scan）有 `.tb.in` + `adgod_line_count()` 且无 tl/purge/fb64/fres；7 个非移动回收站任务无 `adgod_line_count()` 与 tb/tl/purge 名；restore/empty 有 `adgod_line_count()` + `.purge.d` + `.fb64.` 且无 tb/tl；trashlist 有 `.tl.d` 无 tb/purge/fres；batch 含 tb 不含 tl；体积上限（memtrim<16K、dex2<17K、emptydir<17.7K、trashrestore<30.8K、trashempty<31.9K、trashlist<21.7K）；动态验证回收站移动、列表解码路径、清空后索引目录无 `.work.*` 残留且 `$ADGOD_TRASH_LIB` 已清理。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 200、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 289 轮→本轮，回收站=1）：trash1 32,303→31,727、scan 27,597→26,703、empty 30,203→29,309、app 26,554→25,660、logcat 26,282→25,388、thumbclean 26,583→25,689、emptydir 18,289→17,101、memtrim 16,558→15,370、f2fs 17,080→15,892、dex2 17,580→16,392、sjk 18,246→17,058、guilei 16,520→15,332、mover 16,531→15,343、trashlist 22,002→21,313、trashrestore 30,899→30,488、trashempty 32,015→31,604；batch(scan,empty,guilei) 回收站=1 33,118、回收站=0 13,359。
+- 59 份导出脚本（两种回收站配置 × 13 任务 × script/estimate + batch + thrashlist/trashrestore/trashempty）经 `sh -n` 全部通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 291 轮候选：`trashrestore`/`trashempty`/`trashlist` 体积仍约 21~32KB，其中 `trashConsumeCore` 的 v2 快路径 awk、慢路径循环与 `trashListScript` 的 pre-awk 有重复的索引解析逻辑可再合并；或轮换主题到玻璃 GPU 渲染 / 定时后台 / UI 动效 / 启动性能（Cleaner 已连续 11 轮 280~290）。
