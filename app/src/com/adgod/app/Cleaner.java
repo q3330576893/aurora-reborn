@@ -1969,7 +1969,7 @@ public final class Cleaner {
                 if (p.equals(x)) return true;
             } else {
                 String px = prefix[i];
-                if (plen >= px.length() && p.startsWith(px)) return true;
+                if (p.startsWith(px)) return true;
             }
         }
         return false;
