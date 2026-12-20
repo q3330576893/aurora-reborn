@@ -204,15 +204,11 @@ def trash_shell_helper(include_move: bool = True) -> str:
         r"    private static String base64Probe\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
-    # 第 289 轮：base64CanonFunction 拆成 canon + 补位改写两个帮助方法，三段都要带入。
-    canon = "\n".join(
-        re.search(pat, source, re.M | re.S).group()
-        for pat in (
-            r"    private static String base64CanonFunction\(\) \{\n.*?^    \}",
-            r"    private static String base64PadFunction\(\) \{\n.*?^    \}",
-            r"    private static String base64CanonOnlyFunction\(\) \{\n.*?^    \}",
-        )
-    )
+    # 第 305 轮：批量 Base64 补位改为 NUL 字节，pad 改写函数表删除，只剩规范校验。
+    canon = re.search(
+        r"    private static String base64CanonOnlyFunction\(\) \{\n.*?^    \}",
+        source, re.M | re.S,
+    ).group()
     decode = re.search(
         r"    private static String base64DecodeFunction\(\) \{\n.*?^    \}",
         source, re.M | re.S,

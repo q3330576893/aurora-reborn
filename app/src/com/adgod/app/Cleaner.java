@@ -371,19 +371,6 @@ public final class Cleaner {
              + "if [ \"${#adgod_b64p}\" -eq 108 ]; then ADGOD_B64W=1; else ADGOD_B64W=0; fi; export ADGOD_B64W; fi; ";
     }
 
-    /**
-     * 纯 shell 规范 Base64 校验，等价于“解码后再编码并与原串比对”：字符集、长度为 4 的倍数、
-     * 仅尾部最多 2 个 '='、末位字符未用低位为 0；每字段省掉一次 base64 编码子进程。
-     */
-    private static String base64CanonFunction() {
-        return base64CanonOnlyFunction() + base64PadFunction();
-    }
-
-    /** 第 289 轮：回收站核心库只需要 canon；补位改写函数只被批量 Base64 编码路径（移动 worker、勾选回收站删除）用到。 */
-    private static String base64PadFunction() {
-        return " adgod_b64_pad1() { adgod_pb=${1%??}; adgod_pc=${adgod_pb#\"${adgod_pb%?}\"}; case \"$adgod_pc\" in [A-P]) adgod_pc=A;; [Q-Za-f]) adgod_pc=Q;; [g-v]) adgod_pc=g;; *) adgod_pc=w;; esac; ADGOD_B64_PAD=\"${adgod_pb%?}$adgod_pc==\"; }; adgod_b64_pad2() { adgod_pb=${1%?}; adgod_pc=${adgod_pb#\"${adgod_pb%?}\"}; case \"$adgod_pc\" in [A-D]) adgod_pc=A;; [E-H]) adgod_pc=E;; [I-L]) adgod_pc=I;; [M-P]) adgod_pc=M;; [Q-T]) adgod_pc=Q;; [U-X]) adgod_pc=U;; [Y-Za-b]) adgod_pc=Y;; [c-f]) adgod_pc=c;; [g-j]) adgod_pc=g;; [k-n]) adgod_pc=k;; [o-r]) adgod_pc=o;; [s-v]) adgod_pc=s;; [w-z]) adgod_pc=w;; [0-3]) adgod_pc=0;; [4-7]) adgod_pc=4;; *) adgod_pc=8;; esac; ADGOD_B64_PAD=\"${adgod_pb%?}$adgod_pc=\"; }; ";
-    }
-
     private static String base64CanonOnlyFunction() {
         return "adgod_b64_canon() { adgod_bc=$1; [ -n \"$adgod_bc\" ] || return 1; "
             + "case \"$adgod_bc\" in *[!A-Za-z0-9+/=]*) return 1;; esac; "
@@ -625,7 +612,7 @@ public final class Cleaner {
             + skipWorkerPrelude(white, wlLib)
             + "adgod_lock_index || exit 1; adgod_index_append_open || { adgod_unlock_index; exit 1; }; adgod_on=0; adgod_batch_on=0; adgod_tb=\"$ADGOD_INDEX_DIR/.work.$$.tb\"; adgod_bl='中'; if [ \"${#adgod_bl}\" = 3 ]; then ADGOD_BYTELEN=1; else ADGOD_BYTELEN=0; fi; export ADGOD_BYTELEN; if [ \"$#\" -gt 1 ] && [ \"${ADGOD_B64W:-0}\" = 1 ] && [ \"${ADGOD_BYTELEN:-0}\" = 1 ] && : > \"$adgod_tb.in\" 2>/dev/null && : > \"$adgod_tb.mk\" 2>/dev/null; then exec 7>> \"$adgod_tb.in\"; exec 8>> \"$adgod_tb.mk\"; adgod_batch_on=1; i=0; adgod_stamp=''; adgod_groups=0; for f in \"$@\"; do adgod_ok=0; for adgod_once in 1; do [ -f \"$f\" ] || continue; "
             + skipCall()
-            + "adgod_ok=1; done; if [ \"$adgod_ok\" != 1 ]; then printf '0\\n' >&8 2>/dev/null || adgod_batch_on=0; [ \"$adgod_batch_on\" = 1 ] || break; continue; fi; [ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); adgod_tbd=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; adgod_tbl=${#adgod_tbd}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); adgod_groups=$((adgod_groups + (adgod_tbl + adgod_tbpad) / 3)); printf '%s%*s' \"$adgod_tbd\" \"$adgod_tbpad\" '' >&7 2>/dev/null || { adgod_batch_on=0; break; }; adgod_tbl=${#f}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); adgod_groups=$((adgod_groups + (adgod_tbl + adgod_tbpad) / 3)); printf '%s%*s' \"$f\" \"$adgod_tbpad\" '' >&7 2>/dev/null || { adgod_batch_on=0; break; }; printf '1\\n' >&8 2>/dev/null || { adgod_batch_on=0; break; }; done; exec 7>&- 8>&-; if [ \"$adgod_batch_on\" = 1 ]; then if base64 -w 4 < \"$adgod_tb.in\" > \"$adgod_tb.raw\" 2>/dev/null; then adgod_line_count \"$adgod_tb.raw\"; adgod_ln=$ADGOD_LINE_COUNT; [ \"$adgod_ln\" = \"$adgod_groups\" ] || adgod_batch_on=0; else adgod_batch_on=0; fi; fi; fi; if [ \"$adgod_batch_on\" = 1 ]; then exec 5< \"$adgod_tb.raw\"; exec 6< \"$adgod_tb.mk\"; adgod_tb_dec() { adgod_tbl=${#1}; adgod_tbg=$(( (adgod_tbl + 2) / 3 )); adgod_tbe=''; adgod_tbok=1; while [ \"$adgod_tbg\" -gt 0 ]; do IFS= read -r adgod_bg <&5 || { adgod_tbok=0; break; }; [ \"${#adgod_bg}\" = 4 ] || { adgod_tbok=0; break; }; adgod_tbe=\"$adgod_tbe$adgod_bg\"; adgod_tbg=$((adgod_tbg-1)); done; if [ \"$adgod_tbok\" = 1 ] && [ \"$adgod_tbl\" -gt 0 ]; then adgod_brem=$((adgod_tbl % 3)); if [ \"$adgod_brem\" = 1 ]; then adgod_b64_pad1 \"$adgod_tbe\"; adgod_tbout=$ADGOD_B64_PAD; elif [ \"$adgod_brem\" = 2 ]; then adgod_b64_pad2 \"$adgod_tbe\"; adgod_tbout=$ADGOD_B64_PAD; else adgod_tbout=$adgod_tbe; fi; else adgod_tbok=0; fi; }; i=0; for f in \"$@\"; do adgod_elig=''; IFS= read -r adgod_elig <&6 || adgod_elig=''; [ \"$adgod_elig\" = 1 ] || continue; i=$((i+1)); adgod_tbd=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; adgod_tb_dec \"$adgod_tbd\"; if [ \"$adgod_tbok\" = 1 ]; then adgod_db64=$adgod_tbout; fi; adgod_tb_dec \"$f\"; if [ \"$adgod_tbok\" = 1 ]; then adgod_sb64=$adgod_tbout; else adgod_tbok=0; fi; if [ \"$adgod_tbok\" = 1 ] && adgod_trash_move_locked_b64 \"$f\" \"$adgod_tbd\" \"$adgod_db64\" \"$adgod_sb64\"; then adgod_on=$((adgod_on+1)); fi; done; exec 5<&-; exec 6<&-; else adgod_stamp=''; i=0; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
+            + "adgod_ok=1; done; if [ \"$adgod_ok\" != 1 ]; then printf '0\\n' >&8 2>/dev/null || adgod_batch_on=0; [ \"$adgod_batch_on\" = 1 ] || break; continue; fi; [ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); adgod_tbd=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; adgod_tbl=${#adgod_tbd}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); adgod_groups=$((adgod_groups + (adgod_tbl + adgod_tbpad) / 3)); adgod_tbnu=''; [ \"$adgod_tbpad\" = 0 ] || { adgod_tbnu='\\000'; [ \"$adgod_tbpad\" = 1 ] || adgod_tbnu='\\000\\000'; }; printf \"%s$adgod_tbnu\" \"$adgod_tbd\" >&7 2>/dev/null || { adgod_batch_on=0; break; }; adgod_tbl=${#f}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); adgod_groups=$((adgod_groups + (adgod_tbl + adgod_tbpad) / 3)); adgod_tbnu=''; [ \"$adgod_tbpad\" = 0 ] || { adgod_tbnu='\\000'; [ \"$adgod_tbpad\" = 1 ] || adgod_tbnu='\\000\\000'; }; printf \"%s$adgod_tbnu\" \"$f\" >&7 2>/dev/null || { adgod_batch_on=0; break; }; printf '1\\n' >&8 2>/dev/null || { adgod_batch_on=0; break; }; done; exec 7>&- 8>&-; if [ \"$adgod_batch_on\" = 1 ]; then if base64 -w 4 < \"$adgod_tb.in\" > \"$adgod_tb.raw\" 2>/dev/null; then adgod_line_count \"$adgod_tb.raw\"; adgod_ln=$ADGOD_LINE_COUNT; [ \"$adgod_ln\" = \"$adgod_groups\" ] || adgod_batch_on=0; else adgod_batch_on=0; fi; fi; fi; if [ \"$adgod_batch_on\" = 1 ]; then exec 5< \"$adgod_tb.raw\"; exec 6< \"$adgod_tb.mk\"; adgod_tb_dec() { adgod_tbl=${#1}; adgod_tbg=$(( (adgod_tbl + 2) / 3 )); adgod_tbe=''; adgod_tbok=1; while [ \"$adgod_tbg\" -gt 0 ]; do IFS= read -r adgod_bg <&5 || { adgod_tbok=0; break; }; [ \"${#adgod_bg}\" = 4 ] || { adgod_tbok=0; break; }; adgod_tbe=\"$adgod_tbe$adgod_bg\"; adgod_tbg=$((adgod_tbg-1)); done; if [ \"$adgod_tbok\" = 1 ] && [ \"$adgod_tbl\" -gt 0 ]; then adgod_brem=$((adgod_tbl % 3)); if [ \"$adgod_brem\" = 1 ]; then adgod_tbout=\"${adgod_tbe%??}==\"; elif [ \"$adgod_brem\" = 2 ]; then adgod_tbout=\"${adgod_tbe%?}=\"; else adgod_tbout=$adgod_tbe; fi; else adgod_tbok=0; fi; }; i=0; for f in \"$@\"; do adgod_elig=''; IFS= read -r adgod_elig <&6 || adgod_elig=''; [ \"$adgod_elig\" = 1 ] || continue; i=$((i+1)); adgod_tbd=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; adgod_tb_dec \"$adgod_tbd\"; if [ \"$adgod_tbok\" = 1 ]; then adgod_db64=$adgod_tbout; fi; adgod_tb_dec \"$f\"; if [ \"$adgod_tbok\" = 1 ]; then adgod_sb64=$adgod_tbout; else adgod_tbok=0; fi; if [ \"$adgod_tbok\" = 1 ] && adgod_trash_move_locked_b64 \"$f\" \"$adgod_tbd\" \"$adgod_db64\" \"$adgod_sb64\"; then adgod_on=$((adgod_on+1)); fi; done; exec 5<&-; exec 6<&-; else adgod_stamp=''; i=0; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
             + skipCall()
             + "[ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; if adgod_trash_move_locked \"$f\" \"$dest\"; then adgod_on=$((adgod_on+1)); fi; done; fi; rm -f \"$adgod_tb.in\" \"$adgod_tb.raw\" \"$adgod_tb.mk\" 2>/dev/null; if [ \"$adgod_on\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_on\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_on\"; fi; adgod_index_append_close; adgod_unlock_index";
     }
@@ -1144,7 +1131,7 @@ public final class Cleaner {
     }
 
     private static String trashMoveFunctions() {
-        return base64PadFunction() + lineCountSh()
+        return lineCountSh()
             + "adgod_index_append_open() { if [ \"${ADGOD_IDX_WFD:-0}\" = 1 ]; then return 0; fi; exec 3>> \"$ADGOD_INDEX_FILE\" || return 1; ADGOD_IDX_WFD=1; }\n"
             + "adgod_index_append_close() { if [ \"${ADGOD_IDX_WFD:-0}\" = 1 ]; then exec 3>&-; ADGOD_IDX_WFD=0; fi; }\n"
             + "adgod_index_append_locked() {\n"
@@ -2856,7 +2843,7 @@ public final class Cleaner {
     }
 
     private static String selectionProtocolFunctions() {
-        return "ADGOD_CR='\r'; " + base64CanonFunction() + base64DecodeFunction() + "adgod_read_var() { adgod_rv=''; { if IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; then adgod_rv=$adgod_rl; "
+        return "ADGOD_CR='\r'; " + base64CanonOnlyFunction() + base64DecodeFunction() + "adgod_read_var() { adgod_rv=''; { if IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; then adgod_rv=$adgod_rl; "
             + "while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do adgod_rv=\"$adgod_rv\n$adgod_rl\"; done; fi; } < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }; "
             + "adgod_b64_enc_fill() { ADGOD_B64_RESULT=''; adgod_sw=${ADGOD_SEL_WORK:-$$}; "
             + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && printf '%s' \"$1\" > \"$ADGOD_SEL_TMP/.b64.$adgod_sw.in\" 2>/dev/null; then "
@@ -2871,8 +2858,10 @@ public final class Cleaner {
             + "adgod_b64_batch_open() { adgod_b64_batch_tmp=$1; shift; adgod_b64_batch_ok=0; adgod_b64_batch_fd=0; "
             + "adgod_b64_batch_in=\"$adgod_b64_batch_tmp/.b64in.$$\"; adgod_b64_batch_raw=\"$adgod_b64_batch_tmp/.b64raw.$$\"; "
             + "if [ \"$#\" -gt 1 ] && [ \"${ADGOD_B64W:-0}\" = 1 ] && [ \"${ADGOD_BYTELEN:-0}\" = 1 ] && [ -n \"${ADGOD_SEL_TMP:-}\" ] && : > \"$adgod_b64_batch_in\" 2>/dev/null; then "
-            +   "adgod_b64_batch_ok=1; exec 7>> \"$adgod_b64_batch_in\"; for adgod_bp in \"$@\"; do adgod_bl=${#adgod_bp}; "
-            +   "printf '%s%*s' \"$adgod_bp\" \"$(( (3 - adgod_bl % 3) % 3 ))\" '' >&7 2>/dev/null || { adgod_b64_batch_ok=0; break; }; done; "
+            +   "adgod_b64_batch_ok=1; exec 7>> \"$adgod_b64_batch_in\"; for adgod_bp in \"$@\"; do adgod_bl=${#adgod_bp}; adgod_bnul=''; "
+            // 第 305 轮：补位改 NUL 字节（零位使末组高 6 位天然规范），还原只需按余数去掉末 1/2 字符补 =。
+            +   "case $((adgod_bl % 3)) in 1) adgod_bnul='\\000\\000';; 2) adgod_bnul='\\000';; esac; "
+            +   "printf \"%s$adgod_bnul\" \"$adgod_bp\" >&7 2>/dev/null || { adgod_b64_batch_ok=0; break; }; done; "
             +   "exec 7>&-; "
             +   "if [ \"$adgod_b64_batch_ok\" = 1 ]; then if base64 -w 4 < \"$adgod_b64_batch_in\" > \"$adgod_b64_batch_raw\" 2>/dev/null; then exec 5< \"$adgod_b64_batch_raw\"; adgod_b64_batch_fd=1; else adgod_b64_batch_ok=0; fi; fi; "
             + "fi; }; "
@@ -2880,8 +2869,8 @@ public final class Cleaner {
             + "if [ \"$adgod_b64_batch_ok\" = 1 ]; then adgod_bl=${#1}; adgod_beg=$(( (adgod_bl + 2) / 3 )); adgod_beb=''; adgod_beok=1; "
             +   "while [ \"$adgod_beg\" -gt 0 ]; do IFS= read -r adgod_bg <&5 || { adgod_beok=0; break; }; [ \"${#adgod_bg}\" = 4 ] || { adgod_beok=0; break; }; adgod_beb=\"$adgod_beb$adgod_bg\"; adgod_beg=$((adgod_beg-1)); done; "
             +   "if [ \"$adgod_beok\" = 1 ] && [ \"$adgod_bl\" -gt 0 ]; then adgod_brem=$((adgod_bl % 3)); "
-            +     "if [ \"$adgod_brem\" = 1 ]; then adgod_b64_pad1 \"$adgod_beb\"; adgod_pre_enc=$ADGOD_B64_PAD; "
-            +     "elif [ \"$adgod_brem\" = 2 ]; then adgod_b64_pad2 \"$adgod_beb\"; adgod_pre_enc=$ADGOD_B64_PAD; "
+            +     "if [ \"$adgod_brem\" = 1 ]; then adgod_pre_enc=\"${adgod_beb%??}==\"; "
+            +     "elif [ \"$adgod_brem\" = 2 ]; then adgod_pre_enc=\"${adgod_beb%?}=\"; "
             +     "else adgod_pre_enc=$adgod_beb; fi; "
             +   "else adgod_b64_batch_ok=0; fi; fi; }; "
             + "adgod_b64_batch_close() { if [ \"$adgod_b64_batch_fd\" = 1 ]; then exec 5<&-; adgod_b64_batch_fd=0; fi; rm -f \"$adgod_b64_batch_in\" \"$adgod_b64_batch_raw\" 2>/dev/null; }; "
@@ -3075,8 +3064,9 @@ public final class Cleaner {
                 +     "*) adgod_rp=$adgod_record; if [ \"$adgod_rec_bok\" = 1 ]; then "
                 +       "if [ \"$adgod_rec_n\" = 0 ]; then if : > \"$adgod_rec_bare\" 2>/dev/null && exec 7>> \"$adgod_rec_bare\"; then adgod_rec_fd=1; else adgod_rec_bok=0; fi; fi; "
                 +       "if [ \"$adgod_rec_bok\" = 1 ] && printf '%s\\0' \"$adgod_record\" >&7 2>/dev/null; then adgod_rec_n=$((adgod_rec_n+1)); else adgod_rec_bok=0; fi; fi;; esac; "
-                +     "if [ \"$adgod_enc_on\" = 1 ]; then adgod_l=${#adgod_rp}; "
-                +       "printf '%s%*s' \"$adgod_rp\" \"$(( (3 - adgod_l % 3) % 3 ))\" '' >&6 2>/dev/null || adgod_enc_on=0; "
+                +     "if [ \"$adgod_enc_on\" = 1 ]; then adgod_l=${#adgod_rp}; adgod_rnul=''; "
+                +       "case $((adgod_l % 3)) in 1) adgod_rnul='\\000\\000';; 2) adgod_rnul='\\000';; esac; "
+                +       "printf \"%s$adgod_rnul\" \"$adgod_rp\" >&6 2>/dev/null || adgod_enc_on=0; "
                 +     "fi; done; "
                 +   "if [ \"$adgod_enc_wfd\" = 1 ]; then exec 6>&-; adgod_enc_wfd=0; fi; "
                 +   "if [ \"$adgod_rec_fd\" = 1 ]; then exec 7>&-; adgod_rec_fd=0; fi; "
@@ -3097,8 +3087,8 @@ public final class Cleaner {
                 +       "[ \"${#adgod_g}\" = 4 ] || { adgod_eok=0; break; }; adgod_eb=\"$adgod_eb$adgod_g\"; adgod_eg=$((adgod_eg-1)); done; "
                 +     "if [ \"$adgod_eok\" = 1 ] && [ \"$adgod_l\" -gt 0 ]; then "
                 +       "adgod_rem=$((adgod_l % 3)); "
-                +       "if [ \"$adgod_rem\" = 1 ]; then adgod_b64_pad1 \"$adgod_eb\"; adgod_pre_enc=$ADGOD_B64_PAD; "
-                +       "elif [ \"$adgod_rem\" = 2 ]; then adgod_b64_pad2 \"$adgod_eb\"; adgod_pre_enc=$ADGOD_B64_PAD; "
+                +       "if [ \"$adgod_rem\" = 1 ]; then adgod_pre_enc=\"${adgod_eb%??}==\"; "
+                +       "elif [ \"$adgod_rem\" = 2 ]; then adgod_pre_enc=\"${adgod_eb%?}=\"; "
                 +       "else adgod_pre_enc=$adgod_eb; fi; "
                 +     "else adgod_enc_on=0; adgod_pre_enc=''; fi; "
                 +   "fi; " + body + "done; "
@@ -3304,9 +3294,9 @@ public final class Cleaner {
             sb.append("if : > \"$adgod_din\" 2>/dev/null; then exec 6>> \"$adgod_din\"; ");
             sb.append("while [ \"$adgod_di\" -lt ").append(entries.size()).append(" ]; do ");
             sb.append("adgod_di=$((adgod_di+1)); adgod_tbd=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${adgod_di}\"; ");
-            sb.append("adgod_tbl=${#adgod_tbd}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); ");
+            sb.append("adgod_tbl=${#adgod_tbd}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); adgod_tbnu=''; [ \"$adgod_tbpad\" = 0 ] || { adgod_tbnu='\\000'; [ \"$adgod_tbpad\" = 1 ] || adgod_tbnu='\\000\\000'; }; ");
             sb.append("adgod_dgroups=$((adgod_dgroups + (adgod_tbl + adgod_tbpad) / 3)); ");
-            sb.append("printf '%s%*s' \"$adgod_tbd\" \"$adgod_tbpad\" '' >&6 2>/dev/null || { adgod_dprep=0; break; }; ");
+            sb.append("printf \"%s$adgod_tbnu\" \"$adgod_tbd\" >&6 2>/dev/null || { adgod_dprep=0; break; }; ");
             sb.append("done; exec 6>&-; ");
             sb.append("if [ \"$adgod_dprep\" = 1 ] && base64 -w 4 < \"$adgod_din\" > \"$adgod_draw\" 2>/dev/null; then ");
             sb.append("adgod_line_count \"$adgod_draw\"; adgod_ln=$ADGOD_LINE_COUNT; ");
@@ -3334,8 +3324,8 @@ public final class Cleaner {
             sb.append("if [ \"$adgod_dbatch\" = 1 ]; then adgod_dl=${#dest}; adgod_dg=$(( (adgod_dl + 2) / 3 )); adgod_de=''; adgod_dok=1; ");
             sb.append("while [ \"$adgod_dg\" -gt 0 ]; do IFS= read -r adgod_bg <&5 || { adgod_dok=0; break; }; [ \"${#adgod_bg}\" = 4 ] || { adgod_dok=0; break; }; adgod_de=\"$adgod_de$adgod_bg\"; adgod_dg=$((adgod_dg-1)); done; ");
             sb.append("if [ \"$adgod_dok\" = 1 ] && [ \"$adgod_dl\" -gt 0 ]; then adgod_drem=$((adgod_dl % 3)); ");
-            sb.append("if [ \"$adgod_drem\" = 1 ]; then adgod_b64_pad1 \"$adgod_de\"; adgod_db64=$ADGOD_B64_PAD; ");
-            sb.append("elif [ \"$adgod_drem\" = 2 ]; then adgod_b64_pad2 \"$adgod_de\"; adgod_db64=$ADGOD_B64_PAD; ");
+            sb.append("if [ \"$adgod_drem\" = 1 ]; then adgod_db64=\"${adgod_de%??}==\"; ");
+            sb.append("elif [ \"$adgod_drem\" = 2 ]; then adgod_db64=\"${adgod_de%?}=\"; ");
             sb.append("else adgod_db64=$adgod_de; fi; else adgod_dbatch=0; fi; fi; ");
             sb.append("adgod_moved=0; if [ -n \"$adgod_db64\" ]; then if adgod_trash_move_locked_b64 \"$f\" \"$dest\" \"$adgod_db64\" \"$e\"; then adgod_moved=1; fi; ");
             sb.append("else if adgod_trash_move_locked \"$f\" \"$dest\"; then adgod_moved=1; fi; fi; ");

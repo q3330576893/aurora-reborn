@@ -3086,9 +3086,10 @@ class CleanupPerfTest(CleanerSandboxTest):
     def test_round217_selection_worker_reuses_append_fd_for_preencode_input(self):
         script = self.export("scanlist", "apkclean")
         self.assertIn('exec 6>> "$adgod_enc_in"; adgod_enc_wfd=1; adgod_enc_on=1; fi;', script)
-        self.assertIn("%s%*s", script)
-        self.assertIn('"$adgod_rp" "$(( (3 - adgod_l % 3) % 3 ))"', script)
-        self.assertIn(">&6 2>/dev/null || adgod_enc_on=0;", script)
+        # 第 305 轮：补位由空格改为 NUL 字节，printf 格式串联补位串。
+        self.assertNotIn("%s%*s", script)
+        self.assertIn('case $((adgod_l % 3)) in 1) adgod_rnul=', script)
+        self.assertIn('printf "%s$adgod_rnul" "$adgod_rp" >&6 2>/dev/null || adgod_enc_on=0;', script)
         self.assertIn('if [ "$adgod_enc_wfd" = 1 ]; then exec 6>&-; adgod_enc_wfd=0; fi;', script)
         self.assertNotIn('>> "$adgod_enc_in" 2>/dev/null', script)
         self.assertNotIn("adgod_pad=", script)
@@ -3114,8 +3115,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         import shlex
         script = self.export("scanlist", "cachetop")
         self.assertIn('exec 7>> "$adgod_b64_batch_in"', script)
-        self.assertIn("%s%*s", script)
-        self.assertIn(">&7 2>/dev/null || { adgod_b64_batch_ok=0; break; }; done;", script)
+        self.assertNotIn("%s%*s", script)
+        self.assertIn('case $((adgod_bl % 3)) in 1) adgod_bnul=', script)
+        self.assertIn('printf "%s$adgod_bnul" "$adgod_bp" >&7 2>/dev/null', script)
         self.assertIn("exec 7>&-;", script)
         self.assertNotIn('>> "$adgod_b64_batch_in" 2>/dev/null', script)
         self.assertNotIn("adgod_bpad=", script)
@@ -3146,9 +3148,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.write_cfg("config.md", "回收站=1\n")
         script = self.export("script", "trash1")
         self.assertIn('exec 7>> "$adgod_tb.in"; exec 8>> "$adgod_tb.mk"; adgod_batch_on=1;', script)
-        self.assertIn("%s%*s", script)
-        self.assertIn('"$adgod_tbd" "$adgod_tbpad"', script)
-        self.assertIn('"$f" "$adgod_tbpad"', script)
+        self.assertNotIn("%s%*s", script)
+        self.assertIn('printf "%s$adgod_tbnu" "$adgod_tbd" >&7 2>/dev/null', script)
+        self.assertIn('printf "%s$adgod_tbnu" "$f" >&7 2>/dev/null', script)
         self.assertIn(">&7 2>/dev/null || { adgod_batch_on=0; break; };", script)
         self.assertIn(">&8 2>/dev/null || adgod_batch_on=0;", script)
         self.assertIn(">&8 2>/dev/null || { adgod_batch_on=0; break; };", script)
@@ -3287,8 +3289,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         wrapper.chmod(0o755)
         script = self.export("delete", "apkclean", *device_paths)
         self.assertIn('if : > "$adgod_din" 2>/dev/null; then exec 6>> "$adgod_din";', script)
-        self.assertIn("%s%*s", script)
-        self.assertIn('"$adgod_tbd" "$adgod_tbpad"', script)
+        self.assertNotIn("%s%*s", script)
+        self.assertIn('printf "%s$adgod_tbnu" "$adgod_tbd" >&6 2>/dev/null', script)
         self.assertIn(">&6 2>/dev/null || { adgod_dprep=0; break; }; done; exec 6>&-;", script)
         self.assertNotIn('>> "$adgod_din" 2>/dev/null', script)
         self.assertNotIn('if [ "$adgod_tbpad" -gt 0 ]; then printf', script)
@@ -6337,10 +6339,11 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn("adgod_b64_pad2() {", s, m)
             self.assertIn("adgod_b64_canon() {", s, m)
         self.write_cfg("config.md", "回收站=1\n")
-        # 回收站=1：移动脚本仍从 move 库拿到补位函数；无移动任务不带。
+        # 第 305 轮：补位改 NUL 字节后不再有 pad 改写函数表，脚本也更短。
         t1 = self.export("script", "trash1").replace("'\\''", "'")
-        self.assertEqual(t1.count("adgod_b64_pad1() {"), 1)
-        self.assertIn("adgod_b64_pad2() {", t1)
+        self.assertEqual(t1.count("adgod_b64_pad1() {"), 0)
+        self.assertNotIn("adgod_b64_pad2() {", t1)
+        self.assertIn("adgod_b64_canon() {", t1)
         mem = self.export("script", "memtrim").replace("'\\''", "'")
         self.assertEqual(mem.count("adgod_b64_pad1() {"), 0)
         self.assertNotIn("adgod_b64_pad2() {", mem)
@@ -6352,7 +6355,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertLess(len(self.export("script", "memtrim")), 16700)
         self.write_cfg("config.md", "回收站=0\n")
         self.assertLess(len(self.export("script", "dex2")), 1800)
-        self.assertLess(len(self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")), 20700)
+        self.assertLess(len(self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")), 20300)
         # 行为：回收站恢复/清空仍正常（move 库补位函数不影响恢复路径）。
         from test_common import record as _record
         import shutil as _shutil
@@ -6388,7 +6391,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertLess(len(self.export("batch", "trash1", "empty")), 21800)
         self.assertLess(len(self.export("batch", "trash1", "scan", "empty")), 24800)
         self.write_cfg("config.md", "回收站=1\n")
-        self.assertLess(len(self.export("batch", "trash1", "empty")), 42500)
+        self.assertLess(len(self.export("batch", "trash1", "empty")), 41500)
         # 动态：两种回收站配置下批量(trash1, empty) 的白名单保护生效且无临时库残留。
         import shutil as _shutil
         for trash in ("0", "1"):

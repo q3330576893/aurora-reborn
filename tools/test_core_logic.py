@@ -3205,8 +3205,8 @@ class CoreLogicTest(unittest.TestCase):
         #（按 3 字节补位写 $T/enc.in，纯 Shell 按组数还原 + 共用 pad 函数），
         # 逐条 adgod_storage_enc 仅保留为 -w 不支持 / 非字节长度时的回退分支。
         src = CLEANER.read_text(encoding="utf-8")
-        # 路径补位用 NUL 字节（零位天然规范），不再需要回收站的 pad 改写函数。
-        self.assertEqual(src.count("base64PadFunction()"), 3, src.count("base64PadFunction()"))
+        # 路径补位用 NUL 字节（零位天然规范）；补位表已在第 305 轮整体删除。
+        self.assertNotIn("base64PadFunction", src)
         script = self.java("script", "storage")
         self.assertEqual(script.count("base64 -w 4 < \"$T/enc.in\" > \"$T/enc.raw\""), 1)
         self.assertIn("adgod_enc_batch=0; adgod_enc_groups=0", script)
@@ -3218,6 +3218,40 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn('printf \'%s\\t%s\\t%s\\t%s\\n\' "$sz" "$adgod_trem" "$adgod_tg" "$adgod_tag"', script)
         self.assertIn('adgod_storage_enc "$T/dpath" "$T/enc"', script)
         self.assertIn("路径编码失败：扫描未完成", script)
+
+    def test_round305_batch_base64_nul_padding_single_source(self):
+        # 第 305 轮：全部批量 Base64 编码（回收站移动、勾选 worker/批量 open、勾选回收站删除）
+        # 补位由空格改为 NUL 字节（零位使末组高 6 位天然规范）；pad 查表函数整体删除，
+        # 还原统一改为按余数去掉末 1/2 字符补 = / ==。
+        src = CLEANER.read_text(encoding="utf-8")
+        for gone in ("base64PadFunction", "adgod_b64_pad1", "adgod_b64_pad2", "ADGOD_B64_PAD"):
+            self.assertNotIn(gone, src)
+        self.write_cfg("config.md", "回收站=1\nSQLite额外优化=0\n")
+        scripts = [
+            self.java("script", "trash1"),
+            self.java("scanlist", "apkclean"),
+            self.java("scanlist", "cachetop"),
+            self.java("scanlist", "corpse"),
+            self.java("delete", "apkclean", b64("/storage/emulated/0/Download/x.apk")),
+        ]
+        for script in scripts:
+            unfolded = script.replace("'\\''", "'")
+            for gone in ("adgod_b64_pad1", "adgod_b64_pad2", "ADGOD_B64_PAD", "%s%*s"):
+                self.assertNotIn(gone, unfolded)
+            self.assertNotIn("adgod_b64_pad", unfolded)
+        # NUL 补位与后缀还原四处单一写法均在生成脚本中出现。
+        trash1 = scripts[0].replace("'\\''", "'")
+        self.assertIn('printf "%s$adgod_tbnu" "$adgod_tbd" >&7 2>/dev/null', trash1)
+        self.assertIn('adgod_tbout="${adgod_tbe%??}=="', trash1)
+        self.assertIn('adgod_tbout="${adgod_tbe%?}="', trash1)
+        sc = scripts[1].replace("'\\''", "'")
+        self.assertIn('printf "%s$adgod_rnul" "$adgod_rp" >&6 2>/dev/null', sc)
+        self.assertIn('adgod_pre_enc="${adgod_eb%??}=="', sc)
+        self.assertIn('printf "%s$adgod_bnul" "$adgod_bp" >&7 2>/dev/null', scripts[2].replace("'\\''", "'"))
+        dl = scripts[4].replace("'\\''", "'")
+        self.assertIn('printf "%s$adgod_tbnu" "$adgod_tbd" >&6 2>/dev/null', dl)
+        self.assertIn('adgod_db64="${adgod_de%??}=="', dl)
+        self.write_cfg("config.md", "回收站=0\nSQLite额外优化=0\n")
 
 
 if __name__ == "__main__":

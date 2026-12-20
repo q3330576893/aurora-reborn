@@ -7980,3 +7980,31 @@
 ### 后续
 
 - 第 305 轮候选：主题 A/E —— `trashListPreAwkScript` 与消费侧 `consumeDecodeAwkScript` 的 canon/pad 段去重；或 `videoScript` 每缓存目录一次 `date` 预算检查（30 个目录）评估按批；或 `dupscan` 逐候选 `sha256sum` 的批量化可行性；或轮换主题 B（玻璃渲染）/ D（UI）/ F（体积启动）/ G（后台电池）。
+
+## 第 305 轮（2026-12-20）— 主题 E/F：批量 Base64 补位统一改用 NUL 字节，删除 pad 查表函数（脚本更小、单一写法）
+
+### 调研
+
+- 第 304 轮在 storageScan 里验证了「NUL 补位 + 后缀改回规范 `==`/`=`」：补位字节为零时，末组第 2/3 字符的低位天然为 0，规范 Base64 只需按余数去掉末 2/1 字符补 `==`/`=`，不再需要对末位字符做 16/32 分支的 pad 查表。
+- 仓库里其余三处批量 Base64 编码（回收站批量移动 `trashMoveBatchBody`、勾选 worker 的 `adgod_enc_on` 流、勾选批量 `adgod_b64_batch_open/next`、勾选回收站删除 dest 预编码）仍用空格补位 + `adgod_b64_pad1/pad2` 查表（`base64PadFunction`，约 0.7KB，被回收站移动库与勾选函数库各带一份）。统一成 NUL 补位后查表函数整体可删。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 删除 `base64PadFunction()` 与 `base64CanonFunction()`（校验统一用 `base64CanonOnlyFunction()`；`trashMoveFunctions()` 不再拼 pad 库）。
+  - 四处批量编码补位改 NUL：`adgod_b64_batch_open`（`adgod_bnul`）、`selectionWorker`（`adgod_rnul`）、`trashMoveBatchBody`（`adgod_tbnu`）、`deleteSelectedScript` dest 预编码（`adgod_tbnu`），写法统一为 `adgod_*nul=''; ...; printf "%s$adgod_*nul" "$path" >&fd`。
+  - 四处还原统一为后缀写法：余 1 → `${v%??}==`，余 2 → `${v%?}=`（`adgod_pre_enc` / `adgod_tbout` / `adgod_db64`）。
+- 测试：
+  - `tools/test_common.py`：TrashShell 测试只抽取 `base64CanonOnlyFunction()`。
+  - `tools/test_cleanup_perf.py`：round217/218/219/226 的补位文本断言改为 NUL 写法并否定 `%s%*s`；round289 断言回收站/选择脚本不再含 pad 函数、收紧体积上限（batch trash1+empty 回收站=1 42500→41500，delete apkclean 20700→20300）。
+  - `tools/test_core_logic.py`：新增 `test_round305_batch_base64_nul_padding_single_source`（源内无 pad 表/`%s%*s`，四类脚本均含 NUL 补位与后缀还原文本）。
+- 体积：`scanlist apkclean` 12126 → 11489 字节（-637）；`batch trash1+empty`（回收站=1）40755 字节；行为回归（特殊文件名/中文名/长路径、30+ 候选批量、回收站移动与恢复）全部通过。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：core_logic 73、code_quality 8（含 SuArgLengthRegressionTest）、cleanup_perf 202、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 306 轮候选：主题 A —— `oldFile` 报告在 awk 内直接累计数量/字节（去掉每文件 `$R` 写与 Shell 求和循环）；或 `videoScript` 每缓存目录一次 `date`；或 `trashListPreAwkScript`/`consumeDecodeAwkScript` 的 V2 字段校验/pad/emit 段 Java 源去重；或轮换主题 B/D/G。
