@@ -1946,7 +1946,7 @@ public final class Cleaner {
         String p = path.toLowerCase(java.util.Locale.US);
         for (int i = 0; i < lower.length; i++) {
             String x = lower[i];
-            if (x.length() == 0) continue;
+            if (x.isEmpty()) continue;
             if (x.length() == p.length()) {
                 if (p.startsWith(x)) return true;
             } else if (p.startsWith(prefix[i])) {
