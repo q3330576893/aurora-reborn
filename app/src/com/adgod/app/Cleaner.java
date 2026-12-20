@@ -1332,7 +1332,7 @@ public final class Cleaner {
         for (int i = 0; i < white.size(); i++) {
             String wl = white.get(i).toLowerCase(java.util.Locale.US);
             whiteLower[i] = wl;
-            whitePrefix[i] = (wl.length() > 0 && wl.endsWith("/")) ? wl : wl + "/";
+            whitePrefix[i] = (wl.length() > 0 && wl.charAt(wl.length() - 1) == '/') ? wl : wl + "/";
         }
         for (int i = junk.size() - 1; i >= 0; i--) {
             String d = junk.get(i);
@@ -2042,7 +2042,7 @@ public final class Cleaner {
         if (s.length() > 0 && (s.charAt(0) <= ' ' || s.charAt(s.length() - 1) <= ' '))
             s = trimSubstring(s, 0, s.length());
         if (s.length() < 2) return false;
-        if (s.endsWith("/")) return false;
+        if (s.length() > 0 && s.charAt(s.length() - 1) == '/') return false;
         if (s.contains("\n") || s.contains("\r") || s.contains("\u0000")) return false;
         if (hasUnsafePathComponents(s)) return false;
         if (s.equals("/") || s.equals("/data") || s.equals("/system") || s.equals("/vendor")
@@ -2066,7 +2066,7 @@ public final class Cleaner {
         if (s.length() > 0 && (s.charAt(0) <= ' ' || s.charAt(s.length() - 1) <= ' '))
             s = trimSubstring(s, 0, s.length());
         if (s.length() < 2) return false;
-        if (s.endsWith("/")) return false;
+        if (s.length() > 0 && s.charAt(s.length() - 1) == '/') return false;
         if (s.contains("\n") || s.contains("\r") || s.contains("\u0000")) return false;
         if (hasUnsafePathComponents(s)) return false;
         if (s.equals(SD) || s.equals("/") || s.equals("/sdcard")) return false;
