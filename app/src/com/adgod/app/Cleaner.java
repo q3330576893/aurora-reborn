@@ -1866,10 +1866,7 @@ public final class Cleaner {
         int end = eq;
         while (end > start && line.charAt(end - 1) <= ' ') end--;
         if (end - start != key.length()) return false;
-        for (int i = 0; i < key.length(); i++) {
-            if (line.charAt(start + i) != key.charAt(i)) return false;
-        }
-        return true;
+        return line.regionMatches(start, key, 0, key.length());
     }
 
     private static String val(String text, String key) {
