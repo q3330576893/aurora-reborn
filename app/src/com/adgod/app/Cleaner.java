@@ -1957,12 +1957,23 @@ public final class Cleaner {
 
     /** a 是否以 b + "/" 为前缀，避免 b + "/" 的中间字符串分配。 */
     private static boolean startsWithSlashBoundary(String a, String b) {
-        return a.length() > b.length() && a.startsWith(b) && a.charAt(b.length()) == '/';
+        int blen = b.length();
+        if (a.length() <= blen) return false;
+        if (a.charAt(blen) != '/') return false;
+        for (int i = 0; i < blen; i++) {
+            if (a.charAt(i) != b.charAt(i)) return false;
+        }
+        return true;
     }
 
     /** `/data/local/tmp/` 前缀判定，避免重复 startsWith 字符串扫描。 */
     private static boolean isDataLocalTmpPath(String s) {
-        return s.length() >= 16 && s.startsWith("/data/local/tmp/");
+        if (s.length() < 16) return false;
+        String p = "/data/local/tmp/";
+        for (int i = 0; i < p.length(); i++) {
+            if (s.charAt(i) != p.charAt(i)) return false;
+        }
+        return true;
     }
 
     private static boolean hasUnsafePathComponents(String s) {
@@ -2578,8 +2589,12 @@ public final class Cleaner {
 
     /** path 必须严格位于 root 之下（分隔符为 '/'）；避免每候选拼接 root + "/"。 */
     private static boolean pathUnderRoot(String path, String root) {
-        return path.length() > root.length() && path.startsWith(root)
-                && path.charAt(root.length()) == '/';
+        int rootLen = root.length();
+        if (path.length() <= rootLen || !(path.charAt(root.length()) == '/')) return false;
+        for (int i = 0; i < rootLen; i++) {
+            if (path.charAt(i) != root.charAt(i)) return false;
+        }
+        return true;
     }
 
     /** 规则根必须在扫描和删除两端相同；拒绝路径别名、目录根和回收站。 */

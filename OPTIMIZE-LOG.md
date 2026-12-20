@@ -8178,3 +8178,17 @@
 - `tools/test_security_safety.py` 12 tests OK。
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - `git diff --check` 通过。
+
+## 第 364 轮（2026-12-20）— 主题 E：路径前缀判定改为字符比较
+
+### 改动
+
+- `Cleaner.startsWithSlashBoundary`、`Cleaner.isDataLocalTmpPath`、`Cleaner.pathUnderRoot`：把 `startsWith`/长度判定改为显式字符循环比较，避免前缀检查中的额外方法调用与中间字符串分配；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
