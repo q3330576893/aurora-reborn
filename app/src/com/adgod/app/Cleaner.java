@@ -1985,7 +1985,8 @@ public final class Cleaner {
     private static boolean startsWithSlashBoundary(String a, String b) {
         if (a == null || b == null) return false;
         int blen = b.length();
-        if (a.length() <= blen) return false;
+        if (a.length() <= blen || blen == 0) return false;
+        if (a.charAt(0) != b.charAt(0)) return false;
         if (a.charAt(blen) != '/') return false;
         return a.startsWith(b);
     }
