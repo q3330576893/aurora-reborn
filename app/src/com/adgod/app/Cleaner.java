@@ -1979,6 +1979,10 @@ public final class Cleaner {
         int len = s.length();
         int segStart = 0;
         for (int i = 0; i <= len; i++) {
+            if (i < len) {
+                char cc = s.charAt(i);
+                if (cc == '\n' || cc == '\r' || cc == '\u0000') return true;
+            }
             if (i > 0 && i < len && s.charAt(i) == '/' && s.charAt(i - 1) == '/') return true;
             if (i == len || s.charAt(i) == '/') {
                 int segLen = i - segStart;
@@ -2011,7 +2015,6 @@ public final class Cleaner {
             s = trimSubstring(s, 0, s.length());
         if (s.length() < 2) return false;
         if (s.length() > 0 && s.charAt(s.length() - 1) == '/') return false;
-        if (s.contains("\n") || s.contains("\r") || s.contains("\u0000")) return false;
         if (hasUnsafePathComponents(s)) return false;
         if (s.equals("/") || s.equals("/data") || s.equals("/system") || s.equals("/vendor")
                 || s.equals("/storage") || s.equals("/storage/emulated") || s.equals(SD) || s.equals("/sdcard")) return false;
@@ -2035,7 +2038,6 @@ public final class Cleaner {
             s = trimSubstring(s, 0, s.length());
         if (s.length() < 2) return false;
         if (s.length() > 0 && s.charAt(s.length() - 1) == '/') return false;
-        if (s.contains("\n") || s.contains("\r") || s.contains("\u0000")) return false;
         if (hasUnsafePathComponents(s)) return false;
         if (s.equals(SD) || s.equals("/") || s.equals("/sdcard")) return false;
         return pathUnderRoot(s, SD);
