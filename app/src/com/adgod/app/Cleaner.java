@@ -1235,6 +1235,7 @@ public final class Cleaner {
 
     /** 路径是否落在 Android/data 的专用 cache / files/cache 子树内。 */
     private static boolean isAndroidDataCacheRoot(String p) {
+        if (p == null) return false;
         int prefixLen = ANDROID_DATA_PREFIX.length();
         if (p.length() <= prefixLen) return false;
         if (!p.startsWith(ANDROID_DATA_PREFIX)) return false;
@@ -1979,6 +1980,7 @@ public final class Cleaner {
 
     /** a 是否以 b + "/" 为前缀，避免 b + "/" 的中间字符串分配。 */
     private static boolean startsWithSlashBoundary(String a, String b) {
+        if (a == null || b == null) return false;
         int blen = b.length();
         if (a.length() <= blen) return false;
         if (a.charAt(blen) != '/') return false;
@@ -1987,7 +1989,7 @@ public final class Cleaner {
 
     /** `/data/local/tmp/` 前缀判定，避免重复 startsWith 字符串扫描。 */
     private static boolean isDataLocalTmpPath(String s) {
-        if (s.length() < 16) return false;
+        if (s == null || s.length() < 16) return false;
         return s.startsWith("/data/local/tmp/");
     }
 
