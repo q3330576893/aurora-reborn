@@ -1829,7 +1829,7 @@ public final class Cleaner {
     /** 配置逐行扫描：一次遍历去掉行内 CR，避免 replace+split 的正则与整份行数组分配。 */
     private static java.util.List<String> configLines(String text) {
         java.util.ArrayList<String> lines = new java.util.ArrayList<String>();
-        if (text == null) return lines;
+        if (text == null || text.length() == 0) return lines;
         // 单遍扫描：拆行与去掉 CR 合并，避免 substring + replace 的整串扫描与中间字符串。
         int len = text.length();
         StringBuilder cur = new StringBuilder(len > 64 ? 64 : len);
