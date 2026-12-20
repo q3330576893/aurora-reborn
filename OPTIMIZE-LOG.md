@@ -7535,3 +7535,31 @@
 ### 后续
 
 - 第 287 轮候选：`trash1` 里目录爬升 worker（`trashDirClimbWorker`）仍内嵌一份 `WHITE_SKIP_CASE`（~3.9KB）；`回收站=1` 时可让它 source `$ADGOD_TRASH_LIB` 并把 `adgod_skipdir`/白名单守卫放进共享库文件，或改为由父 shell 单次调用（非 xargs）；`adgod_rmdir_list` estimate 分支仍单份内嵌 RMDIR+whiteSkip；`trashCoreFunctions`（15.6KB）里 `adgod_read_var`/`adgod_b64_dec` 等慢速路径可按入口裁剪；或转向玻璃 GPU 渲染/定时后台/UI 动效换主题（Cleaner 已连续第 280~286 轮）。
+
+## 第 287 轮（2026-12-20）— 主题 Cleaner：白名单跳过守卫经 $T/wl.lib 共享（trash1 每份再省约 3.7KB）
+
+### 调研
+
+- 第 286 轮把同一 worker 内两份守卫合并成一次函数定义后，单项 `trash1` 脚本里 `WHITE_SKIP_CASE`（约 3.9KB，随 `adgod_skipf` 函数约 4.4KB）仍被两个**不同**的 `sh -c` worker 各内嵌一份：`adgod_rm_list` 的移动/预估 worker（`trashMoveBatchBody`/`rmListBatchBody`）与目录爬升 worker（`trashDirClimbWorker`），预估脚本里则是 rm_list worker + `adgod_rmdir_list` 预估 worker。两个 worker 都在 `trashScript` 的 `$T`（tmpInit 创建、结尾 `rm -rf "$T"` 清理）生命周期内运行，可经文件共享一份函数定义（第 281/282 轮的库文件方案）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `whiteLibWrite()`：在 `trashScript` 的 `tmpInit()` 后写入 `$T/wl.lib`（`rm -f` 后写字面量 `skipCaseFn(true)`，失败 fail-closed 退出），`ADGOD_WL_LIB="$T/wl.lib"` 并 `export`。
+  - 新增 `skipWorkerPrelude(white, wlLib)`：`wlLib` 时只输出 `. "$ADGOD_WL_LIB" 2>/dev/null || exit 1; `，否则仍内嵌 `skipCaseFn(white)`。
+  - `rmListBatchBody` / `rmListDeleteBody` / `trashMoveBatchBody` 增加 `wlLib` 参数并用 `skipWorkerPrelude`；`adgod_rmdir_list` 预估 worker 在 `wlLib` 时同样 source 库并用 `adgod_skipf && continue;`；`trashDirClimbWorker(roots, wlLib)` 在 `wlLib` 时 source 库，守卫改为内联 `RMDIR_SKIP_CASE`（去掉 continue）+ `adgod_skipf || adgod_protected=0`。
+  - `prelude`/`preludeCore` 增加 `wlLib` 参数；`scriptFor` 对单项任务传 `white`（仅 trash1），`preludeForBatch`/`deleteSelectedScript` 传 `false`（批量共享前奏与勾选脚本保持内嵌单份，避免跨任务子 shell 依赖）；`scriptBody`/`trashScript` 增加 `wlLib` 参数并在批量路径传 `false`（批量不写无用库）。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round287_white_skip_lib_shared_via_temp_file`：两种回收站配置下单项 trash1（执行/预估）写 `$T/wl.lib` 并导出 `ADGOD_WL_LIB`、`adgod_skipf() { ` 只 1 份、worker source 至少 2 处、爬升 worker 用 `adgod_skipf || adgod_protected=0`；scan/empty/memtrim 与 batch(trash1,empty) 不含 `ADGOD_WL_LIB` 且 batch 仍 1 份内嵌函数；体积上限 trash1 回收站0<12K、estimate<10.2K、回收站1<32.5K；动态验证白名单保护仍生效且运行后 `$T` 无 `.adgod.*` 残留。
+  - 适配旧断言：`test_round231_whitelist_caches_lowercase_real_directory`（摘取 `adgod_skipf()` 函数体并把 harness 改为调用函数；`continue`→`return 0`）、`test_round286_skip_guard_defined_once_per_worker`（预估脚本 rm_list×2 + rmdir 预估×1 共 3 处调用）、`test_core_logic.py::test_round196`（scriptBody/trashScript 新签名）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 197、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 286 轮→本轮）：trash1（回收站=1）36,005→32,303、trash1（回收站=0）15,495→11,793、estimate trash1 13,676→10,022；scan/empty/batch 不变（batch(trash1,empty) 24,899）。
+- 139 份导出脚本（trashlist/trashrestore/trashempty + 两种回收站配置 × 34 任务 × script/estimate）经 `sh -n` 全部通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 288 轮候选：批量共享前奏含 trash1 时仍内嵌完整白名单守卫（batch(trash1,empty) 24.9KB），可在批次开头统一写一次 wl.lib（不依赖各任务 `$T`，用 /data/local/tmp 临时文件 + trap 清理）供批次内所有 worker source；`trashCoreFunctions`（15.6KB）里 `adgod_read_var`/`adgod_b64_dec` 等慢速解码可按入口裁剪；或转向玻璃 GPU 渲染/定时后台/UI 动效轮换（Cleaner 已连续第 280~287 轮）。

@@ -121,7 +121,7 @@ public final class Cleaner {
                 continue;
             }
             if (safeIds.contains(id)) continue;
-            String body = scriptBody(c, id, cfgCache, false);
+            String body = scriptBody(c, id, cfgCache, false, false);
             if (body != null) {
                 safeIds.add(id);
                 bodies.add(body);
@@ -152,7 +152,7 @@ public final class Cleaner {
     private static String preludeForBatch(boolean trash, boolean white, boolean rmdir, boolean mv,
                                           String consumer) {
         // 批量任务体统一 ADGOD_EST=0，不注入预估分支。
-        String p = prelude(trash, white, rmdir, mv, false, consumer);
+        String p = prelude(trash, white, rmdir, mv, false, consumer, false);
         if (!trash) return p;
         String probe = "adgod_lock_index || exit 1; adgod_unlock_index; ";
         return p.replace(probe,
@@ -258,22 +258,24 @@ public final class Cleaner {
         boolean reportOnly = isAnalysisTask(id) || isSelectable(id);
         boolean est = estimate || reportOnly;
         // 任务体按 est 只生成实际可达的分支（执行固定 ADGOD_EST=0，预估/分析固定 ADGOD_EST=1）。
-        String body = scriptBody(c, id, cfgCache, est);
+        boolean white = "trash1".equals(id);
+        // 第 287 轮：单项 trash1 脚本（执行/预估）把白名单跳过函数写入 $T/wl.lib，
+        // 各 worker 只 source 一次，不再各自内嵌白名单守卫。
+        String body = scriptBody(c, id, cfgCache, est, white);
         if (body == null) return null;
         boolean trash = !estimate && !reportOnly
                 && "1".equals(val(cfg(c, "config.md", cfgCache), "回收站"));
-        boolean white = "trash1".equals(id);
         boolean rmdir = "empty".equals(id) || "emptydir".equals(id) || "trash1".equals(id);
         boolean mv = "guilei".equals(id) || "mover".equals(id);
         if (est)
-            return prelude(false, white, rmdir, mv, true, body) + "ADGOD_EST=1; ADGOD_TAG='[分析] '; " + body;
-        return prelude(trash, white, rmdir, mv, false, body) + "ADGOD_EST=0; ADGOD_TAG=''; " + body;
+            return prelude(false, white, rmdir, mv, true, body, white) + "ADGOD_EST=1; ADGOD_TAG='[分析] '; " + body;
+        return prelude(trash, white, rmdir, mv, false, body, white) + "ADGOD_EST=0; ADGOD_TAG=''; " + body;
     }
 
     /** 单项任务体（不含公共函数前奏）；未知 id 返回 null。 */
-    private static String scriptBody(Context c, String id, java.util.Map<String, String> cfgCache, boolean est) {
+    private static String scriptBody(Context c, String id, java.util.Map<String, String> cfgCache, boolean est, boolean wlLib) {
         String body;
-        if ("trash1".equals(id)) body = trashScript(c, cfgCache, est);
+        if ("trash1".equals(id)) body = trashScript(c, cfgCache, est, wlLib);
         else if ("scan".equals(id)) body = scanScript();
         else if ("empty".equals(id)) body = emptyScript();
         else if ("logcat".equals(id)) body = logcatScript(est);
@@ -490,10 +492,10 @@ public final class Cleaner {
             + "adgod_dl_now=$(date +%s); if [ \"$adgod_dl_now\" -ge \"$ADGOD_DEADLINE\" ]; then : > \"$ADGOD_RM_TMP/stop\" 2>/dev/null; exit 0; fi; }; ";
     }
 
-    private static String rmListBatchBody(boolean estimate, boolean white) {
+    private static String rmListBatchBody(boolean estimate, boolean white, boolean wlLib) {
         if (estimate) {
             return rmDeadlineGuardSh()
-                + skipCaseFn(white)
+                + skipWorkerPrelude(white, wlLib)
                 + "adgod_on=0; adgod_ob=0; adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_n=$#; adgod_bok=0; "
                 + "stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "
                 + "adgod_sn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_sn=$((adgod_sn+1)); done < \"$adgod_sf\"; "
@@ -508,7 +510,7 @@ public final class Cleaner {
                 + "if [ \"$adgod_on\" -gt 0 ]; then printf '%s %s\\n' \"$adgod_on\" \"$adgod_ob\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|%s\\n' \"$adgod_on\" \"$adgod_ob\"; fi; "
                 + "rm -f \"$adgod_sf\" 2>/dev/null; ";
         }
-        return rmListDeleteBody(white);
+        return rmListDeleteBody(white, wlLib);
     }
 
     /**
@@ -516,9 +518,9 @@ public final class Cleaner {
      * NUL 清单，每 16 项一次 `rm -f --`（xargs），去揉每文件一个 rm 进程；批内 rm 任一失败
      * （xargs 非零）则按索引回退逐项 rm -f，字节与计数口径与旧逐文件实现一致。
      */
-    private static String rmListDeleteBody(boolean white) {
+    private static String rmListDeleteBody(boolean white, boolean wlLib) {
         return rmDeadlineGuardSh()
-            + skipCaseFn(white)
+            + skipWorkerPrelude(white, wlLib)
             + "adgod_on=0; adgod_ob=0; adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_pf=\"$ADGOD_RM_TMP/rm.$$\"; "
             + "adgod_mf=\"$ADGOD_RM_TMP/meta.$$\"; adgod_n=$#; adgod_bok=0; adgod_idx=0; "
             + "stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "
@@ -568,9 +570,9 @@ public final class Cleaner {
      * 并在应用私有目录记录 Base64 路径索引，设置页可恢复/清空。
      * 回收站模式串行执行，避免并行写索引互相覆盖。
      */
-    private static String trashMoveBatchBody(boolean white) {
+    private static String trashMoveBatchBody(boolean white, boolean wlLib) {
         return rmDeadlineGuardSh()
-            + skipCaseFn(white)
+            + skipWorkerPrelude(white, wlLib)
             + "adgod_lock_index || exit 1; adgod_index_append_open || { adgod_unlock_index; exit 1; }; adgod_on=0; adgod_batch_on=0; adgod_tb=\"$ADGOD_INDEX_DIR/.work.$$.tb\"; adgod_bl='中'; if [ \"${#adgod_bl}\" = 3 ]; then ADGOD_BYTELEN=1; else ADGOD_BYTELEN=0; fi; export ADGOD_BYTELEN; if [ \"$#\" -gt 1 ] && [ \"${ADGOD_B64W:-0}\" = 1 ] && [ \"${ADGOD_BYTELEN:-0}\" = 1 ] && : > \"$adgod_tb.in\" 2>/dev/null && : > \"$adgod_tb.mk\" 2>/dev/null; then exec 7>> \"$adgod_tb.in\"; exec 8>> \"$adgod_tb.mk\"; adgod_batch_on=1; i=0; adgod_stamp=''; adgod_groups=0; for f in \"$@\"; do adgod_ok=0; for adgod_once in 1; do [ -f \"$f\" ] || continue; "
             + skipCall()
             + "adgod_ok=1; done; if [ \"$adgod_ok\" != 1 ]; then printf '0\\n' >&8 2>/dev/null || adgod_batch_on=0; [ \"$adgod_batch_on\" = 1 ] || break; continue; fi; [ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); adgod_tbd=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; adgod_tbl=${#adgod_tbd}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); adgod_groups=$((adgod_groups + (adgod_tbl + adgod_tbpad) / 3)); printf '%s%*s' \"$adgod_tbd\" \"$adgod_tbpad\" '' >&7 2>/dev/null || { adgod_batch_on=0; break; }; adgod_tbl=${#f}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); adgod_groups=$((adgod_groups + (adgod_tbl + adgod_tbpad) / 3)); printf '%s%*s' \"$f\" \"$adgod_tbpad\" '' >&7 2>/dev/null || { adgod_batch_on=0; break; }; printf '1\\n' >&8 2>/dev/null || { adgod_batch_on=0; break; }; done; exec 7>&- 8>&-; if [ \"$adgod_batch_on\" = 1 ]; then if base64 -w 4 < \"$adgod_tb.in\" > \"$adgod_tb.raw\" 2>/dev/null; then adgod_line_count \"$adgod_tb.raw\"; adgod_ln=$ADGOD_LINE_COUNT; [ \"$adgod_ln\" = \"$adgod_groups\" ] || adgod_batch_on=0; else adgod_batch_on=0; fi; fi; fi; if [ \"$adgod_batch_on\" = 1 ]; then exec 5< \"$adgod_tb.raw\"; exec 6< \"$adgod_tb.mk\"; adgod_tb_dec() { adgod_tbl=${#1}; adgod_tbg=$(( (adgod_tbl + 2) / 3 )); adgod_tbe=''; adgod_tbok=1; while [ \"$adgod_tbg\" -gt 0 ]; do IFS= read -r adgod_bg <&5 || { adgod_tbok=0; break; }; [ \"${#adgod_bg}\" = 4 ] || { adgod_tbok=0; break; }; adgod_tbe=\"$adgod_tbe$adgod_bg\"; adgod_tbg=$((adgod_tbg-1)); done; if [ \"$adgod_tbok\" = 1 ] && [ \"$adgod_tbl\" -gt 0 ]; then adgod_brem=$((adgod_tbl % 3)); if [ \"$adgod_brem\" = 1 ]; then adgod_b64_pad1 \"$adgod_tbe\"; adgod_tbout=$ADGOD_B64_PAD; elif [ \"$adgod_brem\" = 2 ]; then adgod_b64_pad2 \"$adgod_tbe\"; adgod_tbout=$ADGOD_B64_PAD; else adgod_tbout=$adgod_tbe; fi; else adgod_tbok=0; fi; }; i=0; for f in \"$@\"; do adgod_elig=''; IFS= read -r adgod_elig <&6 || adgod_elig=''; [ \"$adgod_elig\" = 1 ] || continue; i=$((i+1)); adgod_tbd=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; adgod_tb_dec \"$adgod_tbd\"; if [ \"$adgod_tbok\" = 1 ]; then adgod_db64=$adgod_tbout; fi; adgod_tb_dec \"$f\"; if [ \"$adgod_tbok\" = 1 ]; then adgod_sb64=$adgod_tbout; else adgod_tbok=0; fi; if [ \"$adgod_tbok\" = 1 ] && adgod_trash_move_locked_b64 \"$f\" \"$adgod_tbd\" \"$adgod_db64\" \"$adgod_sb64\"; then adgod_on=$((adgod_on+1)); fi; done; exec 5<&-; exec 6<&-; else adgod_stamp=''; i=0; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
@@ -584,7 +586,7 @@ public final class Cleaner {
      * 两者在 prelude 末尾按固定顺序紧邻输出，按定义头标记裁剪。
      */
     private static String prelude(boolean trash, boolean white, boolean rmdir, boolean mv, boolean est,
-                                  String consumer) {
+                                  String consumer, boolean wlLib) {
         // 只有会调用 adgod_rm_list（回收站移动 worker）或直接调用移动/追加函数的脚本才需要移动函数库。
         boolean moveLib = trash && (containsIdent(consumer, "adgod_rm_list")
                 || containsIdent(consumer, "adgod_scan_flush")
@@ -592,7 +594,7 @@ public final class Cleaner {
                 || containsIdent(consumer, "adgod_trash_move_locked_b64")
                 || containsIdent(consumer, "adgod_index_append_open")
                 || containsIdent(consumer, "adgod_index_append_close"));
-        String p = preludeCore(trash, white, est, moveLib);
+        String p = preludeCore(trash, white, est, moveLib, wlLib);
         if (!rmdir) p = dropDefinition(p, "adgod_rmdir_list() {", "adgod_mv_list() {");
         if (!mv) p = dropDefinition(p, "adgod_mv_list() {", null);
         return pruneHelpers(p, consumer, trash);
@@ -702,7 +704,7 @@ public final class Cleaner {
         return script.substring(0, i) + script.substring(j);
     }
 
-    private static String preludeCore(boolean trash, boolean white, boolean est, boolean moveLib) {
+    private static String preludeCore(boolean trash, boolean white, boolean est, boolean moveLib, boolean wlLib) {
         String trashInit = trash
             ? "ADGOD_TRASH=1; ADGOD_TRASH_DIR='" + SD + "/.adgod-trash'; "
               + "mkdir -p \"$ADGOD_TRASH_DIR\" 2>/dev/null; export ADGOD_TRASH ADGOD_TRASH_DIR; "
@@ -734,19 +736,19 @@ public final class Cleaner {
             // 执行脚本固定 ADGOD_EST=0，只注入执行 worker。
             +   (est
             ?   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 "
-            +     (trash ? "" : "$adgod_p ") + "sh -c " + q(rmListBatchBody(true, white))
+            +     (trash ? "" : "$adgod_p ") + "sh -c " + q(rmListBatchBody(true, white, wlLib))
             +     " sh < \"$adgod_l\" 2>/dev/null; return 0; "
             :   (trash
             ?     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" ADGOD_TRASH_WORKER=1 xargs -0 -n 256 sh -c "
-            +       q(". \"$ADGOD_TRASH_LIB\" 2>/dev/null || exit 1; " + trashMoveBatchBody(white))
+            +       q(". \"$ADGOD_TRASH_LIB\" 2>/dev/null || exit 1; " + trashMoveBatchBody(white, wlLib))
             +       " sh < \"$adgod_l\" 2>/dev/null; "
             :     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 $adgod_p sh -c "
-            +       q(rmListBatchBody(false, white))
+            +       q(rmListBatchBody(false, white, wlLib))
             +       " sh < \"$adgod_l\" 2>/dev/null; "))
             + "}; "
             + "adgod_rmdir_list() { ADGOD_LIST_COUNT=0; adgod_l=$1; [ -s \"$adgod_l\" ] || return 0; "
             +   (est
-            ?   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + "adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + whiteSkip(white)
+            ?   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + skipWorkerPrelude(white, wlLib) + "adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + (wlLib ? "adgod_skipf && continue; " : whiteSkip(white))
             +     "adgod_rcn=$((adgod_rcn+1)); done; if [ \"$adgod_rcn\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_rcn\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_rcn\"; fi") + " sh < \"$adgod_l\" 2>/dev/null; "
             +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; return 0; "
             :   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + rmdirSkipFn(white) + "adgod_rdn=0; adgod_tmp=$1; shift; adgod_rd=\"$adgod_tmp/rd.$$\"; adgod_rm=\"$adgod_tmp/rdm.$$\"; adgod_idx=0; "
@@ -1433,6 +1435,21 @@ public final class Cleaner {
 
     private static String skipCall() { return "adgod_skipf && continue; "; }
 
+    /**
+     * 第 287 轮：单项 trash1 脚本把白名单跳过函数写入 $T/wl.lib，所有 worker 只 source 一次
+     * （wlLib=true）；批量共享前奏与其余白名单为空的任务仍内嵌单份 skipCaseFn。
+     */
+    private static String skipWorkerPrelude(boolean white, boolean wlLib) {
+        return wlLib ? ". \"$ADGOD_WL_LIB\" 2>/dev/null || exit 1; " : skipCaseFn(white);
+    }
+
+    /** 把白名单/跳过守卫函数写入 $T/wl.lib（单项 trash1 脚本执行/预估均在 tmpInit 后调用）。 */
+    private static String whiteLibWrite() {
+        return "ADGOD_WL_LIB=\"$T/wl.lib\"; rm -f \"$ADGOD_WL_LIB\" 2>/dev/null; "
+            + "printf '%s\\n' " + q(skipCaseFn(true)) + " > \"$ADGOD_WL_LIB\" 2>/dev/null "
+            + "|| { echo '白名单函数库写入失败' >&2; exit 1; }; export ADGOD_WL_LIB; ";
+    }
+
     /** rmdir_list worker 的跳过/白名单函数（与 skipCaseFn 同理，避免 execute 两分支各一份）。 */
     private static String rmdirSkipFn(boolean white) {
         return "adgod_skipdir() { " + skipCaseAsFn(RMDIR_SKIP_CASE + whiteSkip(white)) + "return 1; }; ";
@@ -1441,21 +1458,23 @@ public final class Cleaner {
     private static String rmdirSkipCall() { return "adgod_skipdir && continue; "; }
 
     /** 规则垃圾空目录删除：逐级上爬清理变空的父目录，停在清理根与保护边界。 */
-    private static String trashDirClimbWorker(List<String> roots) {
+    private static String trashDirClimbWorker(List<String> roots, boolean wlLib) {
         StringBuilder rootCase = new StringBuilder();
         for (int i = 0; i < roots.size(); i++) {
             if (i > 0) rootCase.append('|');
             rootCase.append(q(roots.get(i)));
         }
-        return "adgod_tdn=0; for adgod_td in \"$@\"; do adgod_cur=$adgod_td; "
+        // wlLib 时白名单守卫来自 $ADGOD_WL_LIB 的 adgod_skipf；RMDIR_SKIP_CASE 仍内联
+        //（case 匹配即保护，否则调用 adgod_skipf，返回 1 才允许上爬删除）。
+        String guard = wlLib
+            ? "d=$adgod_cur; f=$adgod_cur; " + RMDIR_SKIP_CASE.replace("continue;;", ";;") + "adgod_skipf || adgod_protected=0; "
+            : "for adgod_once in 1; do d=$adgod_cur; f=$adgod_cur; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
+              + "adgod_protected=0; done; ";
+        return (wlLib ? ". \"$ADGOD_WL_LIB\" 2>/dev/null || exit 1; " : "")
+            + "adgod_tdn=0; for adgod_td in \"$@\"; do adgod_cur=$adgod_td; "
             + "while :; do "
             + "adgod_protected=1; "
-            + "for adgod_once in 1; do "
-            + "d=$adgod_cur; f=$adgod_cur; "
-            + RMDIR_SKIP_CASE
-            + WHITE_SKIP_CASE
-            + "adgod_protected=0; "
-            + "done; "
+            + guard
             + "[ \"$adgod_protected\" = 0 ] || break; "
             + "rmdir \"$adgod_cur\" 2>/dev/null || break; adgod_tdn=$((adgod_tdn+1)); "
             + "adgod_cur=${adgod_cur%/*}; "
@@ -1527,7 +1546,7 @@ public final class Cleaner {
 
     // ------------------------------------------------------------- 1) trash1
 
-    private static String trashScript(Context c, java.util.Map<String, String> cfgCache, boolean est) {
+    private static String trashScript(Context c, java.util.Map<String, String> cfgCache, boolean est, boolean wlLib) {
         List<String> junk = new ArrayList<String>();
         junk.add(SD + "/.thumbnails");
         junk.add(SD + "/.trash");
@@ -1572,7 +1591,8 @@ public final class Cleaner {
         boolean needsDedupe = trashNeedsDedupe(junk);
 
         StringBuilder sb = new StringBuilder();
-        sb.append(head("规则垃圾清理")).append(tmpInit()).append(deadlineInit(70)).append("d2=0; ");
+        sb.append(head("规则垃圾清理")).append(tmpInit()).append(deadlineInit(70))
+          .append(wlLib ? whiteLibWrite() : "").append("d2=0; ");
         if (white.isEmpty()) {
             sb.append("ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; ");
         } else {
@@ -1642,7 +1662,7 @@ public final class Cleaner {
             if (est) {
                 sb.append("adgod_rmdir_list \"$L2\"; c=$ADGOD_LIST_COUNT; ");
             } else {
-                sb.append("xargs -0 -n 256 sh -c ").append(q(trashDirClimbWorker(roots)))
+                sb.append("xargs -0 -n 256 sh -c ").append(q(trashDirClimbWorker(roots, wlLib)))
                   .append(" sh < \"$L2\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; ");
             }
             sb.append("fi; ");
@@ -3162,7 +3182,7 @@ public final class Cleaner {
         if (batchSize && !entries.isEmpty()) sb.append("if [ \"$adgod_sfd\" = 1 ]; then exec 7<&-; fi; ");
         sb.append("echo \"处理 $n 项, $b 字节\"; echo \"STAT=$n|$b\"; [ \"$adgod_selection_failed\" = 0 ]");
         String delBody = sb.toString();
-        return prelude(trash, false, false, false, false, delBody) + delBody;
+        return prelude(trash, false, false, false, false, delBody, false) + delBody;
     }
 
 

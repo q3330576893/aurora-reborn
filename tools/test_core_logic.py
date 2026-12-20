@@ -2512,13 +2512,14 @@ class CoreLogicTest(unittest.TestCase):
         batch = source.split("static String batchScriptFor(Context c, String[] ids,", 1)[1].split("\n    }", 1)[0]
         self.assertIn("java.util.Map<String, String> cfgCache = new java.util.HashMap<String, String>();", batch)
         # 第 279 轮：任务体按 est 只生成可达分支，批量/预估调用带上 est 参数。
-        self.assertIn("scriptBody(c, id, cfgCache, false)", batch)
+        # 第 287 轮：批量体不写白名单函数库（wlLib=false）；单项 trash1 才写。
+        self.assertIn("scriptBody(c, id, cfgCache, false, false)", batch)
         est = source.split("public static String estimateScript", 1)[1].split("\n    }", 1)[0]
         self.assertIn("scriptFor(c, id, true, cfgCache)", est)
         script_for = source.split("private static String scriptFor(Context c, String id, boolean estimate,", 1)[1].split("\n    }", 1)[0]
-        self.assertIn("scriptBody(c, id, cfgCache, est)", script_for)
+        self.assertIn("scriptBody(c, id, cfgCache, est, white)", script_for)
         script_body = source.split("private static String scriptBody(Context c, String id,", 1)[1].split("\n    }", 1)[0]
-        for call in ("trashScript(c, cfgCache, est)", "fstrimScript(c, cfgCache, est)",
+        for call in ("trashScript(c, cfgCache, est, wlLib)", "fstrimScript(c, cfgCache, est)",
                      "dex2Script(c, cfgCache, est)", "dbScript(c, cfgCache, est)",
                      "sortScript(c, \"file_sort.md\", \"文件归类\", cfgCache, est)",
                      "oldFile(c, cfgCache)", "dupScan(c, cfgCache)", "bigFiles(c, cfgCache)"):

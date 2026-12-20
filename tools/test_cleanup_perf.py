@@ -3386,8 +3386,9 @@ class CleanupPerfTest(CleanerSandboxTest):
 
     def test_round231_whitelist_caches_lowercase_real_directory(self):
         script = self.export("script", "trash1")
-        start = 'if [ -n "$ADGOD_WHITE_LIST" ]; then [ -r "$ADGOD_WHITE_LIST" ] || continue; '
-        end = '[ "$adgod_ws" = 1 ] && continue; fi; '
+        # 第 287 轮：白名单守卫改为 $T/wl.lib 里的 adgod_skipf 函数（return 0 = 跳过文件）。
+        start = 'adgod_skipf() { '
+        end = '[ "$adgod_ws" = 1 ] && return 0; fi; '
         i = script.index(start)
         j = script.index(end, i) + len(end)
         snippet = script[i:j].replace("'\\''", "'")
@@ -3412,9 +3413,11 @@ class CleanupPerfTest(CleanerSandboxTest):
             f"ADGOD_WHITE_LIST={wl}\n"
             f"ADGOD_WHITE_NORM={wn}\n"
             "adgod_wmode=''; adgod_wvar=''\n"
+            # 第 287 轮：snippet 是 adgod_skipf 函数体，补上结尾并像 worker 一样调用。
+            + snippet + "return 1; };\n"
             "for f in " + " ".join("'" + p + "'" for p in paths) + "; do\n"
-            + snippet
-            + "echo \"ALLOW:$f\"\n"
+            "adgod_skipf && continue\n"
+            "echo \"ALLOW:$f\"\n"
             "done\n"
         )
         bindir, log = self.wrappers("tr")
@@ -6267,6 +6270,55 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(zero.exists())
         self.assertFalse(lonely.exists())
 
+    def test_round287_white_skip_lib_shared_via_temp_file(self):
+        # 第 287 轮：单项 trash1 脚本把白名单跳过函数写入 $T/wl.lib（ADGOD_WL_LIB 导出），
+        # rm_list / 目录爬升 / rmdir 预估 worker 只 source 一次，不再各自内嵌守卫。
+        for trash in ("0", "1"):
+            self.write_cfg("config.md", f"回收站={trash}\n")
+            t1 = self.export("script", "trash1")
+            self.assertIn("ADGOD_WL_LIB=\"$T/wl.lib\"", t1)
+            self.assertIn("export ADGOD_WL_LIB;", t1)
+            self.assertEqual(t1.count("adgod_skipf() { "), 1, trash)
+            self.assertIn('. "$ADGOD_WL_LIB" 2>/dev/null || exit 1; ', t1)
+            # rm_list worker 一次 source + 目录爬升 worker 一次 source。
+            self.assertGreaterEqual(t1.count('. "$ADGOD_WL_LIB" 2>/dev/null || exit 1; '), 2, trash)
+            self.assertIn("adgod_skipf || adgod_protected=0;", t1)
+            # 预估：rm_list + rmdir 预估 worker 都从库文件 source。
+            est = self.export("estimate", "trash1")
+            self.assertIn("ADGOD_WL_LIB=\"$T/wl.lib\"", est)
+            self.assertEqual(est.count("adgod_skipf() { "), 1, trash)
+            self.assertGreaterEqual(est.count('. "$ADGOD_WL_LIB" 2>/dev/null || exit 1; '), 2, trash)
+            # 非 trash1 任务与批量共享前奏不写/不引用库文件（仍内嵌单份函数）。
+            for task in ("scan", "empty", "memtrim"):
+                s = self.export("script", task)
+                self.assertNotIn("ADGOD_WL_LIB", s, f"{task}:{trash}")
+            batch = self.export("batch", "trash1", "empty")
+            self.assertNotIn("ADGOD_WL_LIB", batch, trash)
+            self.assertEqual(batch.count("adgod_skipf() { "), 1, trash)
+        # 体积上限：白名单守卫不再重复内嵌（trash1 每份再省约 3.7KB）。
+        self.write_cfg("config.md", "回收站=0\n")
+        self.assertLess(len(self.export("script", "trash1")), 12000)
+        self.assertLess(len(self.export("estimate", "trash1")), 10200)
+        self.write_cfg("config.md", "回收站=1\n")
+        self.assertLess(len(self.export("script", "trash1")), 32500)
+        # 动态：白名单保护生效、受保护文件不动、其余清理，且 $T 随任务结束删除。
+        self.write_cfg("config.md", "回收站=0\n")
+        keep_dir = self.sd / ".thumbnails" / "keep"
+        keep_dir.mkdir(parents=True)
+        keep = keep_dir / "stay.tmp"
+        keep.write_bytes(b"k")
+        bulk = self.sd / ".thumbnails" / "bulk"
+        bulk.mkdir(parents=True)
+        gone = bulk / "move.tmp"
+        gone.write_bytes(b"m")
+        self.write_cfg("whitelist.md", "/storage/emulated/0/.thumbnails/keep\n")
+        r = self.run_script(self.export("script", "trash1"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(keep.exists())
+        self.assertFalse(gone.exists())
+        self.assertIn("STAT=", r.stdout)
+        self.assertEqual(list(self.restricted.glob(".adgod.*")), [])
+
     def test_round286_skip_guard_defined_once_per_worker(self):
         # 第 286 轮：worker 内的跳过/白名单守卫（skipCase/whiteSkip）原本在批处理分支与回退分支
         # 各内嵌一份（白名单开启时约 4.5KB×2），改为 worker 顶部定义一次 adgod_skipf()/
@@ -6278,7 +6330,8 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertEqual(t1.count("adgod_skipf && continue"), 2, trash)
             est = self.export("estimate", "trash1")
             self.assertEqual(est.count("adgod_skipf() {"), 1, trash)
-            self.assertEqual(est.count("adgod_skipf && continue"), 2, trash)
+            # 预估：rm_list worker 两处 + rmdir 预估 worker 一处（第 287 轮起 rmdir 预估也用库函数）。
+            self.assertEqual(est.count("adgod_skipf && continue"), 3, trash)
             scan = self.export("script", "scan")
             self.assertEqual(scan.count("adgod_skipf() {"), 1, trash)
             self.assertEqual(scan.count("adgod_skipf && continue"), 2, trash)
