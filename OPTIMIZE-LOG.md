@@ -8140,3 +8140,16 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - 其余 `tools/*.py` 串行全过。
 - `git diff --check` 通过。
+
+## 第 361 轮（2026-12-20）— 主题 E：normalizeWhitePath 段判定字符比较
+
+### 改动
+
+- `Cleaner.normalizeWhitePath`：`.` / `..` 段判定改为长度与字符比较，避免 `substring` + `equals`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。

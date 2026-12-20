@@ -1901,12 +1901,13 @@ public final class Cleaner {
             if (i >= len) break;
             int start = i;
             while (i < len && path.charAt(i) != '/') i++;
-            String seg = path.substring(start, i);
-            if (seg.equals(".")) continue;
-            if (seg.equals("..")) {
+            int segLen = i - start;
+            if (segLen == 1 && path.charAt(start) == '.') continue;
+            if (segLen == 2 && path.charAt(start) == '.' && path.charAt(start + 1) == '.') {
                 if (!stack.isEmpty()) stack.remove(stack.size() - 1);
                 continue;
             }
+            String seg = path.substring(start, i);
             stack.add(seg);
         }
         if (stack.isEmpty()) return "/";
