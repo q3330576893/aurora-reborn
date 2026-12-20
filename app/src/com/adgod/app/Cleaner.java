@@ -2080,8 +2080,9 @@ public final class Cleaner {
     }
 
     private static String norm(String p) {
+        if (p == null) return "";
         String s = p;
-        if (s != null && s.length() > 0 && (s.charAt(0) <= ' ' || s.charAt(s.length() - 1) <= ' '))
+        if (s.length() > 0 && (s.charAt(0) <= ' ' || s.charAt(s.length() - 1) <= ' '))
             s = trimSubstring(s, 0, s.length());
         if (s == null) s = "";
         int end = s.length();
