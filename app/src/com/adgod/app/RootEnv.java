@@ -233,6 +233,7 @@ public final class RootEnv {
      * 参数可以是显示名或内部名。永远不返回 null。
      */
     public static String read(Context c, String name) {
+        if (c == null) return "";
         String internal = resolveName(name);
         if (internal.length() == 0) return "";
         byte[] data = readFileBytes(dir(c), internal);
