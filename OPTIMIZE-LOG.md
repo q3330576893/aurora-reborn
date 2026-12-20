@@ -8501,3 +8501,14 @@
 ### 验证
 
 - `tools/test_security_safety.py` 12 tests OK。
+
+## 第 418 轮（2026-12-20）— 主题 E：isAnalysisTask 改用 switch 分派
+
+### 改动
+
+- `Cleaner.isAnalysisTask`：由集合初始化与 `contains` 改为 `switch` 分派，移除运行时集合分配；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_code_quality.py` 10 tests OK。

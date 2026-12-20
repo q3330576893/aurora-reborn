@@ -251,15 +251,15 @@ public final class Cleaner {
         return prelude(trash) + "ADGOD_EST=0; ADGOD_TAG=''; " + body;
     }
 
-    private static final java.util.Set<String> ANALYSIS_TASK_IDS = new java.util.HashSet<String>();
-    static {
-        for (String[] task : TASKS) {
-            if ("analysis".equals(task[2])) ANALYSIS_TASK_IDS.add(task[0]);
-        }
-    }
-
     public static boolean isAnalysisTask(String id) {
-        return id != null && ANALYSIS_TASK_IDS.contains(id);
+        if (id == null) return false;
+        switch (id) {
+            case "dupscan": case "bigfiles": case "corpse": case "storage":
+            case "oldfile": case "cachetop": case "apptop": case "brokenlink":
+                return true;
+            default:
+                return false;
+        }
     }
 
     private static long timeoutFor(String id) {
