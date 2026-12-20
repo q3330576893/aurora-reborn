@@ -68,6 +68,7 @@ public final class RootEnv {
      * 内部名、去掉 .md 的简写、带路径前缀的写法都能识别；未知名字原样返回。
      */
     public static String fileNameOf(String display) {
+        if (display == null || display.length() == 0) return "";
         return resolveName(display);
     }
 
