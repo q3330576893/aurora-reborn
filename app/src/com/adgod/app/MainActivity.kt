@@ -1389,7 +1389,7 @@ private fun TopBar(state: AppState) {
             Column(Modifier.weight(1f).align(Alignment.CenterVertically)) {
                 Text(TabNames[state.tab], style = MochiTheme.textStyles.titleLarge,
                     modifier = Modifier.tabSwap(state.tab).semantics { heading() })
-                Text("adgod 3.5.0 · 全部本地执行",
+                Text("adgod 3.6.0 · 全部本地执行",
                     style = MochiTheme.textStyles.footnote,
                     color = MochiTheme.colorScheme.onSurfaceVariant)
             }
@@ -2423,7 +2423,7 @@ private fun SettingsPage(state: AppState, bottomPad: Dp) {
             val intro = remember { state.claimIntro("settings.about") }
             StaticCard(modifier = Modifier.enterRise(5, intro), rim = true) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("adgod 3.5.0", style = MochiTheme.textStyles.titleMedium,
+                    Text("adgod 3.6.0", style = MochiTheme.textStyles.titleMedium,
                         color = GoldLight)
                     Text("纯本地清理引擎 · 无服务器 · 无账号 · 不采集任何数据\n" +
                         "界面：mochi-compose + LiquidDock（Apache-2.0）\n" +
