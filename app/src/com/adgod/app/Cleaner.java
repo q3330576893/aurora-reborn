@@ -1948,8 +1948,8 @@ public final class Cleaner {
             if (xlen == plen) {
                 if (p.equals(x)) return true;
             } else if (xlen > 0 && x.charAt(xlen - 1) == '/') {
-                if (plen >= xlen && p.startsWith(x)) return true;
-            } else if (plen >= xlen && p.startsWith(x)
+                if (p.startsWith(x)) return true;
+            } else if (p.startsWith(x)
                     && (plen == xlen || p.charAt(xlen) == '/')) return true;
         }
         return false;
