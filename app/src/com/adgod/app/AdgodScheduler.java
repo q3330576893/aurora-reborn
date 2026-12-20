@@ -202,11 +202,13 @@ public final class AdgodScheduler {
     }
 
     private static int configLineEnd(String text, int start) {
+        if (text == null) return 0;
         int nl = text.indexOf('\n', start);
         return nl < 0 ? text.length() : nl;
     }
 
     private static int configEquals(String line) {
+        if (line == null || line.length() == 0) return -1;
         int eq = line.indexOf('=');
         return eq < 0 ? line.indexOf('＝') : eq;
     }
