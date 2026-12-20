@@ -281,8 +281,12 @@ def trash_shell_helper(include_move: bool = True) -> str:
             r"    private static String trashConsumeCore\(boolean restore, boolean delete\) \{\n.*?^    \}",
         )
     )
+    # 第 302 轮：adgod_trash_move_locked / _b64 共用 trashMoveLockedSh 模板。
     move = re.search(
         r"    private static String trashMoveFunctions\(\) \{\n.*?^    \}",
+        source, re.M | re.S,
+    ).group() + "\n" + re.search(
+        r"    private static String trashMoveLockedSh\(boolean precomputed\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
     escape_fn = re.search(

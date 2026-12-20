@@ -537,15 +537,25 @@ public final class Cleaner {
             + "adgod_dl_now=$(date +%s); if [ \"$adgod_dl_now\" -ge \"$ADGOD_DEADLINE\" ]; then : > \"$ADGOD_RM_TMP/stop\" 2>/dev/null; exit 0; fi; }; ";
     }
 
+    /**
+     * 第 302 轮：adgod_rm_list 批 body 共用的批量 stat 前奏 —— 一次 `stat -c %s -- "$@"`
+     * 写 $ADGOD_RM_TMP/sz.$$，Shell 内建 `read` 数行，行数与参数个数一致才置 adgod_bok=1，
+     * 否则调用方走逐文件回退；估计与删除两个 body 只差变量声明与行处理逻辑。
+     */
+    private static String rmBatchStatHeadSh(String extraVars, String extraAfterBok) {
+        return "adgod_on=0; adgod_ob=0; adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; " + extraVars
+            + "adgod_n=$#; adgod_bok=0;" + extraAfterBok + " "
+            + "stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "
+            + "adgod_sn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_sn=$((adgod_sn+1)); done < \"$adgod_sf\"; "
+            + "case \"$adgod_sn\" in ''|*[!0-9]*) adgod_sn=0;; esac; "
+            + "if [ \"$adgod_n\" -gt 0 ] && [ \"$adgod_sn\" = \"$adgod_n\" ]; then adgod_bok=1; fi; ";
+    }
+
     private static String rmListBatchBody(boolean estimate, boolean white, boolean wlLib) {
         if (estimate) {
             return rmDeadlineGuardSh()
                 + skipWorkerPrelude(white, wlLib)
-                + "adgod_on=0; adgod_ob=0; adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_n=$#; adgod_bok=0; "
-                + "stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "
-                + "adgod_sn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_sn=$((adgod_sn+1)); done < \"$adgod_sf\"; "
-                + "case \"$adgod_sn\" in ''|*[!0-9]*) adgod_sn=0;; esac; "
-                + "if [ \"$adgod_n\" -gt 0 ] && [ \"$adgod_sn\" = \"$adgod_n\" ]; then adgod_bok=1; fi; "
+                + rmBatchStatHeadSh("", "")
                 + "if [ \"$adgod_bok\" = 1 ]; then "
                 +   "while IFS= read -r adgod_sz; do f=$1; shift; [ -f \"$f\" ] || continue; " + skipCall()
                 +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); done < \"$adgod_sf\"; "
@@ -566,12 +576,7 @@ public final class Cleaner {
     private static String rmListDeleteBody(boolean white, boolean wlLib) {
         return rmDeadlineGuardSh()
             + skipWorkerPrelude(white, wlLib)
-            + "adgod_on=0; adgod_ob=0; adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_pf=\"$ADGOD_RM_TMP/rm.$$\"; "
-            + "adgod_mf=\"$ADGOD_RM_TMP/meta.$$\"; adgod_n=$#; adgod_bok=0; adgod_idx=0; "
-            + "stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "
-            + "adgod_sn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_sn=$((adgod_sn+1)); done < \"$adgod_sf\"; "
-            + "case \"$adgod_sn\" in ''|*[!0-9]*) adgod_sn=0;; esac; "
-            + "if [ \"$adgod_n\" -gt 0 ] && [ \"$adgod_sn\" = \"$adgod_n\" ]; then adgod_bok=1; fi; "
+            + rmBatchStatHeadSh("adgod_pf=\"$ADGOD_RM_TMP/rm.$$\"; adgod_mf=\"$ADGOD_RM_TMP/meta.$$\"; ", " adgod_idx=0;")
             + "if [ \"$adgod_bok\" = 1 ]; then "
             +   "if ! { : > \"$adgod_pf\" && : > \"$adgod_mf\"; } 2>/dev/null; then adgod_bok=0; else exec 6>> \"$adgod_pf\"; exec 7>> \"$adgod_mf\"; fi; "
             + "fi; "
@@ -1114,6 +1119,30 @@ public final class Cleaner {
      * 回收站移动专用函数（索引追加/回滚与移动）：只有会调用 adgod_rm_list 的回收站脚本、
      * 勾选删除脚本与移动 worker 需要；恢复/清空/不含移动任务不再携带（约 3.4KB）。
      */
+    /**
+     * 第 302 轮：回收站移动函数单一模板 —— `adgod_trash_move_locked`（运行时配对索引写入）
+     * 与 `adgod_trash_move_locked_b64`（预编码索引写入）的路径安全守卫与 mv/回退逻辑完全一致，
+     * 仅签名与索引写入行不同。
+     */
+    private static String trashMoveLockedSh(boolean precomputed) {
+        return "adgod_trash_move_locked" + (precomputed ? "_b64" : "") + "() {\n"
+            + (precomputed ? "    adgod_src=$1; adgod_target=$2; adgod_td=$3; adgod_to=$4\n"
+                           : "    adgod_src=$1; adgod_target=$2\n")
+            + "    adgod_pair_safe \"$adgod_target\" \"$adgod_src\" || return 1\n"
+            + "    if ! adgod_path_present \"$adgod_src\" || adgod_path_present \"$adgod_target\"; then return 1; fi\n"
+            + "    adgod_parent_safe \"$adgod_src\" || return 1\n"
+            + "    if ! adgod_path_present \"$adgod_src\" || adgod_path_present \"$adgod_target\"; then return 1; fi\n"
+            + (precomputed
+                ? "    [ -n \"$adgod_td\" ] && [ -n \"$adgod_to\" ] || return 1\n"
+                  + "    if [ \"${ADGOD_IDX_WFD:-0}\" = 1 ]; then printf 'ADGOD_TRASH_V2\\t%s\\t%s\\n' \"$adgod_td\" \"$adgod_to\" >&3 || return 1; else printf 'ADGOD_TRASH_V2\\t%s\\t%s\\n' \"$adgod_td\" \"$adgod_to\" >> \"$ADGOD_INDEX_FILE\" || return 1; fi\n"
+                : "    # Write-ahead: an interrupted move never leaves an unindexed recycle object.\n"
+                  + "    adgod_index_append_locked \"$adgod_target\" \"$adgod_src\" || return 1\n")
+            + "    if mv -n \"$adgod_src\" \"$adgod_target\" 2>/dev/null && ! adgod_path_present \"$adgod_src\" && adgod_path_present \"$adgod_target\"; then return 0; fi\n"
+            + "    if adgod_path_present \"$adgod_src\" && ! adgod_path_present \"$adgod_target\"; then adgod_index_drop_and_reopen_locked \"$adgod_target\" \"$adgod_src\" || true; fi\n"
+            + "    return 1\n"
+            + "}\n";
+    }
+
     private static String trashMoveFunctions() {
         return base64PadFunction() + lineCountSh()
             + "adgod_index_append_open() { if [ \"${ADGOD_IDX_WFD:-0}\" = 1 ]; then return 0; fi; exec 3>> \"$ADGOD_INDEX_FILE\" || return 1; ADGOD_IDX_WFD=1; }\n"
@@ -1142,30 +1171,8 @@ public final class Cleaner {
             + "    adgod_index_drop_record_locked \"$1\" \"$2\" || true\n"
             + "    if [ \"$adgod_drw\" = 1 ]; then adgod_index_append_open || true; fi\n"
             + "}\n"
-            + "adgod_trash_move_locked() {\n"
-            + "    adgod_src=$1; adgod_target=$2\n"
-            + "    adgod_pair_safe \"$adgod_target\" \"$adgod_src\" || return 1\n"
-            + "    if ! adgod_path_present \"$adgod_src\" || adgod_path_present \"$adgod_target\"; then return 1; fi\n"
-            + "    adgod_parent_safe \"$adgod_src\" || return 1\n"
-            + "    if ! adgod_path_present \"$adgod_src\" || adgod_path_present \"$adgod_target\"; then return 1; fi\n"
-            + "    # Write-ahead: an interrupted move never leaves an unindexed recycle object.\n"
-            + "    adgod_index_append_locked \"$adgod_target\" \"$adgod_src\" || return 1\n"
-            + "    if mv -n \"$adgod_src\" \"$adgod_target\" 2>/dev/null && ! adgod_path_present \"$adgod_src\" && adgod_path_present \"$adgod_target\"; then return 0; fi\n"
-            + "    if adgod_path_present \"$adgod_src\" && ! adgod_path_present \"$adgod_target\"; then adgod_index_drop_and_reopen_locked \"$adgod_target\" \"$adgod_src\" || true; fi\n"
-            + "    return 1\n"
-            + "}\n"
-            + "adgod_trash_move_locked_b64() {\n"
-            + "    adgod_src=$1; adgod_target=$2; adgod_td=$3; adgod_to=$4\n"
-            + "    adgod_pair_safe \"$adgod_target\" \"$adgod_src\" || return 1\n"
-            + "    if ! adgod_path_present \"$adgod_src\" || adgod_path_present \"$adgod_target\"; then return 1; fi\n"
-            + "    adgod_parent_safe \"$adgod_src\" || return 1\n"
-            + "    if ! adgod_path_present \"$adgod_src\" || adgod_path_present \"$adgod_target\"; then return 1; fi\n"
-            + "    [ -n \"$adgod_td\" ] && [ -n \"$adgod_to\" ] || return 1\n"
-            + "    if [ \"${ADGOD_IDX_WFD:-0}\" = 1 ]; then printf 'ADGOD_TRASH_V2\\t%s\\t%s\\n' \"$adgod_td\" \"$adgod_to\" >&3 || return 1; else printf 'ADGOD_TRASH_V2\\t%s\\t%s\\n' \"$adgod_td\" \"$adgod_to\" >> \"$ADGOD_INDEX_FILE\" || return 1; fi\n"
-            + "    if mv -n \"$adgod_src\" \"$adgod_target\" 2>/dev/null && ! adgod_path_present \"$adgod_src\" && adgod_path_present \"$adgod_target\"; then return 0; fi\n"
-            + "    if adgod_path_present \"$adgod_src\" && ! adgod_path_present \"$adgod_target\"; then adgod_index_drop_and_reopen_locked \"$adgod_target\" \"$adgod_src\" || true; fi\n"
-            + "    return 1\n"
-            + "}\n";
+            + trashMoveLockedSh(false)
+            + trashMoveLockedSh(true);
     }
 
     /** 回收站消费（列表恢复/删除/清空）：只被回收站弹窗脚本使用，规则垃圾移动 worker 不需要。 */
@@ -1627,6 +1634,14 @@ public final class Cleaner {
         return "ADGOD_DEADLINE=${ADGOD_DEADLINE:-$(( $(date +%s) + " + budgetSec + " ))}; export ADGOD_DEADLINE; adgod_expired=0; ";
     }
 
+    /**
+     * 第 302 轮：时间预算耗尽提示单一源。条件由调用方给（`$T/stop` 存在 / `adgod_expired` = 1 /
+     * 批退出码 124），文案只维护这一处，避免 20 多处拷贝漂移。
+     */
+    private static String budgetNoticeSh(String cond) {
+        return "if " + cond + "; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; ";
+    }
+
     /** 已按进度分次累加 n/b 的收尾，不再重复求和整个 R。 */
     private static String tailFilesAccum() {
         return "adgod_progress_flush; rm -rf \"$T\"; echo \"清理 $n 个文件, $b 字节\"; echo \"STAT=$n|$b\"";
@@ -1794,7 +1809,7 @@ public final class Cleaner {
             sb.append("d2=$((d2+c)); ");
         }
         sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; n=$((n+d2)); ")
-          .append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; rm -rf \"$T\"; ");
+          .append(budgetNoticeSh("[ -e \"$T/stop\" ]") + "rm -rf \"$T\"; ");
         sb.append("echo \"清理 $n 项, $b 字节\"; echo \"STAT=$n|$b\"");
         return sb.toString();
     }
@@ -1840,7 +1855,7 @@ public final class Cleaner {
         // 每 16 个 cache 根一批 find 并立即处理/输出进度，避免全盘 find 卡死。
         sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 4 -type f " + SCAN_EXPR + "-print0",
                 ">> \"$L\" 2>/dev/null", "adgod_scan_flush; "));
-        sb.append("if [ \"$adgod_expired\" = 1 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; ");
+        sb.append(budgetNoticeSh("[ \"$adgod_expired\" = 1 ]"));
         sb.append(tailFilesAccum());
         return sb.toString();
     }
@@ -1867,7 +1882,7 @@ public final class Cleaner {
                 ">> \"$L2\" 2>/dev/null", ""));
         sb.append("adgod_rmdir_list \"$L2\"; d2=$((d2+ADGOD_LIST_COUNT)); ");
         sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; ")
-          .append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; rm -rf \"$T\"; ");
+          .append(budgetNoticeSh("[ -e \"$T/stop\" ]") + "rm -rf \"$T\"; ");
         sb.append("echo \"删除空文件 $((n)) 个, 空目录 $d2 个\"; echo \"STAT=$((n+d2))|$b\"");
         return sb.toString();
     }
@@ -1890,7 +1905,7 @@ public final class Cleaner {
             sb.append("adgod_timeout 10 logcat -c >/dev/null 2>&1 && bn=$((bn+1)); ");
         }
         sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; n=$((n+bn)); ")
-          .append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; rm -rf \"$T\"; ");
+          .append(budgetNoticeSh("[ -e \"$T/stop\" ]") + "rm -rf \"$T\"; ");
         sb.append("echo \"清理日志文件 $((n-bn)) 个, 清空缓冲区 $bn 个, $b 字节\"; echo \"STAT=$n|$b\"");
         return sb.toString();
     }
@@ -1946,7 +1961,7 @@ public final class Cleaner {
         // 一次索引锁/时间戳与较少 xargs worker，删除计数口径不变。
         sb.append("done; ");
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
-        sb.append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; ");
+        sb.append(budgetNoticeSh("[ -e \"$T/stop\" ]"));
         sb.append(tailFiles());
         return sb.toString();
     }
@@ -1963,7 +1978,7 @@ public final class Cleaner {
         sb.append(LOG_FIND);
         sb.append(TMP_LOG_FIND);
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
-        sb.append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; ");
+        sb.append(budgetNoticeSh("[ -e \"$T/stop\" ]"));
         sb.append(tailFiles());
         return sb.toString();
     }
@@ -2004,7 +2019,7 @@ public final class Cleaner {
         }
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
         sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; ")
-          .append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; rm -rf \"$T\"; ");
+          .append(budgetNoticeSh("[ -e \"$T/stop\" ]") + "rm -rf \"$T\"; ");
         sb.append("echo \"清理 ").append(label).append(" 缓存 $n 个文件, $b 字节（聊天库未动）\"; echo \"STAT=$n|$b\"");
         return sb.toString();
     }
@@ -2028,7 +2043,7 @@ public final class Cleaner {
         sb.append("if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_vstop=1; break; fi; ");
         sb.append("adgod_timeout 10 find \"$adgod_vd\" -mindepth 1 -maxdepth 8 -type f -print0 >> \"$L\" 2>/dev/null; ");
         sb.append("adgod_scan_flush; done; ");
-        sb.append("if [ \"$adgod_expired\" = 1 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; ");
+        sb.append(budgetNoticeSh("[ \"$adgod_expired\" = 1 ]"));
         sb.append(tailFilesAccum());
         return sb.toString();
     }
@@ -2078,7 +2093,7 @@ public final class Cleaner {
         }
         sb.append("[ \"$ok\" = 0 ] && cmd package compile -m ").append(mode).append(force).append(" \"$p\" >/dev/null 2>&1 && ok=1; ");
         sb.append("if [ \"$ok\" = 1 ]; then n=$((n+1)); echo \"  编译 $p\"; fi; ");
-        sb.append("done < \"$T/pkgs\"; if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; echo \"已编译应用 $n 个\"; echo \"STAT=$n|0\"; rm -rf \"$T\"; fi");
+        sb.append("done < \"$T/pkgs\"; " + budgetNoticeSh("[ -e \"$T/stop\" ]") + "echo \"已编译应用 $n 个\"; echo \"STAT=$n|0\"; rm -rf \"$T\"; fi");
         return sb.toString();
     }
 
@@ -2109,7 +2124,7 @@ public final class Cleaner {
             + "if \"$sq\" \"$db\" \"" + sql + "\" >/dev/null 2>&1; then " + chownSafe + "adgod_dok=$((adgod_dok+1)); fi; done; "
             + "if [ \"$adgod_dok\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_dok\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_dok\"; fi";
         sb.append("ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c ").append(q(dbWorker)).append(" sh \"$SQLITE\" < \"$L\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; ok=$ADGOD_COUNT_SUM; ");
-        sb.append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; rm -rf \"$T\"; echo \"扫描 $total 个库, 优化成功 $ok 个\"; echo \"STAT=$ok|0\"; fi");
+        sb.append(budgetNoticeSh("[ -e \"$T/stop\" ]") + "rm -rf \"$T\"; echo \"扫描 $total 个库, 优化成功 $ok 个\"; echo \"STAT=$ok|0\"; fi");
         return sb.toString();
     }
 
@@ -2160,7 +2175,7 @@ public final class Cleaner {
             }
             sb.append("fi; fi; fi; ");
         }
-        sb.append("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; ");
+        sb.append(budgetNoticeSh("[ -e \"$T/stop\" ]"));
         sb.append("rm -rf \"$T\"; echo \"归档 $moved 个文件\"; echo \"STAT=$moved|0\"");
         return sb.toString();
     }
@@ -2376,7 +2391,7 @@ public final class Cleaner {
         String onFail = "rm -rf \"$T\"; exit 1";
         return head("重复文件扫描（SHA256，只报告）") + tmpInit() + deadlineInit(200)
             + collectSizes(findArgs, "$T/sized")
-            + "if [ \"${adgod_expired:-0}\" = 1 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
+            + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
             + "sort -n \"$T/sized\" > \"$T/sized.n\" || { " + onFail + "; }; "
             + dupCandidateGroupSh("$T/sized.n", "{ " + onFail + "; }")
             + hashShards("$T/cand", "sz f",
@@ -2395,7 +2410,7 @@ public final class Cleaner {
         String findArgs = "'" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*'";
         return head("大文件分析 TOP100（只报告）") + tmpInit() + deadlineInit(200)
             + collectSizes(findArgs, "$T/sized")
-            + "if [ \"${adgod_expired:-0}\" = 1 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
+            + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
             + "sort -rn \"$T/sized\" | awk -F'\\t' 'NR>100{exit} {mb=$1/1048576; tag=\"其他\"; "
             + "if($2 ~ /\\.(mp4|mkv|mov|avi|webm)$/) tag=\"视频\"; "
             + "else if($2 ~ /\\.(apk|apks|xapk)$/) tag=\"安装包\"; "
@@ -2466,7 +2481,7 @@ public final class Cleaner {
             + "mt=${adgod_ml%% *}; "
             + "printf '疑似残留 %s  %s  最后修改 %s  %s\\n  归属未确认；依据：该目录名未出现在 user 0 已安装包名列表。\\n' \"$pkg\" \"$size_label\" \"${mt:-未知}\" \"$d\"; "
             + "done < \"$T/found\"; exec 4<&-; exec 5<&-; "
-            + "if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
+            + budgetNoticeSh("[ -e \"$T/stop\" ]")
             + "printf '疑似残留 %s 处，已知体积 %s 字节；大小未知 %s 处；未完成范围 %s 处。\\n' \"$n\" \"$b\" \"$unknown\" \"$bases\"; "
             + "printf '已匹配安装包 %s 处；跳过系统目录 %s 处、非标准包名目录 %s 处。\\n' \"$matched\" \"$system\" \"$skipped\"; "
             + "echo '只报告未删除；需核实归属后再通过「处理」逐项勾选。'; echo \"STAT=$n|$b\"";
@@ -2622,7 +2637,7 @@ public final class Cleaner {
             + "adgod_timeout 20 find '" + SD + "/Download' -type f ! -path '*/.adgod-trash/*' "
             + "\\( -iname '*.apk' -o -iname '*.apks' -o -iname '*.xapk' \\) -print0 2>/dev/null > \"$L\"; "
             + "adgod_rm_list \"$L\" \"$R\"; "
-            + "if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; " + tailFiles();
+            + budgetNoticeSh("[ -e \"$T/stop\" ]") + tailFiles();
     }
 
     /** 缩略图/图片磁盘缓存：已知安全目录内文件，ADGOD_EST 只统计。 */
@@ -2655,7 +2670,7 @@ public final class Cleaner {
             + ": > \"$T/sized\"; "
             + collectSizes(downloadArgs, "$T/sized", true)
             + collectSizes(shotArgs, "$T/sized", true)
-            + "if [ \"${adgod_expired:-0}\" = 1 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
+            + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
             + "awk -F'\\t' -v out=\"$R\" '{printf \"%s 字节  %s\\n\", $1, $2; printf \"1 %s\\n\", $1 >> out}' \"$T/sized\" || exit 1; "
             + "adgod_sumv \"$R\"; echo \"旧文件 $ADGOD_SUM_N 个，共 $ADGOD_SUM_B 字节（只报告，点「处理」可勾选删除）\"; "
             + "echo \"STAT=$ADGOD_SUM_N|$ADGOD_SUM_B\"; rm -rf \"$T\"";
@@ -2684,7 +2699,7 @@ public final class Cleaner {
             + "case \"$before\" in \"\"|*[!0-9]*) before=0;; esac; "
             + "case \"$after\" in \"\"|*[!0-9]*) after=0;; esac; "
             + "n=$((n+1)); [ \"$before\" -gt \"$after\" ] && b=$((b+before-after)); done; "
-            + "if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
+            + budgetNoticeSh("[ -e \"$T/stop\" ]")
             + "echo \"VACUUM $n 个数据库，释放 $b 字节\"; echo \"STAT=$n|$b\"; rm -rf \"$T\"; fi";
     }
 
@@ -2732,7 +2747,7 @@ public final class Cleaner {
                 ? "adgod_rmdir_list \"$L2\"; c=$ADGOD_LIST_COUNT; "
                 : "ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$L2\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; ")
             + "d2=$((d2+c)); "
-            + "if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
+            + budgetNoticeSh("[ -e \"$T/stop\" ]")
             + "rm -rf \"$T\"; echo \"删除空文件夹 $d2 个\"; echo \"STAT=$d2|0\"";
     }
 
@@ -2743,7 +2758,7 @@ public final class Cleaner {
             + "adgod_timeout 10 find '" + SD + "/Download' -mindepth 1 -maxdepth 6 -type f " + expr
             + " 2>/dev/null >> \"$L\"; adgod_scan_flush; "
             + androidDataCacheBatches("-mindepth 1 -maxdepth 6 -type f " + expr, ">> \"$L\" 2>/dev/null", "adgod_scan_flush; ")
-            + "if [ \"$adgod_expired\" = 1 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
+            + budgetNoticeSh("[ \"$adgod_expired\" = 1 ]")
             + tailFilesAccum();
     }
 
@@ -2786,7 +2801,7 @@ public final class Cleaner {
             + " sh \"$T/n\" \"$T/shown\" {} + 2>/dev/null; adgod_bl_rc=$?; "
             + "n=0; if [ -r \"$T/n\" ]; then read -r n < \"$T/n\" || n=0; fi; "
             + "case \"$n\" in ''|*[!0-9]*) n=0;; esac; "
-            + "if [ \"${adgod_bl_rc:-0}\" = 124 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
+            + budgetNoticeSh("[ \"${adgod_bl_rc:-0}\" = 124 ]")
             + "rm -rf \"$T\"; echo \"共 $n 个失效链接（点「处理」勾选删除）\"; echo \"STAT=$n|0\"";
     }
 

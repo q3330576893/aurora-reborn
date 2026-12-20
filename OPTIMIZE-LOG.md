@@ -7900,3 +7900,30 @@
 ### 后续
 
 - 第 302 轮候选：主题 E —— `rmListBatchBody(estimate)` 与 `rmListDeleteBody` 的批量 stat 前奏（stat -c %s、内建数行、bok 判定）在 Java 源里仍两份；`adgod_trash_move_locked` 与 `adgod_trash_move_locked_b64` 两个函数只差索引写入行；`if [ -e "$T/stop" ]; then echo '已达单次时间预算…'` 在 6 处重复；`purgeSizeWorker`/`corpseSizeWorker` 可参数化共享 du 循环骨架。
+
+## 第 302 轮（2026-12-20）— 主题 E：预算提示、rm_list 批量 stat 前奏、回收站移动函数三处 Java 源去重
+
+### 调研
+
+- 工单优先项之一（统一重复段）。对 `Cleaner.java` 字符串字面量做频次统计发现：
+  - 时间预算耗尽提示 `已达单次时间预算，已返回部分结果，剩余项目下次继续` 在 Java 源里复制了 21 处（`$T/stop`、`adgod_expired=1`、`adgod_bl_rc=124` 三种条件）；
+  - `adgod_rm_list` 的估计 body 与删除 body 的批量 stat 前奏（`stat -c %s -- "$@"` 写 `sz.$$`、内建 `read` 数行与数字校验、行数=参数数才置 `adgod_bok=1`）逐字相同；
+  - `adgod_trash_move_locked` 与 `adgod_trash_move_locked_b64` 的路径守卫、mv 与索引回滚段完全相同，只差签名与索引写入行。
+- 与第 293/299/300 轮一致的单一源原则：一处逻辑只留一份 Java 生成源，差异用参数表达。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `budgetNoticeSh(String cond)`：`if <cond>; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; `。替换全部 20 处调用点（含 estimate 与各 task 脚本里的 6 处内联段）；源内文案只剩 helper 一处。
+  - 新增 `rmBatchStatHeadSh(String extraVars, String extraAfterBok)`：`adgod_rm_list` 估计/删除 body 共用；估计传 `("", "")`，删除传 `(adgod_pf/adgod_mf 声明, " adgod_idx=0;")`。
+  - 新增 `trashMoveLockedSh(boolean precomputed)`：生成两个移动函数（`adgod_trash_move_locked` / `adgod_trash_move_locked_b64`），`trashMoveFunctions()` 各调用一次。
+- 测试/工具：
+  - `tools/test_core_logic.py` 新增 `test_round302_budget_notice_rm_stat_head_and_trash_move_single_source`（各帮助方法定义+调用次数、源内提示文案仅 1 处、生成脚本里两个移动函数与批量 stat 前奏仍按名称存在）。
+  - `tools/test_common.py::trash_shell_helper` 抽取方法清单加入 `trashMoveLockedSh(boolean)`（测试用 TrashShell 需要编译它）。
+- 生成脚本：对 84 份导出脚本（27 task × script/estimate/scanlist + trashlist/trashrestore/trashempty）与第 301 轮逐字节对比，**0 处差异**（纯 Java 源去重，无行为/体积变化）。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 201、core_logic 70、code_quality 8（含 SuArgLengthRegressionTest）、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 303 轮候选：`purgeSizeWorker`/`corpseSizeWorker` 的 du 循环骨架；`trashConsumeCore` 慢速回退与快路径的 v2 选择判定；或轮换主题 B（玻璃渲染）/ D（UI）/ F（体积启动）/ G（后台电池）。

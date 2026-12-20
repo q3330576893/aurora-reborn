@@ -3160,6 +3160,32 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn("归属未知", ranked[0])
         self.assertIn("STAT=0|0", result.stdout)
 
+    def test_round302_budget_notice_rm_stat_head_and_trash_move_single_source(self):
+        # 第 302 轮（纯 Java 源去重，生成脚本文本与第 301 轮逐字节一致）：
+        #  - 时间预算耗尽提示文案只存于 budgetNoticeSh（为 20 处调用共用）；
+        #  - adgod_rm_list 估计/删除两个 body 共用 rmBatchStatHeadSh 的批量 stat 前奏；
+        #  - adgod_trash_move_locked / _b64 共用 trashMoveLockedSh 模板。
+        src = CLEANER.read_text(encoding="utf-8")
+        self.assertEqual(src.count("已达单次时间预算，已返回部分结果，剩余项目下次继续"), 1)
+        self.assertEqual(src.count("budgetNoticeSh("), 21, src.count("budgetNoticeSh("))
+        self.assertEqual(src.count("rmBatchStatHeadSh("), 3, src.count("rmBatchStatHeadSh("))
+        self.assertEqual(src.count("adgod_sn=0; while IFS= read -r adgod_ln"), 1)
+        self.assertEqual(src.count("trashMoveLockedSh("), 3, src.count("trashMoveLockedSh("))
+        self.assertNotIn('"adgod_trash_move_locked() {\\n"', src)
+        self.assertNotIn('"adgod_trash_move_locked_b64() {\\n"', src)
+        self.assertEqual(src.count('adgod_path_present \\"$adgod_src\\" && ! adgod_path_present \\"$adgod_target\\"'), 1)
+        # 生成脚本里的两个移动函数、批量 stat 前奏与提示仍按名称/内容存在。
+        self.write_cfg("config.md", "回收站=1\n")
+        trash = self.java("script", "trash1")
+        for fn in ("adgod_trash_move_locked() {", "adgod_trash_move_locked_b64() {"):
+            self.assertEqual(trash.count(fn), 1, fn)
+        self.assertIn("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; ", trash)
+        # 批量 stat 前奏在删除模式的 adgod_rm_list body（回收站=0）里。
+        self.write_cfg("config.md", "回收站=0\n")
+        scan = self.java("script", "scan")
+        self.assertEqual(scan.count("stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "), 1, scan)
+        self.assertIn("adgod_pf=\"$ADGOD_RM_TMP/rm.$$\"; adgod_mf=\"$ADGOD_RM_TMP/meta.$$\"; adgod_n=$#; adgod_bok=0; adgod_idx=0; stat -c %s", scan)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
