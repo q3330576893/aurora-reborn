@@ -2603,6 +2603,7 @@ public final class Cleaner {
         if (s == null || end < 3 || s.length() < end) return false;
         char first = s.charAt(0);
         if (!(first < 128 && PACKAGE_CHARS[first])) return false;
+        if (s.charAt(end - 1) == '.') return false;
         boolean dot = false, seg = false;
         for (int i = 0; i < end; i++) {
             char c = s.charAt(i);

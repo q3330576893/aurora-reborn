@@ -8430,3 +8430,13 @@
 ### 验证
 
 - `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 411 轮（2026-12-20）— 主题 E：isPackageLike 末字符快速拒绝
+
+### 改动
+
+- `Cleaner.isPackageLike`：包名不能以点号结尾，末字符为 `'.'` 时直接拒绝，避免无效输入进入主循环；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
