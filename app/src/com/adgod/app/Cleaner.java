@@ -253,7 +253,7 @@ public final class Cleaner {
     }
 
     public static boolean isAnalysisTask(String id) {
-        if (id == null) return false;
+        if (id == null || id.length() == 0) return false;
         switch (id) {
             case "dupscan": case "bigfiles": case "corpse": case "storage":
             case "oldfile": case "cachetop": case "apptop": case "brokenlink":
