@@ -8531,3 +8531,22 @@
 - `tools/test_trash_legacy_warnings.py` 13 tests OK。
 - `tools/test_glass_render.py` ALL PASS。
 - `tools/test_module_installer.py` OK。
+
+## 第 420 轮（2026-12-20）— 主题 E：isCacheTopRelative 首字符快速拒绝
+
+### 改动
+
+- `Cleaner.isCacheTopRelative`：入口增加空值/空串与首字符包名字符表校验，不匹配时直接返回 false，跳过 `indexOf('/')` 与后续包名扫描；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
