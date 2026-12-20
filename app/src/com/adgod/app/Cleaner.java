@@ -2697,9 +2697,9 @@ public final class Cleaner {
             + collectSizes(downloadArgs, "$T/sized", true)
             + collectSizes(shotArgs, "$T/sized", true)
             + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
-            + "awk -F'\\t' -v out=\"$R\" '{printf \"%s 字节  %s\\n\", $1, $2; printf \"1 %s\\n\", $1 >> out}' \"$T/sized\" || exit 1; "
-            + "adgod_sumv \"$R\"; echo \"旧文件 $ADGOD_SUM_N 个，共 $ADGOD_SUM_B 字节（只报告，点「处理」可勾选删除）\"; "
-            + "echo \"STAT=$ADGOD_SUM_N|$ADGOD_SUM_B\"; rm -rf \"$T\"";
+            // 第 306 轮：数量/字节在 awk 内一次累计，不再为每个文件再写一行到 $R 并在 Shell 里循环求和。
+            + "awk -F'\\t' 'BEGIN{n=0; b=0} {printf \"%s 字节  %s\\n\", $1, $2; n++; b+=$1} END{printf \"旧文件 %s 个，共 %s 字节（只报告，点「处理」可勾选删除）\\nSTAT=%s|%s\\n\", n, b, n, b}' \"$T/sized\" || exit 1; "
+            + "rm -rf \"$T\"";
     }
 
     /** 数据库瘦身：integrity_check 通过才 VACUUM，失败跳过，绝不删库文件。 */

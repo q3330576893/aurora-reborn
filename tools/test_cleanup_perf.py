@@ -653,6 +653,39 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertEqual(fast.stdout, fallback.stdout)
 
+    def test_round306_oldfile_report_sums_inside_awk(self):
+        # 第 306 轮：oldfile 报告的个数/字节在单次 awk 内累计并直接输出，不再每文件写 $R 再 Shell 求和；
+        # adgod_sumv 定义随引用裁剪一起消失，报告文案与 STAT 口径不变（含 0 项）。
+        self.write_cfg("scan.md", "旧文件天数=90\n截图天数=180\n")
+        script = self.export("script", "oldfile")
+        self.assertNotIn("adgod_sumv", script)
+        self.assertNotIn(">> out", script)
+        self.assertIn("n++; b+=$1", script)
+        bindir, log = self.wrappers("awk")
+        empty = self.run_script(script, bindir)
+        self.assertEqual(empty.returncode, 0, empty.stderr)
+        self.assertIn("旧文件 0 个，共 0 字节（只报告，点「处理」可勾选删除）", empty.stdout)
+        self.assertIn("STAT=0|0", empty.stdout)
+        download = self.sd / "Download"
+        download.mkdir(exist_ok=True)
+        big = download / "old306.bin"
+        with big.open("wb") as f:
+            f.truncate(11 * 1024 * 1024)
+        self.age_file(big, 120)
+        shot = self.sd / "DCIM" / "Screenshots" / "s306.png"
+        shot.parent.mkdir(parents=True, exist_ok=True)
+        shot.write_bytes(b"s" * 17)
+        self.age_file(shot, 200)
+        log.unlink(missing_ok=True)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        total = 11 * 1024 * 1024 + 17
+        self.assertIn(f"旧文件 2 个，共 {total} 字节（只报告，点「处理」可勾选删除）", result.stdout)
+        self.assertIn(f"STAT=2|{total}", result.stdout)
+        self.assertIn(f"{11 * 1024 * 1024} 字节  {big}", result.stdout)
+        calls = log.read_text().splitlines()
+        self.assertEqual(len([l for l in calls if l.startswith("awk ")]), 1, calls)
+
     def test_brokenlink_report_sums_across_forced_batches(self):
         import shlex
         import shutil
@@ -1265,9 +1298,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         trash = self.export("script", "trash1")
         self.assertIn('adgod_sumv "$R"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B', trash)
         self.assertNotIn("$(adgod_sum", trash)
+        # 第 306 轮：oldfile 报告在 awk 内累计数量/字节，不再写 $R 后 Shell 求和（adgod_sumv 定义也随之裁剪）。
         old = self.export("script", "oldfile")
-        self.assertIn('adgod_sumv "$R"; echo "旧文件 $ADGOD_SUM_N 个，共 $ADGOD_SUM_B 字节', old)
-        self.assertIn('echo "STAT=$ADGOD_SUM_N|$ADGOD_SUM_B"', old)
+        self.assertIn('END{printf "旧文件 %s 个，共 %s 字节（只报告，点「处理」可勾选删除）\\nSTAT=%s|%s\\n", n, b, n, b}', old)
+        self.assertNotIn("adgod_sumv", old)
+        self.assertNotIn(">> out", old)
         self.assertNotIn("$(adgod_sum", old)
         sjk = self.export("script", "sjk")
         self.assertIn('adgod_countv "$L"; total=$ADGOD_COUNT', sjk)

@@ -8008,3 +8008,26 @@
 ### 后续
 
 - 第 306 轮候选：主题 A —— `oldFile` 报告在 awk 内直接累计数量/字节（去掉每文件 `$R` 写与 Shell 求和循环）；或 `videoScript` 每缓存目录一次 `date`；或 `trashListPreAwkScript`/`consumeDecodeAwkScript` 的 V2 字段校验/pad/emit 段 Java 源去重；或轮换主题 B/D/G。
+
+## 第 306 轮（2026-12-20）— 主题 A：oldFile 报告的个数/字节在单次 awk 内累计（去掉每文件写 $R 与 Shell 求和循环）
+
+### 调研
+
+- `oldFile`（旧文件报告，只读）在按大小收集后，用 `awk -F'\t' -v out="$R" '{printf ...; printf "1 %s\n", $1 >> out}'` 为每个文件再写一行到 `$R`，随后 `adgod_sumv "$R"` 在 Shell 里逐行 read+算术求和。`$R` 只有这一处用途，不参与任何勾选/删除逻辑。
+- 同批报告任务（bigfiles/dupscan）已在单次 awk 内用 `END{printf "STAT=%d|%d\n", n, b}` 直接出结果；oldFile 也照此在 awk 内 `BEGIN{n=0;b=0}` + 累计并直接输出文案与 STAT，省掉 N 行临时文件写与 N 次 Shell 循环迭代，`adgod_sumv` 在 oldfile 脚本里因无引用被 `pruneHelpers` 裁掉。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`（`oldFile`）：awk 改为 `BEGIN{n=0; b=0} {printf "%s 字节  %s\n", $1, $2; n++; b+=$1} END{printf "旧文件 %s 个，共 %s 字节（只报告，点「处理」可勾选删除）\nSTAT=%s|%s\n", n, b, n, b}`，删除 `-v out="$R"` 与 `1 %s >> out`、`adgod_sumv "$R"` 与对应 echo。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round306_oldfile_report_sums_inside_awk`（0 项与 2 项两场景文案与 `STAT` 口径、awk 恰好 1 次、脚本无 `adgod_sumv`/`>> out`）；`test_prelude_sum_and_count_helpers_avoid_command_substitution` 的 oldfile 断言改为新 awk 文本并否定 `adgod_sumv`。
+- 外进程/脚本：oldfile 报告由「1 次 awk + N 行 $R 写 + Shell 求和循环」变为「1 次 awk」；脚本 3494 字节（裁剪掉 `adgod_sumv` 定义）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 203、core_logic 73、code_quality 8（含 SuArgLengthRegressionTest）、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 307 轮候选：主题 E —— `trashListPreAwkScript`/`consumeDecodeAwkScript` 的 V2 行校验+字段补位+emit 段 Java 源去重；或主题 A —— `videoScript` 每缓存目录一次 `date` 的预算检查；或 `dupscan` 逐候选 `sha256sum` 批量化评估；或轮换主题 B/D/G。
