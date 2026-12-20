@@ -2588,7 +2588,7 @@ public final class Cleaner {
 
     /** 包名形态：[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+。 */
     private static boolean isPackageLike(String s, int end) {
-        if (end < 3) return false;
+        if (s == null || end < 3) return false;
         boolean dot = false, seg = false;
         for (int i = 0; i < end; i++) {
             char c = s.charAt(i);
@@ -2606,6 +2606,7 @@ public final class Cleaner {
     }
 
     private static boolean isCacheTopRelative(String rel) {
+        if (rel == null) return false;
         int slash = rel.indexOf('/');
         if (slash <= 0 || rel.length() < slash + 6 || !isPackageLike(rel, slash)) return false;
         int tailStart = slash + 1;
@@ -2616,6 +2617,7 @@ public final class Cleaner {
 
     /** path 必须严格位于 root 之下（分隔符为 '/'）；避免每候选拼接 root + "/"。 */
     private static boolean pathUnderRoot(String path, String root) {
+        if (path == null || root == null) return false;
         int rootLen = root.length();
         if (path.length() <= rootLen) return false;
         if (!(path.charAt(root.length()) == '/')) return false;
