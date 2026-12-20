@@ -522,8 +522,8 @@ class CodeQualityTest(unittest.TestCase):
         self.assertNotIn("{http://schemas.android.com/apk/res/android}versionCode", manifest.attrib)
         self.assertNotIn("{http://schemas.android.com/apk/res/android}versionName", manifest.attrib)
         gradle = (REPO / "app/build.gradle.kts").read_text()
-        self.assertIn('versionName = "3.5.1"', gradle)
-        self.assertIn("versionCode = 54", gradle)
+        self.assertIn('versionName = "3.6.0"', gradle)
+        self.assertIn("versionCode = 55", gradle)
         perms = {el.attrib.get("{http://schemas.android.com/apk/res/android}name") for el in manifest.findall("uses-permission")}
         self.assertIn("android.permission.RECEIVE_BOOT_COMPLETED", perms)
         self.assertIn("android.permission.POST_NOTIFICATIONS", perms)
@@ -725,41 +725,6 @@ class CodeQualityTest(unittest.TestCase):
         self.assertNotIn("adgod_trash_move_locked()", helper)
 
 
-class SuArgLengthRegressionTest(unittest.TestCase):
-    """v3.5.0 真机全任务 error=7: 脚本整段作 su -c 参数超长。死规矩回归。"""
-
-    def test_script_never_in_argv(self):
-        src = (REPO / "app/src/com/adgod/app/RootShell.java").read_text()
-        self.assertNotIn('"-c", cmd', src)
-        self.assertNotIn('"-c",cmd', src)
-        self.assertIn('spawn(new String[]{su}, cmd, timeoutMs)', src)
-        # 脚本经 stdin 写入
-        self.assertIn('p.getOutputStream()', src)
-        self.assertIn('stdin.write(scriptBytes)', src)
-
-    def test_no_other_process_spawn_with_dash_c(self):
-        for f in (REPO / "app/src").rglob("*"):
-            if f.suffix in (".java", ".kt"):
-                self.assertNotIn('"-c"', f.read_text(), str(f))
-
-
-class SuArgLengthRegressionTest(unittest.TestCase):
-    """v3.5.0 真机全任务 error=7: 脚本整段作 su -c 参数超长。死规矩回归。"""
-
-    def test_script_never_in_argv(self):
-        src = (REPO / "app/src/com/adgod/app/RootShell.java").read_text()
-        self.assertNotIn('"-c", cmd', src)
-        self.assertNotIn('"-c",cmd', src)
-        self.assertIn('spawn(new String[]{su}, cmd, timeoutMs)', src)
-        # 脚本经 stdin 写入
-        self.assertIn('p.getOutputStream()', src)
-        self.assertIn('stdin.write(scriptBytes)', src)
-
-    def test_no_other_process_spawn_with_dash_c(self):
-        for f in (REPO / "app/src").rglob("*"):
-            if f.suffix in (".java", ".kt"):
-                self.assertNotIn('"-c"', f.read_text(), str(f))
-
     def test_long_script_is_fed_to_su_over_stdin(self):
         import os
 
@@ -778,9 +743,6 @@ class SuArgLengthRegressionTest(unittest.TestCase):
         self.assertEqual(result.stdout, "0|payload-ok", result.stdout + result.stderr)
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
 
 class SuArgLengthRegressionTest(unittest.TestCase):
     """v3.5.0 真机全任务 error=7: 脚本整段作 su -c 参数超长。死规矩回归。"""
@@ -798,3 +760,10 @@ class SuArgLengthRegressionTest(unittest.TestCase):
         for f in (REPO / "app/src").rglob("*"):
             if f.suffix in (".java", ".kt"):
                 self.assertNotIn('"-c"', f.read_text(), str(f))
+
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
+
+
