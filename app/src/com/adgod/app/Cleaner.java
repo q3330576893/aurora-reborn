@@ -493,15 +493,16 @@ public final class Cleaner {
     private static String rmListBatchBody(boolean estimate, boolean white) {
         if (estimate) {
             return rmDeadlineGuardSh()
+                + skipCaseFn(white)
                 + "adgod_on=0; adgod_ob=0; adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_n=$#; adgod_bok=0; "
                 + "stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "
                 + "adgod_sn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_sn=$((adgod_sn+1)); done < \"$adgod_sf\"; "
                 + "case \"$adgod_sn\" in ''|*[!0-9]*) adgod_sn=0;; esac; "
                 + "if [ \"$adgod_n\" -gt 0 ] && [ \"$adgod_sn\" = \"$adgod_n\" ]; then adgod_bok=1; fi; "
                 + "if [ \"$adgod_bok\" = 1 ]; then "
-                +   "while IFS= read -r adgod_sz; do f=$1; shift; [ -f \"$f\" ] || continue; " + skipCase(white)
+                +   "while IFS= read -r adgod_sz; do f=$1; shift; [ -f \"$f\" ] || continue; " + skipCall()
                 +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); done < \"$adgod_sf\"; "
-                + "else for f in \"$@\"; do [ -f \"$f\" ] || continue; " + skipCase(white)
+                + "else for f in \"$@\"; do [ -f \"$f\" ] || continue; " + skipCall()
                 +   "adgod_sz=$(stat -c %s \"$f\" 2>/dev/null) || adgod_sz=$(wc -c < \"$f\" 2>/dev/null) || adgod_sz=0; "
                 +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); done; fi; "
                 + "if [ \"$adgod_on\" -gt 0 ]; then printf '%s %s\\n' \"$adgod_on\" \"$adgod_ob\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|%s\\n' \"$adgod_on\" \"$adgod_ob\"; fi; "
@@ -517,6 +518,7 @@ public final class Cleaner {
      */
     private static String rmListDeleteBody(boolean white) {
         return rmDeadlineGuardSh()
+            + skipCaseFn(white)
             + "adgod_on=0; adgod_ob=0; adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_pf=\"$ADGOD_RM_TMP/rm.$$\"; "
             + "adgod_mf=\"$ADGOD_RM_TMP/meta.$$\"; adgod_n=$#; adgod_bok=0; adgod_idx=0; "
             + "stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "
@@ -530,7 +532,7 @@ public final class Cleaner {
             +   "exec 3< \"$adgod_sf\"; "
             +   "for f in \"$@\"; do "
             +     "IFS= read -r adgod_sz <&3 || adgod_sz=0; adgod_idx=$((adgod_idx+1)); "
-            +     "[ -f \"$f\" ] || continue; " + skipCase(white)
+            +     "[ -f \"$f\" ] || continue; " + skipCall()
             +     "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "
             +     "if printf '%s\\000' \"$f\" >&6 2>/dev/null && printf '%s %s\\n' \"$adgod_idx\" \"$adgod_sz\" >&7 2>/dev/null; then :; "
             +     "elif rm -f -- \"$f\" 2>/dev/null; then adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); fi; "
@@ -553,7 +555,7 @@ public final class Cleaner {
             +     "done; "
             +     "exec 3<&-; exec 4<&-; "
             +   "fi; "
-            + "else for f in \"$@\"; do [ -f \"$f\" ] || continue; " + skipCase(white)
+            + "else for f in \"$@\"; do [ -f \"$f\" ] || continue; " + skipCall()
             +   "adgod_sz=$(stat -c %s \"$f\" 2>/dev/null) || adgod_sz=0; "
             +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "
             +   "if rm -f -- \"$f\" 2>/dev/null; then adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); fi; done; fi; "
@@ -568,10 +570,11 @@ public final class Cleaner {
      */
     private static String trashMoveBatchBody(boolean white) {
         return rmDeadlineGuardSh()
+            + skipCaseFn(white)
             + "adgod_lock_index || exit 1; adgod_index_append_open || { adgod_unlock_index; exit 1; }; adgod_on=0; adgod_batch_on=0; adgod_tb=\"$ADGOD_INDEX_DIR/.work.$$.tb\"; adgod_bl='中'; if [ \"${#adgod_bl}\" = 3 ]; then ADGOD_BYTELEN=1; else ADGOD_BYTELEN=0; fi; export ADGOD_BYTELEN; if [ \"$#\" -gt 1 ] && [ \"${ADGOD_B64W:-0}\" = 1 ] && [ \"${ADGOD_BYTELEN:-0}\" = 1 ] && : > \"$adgod_tb.in\" 2>/dev/null && : > \"$adgod_tb.mk\" 2>/dev/null; then exec 7>> \"$adgod_tb.in\"; exec 8>> \"$adgod_tb.mk\"; adgod_batch_on=1; i=0; adgod_stamp=''; adgod_groups=0; for f in \"$@\"; do adgod_ok=0; for adgod_once in 1; do [ -f \"$f\" ] || continue; "
-            + skipCase(white)
+            + skipCall()
             + "adgod_ok=1; done; if [ \"$adgod_ok\" != 1 ]; then printf '0\\n' >&8 2>/dev/null || adgod_batch_on=0; [ \"$adgod_batch_on\" = 1 ] || break; continue; fi; [ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); adgod_tbd=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; adgod_tbl=${#adgod_tbd}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); adgod_groups=$((adgod_groups + (adgod_tbl + adgod_tbpad) / 3)); printf '%s%*s' \"$adgod_tbd\" \"$adgod_tbpad\" '' >&7 2>/dev/null || { adgod_batch_on=0; break; }; adgod_tbl=${#f}; adgod_tbpad=$(( (3 - adgod_tbl % 3) % 3 )); adgod_groups=$((adgod_groups + (adgod_tbl + adgod_tbpad) / 3)); printf '%s%*s' \"$f\" \"$adgod_tbpad\" '' >&7 2>/dev/null || { adgod_batch_on=0; break; }; printf '1\\n' >&8 2>/dev/null || { adgod_batch_on=0; break; }; done; exec 7>&- 8>&-; if [ \"$adgod_batch_on\" = 1 ]; then if base64 -w 4 < \"$adgod_tb.in\" > \"$adgod_tb.raw\" 2>/dev/null; then adgod_line_count \"$adgod_tb.raw\"; adgod_ln=$ADGOD_LINE_COUNT; [ \"$adgod_ln\" = \"$adgod_groups\" ] || adgod_batch_on=0; else adgod_batch_on=0; fi; fi; fi; if [ \"$adgod_batch_on\" = 1 ]; then exec 5< \"$adgod_tb.raw\"; exec 6< \"$adgod_tb.mk\"; adgod_tb_dec() { adgod_tbl=${#1}; adgod_tbg=$(( (adgod_tbl + 2) / 3 )); adgod_tbe=''; adgod_tbok=1; while [ \"$adgod_tbg\" -gt 0 ]; do IFS= read -r adgod_bg <&5 || { adgod_tbok=0; break; }; [ \"${#adgod_bg}\" = 4 ] || { adgod_tbok=0; break; }; adgod_tbe=\"$adgod_tbe$adgod_bg\"; adgod_tbg=$((adgod_tbg-1)); done; if [ \"$adgod_tbok\" = 1 ] && [ \"$adgod_tbl\" -gt 0 ]; then adgod_brem=$((adgod_tbl % 3)); if [ \"$adgod_brem\" = 1 ]; then adgod_b64_pad1 \"$adgod_tbe\"; adgod_tbout=$ADGOD_B64_PAD; elif [ \"$adgod_brem\" = 2 ]; then adgod_b64_pad2 \"$adgod_tbe\"; adgod_tbout=$ADGOD_B64_PAD; else adgod_tbout=$adgod_tbe; fi; else adgod_tbok=0; fi; }; i=0; for f in \"$@\"; do adgod_elig=''; IFS= read -r adgod_elig <&6 || adgod_elig=''; [ \"$adgod_elig\" = 1 ] || continue; i=$((i+1)); adgod_tbd=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; adgod_tb_dec \"$adgod_tbd\"; if [ \"$adgod_tbok\" = 1 ]; then adgod_db64=$adgod_tbout; fi; adgod_tb_dec \"$f\"; if [ \"$adgod_tbok\" = 1 ]; then adgod_sb64=$adgod_tbout; else adgod_tbok=0; fi; if [ \"$adgod_tbok\" = 1 ] && adgod_trash_move_locked_b64 \"$f\" \"$adgod_tbd\" \"$adgod_db64\" \"$adgod_sb64\"; then adgod_on=$((adgod_on+1)); fi; done; exec 5<&-; exec 6<&-; else adgod_stamp=''; i=0; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
-            + skipCase(white)
+            + skipCall()
             + "[ -n \"$adgod_stamp\" ] || adgod_stamp=$(date +%Y%m%d%H%M%S); i=$((i+1)); dest=\"$ADGOD_TRASH_DIR/${adgod_stamp}_$$_${i}\"; if adgod_trash_move_locked \"$f\" \"$dest\"; then adgod_on=$((adgod_on+1)); fi; done; fi; rm -f \"$adgod_tb.in\" \"$adgod_tb.raw\" \"$adgod_tb.mk\" 2>/dev/null; if [ \"$adgod_on\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_on\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_on\"; fi; adgod_index_append_close; adgod_unlock_index";
     }
 
@@ -746,9 +749,9 @@ public final class Cleaner {
             ?   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + "adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + whiteSkip(white)
             +     "adgod_rcn=$((adgod_rcn+1)); done; if [ \"$adgod_rcn\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_rcn\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_rcn\"; fi") + " sh < \"$adgod_l\" 2>/dev/null; "
             +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; return 0; "
-            :   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + "adgod_rdn=0; adgod_tmp=$1; shift; adgod_rd=\"$adgod_tmp/rd.$$\"; adgod_rm=\"$adgod_tmp/rdm.$$\"; adgod_idx=0; "
+            :   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + rmdirSkipFn(white) + "adgod_rdn=0; adgod_tmp=$1; shift; adgod_rd=\"$adgod_tmp/rd.$$\"; adgod_rm=\"$adgod_tmp/rdm.$$\"; adgod_idx=0; "
             +     "if : > \"$adgod_rd\" 2>/dev/null && : > \"$adgod_rm\" 2>/dev/null; then exec 6>> \"$adgod_rd\"; exec 7>> \"$adgod_rm\"; "
-            +       "for d in \"$@\"; do adgod_idx=$((adgod_idx+1)); [ -d \"$d\" ] || continue; f=$d; " + RMDIR_SKIP_CASE + whiteSkip(white)
+            +       "for d in \"$@\"; do adgod_idx=$((adgod_idx+1)); [ -d \"$d\" ] || continue; f=$d; " + rmdirSkipCall()
             +       "if printf '%s\\0' \"$d\" >&6 2>/dev/null && printf '%s\\n' \"$adgod_idx\" >&7 2>/dev/null; then :; "
             +       "else rmdir \"$d\" 2>/dev/null && adgod_rdn=$((adgod_rdn+1)); fi; done; exec 6>&- 7>&-; "
             +       "if [ -s \"$adgod_rd\" ]; then xargs -0 -n 256 rmdir -- < \"$adgod_rd\" >/dev/null 2>&1; fi; "
@@ -760,7 +763,7 @@ public final class Cleaner {
             +       "case \"$adgod_seen\" in *\"$adgod_nl$d$adgod_nl\"*) ;; *) adgod_seen=\"$adgod_seen$d$adgod_nl\"; adgod_rdn=$((adgod_rdn+1));; esac; "
             +       "fi; IFS= read -r adgod_next <&3 || adgod_next=''; fi; done; exec 3<&-; fi; "
             +       "rm -f \"$adgod_rd\" \"$adgod_rm\" 2>/dev/null; "
-            +     "else for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + whiteSkip(white) + "rmdir \"$d\" 2>/dev/null && adgod_rdn=$((adgod_rdn+1)); done; fi; "
+            +     "else for d in \"$@\"; do f=$d; " + rmdirSkipCall() + "rmdir \"$d\" 2>/dev/null && adgod_rdn=$((adgod_rdn+1)); done; fi; "
             +     "if [ \"$adgod_rdn\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_rdn\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_rdn\"; fi")
             +     " sh \"$T\" < \"$adgod_l\" 2>/dev/null; "
             +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; ")
@@ -1411,6 +1414,31 @@ public final class Cleaner {
     private static String skipCase(boolean white) { return white ? SKIP_CASE : SKIP_CASE_CORE; }
 
     private static String whiteSkip(boolean white) { return white ? WHITE_SKIP_CASE : ""; }
+
+    /**
+     * skipCase 的函数形式（第 286 轮）：同一 worker 的批处理分支与回退分支原本各内嵌一份
+     * 完整的跳过/白名单逻辑（白名单开启时约 4.5KB×2），改为在 worker 顶部定义一次函数，
+     * 两处循环只调用（return 0 表示跳过，对应原 continue 语义）。
+     */
+    private static String skipCaseFn(boolean white) {
+        return "adgod_skipf() { " + skipCaseAsFn(skipCase(white)) + "return 1; }; ";
+    }
+
+    /** 把内联跳过逻辑改成函数体：外层文件循环的 continue 改为 return 0；
+     *  WHITE_SKIP_CASE 内部 while read 白名单行的 continue 保持原样（不属于跳过文件）。 */
+    private static String skipCaseAsFn(String skip) {
+        return skip.replace("continue", "return 0")
+            .replace("[ -n \"$adgod_w\" ] || return 0;", "[ -n \"$adgod_w\" ] || continue;");
+    }
+
+    private static String skipCall() { return "adgod_skipf && continue; "; }
+
+    /** rmdir_list worker 的跳过/白名单函数（与 skipCaseFn 同理，避免 execute 两分支各一份）。 */
+    private static String rmdirSkipFn(boolean white) {
+        return "adgod_skipdir() { " + skipCaseAsFn(RMDIR_SKIP_CASE + whiteSkip(white)) + "return 1; }; ";
+    }
+
+    private static String rmdirSkipCall() { return "adgod_skipdir && continue; "; }
 
     /** 规则垃圾空目录删除：逐级上爬清理变空的父目录，停在清理根与保护边界。 */
     private static String trashDirClimbWorker(List<String> roots) {

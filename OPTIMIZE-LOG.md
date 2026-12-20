@@ -7508,3 +7508,30 @@
 ### 后续
 
 - 第 286 轮候选：`trashCoreFunctions`（15.6KB）里 `adgod_read_var`/`adgod_b64_dec` 等仅恢复/列表路径用到的慢速 Base64 解码可评估按需拆分；恢复/清空脚本仍内嵌两份 `adgod_pair_safe`/`adgod_parent_safe`（worker 各自一份，合计 ~3KB）可考虑 worker 只 source 库文件；`回收站=1` 的 trash1 脚本 40.3KB 仍是最大单份（移动 worker + 规则垃圾体），可分析 trashMoveBatchBody/rmListDeleteBody 内嵌；或转向玻璃 GPU 渲染/定时后台/UI 动效轮换换主题。
+
+## 第 286 轮（2026-12-20）— 主题 Cleaner：worker 内跳过/白名单守卫去重为单次函数定义
+
+### 调研
+
+- 第 285 轮后，`trash1`（规则垃圾清理）脚本仍是白名单逻辑重复最多的一处：`skipCase(white)`（`SKIP_CASE_CORE` ~0.6KB + `WHITE_SKIP_CASE` ~3.9KB）在每个 rm-list worker 里被内嵌两份——`trashMoveBatchBody` / `rmListDeleteBody` / `rmListBatchBody(estimate)` 都分了「批量 stat 对齐分支」与「回退分支」两个循环，各拷一份跳过/白名单代码；`adgod_rmdir_list` 的 execute worker 也同样是两分支各一份 `RMDIR_SKIP_CASE + whiteSkip(white)`。整份 `trash1` 脚本里 `WHITE_SKIP_CASE` 出现 3 份（worker 2 份 + 目录爬升 worker 1 份，共约 11.8KB），`estimate trash1` 同样 3 份。
+- 两个分支在同一个 `sh -c` 脚本内（同一 shell 进程），可以用一个函数共享；`WHITE_SKIP_CASE` 内层 `while IFS= read -r adgod_w` 的 `|| continue` 属于内层循环，不能一并改成跳过文件（本轮实测踩到并修正）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `skipCaseFn(white)`/`skipCall()`：把 `skipCase(white)` 转成 worker 顶部单次定义的 `adgod_skipf() { … return 0(跳过)/1(处理); };`，循环处只调用 `adgod_skipf && continue;`。转换用 `skipCaseAsFn()`：外层文件循环的 `continue` 改 `return 0`，并显式恢复 `[ -n "$adgod_w" ] || continue;` 内层循环语义。
+  - 新增 `rmdirSkipFn(white)`/`rmdirSkipCall()`：`adgod_rmdir_list` execute worker 的两分支共用 `adgod_skipdir()`。
+  - `rmListBatchBody`（estimate）、`rmListDeleteBody`、`trashMoveBatchBody` 均在 worker 顶部定义一次 `adgod_skipf`，两处 `skipCase(white)` 换成 `skipCall()`；`adgod_rmdir_list` execute worker 顶部定义 `adgod_skipdir`，两处换 `rmdirSkipCall()`。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round286_skip_guard_defined_once_per_worker`：两种回收站配置下 trash1/estimate trash1/scan 各只定义 1 次 `adgod_skipf()` 且调用 2 次；`adgod_skipf` 体内保留 `[ -n "$adgod_w" ] || continue;`、只有 1 个 `continue`；empty 只定义/调用 1/2 次 `adgod_skipdir`；体积上限（trash1 回收站1<36.5K、回收站0<16K，estimate<14K，scan<7.1K/27.6K，empty<9.7K/30.2K）；动态验证白名单目录内文件保留、其余 `.tmp` 被清且 `STAT=` 正常。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 196、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 285 轮→本轮）：trash1（回收站=1）40,339→36,005、trash1（回收站=0）19,829→15,495、estimate trash1 18,010→13,676、scan（回收站=1）27,922→27,517、（回收站=0）7,412→7,007、empty（回收站=1）30,568→30,123、（回收站=0）10,058→9,613；batch(trash1,empty) 24,899。
+- 139 份导出脚本（trashlist/trashrestore/trashempty + 两种回收站配置 × 34 任务 × script/estimate）经 `sh -n` 全部通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 287 轮候选：`trash1` 里目录爬升 worker（`trashDirClimbWorker`）仍内嵌一份 `WHITE_SKIP_CASE`（~3.9KB）；`回收站=1` 时可让它 source `$ADGOD_TRASH_LIB` 并把 `adgod_skipdir`/白名单守卫放进共享库文件，或改为由父 shell 单次调用（非 xargs）；`adgod_rmdir_list` estimate 分支仍单份内嵌 RMDIR+whiteSkip；`trashCoreFunctions`（15.6KB）里 `adgod_read_var`/`adgod_b64_dec` 等慢速路径可按入口裁剪；或转向玻璃 GPU 渲染/定时后台/UI 动效换主题（Cleaner 已连续第 280~286 轮）。

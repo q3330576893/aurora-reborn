@@ -6267,6 +6267,60 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(zero.exists())
         self.assertFalse(lonely.exists())
 
+    def test_round286_skip_guard_defined_once_per_worker(self):
+        # 第 286 轮：worker 内的跳过/白名单守卫（skipCase/whiteSkip）原本在批处理分支与回退分支
+        # 各内嵌一份（白名单开启时约 4.5KB×2），改为 worker 顶部定义一次 adgod_skipf()/
+        # adgod_skipdir()（return 0 = 跳过该文件），两处循环只调用，每脚本省约 4.3KB。
+        for trash in ("0", "1"):
+            self.write_cfg("config.md", f"回收站={trash}\n")
+            t1 = self.export("script", "trash1")
+            self.assertEqual(t1.count("adgod_skipf() {"), 1, trash)
+            self.assertEqual(t1.count("adgod_skipf && continue"), 2, trash)
+            est = self.export("estimate", "trash1")
+            self.assertEqual(est.count("adgod_skipf() {"), 1, trash)
+            self.assertEqual(est.count("adgod_skipf && continue"), 2, trash)
+            scan = self.export("script", "scan")
+            self.assertEqual(scan.count("adgod_skipf() {"), 1, trash)
+            self.assertEqual(scan.count("adgod_skipf && continue"), 2, trash)
+            # 白名单内层 while read 的 continue 保持原义（不能改成跳过文件）。
+            i = t1.find("adgod_skipf() { ")
+            j = t1.find("return 1; };", i)
+            body = t1[i:j]
+            self.assertIn('[ -n "$adgod_w" ] || continue;', body)
+            self.assertNotIn('[ -n "$adgod_w" ] || return 0;', body)
+            self.assertEqual(body.count("continue"), 1, trash)
+            self.assertNotIn("adgod_skipdir() {", t1)
+            # rmdir worker 同样只定义一次 adgod_skipdir()。
+            empty = self.export("script", "empty")
+            self.assertEqual(empty.count("adgod_skipdir() {"), 1, trash)
+            self.assertEqual(empty.count("adgod_skipdir && continue"), 2, trash)
+        # 体积上限：白名单守卫由两份降为一份定义。
+        self.write_cfg("config.md", "回收站=0\n")
+        self.assertLess(len(self.export("script", "trash1")), 16000)
+        self.assertLess(len(self.export("estimate", "trash1")), 14000)
+        self.assertLess(len(self.export("script", "scan")), 7100)
+        self.assertLess(len(self.export("script", "empty")), 9700)
+        self.write_cfg("config.md", "回收站=1\n")
+        self.assertLess(len(self.export("script", "trash1")), 36500)
+        self.assertLess(len(self.export("script", "scan")), 27600)
+        self.assertLess(len(self.export("script", "empty")), 30200)
+        # 行为：白名单保护仍生效（adgod_skipf 返回 0 跳过白名单内文件，1 处理其余）。
+        self.write_cfg("config.md", "回收站=0\n")
+        keep_dir = self.sd / ".thumbnails" / "keep"
+        keep_dir.mkdir(parents=True)
+        keep = keep_dir / "stay.tmp"
+        keep.write_bytes(b"k")
+        bulk = self.sd / ".thumbnails" / "bulk"
+        bulk.mkdir(parents=True)
+        moved = bulk / "move.tmp"
+        moved.write_bytes(b"m")
+        self.write_cfg("whitelist.md", "/storage/emulated/0/.thumbnails/keep\n")
+        r = self.run_script(self.export("script", "trash1"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(keep.exists())
+        self.assertFalse(moved.exists())
+        self.assertIn("STAT=", r.stdout)
+
     def test_round285_consume_function_split_by_mode(self):
         # 第 285 轮：adgod_consume_index 按模式生成——恢复脚本不再内嵌删除 worker、
         # 删除清理（purge）与删除分支；清空/删除脚本不再内嵌恢复 worker 与恢复分支。
