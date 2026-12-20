@@ -398,6 +398,118 @@ internal fun LiquidBottomTabs(
         }
     }
 
+    // 第 292 轮：复用的绘制 Modifier 工厂。依赖（动画、几何、缓存、玻璃开关）稳定时，
+    // 标签页切换/父级重组不再重新分配 drawBehind/drawBackdrop/drawWithContent 元素与 lambda。
+    val panelLayerModifier = remember(animation, geometry, isLtr) {
+        Modifier.graphicsLayer {
+            translationX = panelX()
+            scaleX = sx()
+            scaleY = sy()
+        }
+    }
+    val baseShadowModifier = remember(
+        animation, geometry, bodyWidth, baseHeightPx, dimensions, isLtr,
+        shadowCache, lensMounted, recordedBase, baseReplay,
+    ) {
+        Modifier
+            .drawBehind {
+                shadowCache.draw(
+                    scope = this,
+                    cx = size.width * 0.5f + panelX(),
+                    bodyCy = size.height * 0.5f,
+                    w = bodyWidth * sx(),
+                    h = baseHeightPx * sy(),
+                )
+            }
+            .then(if (lensMounted) Modifier.layerBackdrop(recordedBase) else Modifier)
+            .then(if (lensMounted) Modifier.backdropReplay(baseReplay) else Modifier)
+    }
+    val baseGlassModifier = remember(
+        backdrop, lensMounted, surfaceColor, baseRim, animation, geometry, bodyWidth,
+        baseHeightPx, dimensions, isLtr, restPillWidth, pillHeightPx, reviewStroke, panelLayerModifier,
+    ) {
+        Modifier
+            .selectableGroup()
+            .then(panelLayerModifier)
+            .then(if (backdrop != null) {
+                Modifier.drawBackdrop(
+                    backdrop = backdrop, shape = { DockLensShape },
+                    effects = {
+                        val p = animation.frame.base.position.coerceAtLeast(0f)
+                        dockBaseGlass(
+                            pressProgress = p,
+                            glassMix = mix(),
+                            bubbleCenterX = unscaledCenterX() - bodyWidth * 0.5f,
+                            pillCenter = Offset(unscaledCenterX() - size.width / 2f, 0f),
+                            pillHalfSize = Offset(restPillWidth / 2f, pillHeightPx / 2f),
+                            drawSelectionPill = !lensMounted,
+                        )
+                    },
+                    highlight = { baseRim },
+                    shadow = null,
+                    innerShadow = null,
+                    onDrawSurface = {
+                        drawDockFallbackSurface(surfaceColor)
+                    },
+                )
+            } else {
+                Modifier.background(surfaceColor, DockLensShape)
+            })
+            .drawWithContent {
+                // API 33+ renders the per-pixel luminance-adaptive resting dark capsule inside dockBaseGlass;
+                // below 33 or without a backdrop there is no runtime-shader foreground lens, so keep the dark
+                // selection pill visible and highlighted throughout press & cross-tab drag instead of vanishing.
+                if (Build.VERSION.SDK_INT < 33 || backdrop == null) {
+                    val press = animation.frame.base.position.coerceIn(0f, 1f)
+                    val width = restPillWidth * lerp(1f, 1.06f, press)
+                    val height = pillHeightPx
+                    val localCenterX = unscaledCenterX()
+                    val topLeft = Offset(localCenterX - width / 2f, (size.height - height) / 2f)
+                    val pillSize = Size(width, height)
+                    val corner = CornerRadius(height / 2f)
+                    drawRoundRect(
+                        Color.Black.copy(alpha = lerp(0.28f, 0.36f, press)),
+                        topLeft = topLeft,
+                        size = pillSize,
+                        cornerRadius = corner,
+                    )
+                    if (press > 0.01f) {
+                        drawRoundRect(
+                            Color.White.copy(alpha = 0.22f * press),
+                            topLeft = topLeft,
+                            size = pillSize,
+                            cornerRadius = corner,
+                            style = reviewStroke,
+                        )
+                    }
+                }
+                drawContent()
+            }
+    }
+    val lensShadowModifier = remember(lensFrameModifier, lensShadowCache, baseHeightPx) {
+        lensFrameModifier.drawBehind {
+            lensShadowCache.draw(this, size.width, size.height, baseHeightPx, mix())
+        }
+    }
+    val labelsSurfaceModifier = remember(
+        lensMounted, labelCutoutCache, recordedLabels, labelReplay, bodyWidth, baseHeightPx,
+        animation, geometry, dimensions, isLtr,
+    ) {
+        (if (lensMounted) Modifier.drawWithContent {
+            // Clip only the displayed labels. LayerBackdrop records drawContent
+            // into its own canvas, where this outer clip does not apply.
+            val w = lensWidthPx().toFloat()
+            val h = lensHeightPx().toFloat()
+            val left = (size.width - bodyWidth.fastRoundToInt()) * 0.5f + lensLeftPx()
+            val bodyH = baseHeightPx.fastRoundToInt()
+            val top = ((size.height - bodyH) * 0.5f) + ((bodyH - h) * 0.5f).fastRoundToInt()
+            val path = labelCutoutCache.pathFor(this, w, h, left, top)
+            clipPath(path, ClipOp.Difference) { this@drawWithContent.drawContent() }
+        } else Modifier)
+            .then(if (lensMounted) Modifier.layerBackdrop(recordedLabels) else Modifier)
+            .then(if (lensMounted) Modifier.backdropReplay(labelReplay) else Modifier)
+    }
+
     // This envelope reserves optical overhang; zIndex(1f) keeps the lifted lens above the
     // sibling action button's ground shadow in LiquidDock's Row.
     Box(modifier.zIndex(1f).height(geometry.layoutHeight), contentAlignment = Alignment.Center) {
@@ -426,95 +538,19 @@ internal fun LiquidBottomTabs(
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    Modifier
-                        .matchParentSize()
-                        .drawBehind {
-                            shadowCache.draw(
-                                scope = this,
-                                cx = size.width * 0.5f + panelX(),
-                                bodyCy = size.height * 0.5f,
-                                w = bodyWidth * sx(),
-                                h = baseHeightPx * sy(),
-                            )
-                        }
-                        .then(if (lensMounted) Modifier.layerBackdrop(recordedBase) else Modifier)
-                        .then(if (lensMounted) Modifier.backdropReplay(baseReplay) else Modifier),
+                    Modifier.matchParentSize().then(baseShadowModifier),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
                         Modifier.width(geometry.bodyWidth).height(geometry.height)
-                            .selectableGroup()
-                            .graphicsLayer {
-                                translationX = panelX()
-                                scaleX = sx()
-                                scaleY = sy()
-                            }
-                            .then(if (backdrop != null) {
-                                Modifier.drawBackdrop(
-                                    backdrop = backdrop, shape = { DockLensShape },
-                                    effects = {
-                                        val p = animation.frame.base.position.coerceAtLeast(0f)
-                                        dockBaseGlass(
-                                            pressProgress = p,
-                                            glassMix = mix(),
-                                            bubbleCenterX = unscaledCenterX() - bodyWidth * 0.5f,
-                                            pillCenter = Offset(unscaledCenterX() - size.width / 2f, 0f),
-                                            pillHalfSize = Offset(restPillWidth / 2f, pillHeightPx / 2f),
-                                            drawSelectionPill = !lensMounted,
-                                        )
-                                    },
-                                    highlight = { baseRim },
-                                    shadow = null,
-                                    innerShadow = null,
-                                    onDrawSurface = {
-                                        drawDockFallbackSurface(surfaceColor)
-                                    },
-                                )
-                            } else {
-                                Modifier.background(surfaceColor, DockLensShape)
-                            })
-                            .drawWithContent {
-                                // API 33+ renders the per-pixel luminance-adaptive resting dark capsule inside dockBaseGlass;
-                                // below 33 or without a backdrop there is no runtime-shader foreground lens, so keep the dark
-                                // selection pill visible and highlighted throughout press & cross-tab drag instead of vanishing.
-                                if (Build.VERSION.SDK_INT < 33 || backdrop == null) {
-                                    val press = animation.frame.base.position.coerceIn(0f, 1f)
-                                    val width = restPillWidth * lerp(1f, 1.06f, press)
-                                    val height = pillHeightPx
-                                    val localCenterX = unscaledCenterX()
-                                    val topLeft = Offset(localCenterX - width / 2f, (size.height - height) / 2f)
-                                    val pillSize = Size(width, height)
-                                    val corner = CornerRadius(height / 2f)
-                                    drawRoundRect(
-                                        Color.Black.copy(alpha = lerp(0.28f, 0.36f, press)),
-                                        topLeft = topLeft,
-                                        size = pillSize,
-                                        cornerRadius = corner,
-                                    )
-                                    if (press > 0.01f) {
-                                        drawRoundRect(
-                                            Color.White.copy(alpha = 0.22f * press),
-                                            topLeft = topLeft,
-                                            size = pillSize,
-                                            cornerRadius = corner,
-                                            style = reviewStroke,
-                                        )
-                                    }
-                                }
-                                drawContent()
-                            },
+                            .then(baseGlassModifier),
                     )
                 }
             }
             // Lifted droplet cast shadow sits strictly between Layer 1 (recordedBase) and Layer 2 (recordedLabels)
             // so 0% shadow leaks into recordedBase refraction and 0% darkens neighboring white tab glyphs.
             if (lensMounted) {
-                Box(
-                    lensFrameModifier
-                        .drawBehind {
-                            lensShadowCache.draw(this, size.width, size.height, baseHeightPx, mix())
-                        },
-                )
+                Box(lensShadowModifier)
             }
             // Layer 2: Transparent tab labels & badges ONLY at 1:1 scale so the foreground droplet lens
             // refracts and disperses swept glyphs/badges independently over the refracted base bar.
@@ -523,31 +559,13 @@ internal fun LiquidBottomTabs(
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    Modifier
-                        .matchParentSize()
-                        .then(if (lensMounted) Modifier.drawWithContent {
-                            // Clip only the displayed labels. LayerBackdrop records drawContent
-                            // into its own canvas, where this outer clip does not apply.
-                            val w = lensWidthPx().toFloat()
-                            val h = lensHeightPx().toFloat()
-                            val left = (size.width - bodyWidth.fastRoundToInt()) * 0.5f + lensLeftPx()
-                            val bodyH = baseHeightPx.fastRoundToInt()
-                            val top = ((size.height - bodyH) * 0.5f) + ((bodyH - h) * 0.5f).fastRoundToInt()
-                            val path = labelCutoutCache.pathFor(this, w, h, left, top)
-                            clipPath(path, ClipOp.Difference) { this@drawWithContent.drawContent() }
-                        } else Modifier)
-                        .then(if (lensMounted) Modifier.layerBackdrop(recordedLabels) else Modifier)
-                        .then(if (lensMounted) Modifier.backdropReplay(labelReplay) else Modifier),
+                    Modifier.matchParentSize().then(labelsSurfaceModifier),
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(
                         Modifier.width(geometry.bodyWidth).height(geometry.height)
                             .selectableGroup()
-                            .graphicsLayer {
-                                translationX = panelX()
-                                scaleX = sx()
-                                scaleY = sy()
-                            }
+                            .then(panelLayerModifier)
                             .padding(horizontal = geometry.listInsetH, vertical = geometry.pillInsetY),
                         verticalAlignment = Alignment.CenterVertically,
                         content = content,

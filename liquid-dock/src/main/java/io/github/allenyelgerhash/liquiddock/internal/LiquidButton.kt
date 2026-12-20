@@ -166,20 +166,24 @@ internal fun LiquidButton(
         block
     }
 
-    Row(
-        modifier
-            .drawBehind {
-                if (size.width <= 0f || size.height <= 0f) return@drawBehind
-                val t = buttonTransform(size, maxDragScalePx)
-                shadowCache.draw(
-                    scope = this,
-                    cx = size.width * 0.5f + t.translationX,
-                    bodyCy = size.height * 0.5f + t.translationY,
-                    w = size.width * t.scaleX,
-                    h = size.height * t.scaleY,
-                )
-            }
-            .then(if (backdrop != null) {
+    // 第 292 轮：地面阴影 + 玻璃/底色绘制链只依赖稳定对象，随组合复用同一 Modifier，
+    // 重组时不再重新分配 drawBehind/drawBackdrop 元素与四个绘制 lambda。
+    val glassModifier: Modifier = remember(
+        backdrop, surfaceColor, rim, shadowCache, layerBlock, interactiveHighlight, maxDragScalePx,
+    ) {
+        val shadow = Modifier.drawBehind {
+            if (size.width <= 0f || size.height <= 0f) return@drawBehind
+            val t = buttonTransform(size, maxDragScalePx)
+            shadowCache.draw(
+                scope = this,
+                cx = size.width * 0.5f + t.translationX,
+                bodyCy = size.height * 0.5f + t.translationY,
+                w = size.width * t.scaleX,
+                h = size.height * t.scaleY,
+            )
+        }
+        if (backdrop != null) {
+            shadow.then(
                 Modifier.drawBackdrop(
                     backdrop = backdrop,
                     shape = { ButtonShape },
@@ -194,11 +198,16 @@ internal fun LiquidButton(
                         if (surfaceColor.isSpecified) drawDockFallbackSurface(surfaceColor)
                     }
                 )
-            } else {
-                Modifier
-                    .graphicsLayer(layerBlock)
-                    .background(if (surfaceColor.isSpecified) surfaceColor else Color.DarkGray, ButtonShape)
-            })
+            )
+        } else {
+            shadow.graphicsLayer(layerBlock)
+                .background(if (surfaceColor.isSpecified) surfaceColor else Color.DarkGray, ButtonShape)
+        }
+    }
+
+    Row(
+        modifier
+            .then(glassModifier)
             .clickable(
                 interactionSource = null,
                 indication = null,

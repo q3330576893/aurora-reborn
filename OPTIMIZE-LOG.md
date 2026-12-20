@@ -7677,3 +7677,25 @@
 ### 后续
 
 - 第 292 轮候选：`trashlist` 的 `trashListPreAwkScript` 仍保留自己的 canon/补位移位拼接，可与刷新后的 `consumeDecodeAwkScript` 再做函数级合并（如统一输出格式参数化）；或清理 `trashConsumeCore` 慢速循环里与快路径重复的 v2 行选择判定；或轮换主题到玻璃 GPU 渲染 / 定时后台 / UI 动效 / 启动性能（Cleaner 已连续 12 轮 280~291）。
+
+## 第 292 轮（2026-12-20）— 主题 B：液态玻璃重组时复用绘制 Modifier 工厂（LiquidButton / LiquidBottomTabs）
+
+### 调研
+
+- 第 291 轮后续建议轮换主题（Cleaner 已连续 12 轮）。本轮转玻璃 GPU/重组性能：检查 `LiquidButton.kt` 与 `LiquidBottomTabs.kt` 的组合期分配。
+- 第 151/161 轮已把底栏 `lensFrameModifier`/`recordingCanvasModifier`、`layerBlock`、mix/几何/文本样式 `remember` 起来，但：
+  - `LiquidButton` 仍在每次重组内联构造 `.drawBehind {}` 与 `.then(if (backdrop != null) Modifier.drawBackdrop(shape/effects/highlight/onDrawSurface))`，共 5 个 lambda/Modifier 元素；其依赖（backdrop、surfaceColor、rim、shadowCache、layerBlock、interactiveHighlight、maxDragScalePx）在重组间稳定。
+  - `LiquidBottomTabs` 中始终挂载的绘制链（base 阴影 + layerBackdrop/backdropReplay、base 玻璃 `drawBackdrop`/`drawWithContent`、面板 `graphicsLayer`、lens 阴影、labels 裁切 + layerBackdrop/backdropReplay）仍是内联 lambda，每次标签切换/父级重组都会重建。
+- 参考 Compose 官方“remember modifier factories / defer state reads”与 Kyant backdrop 的 modifier 用法：复用 Modifier 元素能减少组合期分配与节点更新。
+
+### 改动
+
+- `liquid-dock/.../internal/LiquidButton.kt`：新增 `glassModifier`（`remember(backdrop, surfaceColor, rim, shadowCache, layerBlock, interactiveHighlight, maxDragScalePx)`），把地面阴影与玻璃/底色绘制链收进单一复用 Modifier；`Row` 改为 `modifier.then(glassModifier)`。`buttonTransform(size, maxDragScalePx)` 仍保留两处消费者（layer 与阴影），每帧缓存语义不变。
+- `liquid-dock/.../internal/LiquidBottomTabs.kt`：新增复用工厂 `panelLayerModifier`、`baseShadowModifier`、`baseGlassModifier`、`lensShadowModifier`、`labelsSurfaceModifier`（键覆盖动画/几何/尺寸/方向/缓存/lensMounted 等全部变化来源），替换树中内联的 `.drawBehind`/`.drawBackdrop`/`.drawWithContent`/`.graphicsLayer` 链；base 阴影与 labels 的 layerBackdrop + backdropReplay 接线原样保留在工厂内（第 161/161 轮契约不变）。`recordingCanvasModifier` 仍传给两处录屏包装，`lensFrameModifier` 仍被 lens 阴影工厂复用。
+- 测试：`tools/test_glass_render.py` 新增 `test_recomposition_modifier_factories_remembered()`（校验 6 个 remembered modifier 工厂、复用调用点、base 阴影 replay 链位于工厂内、内联 lens 阴影链已移除），并接入 `main()` 输出。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 200、core_logic 61、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收（宿主机无 Kotlin/Android 编译工具链，Kotlin 改动仅静态校验）；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 293 轮候选：`LiquidBottomTabs` 内 `if (lensMounted)` 的两个 `drawPlainBackdrop` 仍每次挂载构造 effects/shape lambda，可把非空 backdrop 以参数工厂抽取（或仅在 mounted 期间复用缓存）；`MainActivity` 的 `LogAnnotationCache.annotate` 每次日志更新重建整段 AnnotatedString，可按行增量缓存；或轮换回 Cleaner（如统一 `trashListPreAwkScript` 与消费 awk 的输出格式/选择判定）或启动/后台主题。
