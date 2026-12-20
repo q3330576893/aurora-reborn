@@ -172,7 +172,7 @@ public final class Cleaner {
     /** 从合并输出中解析 STAT=n|bytes（同时兼容 EST=n|bytes）；只认整行统计标记，累加饱和不溢出。 */
     public static long[] parseStats(String text) {
         long n = 0, b = 0;
-        if (text == null) return new long[]{0, 0};
+        if (text == null || text.length() == 0) return new long[]{0, 0};
         Matcher m = STAT_PATTERN.matcher(text);
         while (m.find()) {
             try {
@@ -188,7 +188,7 @@ public final class Cleaner {
     /** 汇总超时前已完成的 PARTIAL=n|b 进度行，用于超时场景展示部分结果。 */
     public static long[] parsePartialStats(String text) {
         long n = 0, b = 0;
-        if (text == null) return new long[]{0, 0};
+        if (text == null || text.length() == 0) return new long[]{0, 0};
         Matcher m = PARTIAL_PATTERN.matcher(text);
         while (m.find()) {
             try {
