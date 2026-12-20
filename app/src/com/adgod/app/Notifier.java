@@ -19,10 +19,12 @@ public final class Notifier {
     private static volatile boolean channelReady;
 
     public static boolean enabled(Context c) {
+        if (c == null) return false;
         return "1".equals(AdgodScheduler.configValue(RootEnv.read(c, "config.md"), "通知"));
     }
 
     public static boolean hasPermission(Context c) {
+        if (c == null) return false;
         if (Build.VERSION.SDK_INT < 33) return true;
         return c.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
                 == PackageManager.PERMISSION_GRANTED;
