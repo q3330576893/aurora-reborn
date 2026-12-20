@@ -1897,8 +1897,7 @@ public final class Cleaner {
     /** 白名单是绝对路径前缀；先消除多余斜线及 . / ..，不展开通配符。 */
     /** 词法规范化：折叠重复斜线与 "." 段，".." 不越过根；避免 NIO Path 对象分配。 */
     private static String normalizeWhitePath(String path) {
-        if (path == null || path.length() == 0 || path.charAt(0) != '/' || path.contains("\u0000")
-                || path.contains("\n") || path.contains("\r")) return null;
+        if (path == null || path.length() == 0 || path.charAt(0) != '/') return null;
         int len = path.length();
         StringBuilder sb = new StringBuilder();
         int i = 0;
@@ -1906,7 +1905,11 @@ public final class Cleaner {
             while (i < len && path.charAt(i) == '/') i++;
             if (i >= len) break;
             int start = i;
-            while (i < len && path.charAt(i) != '/') i++;
+            while (i < len && path.charAt(i) != '/') {
+                char cc = path.charAt(i);
+                if (cc == '\u0000' || cc == '\n' || cc == '\r') return null;
+                i++;
+            }
             int segLen = i - start;
             if (segLen == 1 && path.charAt(start) == '.') continue;
             if (segLen == 2 && path.charAt(start) == '.' && path.charAt(start + 1) == '.') {
