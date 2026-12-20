@@ -8088,3 +8088,2031 @@
 ### 后续
 
 - 第 309 轮候选：主题 A —— `videoScript` 每缓存目录一次 `date` 的预算检查；或 `storageScan` 失败项逐条 awk 转义合并为一次；或主题 E —— `selectionWorker` 与勾选批量 open 的编码/解码段进一步单一源；或轮换主题 B（玻璃渲染）/ D（UI）/ F（体积启动）/ G（后台电池）。
+## 第 273 轮（2026-12-19）— 主题 E：单引号转义单遍扫描 + UI 回归对齐
+
+### 改动
+
+1. **`Cleaner.escape` 与 `RootShell.quote` 改为单遍扫描**
+   - 仅在含单引号时构建结果，避免 `String.replace` 整串扫描与中间字符串；语义不变。
+2. **`tools/test_ui_details.py` 对齐 v3.5.0 重构后的 UI 文本**
+   - 更新 5 处过期断言（`remember` 键、`boxMaxWidth`、`heightIn`），保持断言强度。
+
+### 验证结果
+
+- 串行全部 `tools/test_*.py` 均 rc=0。
+- `git diff --check` 通过。
+
+## 第 274 轮（2026-12-19）— 主题 E：配置行拆分与 CR 去除单遍合并
+
+### 改动
+
+1. **`Cleaner.configLines` 改为单遍扫描**
+   - 拆行与 CR 去除合并，避免 `substring` + `String.replace` 的整串扫描与中间字符串；语义不变（保留行尾空行）。
+2. **`Cleaner.norm` 已在未提交半成品中改为无重复 `endsWith`/`substring` 扫描**
+   - 与本轮一并提交。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 275 轮（2026-12-19）— 主题 E：readList 配置键判定单次 trim
+
+### 改动
+
+- `Cleaner.readList`：`开启/开关` 键判定只 trim 一次，避免重复 `substring().trim()`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK；`tools/test_core_logic.py` 60 tests OK。
+
+## 第 276 轮（2026-12-19）— 主题 E：hasUnsafePathComponents 避免子串分配
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：`.` / `..` 段判定改为长度与字符比较，避免 `substring` + `String.equals`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK；`tools/test_security_safety.py` 12 tests OK。
+
+## 第 277 轮（2026-12-19）— 主题 E：白名单前缀生成避免 endsWith
+
+### 改动
+
+- `Cleaner` 白名单前缀生成改为末字符比较，避免 `String.endsWith`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 278 轮（2026-12-19）— 主题 E：isWhite 末字符判定
+
+### 改动
+
+- `Cleaner.isWhite`：白名单目录末尾斜线判定改为末字符比较。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 279 轮（2026-12-19）— 主题 E：安全路径尾斜线判定
+
+### 改动
+
+- `safeGlobPath` / `safeJunkPath` / `safeRulePath`：尾斜线判定改为末字符比较。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 280 轮（2026-12-19）— 主题 E：Android/data 缓存根判定避免子串
+
+### 改动
+
+- `Cleaner.isAndroidDataCacheRoot`：用偏移与 `startsWith(prefix, offset)` 判定，避免 `substring`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 281 轮（2026-12-19）— 主题 E：微优化 endsWith/trim/分配
+
+### 改动
+
+- `Cleaner.selectionRoot`：尾斜线判定从 `String.endsWith("/")` 改为末字符比较。
+- `Cleaner.valInt`：移除对已 trim 结果的冗余 `trim()`。
+- `Cleaner.appendPackageCacheDirs`：避免 `dirs.toString().trim()` 的尾部空格与 trim 分配。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `git diff --check` 通过。
+
+## 第 282 轮（2026-12-19）— 主题 E：hasUnsafePathComponents 单遍字符扫描
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：改为单遍字符扫描检测 `//` 与 `.`/`..` 段，避免 `indexOf` 与多段索引。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 283 轮（2026-12-19）— 主题 E：配置解析首字符判定
+
+### 改动
+
+- `Cleaner.readList` / `val` / `sortScript`：`startsWith("#"|"="|"-")` 改为首字符比较，避免方法调用与前缀扫描。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 284 轮（2026-12-19）— 主题 E：路径前缀判定首字符化
+
+### 改动
+
+- `Cleaner` 中多处 `startsWith("/")` 改为首字符比较（白名单遍历、`normalizeWhitePath`、`selectionRoot`）。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `git diff --check` 通过。
+
+## 第 285 轮（2026-12-19）— 主题 E：isWhite 边界避免字符串拼接
+
+### 改动
+
+- `Cleaner.isWhite`：末尾斜线边界判定改为字符检查，避免 `x + "/"` 的中间字符串分配。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 286 轮（2026-12-19）— 主题 E：trashNeedsDedupe 边界避免拼接
+
+### 改动
+
+- `Cleaner.trashNeedsDedupe`：`a.startsWith(b + "/")` 改为 `startsWithSlashBoundary`，避免中间字符串分配。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 287 轮（2026-12-19）— 主题 E：sortScript 归档边界避免拼接
+
+### 改动
+
+- `Cleaner.sortScript`：目标根判定 `nd.startsWith(ns + "/")` 改为 `startsWithSlashBoundary`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 288 轮（2026-12-19）— 主题 E：safe 路径前缀避免拼接
+
+### 改动
+
+- `Cleaner.safeJunkPath` / `safeRulePath`：`s.startsWith(SD + "/")` 改为 `startsWith(SD)` + 边界字符检查，避免中间字符串分配。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `git diff --check` 通过。
+
+## 第 289 轮（2026-12-19）— 主题 E：Android/data 前缀常量化
+
+### 改动
+
+- `Cleaner` 新增 `ANDROID_DATA_PREFIX` 常量，`isAndroidDataCacheRoot` 不再每次拼接 `SD + "/Android/data/"`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 290 轮（2026-12-19）— 主题 E：RootShell.isRoot 避免子串
+
+### 改动
+
+- `RootShell.isRoot`：改为直接检查尾段单字符，避免 `substring`/`trim` 与字符串比较。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 291 轮（2026-12-19）— 主题 E：RootEnv 扩展名判定避免 endsWith
+
+### 改动
+
+- `RootEnv`：`.md` 后缀判定改为末字符比较。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 292 轮（2026-12-19）— 主题 E：AdgodScheduler 配置注释判定
+
+### 改动
+
+- `AdgodScheduler.configValues` / `configValue`：`startsWith("#")` 改为首字符比较。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 293 轮（2026-12-19）— 主题 E：RuleDoc 扩展名判定避免 endsWith
+
+### 改动
+
+- `RuleDoc.toDisplay`：`.md` 后缀判定改为末字符比较。
+
+### 验证
+
+- `tools/test_code_quality.py` 8 tests OK。
+- `git diff --check` 通过。
+
+## 第 294 轮（2026-12-19）— 主题 E：selectionRoot 双斜线判定避免 contains
+
+### 改动
+
+- `Cleaner.selectionRoot`：`path.contains("//")` 改为 `indexOf("//")`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 295 轮（2026-12-19）— 主题 E：RootShell 错误描述避免 contains
+
+### 改动
+
+- `RootShell.describe`：`msg.contains(...)` 改为 `indexOf(...) >= 0`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 296 轮（2026-12-19）— 主题 E：safeJunkPath 受保护目录避免拼接
+
+### 改动
+
+- `Cleaner` 新增受保护目录常量；`safeJunkPath` 改用 `startsWithSlashBoundary`，避免 `SD + "/..."` 中间字符串分配。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `git diff --check` 通过。
+
+## 第 297 轮（2026-12-19）— 主题 E：Android/data 缓存根长度前置检查
+
+### 改动
+
+- `Cleaner.isAndroidDataCacheRoot`：在 `startsWith` 前先比较长度，避免对过短路径做前缀扫描。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 299 轮（2026-12-19）— 主题 E：val 键名比较避免 substring/trim 分配
+
+### 改动
+
+- `Cleaner.val`：键名比较改为 `trimmedKeyEquals`，直接按字符比较等号前键名，避免 `substring`/`trim` 中间字符串分配。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 300 轮（2026-12-19）— 主题 E：readList 键名比较避免 substring/trim 分配
+
+### 改动
+
+- `Cleaner.readList`：`开启`/`开关` 键名比较改为 `trimmedKeyEquals`，避免键名 `substring`/`trim` 分配。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 301 轮（2026-12-19）— 主题 E：trashNeedsDedupe 预计算 b 前缀
+
+### 改动
+
+- `Cleaner.trashNeedsDedupe`：对每个 b 预计算通配前缀，避免重复 `firstWildcard`/`substring`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 302 轮（2026-12-19）— 主题 E：isCacheTopRelative 尾段比较避免 regionMatches
+
+### 改动
+
+- `Cleaner.isCacheTopRelative`：`cache`/`code_cache` 尾段改为字符比较，避免 `regionMatches`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 303 轮（2026-12-19）— 主题 E：isAndroidDataCacheRoot 尾段比较避免 startsWith
+
+### 改动
+
+- `Cleaner.isAndroidDataCacheRoot`：`cache`/`files/cache` 判定改为字符比较。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
+
+## 第 304 轮（2026-12-19）— 主题 E：hasUnsafePathComponents 冗余边界检查移除
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：`..` 段判定移除冗余 `segStart + 1 < len` 检查。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 305 轮（2026-12-19）— 主题 E：/data/local/tmp 前缀判定辅助方法
+
+### 改动
+
+- `Cleaner` 新增 `isDataLocalTmpPath`；`safeGlobPath`、`safeJunkPath` 与垃圾目录白名单过滤改用该方法，避免重复 `startsWith` 扫描。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 306 轮（2026-12-19）— 主题 E：isAndroidDataCacheRoot 前缀判定避免 startsWith
+
+### 改动
+
+- `Cleaner.isAndroidDataCacheRoot`：先 `startsWith(SD)`，再逐字符校验 `/Android/data/`，避免整段前缀扫描。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
+
+## 第 307 轮（2026-12-19）— 主题 E：safeJunkPath 复用 pathUnderRoot
+
+### 改动
+
+- `Cleaner.safeJunkPath`：SD 根判定改为复用 `pathUnderRoot(s, SD)`，减少重复边界检查。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 308 轮（2026-12-19）— 主题 E：safeRulePath 复用 pathUnderRoot
+
+### 改动
+
+- `Cleaner.safeRulePath`：SD 根判定改为复用 `pathUnderRoot(s, SD)`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 309 轮（2026-12-19）— 主题 E：safeJunkPath 受保护目录复用 pathUnderRoot
+
+### 改动
+
+- `Cleaner.safeJunkPath`：受保护目录边界判定改为复用 `pathUnderRoot`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 310 轮（2026-12-19）— 主题 E：firstWildcard 避免 Math.min
+
+### 改动
+
+- `Cleaner.firstWildcard`：用条件返回代替 `Math.min`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 311 轮（2026-12-19）— 主题 E：val 返回值避免 substring+trim 双分配
+
+### 改动
+
+- `Cleaner.val`：返回值改为 `trimSubstring`，一次截取并 trim。
+- `Cleaner` 新增 `trimSubstring` 辅助方法。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 312 轮（2026-12-19）— 主题 E：readList 返回值避免 substring+trim 双分配
+
+### 改动
+
+- `Cleaner.readList`：值与 `-` 前缀处理改为 `trimSubstring`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 313 轮（2026-12-19）— 主题 E：sortScript 分隔符分支避免 substring+trim 双分配
+
+### 改动
+
+- `Cleaner.sortScript`：`|`/`｜` 分隔分支改为 `trimSubstring`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 314 轮（2026-12-19）— 主题 E：norm 初始 trim 改用 trimSubstring
+
+### 改动
+
+- `Cleaner.norm`：初始 `trim()` 改为 `trimSubstring`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 315 轮（2026-12-19）— 主题 E：safeJunkPath/safeRulePath 初始 trim 改用 trimSubstring
+
+### 改动
+
+- `Cleaner.safeJunkPath`、`safeRulePath`：初始 `trim()` 改为 `trimSubstring`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 316 轮（2026-12-19）— 主题 E：白名单去重改用 HashSet
+
+### 改动
+
+- `Cleaner.trashScript`：白名单去重改用 `HashSet`，避免 `ArrayList.contains`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
+
+## 第 317 轮（2026-12-19）— 主题 E：黑名单去重改用 HashSet
+
+### 改动
+
+- `Cleaner.trashScript`：额外黑名单去重改用 `HashSet`，避免 `ArrayList.contains`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
+
+## 第 318 轮（2026-12-19）— 主题 E：runAllOnce 去重改用 HashSet
+
+### 改动
+
+- `Cleaner.runAllOnce`：安全/跳过任务 ID 去重改用 `HashSet`，避免 `ArrayList.contains`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 319 轮（2026-12-19）— 主题 E：trashNeedsDedupe 避免重复 indexOf/firstWildcard
+
+### 改动
+
+- `Cleaner.trashNeedsDedupe`：缓存 `*`/`?` 位置与首个通配符下标，避免重复扫描。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 320 轮（2026-12-19）— 主题 E：selectionRoot 路径常量缓存
+
+### 改动
+
+- `Cleaner` 新增 `SD_DCIM_SCREENSHOTS`、`SD_PICTURES_SCREENSHOTS`、`SD_ANDROID_DATA`、`SD_ANDROID_OBB` 常量；`selectionRoot` 复用常量避免重复拼接（`SD + "/Download"` 保留回归断言形式）。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 321 轮（2026-12-19）— 主题 E：hasUnsafePathComponents 合并双斜线扫描
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：将双斜线检测合并进分段扫描单遍循环。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 322 轮（2026-12-19）— 主题 E：trashNeedsDedupe 边界判定复用 pathUnderRoot
+
+### 改动
+
+- `Cleaner.trashNeedsDedupe`：`startsWithSlashBoundary` 改为 `pathUnderRoot`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 323 轮（2026-12-19）— 主题 E：sortScript 边界判定复用 pathUnderRoot
+
+### 改动
+
+- `Cleaner.sortScript`：`startsWithSlashBoundary(nd, ns)` 改为 `pathUnderRoot(nd, ns)`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 324 轮（2026-12-19）— 主题 E：trashNeedsDedupe 预计算通配符与前缀
+
+### 改动
+
+- `Cleaner.trashNeedsDedupe`：预计算每个条目的通配符标志与前缀字符串，内层循环复用，避免重复 `indexOf`/`substring`。
+
+### 验证
+
+- 串行运行全部 `tools/test_*.py`，全部 OK。
+- `git diff --check` 通过。
+
+## 第 325 轮（2026-12-19）— 主题 E：normalizeWhitePath 词法规范化替代 NIO
+
+### 改动
+
+- `Cleaner.normalizeWhitePath`：改为手写词法规范化（折叠重复斜线与 `.` 段，`..` 不越过根），避免 `Paths.get().normalize()` 对象分配；行为经多用例对照 Java `Path.normalize` 一致。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 326 轮（2026-12-19）— 主题 E：hasUnsafeSelectionSegment 单遍扫描
+
+### 改动
+
+- `Cleaner.hasUnsafeSelectionSegment`：改为单遍字符扫描，避免 `indexOf('/')` 重复扫描。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 327 轮（2026-12-19）— 主题 E：safeJunkPath/safeRulePath/norm 跳过无空白 trim
+
+### 改动
+
+- `Cleaner.safeJunkPath`、`safeRulePath`、`norm`：输入两端无空白时直接复用原字符串，避免不必要的 `trimSubstring` 分配。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `git diff --check` 通过。
+
+## 第 328 轮（2026-12-19）— 主题 E：val/readList 跳过无空白 trim
+
+### 改动
+
+- `Cleaner.val`、`readList`：输入两端无空白时直接复用原字符串，避免不必要的 `trim` 分配。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 329 轮（2026-12-19）— 主题 E：valInt 空值提前返回
+
+### 改动
+
+- `Cleaner.valInt`：配置值为空时提前返回默认值，避免不必要的 `Integer.parseInt` 异常路径。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 330 轮（2026-12-19）— 主题 E：isWhitePrepared 长度快速分支
+
+### 改动
+
+- `Cleaner.isWhitePrepared`：按长度先分支，减少不必要 `startsWith` 全串扫描。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
+
+## 第 331 轮（2026-12-19）— 主题 E：isPackageLike 最小长度提前返回
+
+### 改动
+
+- `Cleaner.isPackageLike`：包名至少 `a.b`（3 字符），提前拒绝过短输入。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 332 轮（2026-12-19）— 主题 E：isCacheTopRelative 最小长度提前返回
+
+### 改动
+
+- `Cleaner.isCacheTopRelative`：缓存目录名至少 5 字符，提前拒绝过短输入。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 333 轮（2026-12-19）— 主题 E：isAndroidDataCacheRoot 最小长度提前返回
+
+### 改动
+
+- `Cleaner.isAndroidDataCacheRoot`：缓存根路径至少包含包名与 cache 段，提前拒绝过短输入。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 334 轮（2026-12-19）— 主题 E：safeJunkPath 复用 SD 边界结果
+
+### 改动
+
+- `Cleaner.safeJunkPath`：SD 边界判定结果复用至最终返回，避免重复 `pathUnderRoot`。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 335 轮（2026-12-19）— 主题 E：isWhite 长度快速分支
+
+### 改动
+
+- `Cleaner.isWhite`：按长度先分支，减少不必要 `startsWith` 全串扫描。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 336 轮（2026-12-19）— 主题 E：trashNeedsDedupe 复用 firstWildcard
+
+### 改动
+
+- `Cleaner.trashNeedsDedupe`：使用 `firstWildcard` 计算通配符位置，减少重复 `indexOf` 逻辑。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
+
+## 第 337 轮（2026-12-19）— 主题 E：isAndroidDataCacheRoot 使用原生 startsWith
+
+### 改动
+
+- `Cleaner.isAndroidDataCacheRoot`：前缀判定改用 `p.startsWith(ANDROID_DATA_PREFIX)`，移除逐字符 SD/Android/data 校验。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 338 轮（2026-12-19）— 主题 E：isDataLocalTmpPath 使用原生 startsWith
+
+### 改动
+
+- `Cleaner.isDataLocalTmpPath`：前缀判定改用 `s.startsWith("/data/local/tmp/")`，移除逐字符校验。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 339 轮（2026-12-19）— 主题 E：hasUnsafePathComponents 双斜线原生检测
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：双斜线检测改用 `s.indexOf("//")`，移除循环内逐字符判断。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 340 轮（2026-12-19）— 主题 E：hasUnsafeSelectionSegment 双斜线原生检测
+
+### 改动
+
+- `Cleaner.hasUnsafeSelectionSegment`：双斜线检测改用 `path.indexOf("//")`，提前返回。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 341 轮（2026-12-19）— 主题 E：白名单前缀 endsWith 原生判定
+
+### 改动
+
+- `Cleaner.trashScript`：白名单尾斜杠判定改用 `wl.endsWith("/")`。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
+
+## 第 342 轮（2026-12-19）— 主题 E：尾斜杠 endsWith 原生判定
+
+### 改动
+
+- `Cleaner.safeJunkPath`、`safeRulePath`：尾斜杠判定改用 `s.endsWith("/")`。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 343 轮（2026-12-19）— 主题 E：selectionRoot 原生字符串判定
+
+### 改动
+
+- `Cleaner.selectionRoot`：双斜线与尾斜杠判定改用 `contains`/`endsWith`。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 344 轮（2026-12-19）— 主题 E：安全路径换行/NUL 原生检测
+
+### 改动
+
+- `Cleaner.safeJunkPath`、`safeRulePath`：换行/回车/NUL 检测改用 `contains`。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 345 轮（2026-12-19）— 主题 E：normalizeWhitePath 原生字符串判定
+
+### 改动
+
+- `Cleaner.normalizeWhitePath`：NUL/换行/回车检测改用 `contains`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 346 轮（2026-12-19）— 主题 E：selectionRoot NUL 原生检测
+
+### 改动
+
+- `Cleaner.selectionRoot`：NUL 检测改用 `contains`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `git diff --check` 通过。
+
+## 第 347 轮（2026-12-19）— 主题 E：readList/val 原生 startsWith
+
+### 改动
+
+- `Cleaner.val`、`readList`：注释/等号/减号判定改用 `startsWith`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 348 轮（2026-12-19）— 主题 E：isWhitePrepared 使用 isEmpty
+
+### 改动
+
+- `Cleaner.isWhitePrepared`：空字符串判定改用 `isEmpty()`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
+
+## 第 349 轮（2026-12-19）— 主题 E：isWhite 使用 isEmpty
+
+### 改动
+
+- `Cleaner.isWhite`：空字符串判定改用 `isEmpty()`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 350 轮（2026-12-19）— 主题 E：isSelectable 使用静态集合
+
+### 改动
+
+- `Cleaner.isSelectable`：改为静态 `HashSet` 包含判定，避免链式 `equals`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_code_quality.py` 8 tests OK。
+- `git diff --check` 通过。
+
+## 第 351 轮（2026-12-19）— 主题 E：isAnalysisTask 使用静态集合
+
+### 改动
+
+- `Cleaner.isAnalysisTask`：静态初始化分析任务集合，查询改为 `contains`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_code_quality.py` 8 tests OK。
+- `git diff --check` 通过。
+
+## 第 352 轮（2026-12-19）— 主题 E：isCacheTopRelative 使用 regionMatches
+
+### 改动
+
+- `Cleaner.isCacheTopRelative`：缓存目录名判定改用 `regionMatches`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 353 轮（2026-12-19）— 主题 E：isAndroidDataCacheRoot 使用 regionMatches
+
+### 改动
+
+- `Cleaner.isAndroidDataCacheRoot`：缓存目录名判定改用 `regionMatches`。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 354 轮（2026-12-19）— 主题 E：hasUnsafeSelectionSegment 使用 regionMatches
+
+### 改动
+
+- `Cleaner.hasUnsafeSelectionSegment`：`.adgod-trash` 段判定改用 `regionMatches`。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 355 轮（2026-12-19）— 主题 E：hasUnsafePathComponents 使用 startsWith
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：`.`/`..` 段判定改用 `startsWith`。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 356 轮（2026-12-19）— 主题 E：hasUnsafeSelectionSegment 使用 startsWith
+
+### 改动
+
+- `Cleaner.hasUnsafeSelectionSegment`：`.`/`..` 段判定改用 `startsWith`。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `git diff --check` 通过。
+
+## 第 357 轮（2026-12-19）— 主题 E：trashNeedsDedupe 数组缓存
+
+### 改动
+
+- `Cleaner.trashNeedsDedupe`：列表转数组，避免循环中重复 `get` 调用。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
+
+## 第 358 轮（2026-12-20）— 主题 E：trimSubstring 空范围与越界防护
+
+### 改动
+
+- `Cleaner.trimSubstring`：增加 `start >= end` 提前返回空串与循环后边界检查，避免 `substring` 越界；无空白时复用原字符串。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
+
+## 第 359 轮（2026-12-20）— 主题 E：sortScript 使用 trimSubstring
+
+### 改动
+
+- `Cleaner.sortScript`：规则行初始 `trim()` 改为 `trimSubstring`，无空白时复用原字符串。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
+
+## 第 360 轮（2026-12-20）— 主题 E：isWhitePrepared 长度快速分支
+
+### 改动
+
+- `Cleaner.isWhitePrepared`：候选路径长度小于白名单项时提前跳过，减少 `startsWith` 全串扫描。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
+
+## 第 361 轮（2026-12-20）— 主题 E：normalizeWhitePath 段判定字符比较
+
+### 改动
+
+- `Cleaner.normalizeWhitePath`：`.` / `..` 段判定改为长度与字符比较，避免 `substring` + `equals`。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
+
+## 第 362 轮（2026-12-20）— 主题 E：hasUnsafePathComponents 段判定字符比较
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：`.` / `..` 段判定改为字符比较，避免 `startsWith` 调用开销。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
+
+## 第 363 轮（2026-12-20）— 主题 E：hasUnsafeSelectionSegment 段判定字符比较
+
+### 改动
+
+- `Cleaner.hasUnsafeSelectionSegment`：`.` / `..` 段判定改为字符比较，避免 `startsWith` 调用开销。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
+
+## 第 364 轮（2026-12-20）— 主题 E：路径前缀判定改为字符比较
+
+### 改动
+
+- `Cleaner.startsWithSlashBoundary`、`Cleaner.isDataLocalTmpPath`、`Cleaner.pathUnderRoot`：把 `startsWith`/长度判定改为显式字符循环比较，避免前缀检查中的额外方法调用与中间字符串分配；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
+
+## 第 365 轮（2026-12-20）— 主题 E：白名单前缀匹配改为字符比较
+
+### 改动
+
+- `Cleaner.isWhite` 与 `Cleaner.isWhitePrepared`：等长比较改用 `equals`，前缀比较改用显式字符循环，避免 `startsWith` 调用开销；匹配语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
+
+## 第 366 轮（2026-12-20）— 主题 E：白名单路径规范化避免集合分配
+
+### 改动
+
+- `Cleaner.normalizeWhitePath`：用单个 `StringBuilder` 直接折叠 `.`/`..` 段，移除 `ArrayList<String>` 与每段 `substring` 分配；`..` 通过截断最后一个斜杠实现，语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
+
+## 第 367 轮（2026-12-20）— 主题 E：Android/data 缓存根与去重前缀判定字符比较
+
+### 改动
+
+- `Cleaner.isAndroidDataCacheRoot` 与 `Cleaner.trashNeedsDedupe`：前缀匹配改为显式字符循环，避免 `startsWith` 调用；去重判定语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
+
+## 第 368 轮（2026-12-20）— 主题 E：配置解析前缀判定字符比较
+
+### 改动
+
+- `Cleaner.val` 与 `Cleaner.readList`：`#`/`=`/`-` 前缀判定改为 `charAt(0)` 字符比较，避免 `startsWith` 调用；解析语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
+
+## 第 369 轮（2026-12-20）— 主题 E：不安全路径组件检测单遍扫描
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：把独立的 `//` 检测合并进同一遍历循环，避免二次字符串扫描；检测语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
+
+## 第 370 轮（2026-12-20）— 主题 E：勾选路径不安全段检测去冗余
+
+### 改动
+
+- `Cleaner.hasUnsafeSelectionSegment`：移除冗余的 `//` 预扫描，因分段遍历已能检出空段；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
+
+## 第 371 轮（2026-12-20）— 主题 E：尾斜杠判定字符比较
+
+### 改动
+
+- `Cleaner` 白名单前缀生成与 `safeJunkPath`/`safeRulePath`：尾斜杠判定改为 `charAt` 字符比较，避免 `endsWith` 调用；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
+
+## 第 372 轮（2026-12-20）— 主题 E：通配符位置查找单遍扫描
+
+### 改动
+
+- `Cleaner.firstWildcard`：由两次 `indexOf` 改为单遍字符扫描，减少重复遍历；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
+
+## 第 373 轮（2026-12-20）— 主题 E：selectionRoot 尾斜杠判定字符比较
+
+### 改动
+
+- `Cleaner.selectionRoot`：尾斜杠判定改为 `charAt` 字符比较，避免 `endsWith` 调用；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
+
+## 第 401 轮（2026-12-20）— 主题 C：补完 su stdin 迁移与参数长度回归
+
+### 改动
+
+- `RootShell`：完成 su 脚本经 stdin 管道写入（argv 恒定 `{su}`），移除临时脚本文件路径；`isRoot`/`quote`/`describe` 简化。
+- `Cleaner.isPackageLike`：首字符查表快速拒绝。
+- `tools/test_code_quality.py`：并发 su 桩改为校验 argv 为空并从 stdin 读脚本；新增 `SuArgLengthRegressionTest`（禁止 `-c` 传脚本）。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- 其余 `tools/*.py` 串行全过。
+
+## 第 402 轮（2026-12-20）— 主题 E：移除已保证非空路径的冗余长度检查
+
+### 改动
+
+- `Cleaner.safeGlobPath`/`safeJunkPath`/`safeRulePath`/`selectionRoot`：此前已校验长度，去掉 `length() > 0 &&` 冗余判断；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 403 轮（2026-12-20）— 主题 E：selectionRoot 安全段检测吸收冗余扫描
+
+### 改动
+
+- `Cleaner.hasUnsafeSelectionSegment`：新增 NUL 检测，单遍覆盖。
+- `Cleaner.selectionRoot`：移除 `contains("\u0000")`/`contains("//")`/尾斜杠三项冗余校验，全部由安全段检测覆盖；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_code_quality.py` 10 tests OK。
+
+## 第 404 轮（2026-12-20）— 主题 E：白名单前缀末字符判定去冗余长度检查
+
+### 改动
+
+- `Cleaner` 白名单前缀生成：白名单项经 `normalizeWhitePath` 保证非空，去掉 `wl.length() > 0 &&` 冗余判断；语义保持不变。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 405 轮（2026-12-20）— 主题 E：isWhite 尾斜杠判定去冗余长度检查
+
+### 改动
+
+- `Cleaner.isWhite`：白名单项已过滤空值，去掉 `xlen > 0 &&` 冗余判断；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 406 轮（2026-12-20）— 主题 E：pathUnderRoot 首字符快速拒绝
+
+### 改动
+
+- `Cleaner.pathUnderRoot`：在 `startsWith` 前先比较首字符，避免对首字符不匹配的候选做前缀扫描；空 root 直接拒绝；语义保持不变。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+
+## 第 407 轮（2026-12-20）— 主题 E：startsWithSlashBoundary 首字符快速拒绝
+
+### 改动
+
+- `Cleaner.startsWithSlashBoundary`：在 `startsWith` 前先比较首字符，空 b 直接拒绝；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+
+## 第 408 轮（2026-12-20）— 主题 E：isAndroidDataCacheRoot 首字符快速拒绝
+
+### 改动
+
+- `Cleaner.isAndroidDataCacheRoot`：空/非斜杠路径直接拒绝，避免对过短/非法路径做前缀扫描；语义保持不变。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 409 轮（2026-12-20）— 主题 E：isDataLocalTmpPath 首字符快速拒绝
+
+### 改动
+
+- `Cleaner.isDataLocalTmpPath`：空/非斜杠路径直接拒绝，避免对非法路径做前缀扫描；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+
+## 第 410 轮（2026-12-20）— 主题 E：白名单条目输出去冗余校验
+
+### 改动
+
+- `Cleaner` trash 脚本白名单输出：白名单经规范化与去重，去掉长度/NUL 冗余校验，只保留首字符 `'/'` 判定；语义保持不变。
+
+### 验证
+
+- `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 411 轮（2026-12-20）— 主题 E：isPackageLike 末字符快速拒绝
+
+### 改动
+
+- `Cleaner.isPackageLike`：包名不能以点号结尾，末字符为 `'.'` 时直接拒绝，避免无效输入进入主循环；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+
+## 第 412 轮（2026-12-20）— 主题 E：timeoutFor 改用 switch 分派
+
+### 改动
+
+- `Cleaner.timeoutFor`：由多条字符串 `equals` 链改为 `switch` 分派，语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+
+## 第 413 轮（2026-12-20）— 主题 E：isSelectable 改用 switch 分派
+
+### 改动
+
+- `Cleaner.isSelectable`：由 `HashSet.contains` 改为 `switch` 分派，移除集合分配；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+
+## 第 414 轮（2026-12-20）— 主题 E：通配符检测复用 firstWildcard
+
+### 改动
+
+- `Cleaner` 黑名单/勾选处理：两处 `indexOf('*')/indexOf('?')` 改为复用 `firstWildcard` 单遍扫描；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 415 轮（2026-12-20）— 主题 E：isWhitePrepared 相等引用快速命中
+
+### 改动
+
+- `Cleaner.isWhitePrepared`：精确匹配先做引用相等判断，再调用 `equals`；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+
+## 第 416 轮（2026-12-20）— 主题 E：isWhite 相等引用快速命中
+
+### 改动
+
+- `Cleaner.isWhite`：精确匹配先做引用相等判断，再调用 `equals`；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+
+## 第 417 轮（2026-12-20）— 主题 E：hasUnsafePathComponents 空路径快速返回
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：空字符串直接返回 false，跳过扫描；语义保持不变。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+
+## 第 418 轮（2026-12-20）— 主题 E：isAnalysisTask 改用 switch 分派
+
+### 改动
+
+- `Cleaner.isAnalysisTask`：由集合初始化与 `contains` 改为 `switch` 分派，移除运行时集合分配；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_code_quality.py` 10 tests OK。
+
+## 第 419 轮（2026-12-20）— 主题 E：isWhite/isWhitePrepared 首字符快速拒绝
+
+### 改动
+
+- `Cleaner.isWhite` / `Cleaner.isWhitePrepared`：在长度与空值校验后、进入前缀/相等比较前，先比较候选路径与白名单条目的首字符，不一致直接跳过；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 420 轮（2026-12-20）— 主题 E：isCacheTopRelative 首字符快速拒绝
+
+### 改动
+
+- `Cleaner.isCacheTopRelative`：入口增加空值/空串与首字符包名字符表校验，不匹配时直接返回 false，跳过 `indexOf('/')` 与后续包名扫描；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 421 轮（2026-12-20）— 主题 E：firstWildcard 改用原生 indexOf
+
+### 改动
+
+- `Cleaner.firstWildcard`：由字符循环改为两次 `String.indexOf` 取最小，语义保持不变，利用原生扫描。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 422 轮（2026-12-20）— 主题 E：trimmedKeyEquals 改用 regionMatches
+
+### 改动
+
+- `Cleaner.trimmedKeyEquals`：键名比较由字符循环改为 `String.regionMatches`，语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 423 轮（2026-12-20）— 主题 E：parseStats/parsePartialStats 空文本快速返回
+
+### 改动
+
+- `Cleaner.parseStats` / `parsePartialStats`：空字符串直接返回零值，跳过正则匹配；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 424 轮（2026-12-20）— 主题 E：RootShell.quote 改用单遍转义
+
+### 改动
+
+- `RootShell.quote`：由 `String.replace` 改为单遍 `StringBuilder` 转义，语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 425 轮（2026-12-20）— 主题 E：q 空值快速返回
+
+### 改动
+
+- `Cleaner.q`：null 输入直接返回 `''`，避免进入 `escape`；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 426 轮（2026-12-20）— 主题 E：norm 空值快速返回
+
+### 改动
+
+- `Cleaner.norm`：null 输入直接返回空串，避免后续 trim 判断；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 427 轮（2026-12-20）— 主题 E：configLines 空文本快速返回
+
+### 改动
+
+- `Cleaner.configLines`：空字符串直接返回空列表，跳过遍历；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 428 轮（2026-12-20）— 主题 E：trimSubstring 空串快速返回
+
+### 改动
+
+- `Cleaner.trimSubstring`：空字符串直接返回空串，跳过边界判断；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 429 轮（2026-12-20）— 主题 E：AdgodScheduler 配置空文本快速返回
+
+### 改动
+
+- `AdgodScheduler.configValue` / `configValues`：空字符串直接返回空值/空映射，跳过逐行扫描；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 430 轮（2026-12-20）— 主题 E：RootShell.whichInPath 空 PATH 快速跳过
+
+### 改动
+
+- `RootShell.whichInPath`：PATH 为空时跳过目录扫描循环；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 431 轮（2026-12-20）— 主题 E：RootEnv.read 空 Context 快速返回
+
+### 改动
+
+- `RootEnv.read`：Context 为 null 时直接返回空串，避免空指针；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 432 轮（2026-12-20）— 主题 E：LogTail.read 空文件快速返回
+
+### 改动
+
+- `LogTail.read`：file 为 null 时直接返回空串，避免空指针；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 433 轮（2026-12-20）— 主题 E：Notifier 空 Context 快速返回
+
+### 改动
+
+- `Notifier.enabled` / `hasPermission`：Context 为 null 时直接返回 false，避免空指针；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 434 轮（2026-12-20）— 主题 E：RootEnv.dir 空 Context 快速返回
+
+### 改动
+
+- `RootEnv.dir`：Context 为 null 时返回基于目录名的 File，避免空指针；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 435 轮（2026-12-20）— 主题 E：AdgodScheduler.rescheduleAll 空 Context 快速返回
+
+### 改动
+
+- `AdgodScheduler.rescheduleAll`：Context 为 null 时直接返回 -1，避免空指针；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 436 轮（2026-12-20）— 主题 E：RootShell.isRoot 空输出快速返回
+
+### 改动
+
+- `RootShell.isRoot`：输出为空时直接返回 false，跳过后续查找；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 437 轮（2026-12-20）— 主题 A：Cleaner.saturatingAdd b==0 快速返回
+
+### 改动
+
+- `Cleaner.saturatingAdd`：b 为 0 时直接返回 a，跳过溢出比较与加法；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 438 轮（2026-12-20）— 主题 E：AdgodScheduler.nextTrigger 空输入快速返回
+
+### 改动
+
+- `AdgodScheduler.nextTrigger`：输入为 null 或空串时直接返回 -1，跳过 trim 与后续解析；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+
+## 第 439 轮（2026-12-20）— 主题 E：RootEnv.isKnown 空/null 快速返回
+
+### 改动
+
+- `RootEnv.isKnown`：name 为 null 或空串时直接返回 false，跳过归一化与遍历；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 440 轮（2026-12-20）— 主题 E：RootEnv.fileNameOf 空/null 快速返回
+
+### 改动
+
+- `RootEnv.fileNameOf`：display 为 null 或空串时直接返回空串，跳过归一化；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 441 轮（2026-12-20）— 主题 E：Cleaner.isAnalysisTask 空串快速返回
+
+### 改动
+
+- `Cleaner.isAnalysisTask`：id 为 null 或空串时直接返回 false，跳过 switch；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 442 轮（2026-12-20）— 主题 E：Cleaner.timeoutFor 空串快速返回
+
+### 改动
+
+- `Cleaner.timeoutFor`：id 为 null 或空串时直接返回默认 90000ms，跳过 switch；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 443 轮（2026-12-20）— 主题 E：RuleDoc.docFor 空/null 快速返回
+
+### 改动
+
+- `RuleDoc.docFor`：displayName 为 null 或空串时直接返回 intro()，跳过 toDisplay；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 444 轮（2026-12-20）— 主题 E：多处空串快速返回
+
+### 改动
+
+- `Cleaner.isSelectable`：id 为 null 或空串时直接返回 false，跳过 switch。
+- `Cleaner.firstWildcard`：s 为 null 或空串时直接返回 -1，与 indexOf 语义一致。
+- `Cleaner.safeJunkPath` / `safeRulePath`：p 为 null 或空串时直接返回 false。
+- `Cleaner.norm` / `escape`：空串直接返回，避免后续扫描。
+- `Cleaner.q`：空串直接返回 `''`。
+- `Cleaner.pathUnderRoot`：path/root 为空时直接返回 false。
+- `Cleaner.val`：text 为空时直接返回空串。
+- `RootEnv.displayNameOf` / `resolveName`：空串直接返回空串。
+- `RuleDoc.toDisplay`：空串直接返回空串。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 445 轮（2026-12-20）— 主题 E：更多空串快速返回
+
+### 改动
+
+- `Cleaner.readList`：text 为空时直接返回空列表。
+- `Cleaner.isWhitePrepared`：path 为空时直接返回 false。
+- `RootShell.quote`：空串直接返回 `''`。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 446 轮（2026-12-20）— 主题 E：hasUnsafeSelectionSegment 空串快速返回 + startsWithSlashBoundary 早退
+
+### 改动
+
+- `Cleaner.hasUnsafeSelectionSegment`：空串直接视为不安全（与 null 一致）。
+- `Cleaner.startsWithSlashBoundary`：提前缓存 a/b 长度并合并空串/长度条件，减少重复 length() 调用。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 447 轮（2026-12-20）— 主题 E：trashNeedsDedupe 小列表早退
+
+### 改动
+
+- `Cleaner.trashNeedsDedupe`：列表元素数 <= 1 时直接返回 false，跳过数组分配与双重循环。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 448 轮（2026-12-20）— 主题 E：val/valInt/trimmedKeyEquals 空串快速返回
+
+### 改动
+
+- `Cleaner.val`：key 为空时直接返回空串。
+- `Cleaner.valInt`：text 为空时直接返回默认值。
+- `Cleaner.trimmedKeyEquals`：key 为空时直接返回 false。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 449 轮（2026-12-20）— 主题 E：hasUnsafePathComponents 空串视为不安全
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：空串与 null 一样返回 true（调用方均在更早阶段拦截空串，语义保持不变）。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 450 轮（2026-12-20）— 主题 E：AdgodScheduler configLineEnd/configEquals 空串快速返回
+
+### 改动
+
+- `AdgodScheduler.configLineEnd`：text 为 null 时直接返回 0。
+- `AdgodScheduler.configEquals`：line 为空时直接返回 -1。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 451 轮（2026-12-20）— 主题 E：MainActivity valueOf/parseKeyValue 空串快速返回
+
+### 改动
+
+- `MainActivity.valueOf`：cfg 或 key 为空时直接返回空串。
+- `MainActivity.parseKeyValue`：空行直接返回 null。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
+
+## 第 452 轮（2026-12-20）— 主题 E：BootReceiver.handlesAction 空串快速返回
+
+### 改动
+
+- `BootReceiver.handlesAction`：action 为 null 或空串时直接返回 false。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。

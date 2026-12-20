@@ -55,6 +55,7 @@ public final class RootEnv {
 
     /** 配置目录（不存在则创建）。 */
     public static File dir(Context c) {
+        if (c == null) return new File(DIR_NAME);
         File d = new File(c.getFilesDir(), DIR_NAME);
         if (!d.isDirectory()) {
             try { d.mkdirs(); } catch (Throwable ignored) {}
@@ -67,12 +68,13 @@ public final class RootEnv {
      * 内部名、去掉 .md 的简写、带路径前缀的写法都能识别；未知名字原样返回。
      */
     public static String fileNameOf(String display) {
+        if (display == null || display.length() == 0) return "";
         return resolveName(display);
     }
 
     /** 内部名 → 中文显示名；未知名字原样返回。 */
     public static String displayNameOf(String internal) {
-        if (internal == null) return "";
+        if (internal == null || internal.length() == 0) return "";
         String n = baseName(internal);
         for (String[] p : CONF) if (p[0].equals(n)) return p[1];
         return internal;
@@ -80,6 +82,7 @@ public final class RootEnv {
 
     /** 是否是内置的 7 份配置之一。 */
     public static boolean isKnown(String name) {
+        if (name == null || name.length() == 0) return false;
         String n = resolveName(name);
         for (String[] p : CONF) if (p[0].equals(n)) return true;
         return false;
@@ -92,13 +95,14 @@ public final class RootEnv {
      *  3) 未知名字原样返回（旧 API 允许自定义文件名）。
      */
     private static String resolveName(String name) {
-        if (name == null) return "";
+        if (name == null || name.length() == 0) return "";
         String d = baseName(name);
         if (d.length() == 0) return "";
         for (String[] p : CONF) {
             if (p[1].equals(d) || p[0].equalsIgnoreCase(d)) return p[0];
         }
-        if (!d.endsWith(".md")) {
+        if (!(d.length() >= 3 && d.charAt(d.length() - 1) == 'd'
+                && d.charAt(d.length() - 2) == 'm' && d.charAt(d.length() - 3) == '.')) {
             for (String[] p : CONF) {
                 if (p[0].equalsIgnoreCase(d + ".md")) return p[0];
             }
@@ -232,6 +236,7 @@ public final class RootEnv {
      * 参数可以是显示名或内部名。永远不返回 null。
      */
     public static String read(Context c, String name) {
+        if (c == null) return "";
         String internal = resolveName(name);
         if (internal.length() == 0) return "";
         byte[] data = readFileBytes(dir(c), internal);

@@ -55,6 +55,7 @@ public final class AdgodScheduler {
      * 不用 assets 默认值（定时任务=0）静默取消用户排程。
      */
     public static synchronized int rescheduleAll(Context c) {
+        if (c == null) return -1;
         String cfg;
         try {
             cfg = RootEnv.readForTask(c, "config.md");
@@ -169,8 +170,9 @@ public final class AdgodScheduler {
     }
 
     private static long nextTrigger(String hhmm, Calendar cal, long now) {
-        if (hhmm == null) return -1;
+        if (hhmm == null || hhmm.length() == 0) return -1;
         String trimmed = hhmm.trim();
+        if (trimmed.length() == 0) return -1;
         int colon = trimmed.indexOf(':');
         int len = trimmed.length();
         if (colon < 1 || colon > 2 || len != colon + 3) return -1;
@@ -200,11 +202,13 @@ public final class AdgodScheduler {
     }
 
     private static int configLineEnd(String text, int start) {
+        if (text == null) return 0;
         int nl = text.indexOf('\n', start);
         return nl < 0 ? text.length() : nl;
     }
 
     private static int configEquals(String line) {
+        if (line == null || line.length() == 0) return -1;
         int eq = line.indexOf('=');
         return eq < 0 ? line.indexOf('＝') : eq;
     }
@@ -212,13 +216,13 @@ public final class AdgodScheduler {
     /** 一次遍历解析整份配置；同名键保留首次出现，与 configValue 的逐键扫描口径一致。 */
     static Map<String, String> configValues(String text) {
         Map<String, String> values = new HashMap<>();
-        if (text == null) return values;
+        if (text == null || text.length() == 0) return values;
         int len = text.length();
         int start = 0;
         while (start <= len) {
             int end = configLineEnd(text, start);
             String line = text.substring(start, end).trim();
-            if (!line.startsWith("#")) {
+            if (line.length() == 0 || line.charAt(0) != '#') {
                 int eq = configEquals(line);
                 if (eq >= 0) {
                     String key = line.substring(0, eq).trim();
@@ -232,13 +236,13 @@ public final class AdgodScheduler {
     }
 
     static String configValue(String text, String key) {
-        if (text == null) return "";
+        if (text == null || text.length() == 0) return "";
         int len = text.length();
         int start = 0;
         while (start <= len) {
             int end = configLineEnd(text, start);
             String line = text.substring(start, end).trim();
-            if (!line.startsWith("#")) {
+            if (line.length() == 0 || line.charAt(0) != '#') {
                 int eq = configEquals(line);
                 if (eq >= 0 && line.substring(0, eq).trim().equals(key)) {
                     return line.substring(eq + 1).trim();

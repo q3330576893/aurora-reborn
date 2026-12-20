@@ -49,6 +49,7 @@ public final class RuleDoc {
     }
 
     public static String docFor(String displayName) {
+        if (displayName == null || displayName.length() == 0) return intro();
         String key = toDisplay(displayName);
         if ("配置文件.md".equals(key)) return config();
         if ("Dex2oat.md".equals(key)) return dex();
@@ -61,7 +62,7 @@ public final class RuleDoc {
     }
 
     private static String toDisplay(String name) {
-        if (name == null) return "";
+        if (name == null || name.length() == 0) return "";
         String d = name.trim();
         int cut = Math.max(d.lastIndexOf('/'), d.lastIndexOf('\\'));
         if (cut >= 0) d = d.substring(cut + 1);
@@ -71,7 +72,8 @@ public final class RuleDoc {
         for (int i = 0; i < DISPLAY.length; i++) {
             if (DISPLAY[i].equals(d)) return DISPLAY[i];
         }
-        if (!d.endsWith(".md")) {
+        if (!(d.length() >= 3 && d.charAt(d.length() - 1) == 'd'
+                && d.charAt(d.length() - 2) == 'm' && d.charAt(d.length() - 3) == '.')) {
             for (int i = 0; i < INTERNAL.length; i++) {
                 if (INTERNAL[i].equalsIgnoreCase(d + ".md")) return DISPLAY[i];
             }

@@ -14,6 +14,7 @@ public class BootReceiver extends BroadcastReceiver {
     private static final AtomicBoolean restoreInFlight = new AtomicBoolean(false);
 
     static boolean handlesAction(String action) {
+        if (action == null || action.length() == 0) return false;
         return Intent.ACTION_BOOT_COMPLETED.equals(action)
                 || Intent.ACTION_TIMEZONE_CHANGED.equals(action)
                 || Intent.ACTION_TIME_CHANGED.equals(action)

@@ -233,6 +233,7 @@ public final class RootShell {
         Result r = execRaw("id -u", 6000L);
         if (!r.ok() || r.truncated) return false;
         String s = r.out.trim();
+        if (s.length() == 0) return false;
         int nl = s.lastIndexOf('\n');
         if (nl >= 0) s = s.substring(nl + 1).trim();
         return "0".equals(s);
@@ -250,7 +251,7 @@ public final class RootShell {
         }
         String path = null;
         try { path = System.getenv("PATH"); } catch (Throwable ignored) {}
-        if (path != null) {
+        if (path != null && path.length() > 0) {
             int start = 0, len = path.length();
             while (start <= len) {
                 int end = path.indexOf(':', start);
@@ -315,8 +316,19 @@ public final class RootShell {
 
     /** 单引号转义，供拼 shell 片段的调用方使用。 */
     public static String quote(String s) {
-        if (s == null) return "''";
-        return "'" + s.replace("'", "'\\''") + "'";
+        if (s == null || s.length() == 0) return "''";
+        int idx = s.indexOf('\'');
+        if (idx < 0) return "'" + s + "'";
+        StringBuilder sb = new StringBuilder(s.length() + 8);
+        sb.append('\'');
+        int start = 0;
+        while (idx >= 0) {
+            sb.append(s, start, idx).append("'\\''");
+            start = idx + 1;
+            idx = s.indexOf('\'', start);
+        }
+        sb.append(s, start, s.length()).append('\'');
+        return sb.toString();
     }
 
     // ---------------------------------------------------------------- 进程细节
