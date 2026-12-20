@@ -1351,6 +1351,44 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertEqual(self.parse_scan_items(result.stdout), set())
             self.assertIn(f"timeout {seconds} find {self.sd}", log.read_text())
 
+    def test_round210_selection_find_prunes_recycle_tree(self):
+        import shlex
+        import shutil
+        import subprocess
+
+        script = self.export("scanlist", "brokenlink")
+        self.assertIn("\\( -type d -name '.adgod-trash' -prune \\) -o \\( ", script)
+        self.assertEqual(script.count("-prune \\) -o \\( "), 2)
+
+        trash = self.sd / ".adgod-trash"
+        nested = trash / "nested" / "deep"
+        nested.mkdir(parents=True)
+        (nested / "broken").symlink_to(nested / "missing")
+        outside = self.sd / "outside-broken"
+        outside.symlink_to(self.sd / "missing")
+        visited = self.root / "visited.log"
+
+        bindir, _ = self.wrappers("find")
+        real_find = shutil.which("find")
+        self.assertIsNotNone(real_find)
+        version = subprocess.run([real_find, "--version"], text=True, capture_output=True)
+        if "GNU findutils" not in version.stdout:
+            self.skipTest("find traversal tracing requires GNU findutils")
+        wrapper = bindir / "find"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"exec {shlex.quote(real_find)} -D search \"$@\" 2>>{shlex.quote(str(visited))}\n")
+        wrapper.chmod(0o755)
+
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(outside)})
+        traversal = visited.read_text()
+        self.assertIn(str(trash), traversal)
+        self.assertNotIn(str(trash / "nested"), traversal)
+        self.assertNotIn(str(nested), traversal)
+
     # ------------------------------------------------ round 101 wc trim and empty dir pass merge
 
     def test_empty_script_merges_dir_lists_and_trims_counts_without_tr(self):

@@ -7230,3 +7230,21 @@
 ### 后续
 
 - 第 277 轮候选：审计全盘勾选扫描的 `.adgod-trash` 排除是否只过滤结果而未 prune 目录，评估能否避免遍历回收站数据。
+
+## 第 277 轮（newsites round 210，2026-12-20）— 主题 A：勾选扫描跳过回收站子树
+
+### 调研
+
+- 克隆并阅读 GNU findutils 上游镜像（`bernhard-voelker/findutils`，HEAD `722c98e`）；`doc/find.texi` 明确 `-prune` 阻止向匹配目录继续遍历，`find/ftsfind.c` 将该状态映射为 `FTS_SKIP`。
+- 只借鉴 `-prune` 与 `-o` 的标准遍历结构和 `-D search` 调试观测方式，没有复制代码；上游许可证为 GPL-3.0，项目未引入其源码。
+
+### 改动
+
+- `Cleaner.java`：`selectionFind` 在两种输出能力分支中先 prune 名为 `.adgod-trash` 的目录，再执行原候选条件；保留路径排除条件，避免回收站目录本身或其文件成为结果。这样整盘勾选扫描不再遍历已排除的回收站树。
+- `tools/test_cleanup_perf.py`：新增 round210 回归，用 GNU find `-D search` 追踪原始表达式的实际遍历；确认回收站根被看到但其后代未访问，且回收站外失效链接仍作为唯一候选。追踪 wrapper 原样转发原 find 参数，不注入表达式谓词。
+
+### 验证
+
+- 定向 prune 回归通过；串行运行全部 `tools/test_*.py` 通过：battery 14、cleanup 187、code quality 8、core logic 60、security 12、size/startup 3、trash legacy 13、UI 98；module installer 通过，glass render ALL PASS；`test_common.py` 无独立测试入口。
+- 串行运行 `tools/bench_cleanup.py` 七项基准均通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。

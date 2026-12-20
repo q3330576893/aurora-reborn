@@ -2548,11 +2548,13 @@ public final class Cleaner {
 
     private static String selectionFind(String root, String predicate, boolean append, int timeoutSeconds) {
         String redirect = (append ? ">>" : ">") + " \"$L\"";
+        String pruneTrash = " \\( -type d -name '.adgod-trash' -prune \\) -o \\( ";
+        String excludeTrash = " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' ";
         return "if [ -d " + q(root) + " ]; then "
-                + "if adgod_pf; then adgod_sel_timeout " + timeoutSeconds + " find " + q(root) + " " + predicate
-                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null " + redirect + " || exit 1; "
-                + "else adgod_sel_timeout " + timeoutSeconds + " find " + q(root) + " " + predicate
-                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null " + redirect + " || exit 1; fi; fi; ";
+                + "if adgod_pf; then adgod_sel_timeout " + timeoutSeconds + " find " + q(root) + pruneTrash + predicate
+                + excludeTrash + "-printf 'S%s\\t%p\\0' \\) 2>/dev/null " + redirect + " || exit 1; "
+                + "else adgod_sel_timeout " + timeoutSeconds + " find " + q(root) + pruneTrash + predicate
+                + excludeTrash + "-print0 \\) 2>/dev/null " + redirect + " || exit 1; fi; fi; ";
     }
 
     /**
