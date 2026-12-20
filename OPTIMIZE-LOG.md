@@ -7652,3 +7652,28 @@
 ### 后续
 
 - 第 291 轮候选：`trashrestore`/`trashempty`/`trashlist` 体积仍约 21~32KB，其中 `trashConsumeCore` 的 v2 快路径 awk、慢路径循环与 `trashListScript` 的 pre-awk 有重复的索引解析逻辑可再合并；或轮换主题到玻璃 GPU 渲染 / 定时后台 / UI 动效 / 启动性能（Cleaner 已连续 11 轮 280~290）。
+
+## 第 291 轮（2026-12-20）— 主题 Cleaner：勾选恢复/删除索引只读一次（marks 与解码流合并预扫描），awk 校验/补位共用 Java 源
+
+### 调研
+
+- 第 290 轮候选：`trashConsumeCore` 的勾选快路径先用一次 marks awk 由 `ADGOD_SEL_CHOSEN` 读取整个索引生成每行 marks（1/0/2），随后 batchDecode awk 再完整读取同一索引写出解码流；大索引/多勾选时同一索引被 awk 全量扫描两遍（加第二遍合并 awk 共 3 遍）。
+- 逐个 awk 脚本比对发现 `batchDecodeAwkScript()` 与 `trashListPreAwkScript()` 各自内嵌一份逐字相同的 `canon(s)` 函数与两行补位改写（`==`→`AA`、`=`→`A`），属 Java 源重复。
+- 成熟 OSS（`xargs`/`find -exec` 类批处理、`rsync`/`unzip` 等一次性预扫描模式）都把“选择判定 + 校验 + 输出解码流”放在单遍扫描里；索引解析同理可单遍完成。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `awkCanonFunction()` 与 `awkPadFix(String v)`：`consumeDecodeAwkScript()`、`trashListPreAwkScript()` 共用同一份 Java 源生成 canon 与补位改写（生成脚本文本不变）。
+  - 删除 `batchDecodeAwkScript()` 与临时 `selectedPrepAwkScript()`，改为统一 `consumeDecodeAwkScript()`：`marksf` 为空时走严格校验（全量恢复/清空，`ARGV[1]=/dev/null` 占位，末尾输出 `n|bad`，bad 时 exit 1）；`marksf` 非空时一次扫描同时写 marks（1/0/2，逐行对齐索引）与规范化解码流（勾选模式），末尾输出 `n|bad`，bad=1 时仍保留完整 marks 供慢速逐条回退。`chunkv` 区分恢复分片 128 与删除单文件 `''`。
+  - `trashConsumeCore`：预扫描统一提前到 purge 初始化之后、恢复/删除分支之前；`adgod_pre_ok`/`adgod_pre_n`/`adgod_pre_bad` 记录结果，恢复/删除快路径直接复用 `adgod_pre_n`，不再各自再跑一次 awk；`adgod_marks_file` 仅在勾选且 marks 可写时非空。恢复分支不再引用 `adgod_purge`（保持第 285 轮按模式裁剪）；删除分支 gate 为 `adgod_purge=1`。
+  - 测试：
+    - `tools/test_core_logic.py` 新增 `test_round291_selected_prep_merges_marks_and_decode_single_index_pass`：源码断言 canon 只出现一份、`batchDecodeAwkScript`/`selectedPrepAwkScript` 已移除、`consumeDecodeAwkScript()` 被消费路径引用；用 awk/grep 包装器动态验证勾选恢复 40/60、勾选删除 40/60 各只跑 1 次合并预扫描 + 1 次第二遍 awk（不再有 batchDecode），混入旧格式行时 bad=1 回退慢循环且 marks 完整（grep 调用 0 次），无 `.work.*` 残留。
+    - 适配旧断言：`tools/test_common.py`（抽取 `consumeDecodeAwkScript` 与两个共用 awk 帮助方法）、`test_cleanup_perf.py`（第 254 轮 awk 标记、第 273 轮恢复/清空 chunkv 标记、第 285 轮预扫描标记，第 289/290 轮体积上限按本轮 +0.65KB 调整：trashrestore<31400、trashempty<32500）。
+- 体积：trashrestore 30,488→31,135（+647B）、trashempty 31,604→32,261（+657B）、trashlist 21,313 不变；换得勾选恢复/删除少一次全量索引 awk 扫描与进程。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 200、core_logic 61、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`bench_cleanup.py` 正常输出，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 292 轮候选：`trashlist` 的 `trashListPreAwkScript` 仍保留自己的 canon/补位移位拼接，可与刷新后的 `consumeDecodeAwkScript` 再做函数级合并（如统一输出格式参数化）；或清理 `trashConsumeCore` 慢速循环里与快路径重复的 v2 行选择判定；或轮换主题到玻璃 GPU 渲染 / 定时后台 / UI 动效 / 启动性能（Cleaner 已连续 12 轮 280~291）。

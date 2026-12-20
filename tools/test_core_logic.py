@@ -2841,5 +2841,131 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_round291_selected_prep_merges_marks_and_decode_single_index_pass(self):
+        import shlex
+        import shutil
+        # 源码层：canon/补位改写由三个 awk 共用一份 Java 源；勾选消费路径改用合并预扫描。
+        source = CLEANER.read_text()
+        self.assertIn("private static String awkCanonFunction()", source)
+        self.assertIn("private static String awkPadFix(String v)", source)
+        self.assertIn("private static String consumeDecodeAwkScript()", source)
+        self.assertNotIn("batchDecodeAwkScript()", source)
+        self.assertNotIn("selectedPrepAwkScript()", source)
+        self.assertEqual(source.count("if (s !~ /^[A-Za-z0-9+\\\\/=]+$/) return 0"), 1)
+        consume = source.split("private static String trashConsumeCore(boolean restore, boolean delete)", 1)[1].split("\n    }", 1)[0]
+        self.assertNotIn("print ((k in m)?1:0)", consume)
+        self.assertIn("consumeDecodeAwkScript()", consume)
+
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        log = self.root / "calls.log"
+        for tool in ("awk", "grep"):
+            real = shutil.which(tool)
+            wrapper = bindir / tool
+            body = "#!/bin/sh\n"
+            body += "printf '%s\\n' " + shlex.quote(tool) + " >> " + shlex.quote(str(log)) + "\n"
+            if tool == "awk":
+                body += "for a in \"$@\"; do case \"$a\" in *marksf=*) printf 'awk:prep\\n' >> " + shlex.quote(str(log)) + ";; *nextf=*) printf 'awk:second\\n' >> " + shlex.quote(str(log)) + ";; *'getline m < mf'*) printf 'awk:batchdecode\\n' >> " + shlex.quote(str(log)) + ";; esac; done\n"
+            body += "exec " + shlex.quote(real) + " \"$@\"\n"
+            wrapper.write_text(body)
+            wrapper.chmod(0o755)
+
+        def selected_script(restore, pairs, chosen):
+            args = ["trashselected", "true" if restore else "false"]
+            for dest, orig in chosen:
+                args.append(b64(self.device_path(dest) + "\u001f" + self.device_path(orig)))
+            script = self.sandbox(self.java(*args))
+            for dest, orig in pairs:
+                script = script.replace(b64(self.device_path(dest)), b64(str(dest)))
+                script = script.replace(b64(self.device_path(orig)), b64(str(orig)))
+            return script
+
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+
+        # 勾选恢复 40/60：只跑一次合并预扫描 + 第二遍合并 awk，不再跑 batchDecode。
+        records, pairs = [], []
+        for i in range(60):
+            dest = trash / f"r291-{i}"
+            dest.write_bytes(b"p-%d" % i)
+            orig = self.sd / f"r291-{i}.txt"
+            records.append(record(dest, orig))
+            pairs.append((dest, orig))
+        index.write_text("".join(records), encoding="utf-8")
+        restore_script = selected_script(True, pairs, pairs[:40])
+        for needle in ('-v marksf="$adgod_marks_file"', '-v outok=1', 'print n "|" bad'):
+            self.assertIn(needle, restore_script)
+        log.write_text("")
+        result = self.run_script(restore_script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=40|0", result.stdout)
+        for i, (dest, orig) in enumerate(pairs):
+            self.assertEqual(dest.exists(), i >= 40, i)
+            if i < 40:
+                self.assertEqual(orig.read_bytes(), b"p-%d" % i)
+        self.assertEqual(index.read_text(encoding="utf-8"), "".join(records[40:]))
+        calls = log.read_text().splitlines()
+        self.assertEqual(calls.count("awk:prep"), 1, calls)
+        self.assertEqual(calls.count("awk:second"), 1, calls)
+        self.assertNotIn("awk:batchdecode", calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 勾选删除 40/60：同样只跑合并预扫描 + 删除第二遍。
+        records, pairs = [], []
+        total = 0
+        for i in range(60):
+            dest = trash / f"d291-{i}"
+            size = (i % 5) + 1
+            dest.write_bytes(b"d" * size)
+            orig = self.sd / f"d291-{i}.txt"
+            records.append(record(dest, orig))
+            pairs.append((dest, orig))
+            if i < 40:
+                total += size
+        index.write_text("".join(records), encoding="utf-8")
+        delete_script = selected_script(False, pairs, pairs[:40])
+        log.write_text("")
+        result2 = self.run_script(delete_script, bindir)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        self.assertIn(f"STAT=40|{total}", result2.stdout)
+        for i, (dest, _orig) in enumerate(pairs):
+            self.assertEqual(dest.exists(), i >= 40, i)
+        self.assertEqual(index.read_text(encoding="utf-8"), "".join(records[40:]))
+        calls2 = log.read_text().splitlines()
+        self.assertEqual(calls2.count("awk:prep"), 1, calls2)
+        self.assertEqual(calls2.count("awk:second"), 1, calls2)
+        self.assertNotIn("awk:batchdecode", calls2)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 混入旧格式行：bad=1 保留完整 marks 并回退慢速逐条，慢循环不再逐行 grep 勾选文件。
+        records, pairs = [], []
+        for i in range(60):
+            dest = trash / f"m291-{i}"
+            dest.write_bytes(b"m")
+            orig = self.sd / f"m291-{i}.txt"
+            records.append(record(dest, orig))
+            pairs.append((dest, orig))
+        legacy = "legacy-291-row\n"
+        index.write_text("".join(records) + legacy, encoding="utf-8")
+        mixed_script = selected_script(True, pairs, pairs[:40])
+        log.write_text("")
+        result3 = self.run_script(mixed_script, bindir)
+        self.assertEqual(result3.returncode, 0, result3.stderr)
+        self.assertIn("STAT=40|0", result3.stdout)
+        for i, (dest, orig) in enumerate(pairs):
+            self.assertEqual(dest.exists(), i >= 40, i)
+            if i < 40:
+                self.assertTrue(orig.exists(), i)
+        self.assertEqual(index.read_text(encoding="utf-8"), "".join(records[40:]) + legacy)
+        calls3 = log.read_text().splitlines()
+        self.assertEqual(calls3.count("awk:prep"), 1, calls3)
+        self.assertEqual(calls3.count("awk:second"), 0, calls3)
+        self.assertNotIn("awk:batchdecode", calls3)
+        self.assertEqual(calls3.count("grep"), 0, calls3)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

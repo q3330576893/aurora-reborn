@@ -1141,22 +1141,33 @@ public final class Cleaner {
             + "    exec 8>> \"$adgod_next\" || { rm -f \"$adgod_next\"; adgod_unlock_index; return 1; }\n"
             + (delete ? "    adgod_pw=\"$ADGOD_INDEX_DIR/.work.$$.purge\"; adgod_purge=0\n"
             + "    if [ \"$adgod_mode\" = delete ] && : > \"$adgod_pw.d\" 2>/dev/null && : > \"$adgod_pw.r\" 2>/dev/null && : > \"$adgod_pw.m\" 2>/dev/null; then adgod_purge=1; exec 6>> \"$adgod_pw.d\"; exec 7>> \"$adgod_pw.r\"; exec 4>> \"$adgod_pw.m\"; fi\n" : "")
-            + "    adgod_marks=0\n"
-            + "    if [ \"$adgod_all\" != 1 ] && [ \"$adgod_use_fast\" = 1 ] && [ -n \"${ADGOD_SEL_CHOSEN:-}\" ] && [ -r \"$ADGOD_SEL_CHOSEN\" ]; then\n"
-            + "        adgod_marks_file=\"$ADGOD_INDEX_DIR/.work.$$.marks\"\n"
-            + "        if awk -F\"$ADGOD_TAB\" 'FILENAME==ARGV[1]{m[$0]=1;next}{if ($1==\"ADGOD_TRASH_V2\" && NF==3) {k=$2 FS $3; print ((k in m)?1:0)} else print 2}' \"$ADGOD_SEL_CHOSEN\" \"$ADGOD_INDEX_FILE\" > \"$adgod_marks_file\" 2>/dev/null; then\n"
-            + "            if exec 3< \"$adgod_marks_file\"; then adgod_marks=1; fi\n"
+            + "    adgod_marks=0; adgod_pre_ok=0; adgod_pre_n=0; adgod_pre_bad=0; adgod_marks_file=''\n"
+            + "    adgod_self=sh;\n"
+            + "    adgod_fb64=\"$ADGOD_INDEX_DIR/.work.$$.fb64\"; adgod_fres=\"$ADGOD_INDEX_DIR/.work.$$.fres\"\n"
+            // 第 291 轮：勾选路径的 marks 与解码流合并为一次索引扫描（consumeDecodeAwkScript），
+            // 少一次全量 awk 读取；bad=1 时仍保留完整 marks 供慢速逐条回退。
+            + (restore && delete ? "    adgod_cv=''; if [ \"$adgod_mode\" = restore ]; then adgod_cv=128; fi\n" : "")
+            + "    adgod_jok=0; adgod_j1=/dev/null\n"
+            + "    if [ \"$adgod_all\" = 1 ]; then adgod_jok=1\n"
+            + "    elif [ \"$adgod_use_fast\" = 1 ] && [ -n \"${ADGOD_SEL_CHOSEN:-}\" ] && [ -r \"$ADGOD_SEL_CHOSEN\" ] && : > \"$ADGOD_INDEX_DIR/.work.$$.marks\" 2>/dev/null; then adgod_marks_file=\"$ADGOD_INDEX_DIR/.work.$$.marks\"; adgod_j1=\"$ADGOD_SEL_CHOSEN\"; adgod_jok=1; fi\n"
+            + "    if [ \"$adgod_jok\" = 1 ] && [ -r \"$ADGOD_INDEX_FILE\" ] && " + (restore && delete ? "{ [ \"$adgod_mode\" = restore ] || [ \"$adgod_purge\" = 1 ]; }" : restore ? "[ \"$adgod_mode\" = restore ]" : "[ \"$adgod_purge\" = 1 ]") + " && : > \"$adgod_fb64\" 2>/dev/null; then\n"
+            + "        if adgod_pre_sum=$(awk -F\"$ADGOD_TAB\" -v marksf=\"$adgod_marks_file\" -v out=\"$adgod_fb64\" " + (restore && delete ? "-v chunkv=\"$adgod_cv\"" : restore ? "-v chunkv=128" : "-v chunkv=''") + " -v outok=1 " + q(consumeDecodeAwkScript()) + " \"$adgod_j1\" \"$ADGOD_INDEX_FILE\" 2>/dev/null); then\n"
+            + "            adgod_pn=${adgod_pre_sum%%|*}; adgod_pb=${adgod_pre_sum#*|}\n"
+            + "            case \"$adgod_pn\" in ''|*[!0-9]*) adgod_pn=-1;; esac\n"
+            + "            case \"$adgod_pb\" in 0|1) ;; *) adgod_pb=-1;; esac\n"
+            + "            if [ \"$adgod_pn\" -ge 0 ] && [ \"$adgod_pb\" -ge 0 ]; then\n"
+            + "                adgod_pre_n=$adgod_pn; adgod_pre_bad=$adgod_pb\n"
+            + "                if [ -n \"$adgod_marks_file\" ]; then if exec 3< \"$adgod_marks_file\"; then adgod_marks=1; if [ \"$adgod_pre_bad\" = 0 ]; then adgod_pre_ok=1; fi; fi\n"
+            + "                elif [ \"$adgod_pre_bad\" = 0 ]; then adgod_pre_ok=1; fi\n"
+            + "            fi\n"
             + "        fi\n"
             + "    fi\n"
             + (restore ? "    adgod_fast=0; adgod_fast_n=0; adgod_chunks=0;\n" : "")
-            + "    adgod_self=sh;\n"
-            + "    adgod_fb64=\"$ADGOD_INDEX_DIR/.work.$$.fb64\"; adgod_fres=\"$ADGOD_INDEX_DIR/.work.$$.fres\"\n"
             + (restore ? "    adgod_rp_marks=0\n"
-            + "    if [ \"$adgod_mode\" = restore ] && [ -r \"$ADGOD_INDEX_FILE\" ] && { [ \"$adgod_all\" = 1 ] || { [ \"$adgod_use_fast\" = 1 ] && [ \"$adgod_marks\" = 1 ] && [ -n \"${adgod_marks_file:-}\" ]; }; } && : > \"$adgod_fb64\" 2>/dev/null && : > \"$adgod_fres\" 2>/dev/null; then\n"
-            + "        adgod_fp_ok=1; adgod_mf=''\n"
+            + "    if [ \"$adgod_mode\" = restore ] && [ \"$adgod_pre_ok\" = 1 ] && : > \"$adgod_fres\" 2>/dev/null; then\n"
+            + "        adgod_fp_ok=1; adgod_mf=''; adgod_fast_n=$adgod_pre_n\n"
             + "        if [ \"$adgod_all\" != 1 ]; then adgod_rp_marks=1; adgod_mf=\"$adgod_marks_file\"; fi\n"
-            + "        if adgod_fast_n=$(awk -F\"$ADGOD_TAB\" -v mf=\"$adgod_mf\" -v out=\"$adgod_fb64\" -v chunkv=128 " + q(batchDecodeAwkScript()) + " \"$ADGOD_INDEX_FILE\"); then case \"$adgod_fast_n\" in ''|*[!0-9]*) adgod_fp_ok=0;; esac; else adgod_fp_ok=0; fi\n"
-            + "        if [ \"$adgod_fp_ok\" = 1 ] && [ \"$adgod_fast_n\" -ge 32 ]; then\n"
+            + "        if [ \"$adgod_fast_n\" -ge 32 ]; then\n"
             + "            adgod_chunks=$(( (adgod_fast_n + 127) / 128 )); adgod_cok=1\n"
             + "            : > \"$adgod_fres\" 2>/dev/null || adgod_cok=0\n"
             + "            adgod_ci=0\n"
@@ -1220,11 +1231,10 @@ public final class Cleaner {
             + "        echo \"处理 $n 项\"; echo \"STAT=$n|$b\"; [ \"$adgod_failure\" = 0 ]; return $?\n"
             + "    fi\n" : "")
             + (delete ? "    adgod_del_fast=0; adgod_fp_n=0\n"
-            + "    if [ \"$adgod_mode\" = delete ] && [ \"$adgod_purge\" = 1 ] && [ -r \"$ADGOD_INDEX_FILE\" ] && { [ \"$adgod_all\" = 1 ] || { [ \"$adgod_use_fast\" = 1 ] && [ \"$adgod_marks\" = 1 ] && [ -n \"${adgod_marks_file:-}\" ]; }; } && : > \"$adgod_fb64\" 2>/dev/null && : > \"$adgod_fres\" 2>/dev/null; then\n"
-            + "        adgod_fp_ok=1; adgod_fp_marks=0; adgod_mf=''\n"
+            + "    if [ \"$adgod_mode\" = delete ] && [ \"$adgod_purge\" = 1 ] && [ \"$adgod_pre_ok\" = 1 ] && : > \"$adgod_fres\" 2>/dev/null; then\n"
+            + "        adgod_fp_ok=1; adgod_fp_marks=0; adgod_mf=''; adgod_fp_n=$adgod_pre_n\n"
             + "        if [ \"$adgod_all\" != 1 ]; then adgod_fp_marks=1; adgod_mf=\"$adgod_marks_file\"; fi\n"
-            + "        if adgod_fp_n=$(awk -F\"$ADGOD_TAB\" -v mf=\"$adgod_mf\" -v out=\"$adgod_fb64\" " + q(batchDecodeAwkScript()) + " \"$ADGOD_INDEX_FILE\"); then case \"$adgod_fp_n\" in ''|*[!0-9]*) adgod_fp_ok=0;; esac; else adgod_fp_ok=0; fi\n"
-            + "        if [ \"$adgod_fp_ok\" = 1 ] && [ \"$adgod_fp_n\" -ge 32 ]; then\n"
+            + "        if [ \"$adgod_fp_n\" -ge 32 ]; then\n"
             + "            if base64 -d < \"$adgod_fb64\" 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 512 \"$adgod_self\" -c " + q(deleteWorkerSh()) + " adgod \"$adgod_pw.d\" > \"$adgod_fres\" 2>/dev/null; then\n"
             + "                adgod_line_count \"$adgod_fres\"; [ \"$ADGOD_LINE_COUNT\" = \"$adgod_fp_n\" ] && adgod_del_fast=1\n"
             + "            fi\n"
@@ -3266,10 +3276,9 @@ public final class Cleaner {
         return trashShellFunctions(false) + "adgod_selected() { return 1; }; adgod_consume_index delete 1";
     }
 
-    /** 批量解码预扫描：校验规范 V2 行（及可选 marks）并写出 NUL 分隔解码输入流，末尾输出记录数。 */
-    private static String batchDecodeAwkScript() {
-        return "BEGIN { lastc=-1 }\n"
-            + "function canon(s,   n,p,body,last,idx) {\n"
+    /** 规范 Base64 校验函数（batchDecode / trashListPre / selectedPrep 三个 awk 共用一份 Java 源）。 */
+    private static String awkCanonFunction() {
+        return "function canon(s,   n,p,body,last,idx) {\n"
             + "  if (s == \"\") return 0\n"
             + "  if (s !~ /^[A-Za-z0-9+\\/=]+$/) return 0\n"
             + "  n=length(s); if (n % 4 != 0) return 0\n"
@@ -3286,25 +3295,47 @@ public final class Cleaner {
             + "    else { if (idx % 4 != 0) return 0 }\n"
             + "  }\n"
             + "  return 1\n"
-            + "}\n"
+            + "}\n";
+    }
+
+    /** 规范 Base64 补位改写（'==' → 'AA'，'=' → 'A'），三个 awk 共用。 */
+    private static String awkPadFix(String v) {
+        return "  if (substr(" + v + ",length(" + v + ")-1,2) == \"==\") " + v + "=substr(" + v + ",1,length(" + v + ")-2) \"AA\"\n"
+            + "  else if (substr(" + v + ",length(" + v + "),1) == \"=\") " + v + "=substr(" + v + ",1,length(" + v + ")-1) \"A\"\n";
+    }
+
+    /**
+     * 第 291 轮：恢复/清空/勾选消费共用的单次索引扫描解码 awk。
+     * 原流程（勾选路径）先用 marks awk 扫描索引生成每行 marks，再用 batchDecode awk 二次扫描
+     * 同一索引写出解码流（两次全量读取）。现统一为一次扫描：ARGV[1] 为空模式占位 /dev/null
+     * （marksf 为空时走严格校验并只输出计数），或勾选键文件（marksf 非空时逐行输出 marks 并在
+     * 同一遍写出规范化解码流，末尾输出 "n|bad"）；bad=1 时仍保留完整 marks 供慢速逐条回退。
+     */
+    private static String consumeDecodeAwkScript() {
+        return "BEGIN { lastc=-1; n=0; bad=0 }\n"
+            + awkCanonFunction()
+            + "FILENAME==ARGV[1]{m[$0]=1;next}\n"
             + "{\n"
-            + "  if (mf != \"\") {\n"
-            + "    if ((getline m < mf) <= 0) { bad=1; exit 1 }\n"
-            + "    if (m == 0) next\n"
-            + "    if (m != 1) { bad=1; exit 1 }\n"
-            + "  }\n"
-            + "  if (NF != 3 || $1 != \"ADGOD_TRASH_V2\") { bad=1; exit 1 }\n"
             + "  d=$2; o=$3\n"
-            + "  if (!canon(d) || !canon(o)) { bad=1; exit 1 }\n"
-            + "  if (substr(d,length(d)-1,2) == \"==\") d=substr(d,1,length(d)-2) \"AA\"\n"
-            + "  else if (substr(d,length(d),1) == \"=\") d=substr(d,1,length(d)-1) \"A\"\n"
-            + "  if (substr(o,length(o)-1,2) == \"==\") o=substr(o,1,length(o)-2) \"AA\"\n"
-            + "  else if (substr(o,length(o),1) == \"=\") o=substr(o,1,length(o)-1) \"A\"\n"
-            + "  if (chunkv != \"\") { c=int(n/chunkv); if (c != lastc) { if (lastc >= 0) close(out \".\" lastc); lastc=c } ofile=out \".\" c; printf \"%sAAAA%sAAAA\", d, o > ofile }\n"
-            + "  else printf \"%sAAAA%sAAAA\", d, o > out\n"
+            + "  if (marksf != \"\") {\n"
+            + "    if (NF != 3 || $1 != \"ADGOD_TRASH_V2\") { print 2 > marksf; bad=1; next }\n"
+            + "    sel=(($2 FS $3) in m)?1:0\n"
+            + "    print sel > marksf\n"
+            + "    if (!sel) next\n"
+            + "    if (!canon(d) || !canon(o)) { bad=1; next }\n"
+            + "  } else {\n"
+            + "    if (NF != 3 || $1 != \"ADGOD_TRASH_V2\") { bad=1; exit 1 }\n"
+            + "    if (!canon(d) || !canon(o)) { bad=1; exit 1 }\n"
+            + "  }\n"
+            + awkPadFix("d")
+            + awkPadFix("o")
+            + "  if (outok == \"1\") {\n"
+            + "    if (chunkv != \"\") { c=int(n/chunkv); if (c != lastc) { if (lastc >= 0) close(out \".\" lastc); lastc=c } ofile=out \".\" c; printf \"%sAAAA%sAAAA\", d, o > ofile }\n"
+            + "    else printf \"%sAAAA%sAAAA\", d, o > out\n"
+            + "  }\n"
             + "  n++\n"
             + "}\n"
-            + "END { if (bad) exit 1; print n }\n";
+            + "END { print n \"|\" bad; if (marksf == \"\" && bad) exit 1 }\n";
     }
 
     /** 回收站删除批处理 worker：一次外部 base64 解码后校验路径并把存在的对象写入批处理 NUL 清单。 */
@@ -3494,33 +3525,14 @@ public final class Cleaner {
 
     /** 回收站列表预扫描：单次 awk 校验全部规范 V2 行并写出解码流与元数据行。 */
     private static String trashListPreAwkScript() {
-        return "function canon(s,   n,p,body,last,idx) {\n"
-            + "  if (s == \"\") return 0\n"
-            + "  if (s !~ /^[A-Za-z0-9+\\/=]+$/) return 0\n"
-            + "  n=length(s); if (n % 4 != 0) return 0\n"
-            + "  p=0\n"
-            + "  if (substr(s,n-1,2) == \"==\") { p=2; body=substr(s,1,n-2) }\n"
-            + "  else if (substr(s,n,1) == \"=\") { p=1; body=substr(s,1,n-1) }\n"
-            + "  else body=s\n"
-            + "  if (index(body,\"=\") > 0) return 0\n"
-            + "  if (p > 0) {\n"
-            + "    last=substr(body,length(body),1)\n"
-            + "    idx=index(\"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/\",last)-1\n"
-            + "    if (idx < 0) return 0\n"
-            + "    if (p == 2) { if (idx % 16 != 0) return 0 }\n"
-            + "    else { if (idx % 4 != 0) return 0 }\n"
-            + "  }\n"
-            + "  return 1\n"
-            + "}\n"
+        return awkCanonFunction()
             + "{\n"
             + "  if (NF != 3 || $1 != \"ADGOD_TRASH_V2\") { bad=1; exit 1 }\n"
             + "  d=$2; o=$3\n"
             + "  if (!canon(d) || !canon(o)) { bad=1; exit 1 }\n"
             + "  printf \"%s\\t%s\\n\", d, o > all\n"
-            + "  if (substr(d,length(d)-1,2) == \"==\") d=substr(d,1,length(d)-2) \"AA\"\n"
-            + "  else if (substr(d,length(d),1) == \"=\") d=substr(d,1,length(d)-1) \"A\"\n"
-            + "  if (substr(o,length(o)-1,2) == \"==\") o=substr(o,1,length(o)-2) \"AA\"\n"
-            + "  else if (substr(o,length(o),1) == \"=\") o=substr(o,1,length(o)-1) \"A\"\n"
+            + awkPadFix("d")
+            + awkPadFix("o")
             + "  printf \"%sAAAA%sAAAA\", d, o > b64\n"
             + "  n++\n"
             + "}\n"

@@ -229,10 +229,18 @@ def trash_shell_helper(include_move: bool = True) -> str:
         r"    private static String deleteWorkerSh\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
+    # 第 291 轮：batchDecode 与勾选预扫描合并为 consumeDecodeAwkScript；canon/补位改写抽成共用帮助方法。
     batch_awk = re.search(
-        r"    private static String batchDecodeAwkScript\(\) \{\n.*?^    \}",
+        r"    private static String consumeDecodeAwkScript\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
+    awk_helpers = "\n".join(
+        re.search(pat, source, re.M | re.S).group()
+        for pat in (
+            r"    private static String awkCanonFunction\(\) \{\n.*?^    \}",
+            r"    private static String awkPadFix\(String v\) \{\n.*?^    \}",
+        )
+    )
     purge_out = re.search(
         r"    private static String purgeOutputAwkScript\(\) \{\n.*?^    \}",
         source, re.M | re.S,
@@ -278,7 +286,7 @@ def trash_shell_helper(include_move: bool = True) -> str:
     with tempfile.TemporaryDirectory(prefix="adgod-trash-java-") as tmp:
         java = Path(tmp) / "TrashShell.java"
         java.write_text(
-            "public class TrashShell {\nprivate static final String SD = \"/storage/emulated/0\";\n" + line_count + "\n" + display + "\n" + probe + "\n" + canon + "\n" + decode + "\n" + purge + "\n" + restore_worker + "\n" + delete_worker + "\n" + batch_awk + "\n" + purge_out + "\n" + restore_pass + "\n" + delete_pass
+            "public class TrashShell {\nprivate static final String SD = \"/storage/emulated/0\";\n" + line_count + "\n" + display + "\n" + probe + "\n" + canon + "\n" + decode + "\n" + purge + "\n" + restore_worker + "\n" + delete_worker + "\n" + batch_awk + "\n" + awk_helpers + "\n" + purge_out + "\n" + restore_pass + "\n" + delete_pass
             + "\n" + core + "\n" + move + "\n" + consume + "\n" + escape_fn + "\n" + q_fn + "\n" + method
             + "\npublic static void main(String[] args) {"
             + "System.out.print(trashShellFunctions()"

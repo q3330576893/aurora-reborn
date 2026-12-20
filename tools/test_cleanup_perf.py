@@ -4298,9 +4298,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         restore = self.export("trashrestore")
         for needle in (
             'function canon(s,',
-            'getline m < mf',
+            'sel=(($2 FS $3) in m)?1:0',
             'printf "%sAAAA%sAAAA", d, o > out',
-            'END { if (bad) exit 1; print n }',
+            'END { print n "|" bad; if (marksf == "" && bad) exit 1 }',
         ):
             self.assertIn(needle, restore)
 
@@ -5462,7 +5462,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         target.write_bytes(b"z")
         selected_del = self.export("delete", "apkclean", "/storage/emulated/0/Download/pkg0.apk")
         consume_mark = 'adgod_consume_index() {'
-        consume_body = 'adgod_fast_n=$(awk -F"$ADGOD_TAB" -v mf='
+        consume_body = 'adgod_pre_sum=$(awk -F"$ADGOD_TAB" -v marksf='
 
         for name, script in (("move", move), ("delete", selected_del)):
             self.assertIn("adgod_trash_move_locked", script, name)
@@ -5480,8 +5480,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         for name, script in (("trashrestore", restore), ("trashempty", empty)):
             self.assertIn(consume_mark, script, name)
         # 第 285 轮：消费函数按模式生成——restore 只带恢复快路径，delete/empty 只带删除与清理路径。
-        restore_body = 'adgod_fast_n=$(awk -F"$ADGOD_TAB" -v mf='
-        delete_body = 'adgod_fp_n=$(awk -F"$ADGOD_TAB" -v mf='
+        # 第 291 轮：恢复/清空共用的单次索引扫描 awk 通过 chunkv 区分分片(128)/单文件('')。
+        restore_body = '-v chunkv=128'
+        delete_body = "-v chunkv=''"
         self.assertIn(restore_body, restore)
         self.assertNotIn(delete_body, restore)
         self.assertNotIn('adgod_del_fast', restore)
@@ -6303,8 +6304,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("adgod_b64_pad2() {", mem)
         # 体积上限。
         self.assertLess(len(self.export("trashlist")), 22100)
-        self.assertLess(len(self.export("trashrestore")), 31000)
-        self.assertLess(len(self.export("trashempty")), 32100)
+        # 第 291 轮：合并预扫描多带 ~0.65KB（少一次全量索引 awk 扫描）。
+        self.assertLess(len(self.export("trashrestore")), 31400)
+        self.assertLess(len(self.export("trashempty")), 32500)
         self.assertLess(len(self.export("script", "memtrim")), 16700)
         self.write_cfg("config.md", "回收站=0\n")
         self.assertLess(len(self.export("script", "dex2")), 1800)
@@ -6496,7 +6498,7 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertIn("adgod_lock_index() {", script, name)
         # 恢复专用：保留恢复 worker 与二段 awk，不带删除 worker/purge/删除文案。
         self.assertIn('xargs -0 -n 512 "$adgod_self" -c', restore)
-        self.assertIn('adgod_fast_n=$(awk -F"$ADGOD_TAB" -v mf=', restore)
+        self.assertIn('adgod_pre_sum=$(awk -F"$ADGOD_TAB" -v marksf="$adgod_marks_file"', restore)
         self.assertIn("adgod_rp_marks", restore)
         self.assertIn("已恢复 $adgod_name", restore)
         self.assertNotIn("已永久删除", restore)
@@ -6506,7 +6508,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("adgod_dfile=$1", restore)
         # 清空/删除专用：保留删除 worker 与 purge 清理，不带恢复快路径/恢复分支。
         self.assertIn("adgod_dfile=$1", empty)
-        self.assertIn('adgod_fp_n=$(awk -F"$ADGOD_TAB" -v mf=', empty)
+        self.assertIn('adgod_pre_sum=$(awk -F"$ADGOD_TAB" -v marksf="$adgod_marks_file"', empty)
         self.assertIn("adgod_purge", empty)
         self.assertIn("xargs -0 -n 256 du -sb", empty)
         self.assertIn("已永久删除 $adgod_name", empty)
@@ -6651,8 +6653,8 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertIn(".work.$$.fb64.", s, name)
             for miss in (".work.$$.tb.in", ".work.$$.tl.d"):
                 self.assertNotIn(miss, s, f"{name}:{miss}")
-        self.assertLess(len(restore), 30800)
-        self.assertLess(len(empty), 31900)
+        self.assertLess(len(restore), 31400)
+        self.assertLess(len(empty), 32500)
         tl = self.export("trashlist")
         self.assertIn("adgod_line_count() {", tl)
         self.assertIn(".work.$$.tl.d", tl)
