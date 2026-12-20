@@ -226,6 +226,12 @@ public class QualityHarness {
       for (Thread t : th) { try { t.join(15000L); } catch (InterruptedException e) {} }
       System.out.print((ends[0] - t0) + "|" + (ends[1] - t0) + "|"
           + outs[0] + "," + outs[1] + "|" + RootShell.execBusy());
+    } else if ("rootlong".equals(args[0])) {
+      char[] padding = new char[512 * 1024];
+      java.util.Arrays.fill(padding, 'x');
+      String payload = "#" + new String(padding) + "\\nprintf payload-ok\\n";
+      RootShell.Result result = RootShell.exec(payload, 15000L);
+      System.out.print(result.exit + "|" + result.out.trim());
     } else if ("trigger".equals(args[0])) {
       System.out.print(AdgodScheduler.nextTrigger(args[1]));
     } else if ("script".equals(args[0])) {
@@ -712,10 +718,6 @@ class CodeQualityTest(unittest.TestCase):
         self.assertIn("adgod_disp()", helper)
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
-
 class SuArgLengthRegressionTest(unittest.TestCase):
     """v3.5.0 真机全任务 error=7: 脚本整段作 su -c 参数超长。死规矩回归。"""
 
@@ -732,3 +734,24 @@ class SuArgLengthRegressionTest(unittest.TestCase):
         for f in (REPO / "app/src").rglob("*"):
             if f.suffix in (".java", ".kt"):
                 self.assertNotIn('"-c"', f.read_text(), str(f))
+
+    def test_long_script_is_fed_to_su_over_stdin(self):
+        import os
+
+        bindir = Path(self.temp.name) / "long-su-bin"
+        bindir.mkdir()
+        su = bindir / "su"
+        su.write_text("#!/bin/sh\n[ $# -eq 0 ] || exit 7\nexec /bin/sh\n")
+        su.chmod(0o755)
+        env = os.environ.copy()
+        env["PATH"] = str(bindir) + ":" + env.get("PATH", "")
+        result = subprocess.run(
+            ["java", "-Dadgod.cfg.dir=" + str(self.cfg), "-cp", str(self.classes),
+             "com.adgod.app.QualityHarness", "rootlong"],
+            check=True, capture_output=True, text=True, env=env, timeout=20,
+        )
+        self.assertEqual(result.stdout, "0|payload-ok", result.stdout + result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
