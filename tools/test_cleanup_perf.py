@@ -1684,9 +1684,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("com.big.ext", out)
         self.assertNotIn("com.small.app", out)
         du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
-        # One merged find across both bases and one batched du, not per base/dir.
+        # Known cache roots are enumerated directly and measured in one du batch.
         self.assertEqual(len(du_calls), 1, du_calls)
-        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
+        self.assertEqual(len(self.find_calls(log)), 0, self.find_calls(log))
 
     def test_thumbclean_batched_image_cache_and_mindepth(self):
         (self.sd / ".thumbnails").mkdir()
@@ -2916,7 +2916,33 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn('xargs -n 256 stat -c %y -- < \\"$T/found\\"', corpse)
         cachetop = source.split("private static String cacheTopScan()", 1)[1].split("\n    }", 1)[0]
         self.assertNotIn("xargs -0 -n 256 sh -c", cachetop)
-        self.assertIn("xargs -0 -n 256 timeout 20 du -sk 2>/dev/null", cachetop)
+        self.assertNotIn("find /data/data", cachetop)
+        self.assertIn("for adgod_ct_base in", cachetop)
+        self.assertIn("adgod_timeout 20 du -sk", cachetop)
+
+    def test_round278_cachetop_enumerates_known_cache_roots_without_tree_find(self):
+        internal = self.data / "data" / "com.internal.app" / "cache"
+        external = self.sd / "Android" / "data" / "com.external.app" / "code_cache"
+        nested = self.sd / "Android" / "data" / "com.external.app" / "files" / "cache"
+        internal.mkdir(parents=True)
+        external.mkdir(parents=True)
+        nested.mkdir(parents=True)
+        (internal / "payload.bin").write_bytes(b"i" * (2 * 1024 * 1024))
+        (external / "payload.bin").write_bytes(b"e" * (3 * 1024 * 1024))
+        (nested / "payload.bin").write_bytes(b"n" * (4 * 1024 * 1024))
+
+        bindir, log = self.wrappers("find", "du")
+        result = self.run_script(self.export("script", "cachetop"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(str(internal), result.stdout)
+        self.assertIn(str(external), result.stdout)
+        self.assertNotIn(str(nested), result.stdout)
+        calls = log.read_text().splitlines()
+        self.assertEqual([line for line in calls if line.startswith("find ")], [])
+        du_calls = [line for line in calls if line.startswith("du ")]
+        self.assertEqual(len(du_calls), 1, du_calls)
+        self.assertIn(str(internal), du_calls[0])
+        self.assertIn(str(external), du_calls[0])
 
 
     def test_round201_whitelist_prepared_java_and_single_canonical_case_check(self):

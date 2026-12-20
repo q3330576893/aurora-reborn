@@ -2329,13 +2329,25 @@ public final class Cleaner {
     // ------------------------------------------------- 新增分析：缓存排行 / 应用占用 / 失效链接
 
     private static String cacheTopScan() {
-        return head("应用缓存排行")
-            + "echo '缓存占用 TOP30（点「处理」可勾选清理）：'; "
-            + "adgod_timeout 20 find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d \\( -name cache -o -name code_cache \\) -print0 2>/dev/null "
-            + "| xargs -0 -n 256 timeout 20 du -sk 2>/dev/null "
-            + "| sort -rn "
-            + "| awk -F'\\t' '$1 ~ /^[0-9]+$/ && $1+0 > 1024 {n++; if (n <= 30) printf \"%8.1f MB  %s\\n\", $1/1024, $2; if (n >= 30) exit}'; "
-            + "echo 'STAT=0|0'";
+        StringBuilder sb = new StringBuilder();
+        sb.append(head("应用缓存排行")).append(tmpInit()).append(deadlineInit(70));
+        sb.append("echo '缓存占用 TOP30（点「处理」可勾选清理）：'; ");
+        sb.append(": > \"$T/cache\"; set --; adgod_ct_stop=0; ");
+        sb.append("for adgod_ct_base in '/data/data' '").append(SD).append("/Android/data'; do ");
+        sb.append("[ -d \"$adgod_ct_base\" ] || continue; ");
+        sb.append("for adgod_ct_app in \"$adgod_ct_base\"/*; do ");
+        sb.append("[ -d \"$adgod_ct_app\" ] && [ ! -L \"$adgod_ct_app\" ] || continue; ");
+        sb.append("for adgod_ct_dir in \"$adgod_ct_app/cache\" \"$adgod_ct_app/code_cache\"; do ");
+        sb.append("[ -d \"$adgod_ct_dir\" ] && [ ! -L \"$adgod_ct_dir\" ] || continue; ");
+        sb.append("if adgod_deadline_hit; then adgod_ct_stop=1; break 3; fi; ");
+        sb.append("set -- \"$@\" \"$adgod_ct_dir\"; ");
+        sb.append("if [ \"$#\" -ge 32 ]; then adgod_timeout 20 du -sk \"$@\" 2>/dev/null >> \"$T/cache\"; set --; fi; ");
+        sb.append("done; done; done; ");
+        sb.append("if [ \"$adgod_ct_stop\" != 1 ] && [ \"$#\" -gt 0 ]; then adgod_timeout 20 du -sk \"$@\" 2>/dev/null >> \"$T/cache\"; fi; ");
+        sb.append("if [ \"$adgod_ct_stop\" = 1 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; ");
+        sb.append("sort -rn \"$T/cache\" | awk -F'\\t' '$1 ~ /^[0-9]+$/ && $1+0 > 1024 {n++; if (n <= 30) printf \"%8.1f MB  %s\\n\", $1/1024, $2; if (n >= 30) exit}'; ");
+        sb.append("echo 'STAT=0|0'; rm -rf \"$T\"");
+        return sb.toString();
     }
 
     private static String appTopScan() {

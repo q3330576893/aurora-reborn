@@ -7204,6 +7204,28 @@
 - `tools/bench_cleanup.py` 七项基准均通过；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
 
+## 第 278 轮（newsites round 211，2026-12-20）— 主题 A：缓存排行消除 Android/data 全树 find
+
+### 调研
+
+- 阅读本地 SD Maid SE（HEAD `48f4871`，GPL-3.0，仅阅读）缓存扫描实现：`InaccessibleCacheProvider` 按应用生成理论缓存路径，`DefaultCachesPrivateFilter`/`CodeCacheFilter` 按已知 cache/code_cache 目录名匹配，而不是从 `Android/data` 深度递归猜测缓存目录。
+- 对照现有 `cachetop`：报告路径仍用 `find /data/data /storage/emulated/0/Android/data -mindepth 2 -maxdepth 2`，即使结果深度受限也会枚举整个一级应用树；每批 `du` 之前也没有统一的任务级预算守卫。
+- 本轮只借鉴“显式缓存根集合 + 有界批量统计”结构，不复制上游代码；保留当前仅报告大于 1MB、TOP30、`du -sk` 输出口径。
+
+### 改动
+
+- `Cleaner.java`：`cacheTopScan` 改为逐个枚举 `/data/data/*/{cache,code_cache}` 与 `Android/data/*/{cache,code_cache}` 已知目录，32 个根一批直接调用一次 `adgod_timeout 20 du -sk`，不再对 `Android/data` 调用 `find`；加入 70 秒任务预算，超时输出已有部分结果并清理临时目录。
+- `tools/test_cleanup_perf.py`：更新旧的 `cachetop` 调用断言；新增 round278，构造内部/外部 direct cache 与 `files/cache` 非目标目录，验证只报告已知根、一次批量 `du`、零次 `find`，并保留 1MB 过滤行为。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 188、code quality 8、core logic 60、security 12、size/startup 3、battery 14、trash legacy 13、UI 98；glass render ALL PASS；module installer `--check` 通过；`bench_cleanup.py` 七项基准通过；`make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 279 轮候选：继续审计 `corpseScan`/`appTopScan` 的一级目录批量 `du` 是否仍会在任务预算后启动新批次，并评估将应用缓存根枚举抽成共享 shell helper 以减少重复逻辑。
+
 ### 后续
 
 - 第 276 轮候选：审计 `selectionFind`/缓存 top 分析等仍无有界扫描预算的引擎路径，优先处理整盘 find 超时与部分结果正确性。
