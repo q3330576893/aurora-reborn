@@ -8153,3 +8153,16 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - 其余 `tools/*.py` 串行全过。
 - `git diff --check` 通过。
+
+## 第 362 轮（2026-12-20）— 主题 E：hasUnsafePathComponents 段判定字符比较
+
+### 改动
+
+- `Cleaner.hasUnsafePathComponents`：`.` / `..` 段判定改为字符比较，避免 `startsWith` 调用开销。
+
+### 验证
+
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
