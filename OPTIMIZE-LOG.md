@@ -8220,3 +8220,17 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - 其余 `tools/*.py` 串行全过。
 - `git diff --check` 通过。
+
+## 第 367 轮（2026-12-20）— 主题 E：Android/data 缓存根与去重前缀判定字符比较
+
+### 改动
+
+- `Cleaner.isAndroidDataCacheRoot` 与 `Cleaner.trashNeedsDedupe`：前缀匹配改为显式字符循环，避免 `startsWith` 调用；去重判定语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。

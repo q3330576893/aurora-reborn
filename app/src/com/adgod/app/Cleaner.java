@@ -1236,7 +1236,10 @@ public final class Cleaner {
     /** 路径是否落在 Android/data 的专用 cache / files/cache 子树内。 */
     private static boolean isAndroidDataCacheRoot(String p) {
         int prefixLen = ANDROID_DATA_PREFIX.length();
-        if (p.length() <= prefixLen || !p.startsWith(ANDROID_DATA_PREFIX)) return false;
+        if (p.length() <= prefixLen) return false;
+        for (int i = 0; i < prefixLen; i++) {
+            if (p.charAt(i) != ANDROID_DATA_PREFIX.charAt(i)) return false;
+        }
         int relStart = prefixLen;
         if (p.length() < relStart + 7) return false;
         int slash = p.indexOf('/', relStart);
@@ -1278,8 +1281,21 @@ public final class Cleaner {
                 String b = items[j];
                 boolean bg = hasWc[j];
                 if (ag && bg) return true;
-                if (ag && b.startsWith(aprefix)) return true;
-                if (bg && a.startsWith(prefix[j])) return true;
+                if (ag) {
+                    boolean ok = true;
+                    for (int c = 0; c < aprefix.length(); c++) {
+                        if (b.length() <= c || b.charAt(c) != aprefix.charAt(c)) { ok = false; break; }
+                    }
+                    if (ok) return true;
+                }
+                if (bg) {
+                    String pfx = prefix[j];
+                    boolean ok = true;
+                    for (int c = 0; c < pfx.length(); c++) {
+                        if (a.length() <= c || a.charAt(c) != pfx.charAt(c)) { ok = false; break; }
+                    }
+                    if (ok) return true;
+                }
                 if (!ag && (pathUnderRoot(a, b) || pathUnderRoot(b, a))) return true;
             }
         }
