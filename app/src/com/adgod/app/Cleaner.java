@@ -1965,10 +1965,7 @@ public final class Cleaner {
         int blen = b.length();
         if (a.length() <= blen) return false;
         if (a.charAt(blen) != '/') return false;
-        for (int i = 0; i < blen; i++) {
-            if (a.charAt(i) != b.charAt(i)) return false;
-        }
-        return true;
+        return a.startsWith(b);
     }
 
     /** `/data/local/tmp/` 前缀判定，避免重复 startsWith 字符串扫描。 */
