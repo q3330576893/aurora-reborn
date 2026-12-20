@@ -1979,7 +1979,7 @@ public final class Cleaner {
             int xlen = x.length();
             if (plen < xlen) continue;
             if (xlen == plen) {
-                if (p.equals(x)) return true;
+                if (p == x || p.equals(x)) return true;
             } else {
                 String px = prefix[i];
                 if (p.startsWith(px)) return true;
