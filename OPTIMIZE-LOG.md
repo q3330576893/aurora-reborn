@@ -7832,3 +7832,24 @@
 ### 后续
 
 - 第 299 轮候选：`dupScan` 与 `scanListScript("dupscan")` 的 sha 校验 worker 体、分组 awk 头仍是两处几乎相同的 Java 字符串，可抽出一份 Java 源帮助方法避免漂移（纯 E 主题）；或轮换主题 B/D/F（玻璃、UI、启动/体积）。
+
+## 第 299 轮（2026-12-20）— 主题 E：dupscan 哈希校验段与候选分组调用收敛为单一 Java 源
+
+### 调研
+
+- 第 295/296 轮改 dupscan 时，报告版 `dupScan` 与勾选复验版 `scanListScript("dupscan")` 的哈希 worker 体（sha256sum 失败判定、长度 64 校验、字符集校验、printf 输出）与候选分组 awk 调用在 Java 源里各写了两份，只有第三列变量（`$f` / `$e`）与失败分支（清理退出 / `exit 1`）不同；两份 sha256sum 字面量一旦边界修正（如第 19x 轮的不可读文件判失败）就要同步改两处。
+- 成熟做法的经验：同一 shell 逻辑在多入口复用就只保留一份生成源（第 293 轮路径守卫同理），参数化差异部分而不是复制文本。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `dupHashEmitSh(String thirdVar)`：哈希读取失败且文件仍存在可读时 `exit 1`（让扫描失败而不是误报完整），长度/字符集非法跳过，输出 `"$h" "$sz" "$thirdVar"` 到 FD 6；两处调用分别传 `"$f"`（报告版）与 `"$e"`（勾选版，编码路径）。
+  - 新增 `dupCandidateGroupSh(String sizedFile, String failClause)`：包装 `dupCandidateAwk()` 的 awk 调用，写 `$T/cand` 与 4 个分片；报告版传 `{ rm -rf "$T"; exit 1; }`，勾选版传 `exit 1`，生成文本与旧版逐字一致（仅勾选版 printf 引号由单引号归一为双引号，语义等价）。
+  - 整理 `hashShards` 的 docstring 位置（原被新增方法隔开）。
+- 测试：`tools/test_core_logic.py` 新增 `test_round299_dupscan_hash_worker_and_candidate_group_single_source`：Java 源内 `sha256sum <` 只剩 1 处、`dupHashEmitSh(`/`dupCandidateGroupSh(` 各 3 处（1 定义 + 2 调用）、`dupCandidateAwk()` 2 处；两入口生成脚本都含完整校验段与对应第三列变量，失败分支文本正确。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 201、core_logic 66、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 300 轮候选：扫描生成脚本里“定义了但本任务从不引用”的前奏函数（第 277~285 轮做过一轮裁剪，可复查剩余）；或 `storageScan` TOP30 格式化/转义的每项 awk 进程；或轮换主题 B/D/G/F。

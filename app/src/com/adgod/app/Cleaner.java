@@ -487,6 +487,26 @@ public final class Cleaner {
     }
 
     /**
+     * 第 299 轮：dupscan 两条入口共用的哈希与输出段 —— 哈希读文件失败但文件仍存在且可读时
+     * exit 1（让扫描整体失败而不是误报完整），长度或字符集不合法则跳过该文件；
+     * 第三列输出调用方指定的变量（报告版 $f、勾选版 $e 编码）。
+     */
+    private static String dupHashEmitSh(String thirdVar) {
+        return "h=$(sha256sum < \"$f\" 2>/dev/null) || { [ -f \"$f\" ] && [ -r \"$f\" ] && exit 1; continue; }; "
+            + "h=${h%% *}; [ \"${#h}\" -eq 64 ] || continue; "
+            + "case \"$h\" in *[!a-f0-9]*) continue;; esac; "
+            + "printf \"%s\\t%s\\t%s\\n\" \"$h\" \"$sz\" \"" + thirdVar + "\" >&6 || exit 1; ";
+    }
+
+    /**
+     * 第 299 轮：dupscan 候选分组调用 —— 一次 awk 同时写 $T/cand 与 4 个分片；
+     * failClause 为失败分支（报告版整段失败清理，勾选版直接 exit 1）。
+     */
+    private static String dupCandidateGroupSh(String sizedFile, String failClause) {
+        return "awk -v d=\"$T\" -F'\\t' '" + dupCandidateAwk() + "' \"" + sizedFile + "\" > \"$T/cand\" || " + failClause + "; ";
+    }
+
+    /**
      * 同大小候选的至多 4 路并行 SHA-256。
      * 4 个后台 worker 各读自己的分片（candFile + ".$k"，由 dupCandidateAwk 一次切好）；
      * wait 逐个回收并检查退出码；随后第 296 轮起直接把 4 份 hashed 分片交给
@@ -2358,13 +2378,9 @@ public final class Cleaner {
             + collectSizes(findArgs, "$T/sized")
             + "if [ \"${adgod_expired:-0}\" = 1 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
             + "sort -n \"$T/sized\" > \"$T/sized.n\" || { " + onFail + "; }; "
-            + "awk -v d=\"$T\" -F'\\t' '" + dupCandidateAwk() + "' \"$T/sized.n\" > \"$T/cand\" || { " + onFail + "; }; "
+            + dupCandidateGroupSh("$T/sized.n", "{ " + onFail + "; }")
             + hashShards("$T/cand", "sz f",
-                "[ -f \"$f\" ] || continue; "
-                + "h=$(sha256sum < \"$f\" 2>/dev/null) || { [ -f \"$f\" ] && [ -r \"$f\" ] && exit 1; continue; }; "
-                + "h=${h%% *}; [ \"${#h}\" -eq 64 ] || continue; "
-                + "case \"$h\" in *[!a-f0-9]*) continue;; esac; "
-                + "printf \"%s\\t%s\\t%s\\n\" \"$h\" \"$sz\" \"$f\" >&6 || exit 1; ",
+                "[ -f \"$f\" ] || continue; " + dupHashEmitSh("$f"),
                 onFail)
             + "awk -F'\\t' '{if($1==ph){if(!shown){print \"组 \"substr(ph,1,12)\"… 首份保留: \"pf; shown=1} "
             + "n++; b+=$2; print \"  重复: \"$3\" (\"$2\" 字节)\"} "
@@ -3094,13 +3110,10 @@ public final class Cleaner {
                         + "printf '%s\\t%s\\n' \"$sz\" \"$e\" || exit 1; ")
                     + "} > \"$T/sized.raw\" || exit 1; "
                     + "sort -n \"$T/sized.raw\" > \"$T/sized\" || exit 1; "
-                    + "awk -v d=\"$T\" -F'\\t' '" + dupCandidateAwk() + "' \"$T/sized\" > \"$T/cand\" || exit 1; "
+                    + dupCandidateGroupSh("$T/sized", "exit 1")
                     + hashShards("$T/cand", "sz e",
                         "adgod_decode_item \"$e\" || exit 1; f=$ADGOD_DECODED; [ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
-                        + "h=$(sha256sum < \"$f\" 2>/dev/null) || { [ -f \"$f\" ] && [ -r \"$f\" ] && exit 1; continue; }; "
-                        + "h=${h%% *}; [ \"${#h}\" -eq 64 ] || continue; "
-                        + "case \"$h\" in *[!a-f0-9]*) continue;; esac; "
-                        + "printf '%s\\t%s\\t%s\\n' \"$h\" \"$sz\" \"$e\" >&6 || exit 1; ",
+                        + dupHashEmitSh("$e"),
                         "exit 1")
                     + "awk -F'\\t' '{if($1==ph){printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $2, $3} else {ph=$1}}' \"$T/hsorted\"; ";
         } else if ("logfiles".equals(id)) {

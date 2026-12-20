@@ -3081,6 +3081,23 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", result.stdout)
         self.assertIn("STAT=0|0", result.stdout)
 
+    def test_round299_dupscan_hash_worker_and_candidate_group_single_source(self):
+        # 第 299 轮：dupscan 报告版与勾选版共用 dupHashEmitSh / dupCandidateGroupSh，
+        # 哈希校验与候选分组只在 Java 源里存在一份；生成脚本文本与旧版等价。
+        src = CLEANER.read_text(encoding="utf-8")
+        self.assertEqual(src.count("sha256sum <"), 1, src.count("sha256sum <"))
+        self.assertEqual(src.count("dupHashEmitSh("), 3, src.count("dupHashEmitSh("))
+        self.assertEqual(src.count("dupCandidateGroupSh("), 3, src.count("dupCandidateGroupSh("))
+        self.assertEqual(src.count("dupCandidateAwk()"), 2, src.count("dupCandidateAwk()"))
+        report = self.java("script", "dupscan")
+        scan = self.java("scanlist", "dupscan")
+        for script, third in ((report, "$f"), (scan, "$e")):
+            self.assertIn("h=$(sha256sum < \"$f\" 2>/dev/null) || { [ -f \"$f\" ] && [ -r \"$f\" ] && exit 1; continue; }; ", script)
+            self.assertIn("h=${h%% *}; [ \"${#h}\" -eq 64 ] || continue; ", script)
+            self.assertIn("printf \"%s\\t%s\\t%s\\n\" \"$h\" \"$sz\" \"" + third + "\" >&6 || exit 1; ", script)
+        self.assertIn('"$T/sized.n" > "$T/cand" || { rm -rf "$T"; exit 1; }; ', report)
+        self.assertIn('"$T/sized" > "$T/cand" || exit 1; ', scan)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
