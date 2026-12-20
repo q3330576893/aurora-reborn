@@ -1719,7 +1719,7 @@ public final class Cleaner {
         StringBuilder sb = new StringBuilder();
         sb.append(head(label)).append(tmpInit()).append(deadlineInit(150)).append("moved=0; ");
         for (String raw : configLines(rules)) {
-            String line = raw.trim();
+            String line = trimSubstring(raw, 0, raw.length());
             if (line.length() == 0 || line.charAt(0) == '#') continue;
             String src, dst;
             int bar = line.indexOf('|');
