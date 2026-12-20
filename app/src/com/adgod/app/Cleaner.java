@@ -121,7 +121,7 @@ public final class Cleaner {
                 continue;
             }
             if (safeIds.contains(id)) continue;
-            String body = scriptBody(c, id, cfgCache, false, false);
+            String body = scriptBody(c, id, cfgCache, false, "trash1".equals(id));
             if (body != null) {
                 safeIds.add(id);
                 bodies.add(body);
@@ -152,7 +152,7 @@ public final class Cleaner {
     private static String preludeForBatch(boolean trash, boolean white, boolean rmdir, boolean mv,
                                           String consumer) {
         // 批量任务体统一 ADGOD_EST=0，不注入预估分支。
-        String p = prelude(trash, white, rmdir, mv, false, consumer, false);
+        String p = prelude(trash, white, rmdir, mv, false, consumer, white);
         if (!trash) return p;
         String probe = "adgod_lock_index || exit 1; adgod_unlock_index; ";
         return p.replace(probe,
@@ -712,7 +712,10 @@ public final class Cleaner {
         return (trash ? "" : lineCountSh() + displayShFunction())
             + "ADGOD_EST=${ADGOD_EST:-0}; ADGOD_TAG=${ADGOD_TAG:-}; " + trashInit
             + "ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; "
-            + (trash ? trashLibPrelude(moveLib) + "adgod_lock_index || exit 1; adgod_unlock_index; " : "")
+            + (trash
+                ? trashLibPrelude(moveLib) + (wlLib ? whiteLibPrelude() : "")
+                  + "adgod_lock_index || exit 1; adgod_unlock_index; "
+                : (wlLib ? whiteLibPrelude() + WL_LIB_TRAP_SH : ""))
             // adgod_unique_dest 只被删除/移动 worker 的非预估分支调用，预估脚本不需要定义。
             + (est ? "" : uniqueMvFunction())
             + findPrintfProbeFunction()
@@ -846,7 +849,7 @@ public final class Cleaner {
             + base64Probe() + "\n"
             + base64CanonFunction() + "\n"
             + base64DecodeFunction() + "\n"
-            + "adgod_cleanup_work() { rm -f \"$ADGOD_INDEX_DIR/.work.$$.in\" \"$ADGOD_INDEX_DIR/.work.$$.out\" \"$ADGOD_INDEX_DIR/.work.$$.dec\" \"$ADGOD_INDEX_DIR/.work.$$.dec.out\" \"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" \"$ADGOD_INDEX_DIR/.work.$$.tb.in\" \"$ADGOD_INDEX_DIR/.work.$$.tb.raw\" \"$ADGOD_INDEX_DIR/.work.$$.tb.mk\" \"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" \"$ADGOD_INDEX_DIR/.work.$$.purge.s\" \"$ADGOD_INDEX_DIR/.work.$$.purge.b\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.bin\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" \"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" \"$ADGOD_INDEX_DIR/.work.$$.tl.all\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" \"$ADGOD_INDEX_DIR/.work.$$.fout\" \"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.fnext\" \"$ADGOD_INDEX_DIR/.work.$$.fradd\" \"$ADGOD_INDEX_DIR/.work.$$.fmadd\" \"$ADGOD_INDEX_DIR/.work.$$.pout\" \"$ADGOD_INDEX_DIR/.work.$$.fb64\" \"$ADGOD_INDEX_DIR/.work.$$.fres\" \"$ADGOD_INDEX_DIR/.work.$$.fb64.\"* \"$ADGOD_INDEX_DIR/.work.$$.fres.\"* 2>/dev/null; [ -n \"${ADGOD_TRASH_WORKER:-}\" ] || rm -f \"$ADGOD_TRASH_LIB\" 2>/dev/null; }\n"
+            + "adgod_cleanup_work() { rm -f \"$ADGOD_INDEX_DIR/.work.$$.in\" \"$ADGOD_INDEX_DIR/.work.$$.out\" \"$ADGOD_INDEX_DIR/.work.$$.dec\" \"$ADGOD_INDEX_DIR/.work.$$.dec.out\" \"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" \"$ADGOD_INDEX_DIR/.work.$$.tb.in\" \"$ADGOD_INDEX_DIR/.work.$$.tb.raw\" \"$ADGOD_INDEX_DIR/.work.$$.tb.mk\" \"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" \"$ADGOD_INDEX_DIR/.work.$$.purge.s\" \"$ADGOD_INDEX_DIR/.work.$$.purge.b\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.bin\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" \"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" \"$ADGOD_INDEX_DIR/.work.$$.tl.all\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" \"$ADGOD_INDEX_DIR/.work.$$.fout\" \"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.fnext\" \"$ADGOD_INDEX_DIR/.work.$$.fradd\" \"$ADGOD_INDEX_DIR/.work.$$.fmadd\" \"$ADGOD_INDEX_DIR/.work.$$.pout\" \"$ADGOD_INDEX_DIR/.work.$$.fb64\" \"$ADGOD_INDEX_DIR/.work.$$.fres\" \"$ADGOD_INDEX_DIR/.work.$$.fb64.\"* \"$ADGOD_INDEX_DIR/.work.$$.fres.\"* 2>/dev/null; [ -n \"${ADGOD_TRASH_WORKER:-}\" ] || { rm -f \"$ADGOD_TRASH_LIB\" 2>/dev/null; if [ -n \"${ADGOD_WL_LIB:-}\" ]; then rm -f \"$ADGOD_WL_LIB\" 2>/dev/null; fi; }; }\n"
             + "trap 'adgod_cleanup_work' EXIT\n"
             + "adgod_b64_fill() { ADGOD_B64_RESULT=''; adgod_bin=\"$ADGOD_INDEX_DIR/.work.$$.in\"; adgod_bout=\"$ADGOD_INDEX_DIR/.work.$$.out\"; "
             + "if printf '%s' \"$1\" > \"$adgod_bin\" 2>/dev/null; then "
@@ -1443,11 +1446,24 @@ public final class Cleaner {
         return wlLib ? ". \"$ADGOD_WL_LIB\" 2>/dev/null || exit 1; " : skipCaseFn(white);
     }
 
-    /** 把白名单/跳过守卫函数写入 $T/wl.lib（单项 trash1 脚本执行/预估均在 tmpInit 后调用）。 */
-    private static String whiteLibWrite() {
-        return "ADGOD_WL_LIB=\"$T/wl.lib\"; rm -f \"$ADGOD_WL_LIB\" 2>/dev/null; "
-            + "printf '%s\\n' " + q(skipCaseFn(true)) + " > \"$ADGOD_WL_LIB\" 2>/dev/null "
-            + "|| { echo '白名单函数库写入失败' >&2; exit 1; }; export ADGOD_WL_LIB; ";
+    /** 非回收站白名单脚本的 EXIT 清理：删除白名单函数库临时文件（回收站脚本由 adgod_cleanup_work 清理）。 */
+    private static final String WL_LIB_TRAP_SH =
+            "trap 'if [ -n \"${ADGOD_WL_LIB:-}\" ]; then rm -f \"$ADGOD_WL_LIB\" 2>/dev/null; fi' EXIT; ";
+
+    /**
+     * 第 287/288 轮：白名单脚本（单项/批量 trash1）在前奏把跳过守卫写入私有临时文件并导出
+     * ADGOD_WL_LIB，各 worker 只 source 一次；回收站脚本由 adgod_cleanup_work 清理，
+     * 其余脚本用 EXIT trap 清理。
+     */
+    private static String whiteLibPrelude() {
+        return "adgod_wl_src=" + q(skipCaseFn(true)) + "; "
+            + "ADGOD_WL_LIB=/data/local/tmp/.adgod-wl.$$; "
+            + "rm -f \"$ADGOD_WL_LIB\" 2>/dev/null; "
+            + "if ! { printf '%s\\n' \"$adgod_wl_src\" > \"$ADGOD_WL_LIB\"; } 2>/dev/null; then "
+            + "ADGOD_WL_LIB=/tmp/.adgod-wl.$$; rm -f \"$ADGOD_WL_LIB\" 2>/dev/null; "
+            + "printf '%s\\n' \"$adgod_wl_src\" > \"$ADGOD_WL_LIB\" 2>/dev/null; fi; "
+            + "unset adgod_wl_src; export ADGOD_WL_LIB; "
+            + "[ -r \"$ADGOD_WL_LIB\" ] || { echo '白名单函数库写入失败' >&2; exit 1; }; ";
     }
 
     /** rmdir_list worker 的跳过/白名单函数（与 skipCaseFn 同理，避免 execute 两分支各一份）。 */
@@ -1591,8 +1607,7 @@ public final class Cleaner {
         boolean needsDedupe = trashNeedsDedupe(junk);
 
         StringBuilder sb = new StringBuilder();
-        sb.append(head("规则垃圾清理")).append(tmpInit()).append(deadlineInit(70))
-          .append(wlLib ? whiteLibWrite() : "").append("d2=0; ");
+        sb.append(head("规则垃圾清理")).append(tmpInit()).append(deadlineInit(70)).append("d2=0; ");
         if (white.isEmpty()) {
             sb.append("ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; ");
         } else {

@@ -7563,3 +7563,32 @@
 ### 后续
 
 - 第 288 轮候选：批量共享前奏含 trash1 时仍内嵌完整白名单守卫（batch(trash1,empty) 24.9KB），可在批次开头统一写一次 wl.lib（不依赖各任务 `$T`，用 /data/local/tmp 临时文件 + trap 清理）供批次内所有 worker source；`trashCoreFunctions`（15.6KB）里 `adgod_read_var`/`adgod_b64_dec` 等慢速解码可按入口裁剪；或转向玻璃 GPU 渲染/定时后台/UI 动效轮换（Cleaner 已连续第 280~287 轮）。
+
+## 第 288 轮（2026-12-20）— 主题 Cleaner：白名单跳过库前奏统一写入（批量含 trash1 每份再省约 3.4KB）
+
+### 调研
+
+- 第 287 轮把单项 trash1 的白名单跳过守卫写入 `$T/wl.lib`，但批量共享前奏（`preludeForBatch`）仍传 `wlLib=false`，含 trash1 的批量脚本（一键批量清理常见组合）仍内嵌一份完整白名单守卫（约 4.4KB）；且 `$T` 由各任务体创建/删除，批量共享前奏在任务子 shell 之外的时刻才能写入，不能沿用 `$T` 路径。
+- 回收站脚本已有 `trashLibPrelude()`（写 `/data/local/tmp/.adgod-tl.$$` + /tmp 回退，失败 fail-closed）与 `adgod_cleanup_work` EXIT trap 清理；非回收站脚本无清理 trap（`scanListScript` 等独立脚本除外）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `whiteLibPrelude()`（替换第 287 轮的 `whiteLibWrite()`）：在前奏把 `skipCaseFn(true)` 写入 `/data/local/tmp/.adgod-wl.$$`（`rm -f` 后写字面量，失败回退 `/tmp/.adgod-wl.$$`，仍失败 fail-closed 退出），`export ADGOD_WL_LIB`。
+  - `preludeCore` 在 `wlLib` 时输出 `whiteLibPrelude()`：回收站脚本放在 `trashLibPrelude()` 之后（EXIT trap 已由库安装）；非回收站脚本附带 `WL_LIB_TRAP_SH`（`trap ... EXIT` 清理库文件，子 shell 不继承 trap）。
+  - `adgod_cleanup_work` 在非 worker 时一并 `rm -f "$ADGOD_WL_LIB"`（回收站脚本清理通道）。
+  - `preludeForBatch` 传入 `wlLib=white`（批量含 trash1 时前奏写一次库）；`batchScriptFor` 对 trash1 任务体传 `wlLib=true`（目录爬升 worker 用库）；`trashScript` 不再在 `$T` 写库。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round288_batch_white_skip_lib_shared`：两种回收站配置下 batch(trash1,empty,scan) 只写 1 次 `ADGOD_WL_LIB=/data/local/tmp/.adgod-wl.$$`、1 份 `adgod_skipf() { `、≥2 处 worker source；不含 trash1 的批次不写；体积上限（batch(trash1,empty) 回收站0<21.8K、回收站1<42.5K，batch(trash1,scan,empty) 回收站0<24.8K）；动态验证两种配置下 batch(trash1,empty) 白名单保护生效、清理完成且 `.adgod-wl.*`/`.adgod-tl.*`/`.adgod.*` 无残留（回收站=1 时索引有记录）。
+  - 适配旧断言：`test_round287_white_skip_lib_shared_via_temp_file`（库路径改为 `/data/local/tmp/.adgod-wl.$$`，批量断言改为写库；体积阈值更新）、`test_round286`（empty 回收站1 上限 30200→30300，库文本略增 70B）、`test_core_logic.py::test_round196`（批量 scriptBody 末参改为 `"trash1".equals(id)`）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 198、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 287 轮→本轮）：batch(trash1,empty) 回收站=0 24,899→21,522（-3,377）、回收站=1 42,088（首次统一）；batch(trash1,scan,empty) 回收站=0 24,215；单项 trash1 回收站=1 32,303→32,621（+318，库写入回退逻辑）、回收站=0 11,793→12,118、estimate 10,022→10,347；非白名单任务仅 trash=1 脚本 +76B（cleanup_work 增加清理）。
+- 145 份导出脚本（trashlist/trashrestore/trashempty + 两种回收站配置 × 34 任务 × script/estimate + 6 组 batch）经 `sh -n` 全部通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 289 轮候选：`trashCoreFunctions`（15.6KB）里 `adgod_read_var`/`adgod_b64_dec` 等慢速解码可按入口裁剪；`adgod_rmdir_list` estimate 分支仍单份内嵌 RMDIR+whiteSkip（非白名单任务不受影响）；也可转向玻璃 GPU 渲染/定时后台/UI 动效/启动性能轮换换主题（Cleaner 已连续第 280~288 轮）。

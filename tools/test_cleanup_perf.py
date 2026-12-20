@@ -6270,13 +6270,62 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(zero.exists())
         self.assertFalse(lonely.exists())
 
+    def test_round288_batch_white_skip_lib_shared(self):
+        # 第 288 轮：含 trash1 的批量脚本在前奏写一次白名单跳过库（/data/local/tmp/.adgod-wl.$$），
+        # 批次内每个任务的 worker 与目录爬升共用；不含 trash1 的批次不写。
+        for trash in ("0", "1"):
+            self.write_cfg("config.md", f"回收站={trash}\n")
+            batch = self.export("batch", "trash1", "empty", "scan")
+            self.assertEqual(batch.count("ADGOD_WL_LIB=/data/local/tmp/.adgod-wl.$$;"), 1, trash)
+            self.assertEqual(batch.count("adgod_skipf() { "), 1, trash)
+            self.assertGreaterEqual(batch.count('. "$ADGOD_WL_LIB" 2>/dev/null || exit 1; '), 2, trash)
+            self.assertIn("adgod_skipf || adgod_protected=0;", batch)
+            plain = self.export("batch", "scan", "empty")
+            self.assertNotIn("ADGOD_WL_LIB=/data/local/tmp", plain, trash)
+        # 体积：批量含 trash1 时白名单守卫只一份库（回收站=0：21.5KB，回收站=1：42.0KB）。
+        self.write_cfg("config.md", "回收站=0\n")
+        self.assertLess(len(self.export("batch", "trash1", "empty")), 21800)
+        self.assertLess(len(self.export("batch", "trash1", "scan", "empty")), 24800)
+        self.write_cfg("config.md", "回收站=1\n")
+        self.assertLess(len(self.export("batch", "trash1", "empty")), 42500)
+        # 动态：两种回收站配置下批量(trash1, empty) 的白名单保护生效且无临时库残留。
+        import shutil as _shutil
+        for trash in ("0", "1"):
+            self._wipe_batch_fixture()
+            self._batch_fixture()
+            keep_dir = self.sd / ".thumbnails" / "keep"
+            keep_dir.mkdir(parents=True)
+            keep = keep_dir / "stay.tmp"
+            keep.write_bytes(b"k")
+            bulk = self.sd / ".thumbnails" / "bulk"
+            bulk.mkdir(parents=True)
+            gone = bulk / "move.tmp"
+            gone.write_bytes(b"m")
+            self.write_cfg("whitelist.md", "/storage/emulated/0/.thumbnails/keep\n")
+            self.write_cfg("config.md", f"回收站={trash}\n")
+            r = self.run_script(self.export("batch", "trash1", "empty"))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(keep.exists(), trash)
+            self.assertFalse(gone.exists(), trash)
+            self.assertFalse((self.sd / "Download" / ".tmp" / "p0.tmp").exists(), trash)
+            self.assertIn("全部完成", r.stdout, trash)
+            # 白名单库与回收站库（含 $T）均随脚本退出清理。
+            self.assertEqual(list(self.restricted.glob(".adgod-wl.*")), [], trash)
+            self.assertEqual(list(self.restricted.glob(".adgod-tl.*")), [], trash)
+            self.assertEqual(list(self.restricted.glob(".adgod.*")), [], trash)
+            if trash == "1":
+                records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                           if l.startswith("ADGOD_TRASH_V2\t")]
+                self.assertGreater(len(records), 0, records)
+
     def test_round287_white_skip_lib_shared_via_temp_file(self):
-        # 第 287 轮：单项 trash1 脚本把白名单跳过函数写入 $T/wl.lib（ADGOD_WL_LIB 导出），
-        # rm_list / 目录爬升 / rmdir 预估 worker 只 source 一次，不再各自内嵌守卫。
+        # 第 287/288 轮：白名单脚本（单项/批量 trash1）在前奏把跳过守卫写入私有临时文件
+        # /data/local/tmp/.adgod-wl.$$（导出 ADGOD_WL_LIB），rm_list / 目录爬升 / rmdir 预估
+        # worker 只 source 一次，不再各自内嵌守卫。
         for trash in ("0", "1"):
             self.write_cfg("config.md", f"回收站={trash}\n")
             t1 = self.export("script", "trash1")
-            self.assertIn("ADGOD_WL_LIB=\"$T/wl.lib\"", t1)
+            self.assertIn("ADGOD_WL_LIB=/data/local/tmp/.adgod-wl.$$;", t1)
             self.assertIn("export ADGOD_WL_LIB;", t1)
             self.assertEqual(t1.count("adgod_skipf() { "), 1, trash)
             self.assertIn('. "$ADGOD_WL_LIB" 2>/dev/null || exit 1; ', t1)
@@ -6285,22 +6334,26 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertIn("adgod_skipf || adgod_protected=0;", t1)
             # 预估：rm_list + rmdir 预估 worker 都从库文件 source。
             est = self.export("estimate", "trash1")
-            self.assertIn("ADGOD_WL_LIB=\"$T/wl.lib\"", est)
+            self.assertIn("ADGOD_WL_LIB=/data/local/tmp/.adgod-wl.$$;", est)
             self.assertEqual(est.count("adgod_skipf() { "), 1, trash)
             self.assertGreaterEqual(est.count('. "$ADGOD_WL_LIB" 2>/dev/null || exit 1; '), 2, trash)
-            # 非 trash1 任务与批量共享前奏不写/不引用库文件（仍内嵌单份函数）。
+            # 非白名单任务不写/不引用白名单库文件（仍内嵌单份函数）。
             for task in ("scan", "empty", "memtrim"):
                 s = self.export("script", task)
-                self.assertNotIn("ADGOD_WL_LIB", s, f"{task}:{trash}")
+                self.assertNotIn("ADGOD_WL_LIB=/data/local/tmp", s, f"{task}:{trash}")
+            # 第 288 轮：含 trash1 的批量共享前奏同样写一次库文件，批次内 worker 共用。
             batch = self.export("batch", "trash1", "empty")
-            self.assertNotIn("ADGOD_WL_LIB", batch, trash)
+            self.assertIn("ADGOD_WL_LIB=/data/local/tmp/.adgod-wl.$$;", batch, trash)
             self.assertEqual(batch.count("adgod_skipf() { "), 1, trash)
+            wl_batch = self.export("batch", "scan", "memtrim", "logcat")
+            self.assertNotIn("ADGOD_WL_LIB=/data/local/tmp", wl_batch, trash)
         # 体积上限：白名单守卫不再重复内嵌（trash1 每份再省约 3.7KB）。
         self.write_cfg("config.md", "回收站=0\n")
-        self.assertLess(len(self.export("script", "trash1")), 12000)
-        self.assertLess(len(self.export("estimate", "trash1")), 10200)
+        self.assertLess(len(self.export("script", "trash1")), 12500)
+        self.assertLess(len(self.export("estimate", "trash1")), 10600)
+        self.assertLess(len(self.export("batch", "trash1", "empty")), 21800)
         self.write_cfg("config.md", "回收站=1\n")
-        self.assertLess(len(self.export("script", "trash1")), 32500)
+        self.assertLess(len(self.export("script", "trash1")), 32900)
         # 动态：白名单保护生效、受保护文件不动、其余清理，且 $T 随任务结束删除。
         self.write_cfg("config.md", "回收站=0\n")
         keep_dir = self.sd / ".thumbnails" / "keep"
@@ -6356,7 +6409,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.write_cfg("config.md", "回收站=1\n")
         self.assertLess(len(self.export("script", "trash1")), 36500)
         self.assertLess(len(self.export("script", "scan")), 27600)
-        self.assertLess(len(self.export("script", "empty")), 30200)
+        self.assertLess(len(self.export("script", "empty")), 30300)
         # 行为：白名单保护仍生效（adgod_skipf 返回 0 跳过白名单内文件，1 处理其余）。
         self.write_cfg("config.md", "回收站=0\n")
         keep_dir = self.sd / ".thumbnails" / "keep"

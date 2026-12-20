@@ -2513,7 +2513,7 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn("java.util.Map<String, String> cfgCache = new java.util.HashMap<String, String>();", batch)
         # 第 279 轮：任务体按 est 只生成可达分支，批量/预估调用带上 est 参数。
         # 第 287 轮：批量体不写白名单函数库（wlLib=false）；单项 trash1 才写。
-        self.assertIn("scriptBody(c, id, cfgCache, false, false)", batch)
+        self.assertIn("scriptBody(c, id, cfgCache, false, \"trash1\".equals(id))", batch)
         est = source.split("public static String estimateScript", 1)[1].split("\n    }", 1)[0]
         self.assertIn("scriptFor(c, id, true, cfgCache)", est)
         script_for = source.split("private static String scriptFor(Context c, String id, boolean estimate,", 1)[1].split("\n    }", 1)[0]
