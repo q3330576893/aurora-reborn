@@ -2532,12 +2532,7 @@ public final class Cleaner {
             char first = path.charAt(segStart);
             if (segLen == 1 && first == '.') return true;
             if (segLen == 2 && first == '.' && path.charAt(segStart + 1) == '.') return true;
-            if (segLen == 12 && first == '.' && path.charAt(segStart + 1) == 'a'
-                    && path.charAt(segStart + 2) == 'd' && path.charAt(segStart + 3) == 'g'
-                    && path.charAt(segStart + 4) == 'o' && path.charAt(segStart + 5) == 'd'
-                    && path.charAt(segStart + 6) == '-' && path.charAt(segStart + 7) == 't'
-                    && path.charAt(segStart + 8) == 'r' && path.charAt(segStart + 9) == 'a'
-                    && path.charAt(segStart + 10) == 's' && path.charAt(segStart + 11) == 'h') return true;
+            if (segLen == 12 && path.regionMatches(segStart, ".adgod-trash", 0, 12)) return true;
             segStart = i + 1;
         }
         return false;
