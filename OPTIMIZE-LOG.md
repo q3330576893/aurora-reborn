@@ -8031,3 +8031,33 @@
 ### 后续
 
 - 第 307 轮候选：主题 E —— `trashListPreAwkScript`/`consumeDecodeAwkScript` 的 V2 行校验+字段补位+emit 段 Java 源去重；或主题 A —— `videoScript` 每缓存目录一次 `date` 的预算检查；或 `dupscan` 逐候选 `sha256sum` 批量化评估；或轮换主题 B/D/G。
+
+## 第 307 轮（2026-12-20）— 主题 E：回收站 V2 索引行 awk 判定/补位/解码流前缀收成共用 Java 源（导出脚本逐字节不变）
+
+### 调研
+
+- 发现物：`trashListPreAwkScript`（回收站列表预扫描）与 `consumeDecodeAwkScript`（恢复/清空/勾选消费预扫描）两段 awk 里逐字重复的片段：
+  - 行结构判定 `NF != 3 || $1 != "ADGOD_TRASH_V2"`（源内 3 处）；
+  - 规范字段判定 `!canon(d) || !canon(o)`（源内 3 处）；
+  - `awkPadFix("d") + awkPadFix("o")` 成对调用（源内 2 处）；
+  - 解码流前缀写入 `printf "%sAAAA%sAAAA", d, o > <target>`（源内 3 处）。
+- 与第 299/302/303 轮一致的单一源原则：抽取 Java 帮助方法拼装片段，生成脚本文本保持逐字节不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `awkV2LineBadCond()`、`awkV2CanonBadCond()`、`awkPadFixPair()`、`awkV2EmitB64(String target)` 四个帮助方法（均在 `awkPadFix` 之后，带第 307 轮注释）。
+  - `trashListPreAwkScript()` 与 `consumeDecodeAwkScript()` 全部改用这四个方法拼装；源内三处判定/前缀文本各只剩定义里的 1 处。
+- 测试/工具：
+  - `tools/test_common.py::trash_shell_helper` 抽取方法清单加入四个新方法（测试用 TrashShell 需要编译它们）。
+  - `tools/test_core_logic.py` 新增 `test_round307_trash_v2_awk_fragments_single_source`（四个帮助方法定义+调用次数、源内判定/前缀各 1 处、trashlist/trashrestore 生成脚本里判定与 `%sAAAA%sAAAA` 前缀出现次数）。
+- 生成脚本：对 136 份导出（27 task × script/estimate/scanlist + 7 个可勾选任务的 delete/scanlist + trashlist/trashrestore/trashempty + batch，回收站=0/1）与第 306 轮逐字节对比，**0 处差异**（纯 Java 源去重，无行为/体积变化）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：core_logic 74、code_quality 8（含 SuArgLengthRegressionTest）、cleanup_perf 203、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 308 轮候选：主题 A —— `videoScript` 每缓存目录一次 `date` 的预算检查（30 目录）；或 `dupscan` 逐候选 `sha256sum` 批量化评估；或 `storageScan` 失败项逐条 awk 转义合并；或轮换主题 B（玻璃渲染）/ D（UI）/ F（体积启动）/ G（后台电池）。

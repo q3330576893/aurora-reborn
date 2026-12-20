@@ -3253,6 +3253,25 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn('adgod_db64="${adgod_de%??}=="', dl)
         self.write_cfg("config.md", "回收站=0\nSQLite额外优化=0\n")
 
+    def test_round307_trash_v2_awk_fragments_single_source(self):
+        # 第 307 轮（纯 Java 源去重，136 份导出脚本与第 306 轮逐字节一致）：
+        # 列表预扫描与消费预扫描共用 V2 行结构判定 / 规范字段判定 / d,o 成对补位 / 解码流前缀。
+        src = CLEANER.read_text(encoding="utf-8")
+        self.assertEqual(src.count("awkV2LineBadCond("), 4, src.count("awkV2LineBadCond("))
+        self.assertEqual(src.count("awkV2CanonBadCond("), 4, src.count("awkV2CanonBadCond("))
+        self.assertEqual(src.count("awkPadFixPair("), 3, src.count("awkPadFixPair("))
+        self.assertEqual(src.count("awkV2EmitB64("), 4, src.count("awkV2EmitB64("))
+        self.assertEqual(src.count('NF != 3 || $1 != \\"ADGOD_TRASH_V2\\"'), 1)
+        self.assertEqual(src.count("!canon(d) || !canon(o)"), 1)
+        self.assertEqual(src.count('printf \\"%sAAAA%sAAAA\\", d, o > '), 1)
+        trashlist = self.java("trashlist")
+        self.assertEqual(trashlist.count('NF != 3 || $1 != "ADGOD_TRASH_V2"'), 1)
+        self.assertEqual(trashlist.count('printf "%sAAAA%sAAAA", d, o > b64'), 1)
+        restore = self.java("trashrestore")
+        self.assertEqual(restore.count('NF != 3 || $1 != "ADGOD_TRASH_V2"'), 2)
+        self.assertEqual(restore.count('printf "%sAAAA%sAAAA", d, o > '), 2)
+        self.assertIn('if (!canon(d) || !canon(o)) { bad=1; exit 1 }', restore)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

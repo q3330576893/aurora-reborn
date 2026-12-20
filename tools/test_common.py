@@ -234,11 +234,16 @@ def trash_shell_helper(include_move: bool = True) -> str:
         r"    private static String consumeDecodeAwkScript\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
+    # 第 307 轮：V2 行结构/规范字段判定、d/o 成对补位与解码流前缀也抽成共用 Java 帮助方法。
     awk_helpers = "\n".join(
         re.search(pat, source, re.M | re.S).group()
         for pat in (
             r"    private static String awkCanonFunction\(\) \{\n.*?^    \}",
             r"    private static String awkPadFix\(String v\) \{\n.*?^    \}",
+            r"    private static String awkV2LineBadCond\(\) \{\n.*?^    \}",
+            r"    private static String awkV2CanonBadCond\(\) \{\n.*?^    \}",
+            r"    private static String awkPadFixPair\(\) \{\n.*?^    \}",
+            r"    private static String awkV2EmitB64\(String target\) \{\n.*?^    \}",
         )
     )
     purge_out = re.search(

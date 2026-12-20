@@ -3440,6 +3440,26 @@ public final class Cleaner {
     }
 
     /**
+     * 第 307 轮：回收站 V2 索引行在列表预扫描与消费预扫描 awk 里共用的判定/改写片段 ——
+     * 行结构判定、规范字段判定、d/o 成对补位与写解码流前缀，全部单一 Java 源。
+     */
+    private static String awkV2LineBadCond() {
+        return "NF != 3 || $1 != \"ADGOD_TRASH_V2\"";
+    }
+
+    private static String awkV2CanonBadCond() {
+        return "!canon(d) || !canon(o)";
+    }
+
+    private static String awkPadFixPair() {
+        return awkPadFix("d") + awkPadFix("o");
+    }
+
+    private static String awkV2EmitB64(String target) {
+        return "printf \"%sAAAA%sAAAA\", d, o > " + target;
+    }
+
+    /**
      * 第 291 轮：恢复/清空/勾选消费共用的单次索引扫描解码 awk。
      * 原流程（勾选路径）先用 marks awk 扫描索引生成每行 marks，再用 batchDecode awk 二次扫描
      * 同一索引写出解码流（两次全量读取）。现统一为一次扫描：ARGV[1] 为空模式占位 /dev/null
@@ -3453,20 +3473,19 @@ public final class Cleaner {
             + "{\n"
             + "  d=$2; o=$3\n"
             + "  if (marksf != \"\") {\n"
-            + "    if (NF != 3 || $1 != \"ADGOD_TRASH_V2\") { print 2 > marksf; bad=1; next }\n"
+            + "    if (" + awkV2LineBadCond() + ") { print 2 > marksf; bad=1; next }\n"
             + "    sel=(($2 FS $3) in m)?1:0\n"
             + "    print sel > marksf\n"
             + "    if (!sel) next\n"
-            + "    if (!canon(d) || !canon(o)) { bad=1; next }\n"
+            + "    if (" + awkV2CanonBadCond() + ") { bad=1; next }\n"
             + "  } else {\n"
-            + "    if (NF != 3 || $1 != \"ADGOD_TRASH_V2\") { bad=1; exit 1 }\n"
-            + "    if (!canon(d) || !canon(o)) { bad=1; exit 1 }\n"
+            + "    if (" + awkV2LineBadCond() + ") { bad=1; exit 1 }\n"
+            + "    if (" + awkV2CanonBadCond() + ") { bad=1; exit 1 }\n"
             + "  }\n"
-            + awkPadFix("d")
-            + awkPadFix("o")
+            + awkPadFixPair()
             + "  if (outok == \"1\") {\n"
-            + "    if (chunkv != \"\") { c=int(n/chunkv); if (c != lastc) { if (lastc >= 0) close(out \".\" lastc); lastc=c } ofile=out \".\" c; printf \"%sAAAA%sAAAA\", d, o > ofile }\n"
-            + "    else printf \"%sAAAA%sAAAA\", d, o > out\n"
+            + "    if (chunkv != \"\") { c=int(n/chunkv); if (c != lastc) { if (lastc >= 0) close(out \".\" lastc); lastc=c } ofile=out \".\" c; " + awkV2EmitB64("ofile") + " }\n"
+            + "    else " + awkV2EmitB64("out") + "\n"
             + "  }\n"
             + "  n++\n"
             + "}\n"
@@ -3585,13 +3604,12 @@ public final class Cleaner {
     private static String trashListPreAwkScript() {
         return awkCanonFunction()
             + "{\n"
-            + "  if (NF != 3 || $1 != \"ADGOD_TRASH_V2\") { bad=1; exit 1 }\n"
+            + "  if (" + awkV2LineBadCond() + ") { bad=1; exit 1 }\n"
             + "  d=$2; o=$3\n"
-            + "  if (!canon(d) || !canon(o)) { bad=1; exit 1 }\n"
+            + "  if (" + awkV2CanonBadCond() + ") { bad=1; exit 1 }\n"
             + "  printf \"%s\\t%s\\n\", d, o > all\n"
-            + awkPadFix("d")
-            + awkPadFix("o")
-            + "  printf \"%sAAAA%sAAAA\", d, o > b64\n"
+            + awkPadFixPair()
+            + "  " + awkV2EmitB64("b64") + "\n"
             + "  n++\n"
             + "}\n"
             + "END { if (bad) exit 1; print n }\n";
