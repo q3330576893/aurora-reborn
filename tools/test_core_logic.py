@@ -3200,6 +3200,25 @@ class CoreLogicTest(unittest.TestCase):
         # worker 体经 q() 单引号转义后内嵌在 sh -c 参数里。
         self.assertIn(snippet.replace("'", "'\\''"), corpse)
 
+    def test_round304_storage_path_encoding_single_batch(self):
+        # 第 304 轮：storageScan 已测量项目路径由逐条 base64 改为整批一次 `base64 -w 4`
+        #（按 3 字节补位写 $T/enc.in，纯 Shell 按组数还原 + 共用 pad 函数），
+        # 逐条 adgod_storage_enc 仅保留为 -w 不支持 / 非字节长度时的回退分支。
+        src = CLEANER.read_text(encoding="utf-8")
+        # 路径补位用 NUL 字节（零位天然规范），不再需要回收站的 pad 改写函数。
+        self.assertEqual(src.count("base64PadFunction()"), 3, src.count("base64PadFunction()"))
+        script = self.java("script", "storage")
+        self.assertEqual(script.count("base64 -w 4 < \"$T/enc.in\" > \"$T/enc.raw\""), 1)
+        self.assertIn("adgod_enc_batch=0; adgod_enc_groups=0", script)
+        self.assertIn("exec 8>> \"$T/enc.in\"", script)
+        self.assertIn("case \"$adgod_tpad\" in 1) adgod_tnul='\\000';; 2) adgod_tnul='\\000\\000';;", script)
+        self.assertIn('printf "%s$adgod_tnul" "$d" >&8', script)
+        self.assertIn('case "$adgod_rrem" in 1) adgod_rb="${adgod_rb%??}==";; 2) adgod_rb="${adgod_rb%?}=";; esac', script)
+        # 批量分支写入组数与余数，逐条回退分支仍保留。
+        self.assertIn('printf \'%s\\t%s\\t%s\\t%s\\n\' "$sz" "$adgod_trem" "$adgod_tg" "$adgod_tag"', script)
+        self.assertIn('adgod_storage_enc "$T/dpath" "$T/enc"', script)
+        self.assertIn("路径编码失败：扫描未完成", script)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

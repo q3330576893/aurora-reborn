@@ -7954,3 +7954,29 @@
 ### 后续
 
 - 第 304 轮候选：`trashConsumeCore` 慢速回退与快路径的 v2 选择判定；或 `trashListPreAwkScript` 与消费侧 canon 段去重；或轮换主题 A（清理引擎性能，如批量而非逐项 spawn）/ B（玻璃渲染）/ D（UI）/ F（体积启动）/ G（后台电池）。
+
+## 第 304 轮（2026-12-20）— 主题 A：storageScan 已测量项目路径由逐条 base64 改为整批一次 `base64 -w 4`
+
+### 调研
+
+- 第 301 轮把 TOP30 排名的逐条 awk 合并为一次 awk 后，storageScan 主循环里仍剩下的每项外进程是：`timeout du -sb`（测量必需，保留）、`adgod_storage_enc`（每项一次 `base64 -w 0`，另写 `$T/dpath`/`$T/enc` 两个临时文件再读回）。
+- 路径编码可以整批做：成熟做法（本仓库回收站批量移动 `trashMoveBatchBody`、勾选 worker 的 `adgod_enc_on` 流）就是「每条路径补位到 3 字节对齐 → 一次 `base64` → 按组数切回」。本轮复用同一思路做 storageScan，并把补位改成 NUL 字节：零位使末组高 6 位天然是规范值，还原只需按余数把末 2/1 字符换成 `==` / `=`，不再需要引入回收站的 pad 改写函数表。
+- 保留能力门：`ADGOD_B64W=1` 与 `${#adgod_bl}=3`（字节长度口径）才走批量，否则维持原逐条 `adgod_storage_enc`（含无 `-w` 设备的 `tr` 回退）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`（`storageScan`）：
+  - 主循环前打开 `$T/enc.in`（fd 8），供整批补位路径流；`adgod_enc_batch=1` 时才启用。
+  - 主循环成功分支：批量模式下按路径字节长度算 `rem/pad/groups`，写 `sz\trem\tgroups\ttag` 到 `$T/sizes`（fd 6）并把路径补 NUL 字节写 fd 8；逐条回退分支保持原样。
+  - 循环后新增整批还原段：一次 `base64 -w 4 < $T/enc.in > $T/enc.raw`，`wc -l` 校验总组数，纯 Shell 按行组数读回 4 字符组拼接、按余数改回规范 `==`/`=`，写出 `sz\tb64\ttag` 并 `mv` 回 `$T/sizes`（后续 sort/TOP30/decode/rank 完全不变）。组数不对齐即报「路径编码失败：扫描未完成」，不输出可能错位的排名。
+  - 回退分支保留 `adgod_storage_enc "$T/dpath" "$T/enc"`（无 `-w` 或非字节口径）。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round304_storage_paths_encoded_in_single_batch_base64`（5 项含换行/制表符/130 字符长路径：`base64 -w 4` 恰好 1 次、`base64 -w 0` 仅探测 1 次、无 `tr`、排名内容逐项还原） ；`test_storage_scan_encodes_paths_from_file_without_subshell` 收紧为 `-w 0` 1 次 + `-w 4` 1 次。
+  - `tools/test_core_logic.py` 新增 `test_round304_storage_path_encoding_single_batch`（批量门、补位/还原文本、回退分支仍在）。
+- 外进程：已测量项目路径编码由 N 次 `base64` + 2N 次临时文件写读降为 1 次 `base64 -w 4` + 1 次 `wc -l`；storage 脚本 8305 → 10298 字节（多出批量门/还原段，保留逐条回退）。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 202、core_logic 72、code_quality 8（含 SuArgLengthRegressionTest）、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 305 轮候选：主题 A/E —— `trashListPreAwkScript` 与消费侧 `consumeDecodeAwkScript` 的 canon/pad 段去重；或 `videoScript` 每缓存目录一次 `date` 预算检查（30 个目录）评估按批；或 `dupscan` 逐候选 `sha256sum` 的批量化可行性；或轮换主题 B（玻璃渲染）/ D（UI）/ F（体积启动）/ G（后台电池）。

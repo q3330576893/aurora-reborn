@@ -1084,10 +1084,51 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(ranked), 2, result.stdout)
         self.assertTrue(any("A\\nB\\tC" in l for l in ranked), ranked)
         calls = log.read_text().splitlines()
+        # 第 304 轮：探测一次 `base64 -w 0`，所有已测量项合并为一次 `base64 -w 4` 整批编码。
         enc = [l for l in calls if l == "base64 -w 0"]
-        self.assertEqual(len(enc), 3, calls)  # probe + one encode per measured item
+        self.assertEqual(len(enc), 1, calls)
+        batch = [l for l in calls if l == "base64 -w 4"]
+        self.assertEqual(len(batch), 1, calls)
         dec = [l for l in calls if l == "base64 -d"]
         self.assertEqual(len(dec), 0, calls)  # round 172: pure-shell path decode, zero forks
+        self.assertFalse([l for l in calls if l.startswith("tr ")], calls)
+
+    def test_round304_storage_paths_encoded_in_single_batch_base64(self):
+        # 第 304 轮：storageScan 的路径 Base64 由每条一次 base64 改为整批一次 `base64 -w 4`
+        #（路径按 3 字节补位写 $T/enc.in，纯 Shell 按组数还原 + 共用规范补位），
+        # 编码调用数与项目数无关；空行/制表符/长路径仍能无损还原到 TOP30。
+        dirs = []
+        for name, size in (("Alpha", 10), ("Beta", 30), ("Gamma", 20), ("Del\nTa\tb", 40)):
+            d = self.sd / name
+            d.mkdir()
+            (d / "f.bin").write_bytes(b"x" * size)
+            dirs.append(d)
+        long_dir = self.sd / ("L" * 130)
+        long_dir.mkdir()
+        (long_dir / "f.bin").write_bytes(b"y" * 15)
+        dirs.append(long_dir)
+        bindir, log = self.wrappers("base64", "tr")
+        script = self.export("script", "storage")
+        self.assertIn("adgod_enc_batch=1", script)
+        self.assertIn('base64 -w 4 < "$T/enc.in" > "$T/enc.raw"', script)
+        # NUL 补位写入 + 末组按余数改回规范 `==` / `=`（等价逐条编码结果）。
+        self.assertIn("adgod_tnul='\\000\\000'", script)
+        self.assertIn('case "$adgod_rrem" in 1) adgod_rb="${adgod_rb%??}==";; 2) adgod_rb="${adgod_rb%?}=";; esac', script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ranked = [l for l in result.stdout.splitlines() if " MB " in l]
+        self.assertEqual(len(ranked), 5, result.stdout)
+        self.assertTrue(any("Del\\nTa\\tb" in l for l in ranked), ranked)
+        self.assertTrue(any("L" * 130 in l for l in ranked), ranked)
+        with_names = "\n".join(ranked)
+        for d in dirs:
+            shown = str(d).replace("\n", "\\n").replace("\t", "\\t")
+            self.assertIn(shown, with_names)
+        calls = log.read_text().splitlines()
+        batch = [l for l in calls if l == "base64 -w 4"]
+        self.assertEqual(len(batch), 1, calls)  # 五项仍是单次整批编码
+        probe = [l for l in calls if l == "base64 -w 0"]
+        self.assertEqual(len(probe), 1, calls)
         self.assertFalse([l for l in calls if l.startswith("tr ")], calls)
 
     # ------------------------------------------------ round 96 cachetop batched du selection

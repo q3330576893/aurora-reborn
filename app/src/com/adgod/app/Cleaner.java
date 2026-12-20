@@ -2569,6 +2569,12 @@ public final class Cleaner {
             + "done\n"
             + ": > \"$T/sizes\" && : > \"$T/fail\" || { echo '分析临时记录创建失败'; exit 1; }\n"
             + "exec 6>> \"$T/sizes\"; exec 7>> \"$T/fail\"\n"
+            // 第 304 轮：已测量项目的路径编码由每条一次 base64 改为整批一次 `base64 -w 4`。
+            // 路径按 3 字节对齐补 NUL（零位保证末组高 6 位已是规范值），整批编码后按每行记下的
+            // 组数/余数还原：余 1 去掉末 2 字符补 `==`，余 2 去掉末 1 字符补 `=`（等价逐条编码）。
+            // 不支持 -w 或多字节长度非字节口径时仍走 adgod_storage_enc 逐条回退。
+            + "adgod_enc_batch=0; adgod_enc_groups=0; adgod_bl='中'\n"
+            + "if [ \"${#adgod_bl}\" = 3 ] && [ \"${ADGOD_B64W:-0}\" = 1 ] && : > \"$T/enc.in\" 2>/dev/null && exec 8>> \"$T/enc.in\"; then adgod_enc_batch=1; fi\n"
             + "adgod_total=0; adgod_done=0; adgod_failed=0; adgod_sum_bytes=0\n"
             + "for d in \"$adgod_storage_root\"/* \"$adgod_storage_root\"/.[!.]* \"$adgod_storage_root\"/..?*; do\n"
             + "    [ -e \"$d\" ] || [ -L \"$d\" ] || continue\n"
@@ -2598,7 +2604,13 @@ public final class Cleaner {
             + "                    \"$adgod_storage_root\"/Download|\"$adgod_storage_root\"/Documents) adgod_tag='下载/文档（按标准目录位置）';;\n"
             + "                esac\n"
             + "                [ ! -L \"$d\" ] || adgod_tag='符号链接自身（未跟随目标）'\n"
-            + "                if printf '%s' \"$d\" > \"$T/dpath\" && adgod_storage_enc \"$T/dpath\" \"$T/enc\"; then\n"
+            + "                if [ \"$adgod_enc_batch\" = 1 ]; then\n"
+            + "                    adgod_tbl=${#d}; adgod_trem=$((adgod_tbl % 3)); adgod_tpad=$(( (3 - adgod_trem) % 3 )); adgod_tg=$(((adgod_tbl + adgod_tpad) / 3))\n"
+            + "                    case \"$adgod_tpad\" in 1) adgod_tnul='\\000';; 2) adgod_tnul='\\000\\000';; *) adgod_tnul='';; esac\n"
+            + "                    if ! printf \"%s$adgod_tnul\" \"$d\" >&8 2>/dev/null; then adgod_reason='分析临时记录写入失败';\n"
+            + "                    elif ! printf '%s\\t%s\\t%s\\t%s\\n' \"$sz\" \"$adgod_trem\" \"$adgod_tg\" \"$adgod_tag\" >&6; then echo '未完成路径记录写入失败：扫描未完成'; echo 'STAT=0|0'; exit 1;\n"
+            + "                    else adgod_done=$((adgod_done+1)); adgod_sum_bytes=$((adgod_sum_bytes+sz)); adgod_enc_groups=$((adgod_enc_groups+adgod_tg)); fi\n"
+            + "                elif printf '%s' \"$d\" > \"$T/dpath\" && adgod_storage_enc \"$T/dpath\" \"$T/enc\"; then\n"
             + "                    if printf '%s\\t%s\\t%s\\n' \"$sz\" \"$ADGOD_STORAGE_ENC\" \"$adgod_tag\" >&6; then\n"
             + "                        adgod_done=$((adgod_done+1))\n"
             + "                        adgod_sum_bytes=$((adgod_sum_bytes+sz))\n"
@@ -2616,6 +2628,21 @@ public final class Cleaner {
             + "    fi\n"
             + "done\n"
             + "exec 6>&- 7>&-\n"
+            // 第 304 轮：整批编码后按每行记下的组数/余数还原规范 Base64（纯 Shell，无 fork），
+            // 组数不全对齐即按扫描未完成报错（不输出可能错位的排名）。
+            + "if [ \"$adgod_enc_batch\" = 1 ]; then\n"
+            + "    exec 8>&-; adgod_jok=0\n"
+            + "    if base64 -w 4 < \"$T/enc.in\" > \"$T/enc.raw\" 2>/dev/null; then adgod_eline=$(wc -l < \"$T/enc.raw\" 2>/dev/null); case \"$adgod_eline\" in ''|*[!0-9]*) adgod_eline=0;; esac; [ \"$adgod_eline\" = \"$adgod_enc_groups\" ] && adgod_jok=1; fi\n"
+            + "    if [ \"$adgod_jok\" = 1 ]; then exec 5< \"$T/enc.raw\";\n"
+            + "        { while IFS=\"$ADGOD_TAB\" read -r adgod_rsz adgod_rrem adgod_rg adgod_rtag || [ -n \"$adgod_rsz\" ]; do\n"
+            + "            adgod_rb=''; adgod_rk=$adgod_rg\n"
+            + "            while [ \"$adgod_rk\" -gt 0 ]; do IFS= read -r adgod_rg4 <&5 || { adgod_jok=0; break 2; }; adgod_rb=\"$adgod_rb$adgod_rg4\"; adgod_rk=$((adgod_rk-1)); done\n"
+            + "            case \"$adgod_rrem\" in 1) adgod_rb=\"${adgod_rb%??}==\";; 2) adgod_rb=\"${adgod_rb%?}=\";; esac\n"
+            + "            printf '%s\\t%s\\t%s\\n' \"$adgod_rsz\" \"$adgod_rb\" \"$adgod_rtag\"\n"
+            + "        done < \"$T/sizes\"; } > \"$T/sizes.joined\" 2>/dev/null\n"
+            + "        exec 5<&-; fi\n"
+            + "    if [ \"$adgod_jok\" = 1 ] && mv -f \"$T/sizes.joined\" \"$T/sizes\" 2>/dev/null; then :; else echo '路径编码失败：扫描未完成'; echo 'STAT=0|0'; exit 1; fi\n"
+            + "fi\n"
             + "printf '== 已测量项目 TOP30（相对最大项条形，非全盘占比）==\\n'\n"
             + "sort -rn \"$T/sizes\" > \"$T/sorted\" && head -n 30 \"$T/sorted\" > \"$T/top\" || { echo '排名生成失败：扫描未完成'; exit 1; }\n"
             // 第 301 轮：逐项解码仍走纯 Shell（无 fork），结果写 $T/p.<行号>（带 '.' 标记，
