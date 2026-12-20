@@ -1773,14 +1773,20 @@ public final class Cleaner {
         return c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\u000B';
     }
 
+    private static final boolean[] DEX_PATTERN_CHARS = new boolean[128];
+    static {
+        for (char c = 'A'; c <= 'Z'; c++) DEX_PATTERN_CHARS[c] = true;
+        for (char c = 'a'; c <= 'z'; c++) DEX_PATTERN_CHARS[c] = true;
+        for (char c = '0'; c <= '9'; c++) DEX_PATTERN_CHARS[c] = true;
+        for (char c : new char[]{'.', '_', '*', '?', ',', '-'}) DEX_PATTERN_CHARS[c] = true;
+    }
+
     private static boolean isDexPattern(String s) {
         if (s == null || s.length() == 0) return false;
-        for (int i = 0; i < s.length(); i++) {
+        int len = s.length();
+        for (int i = 0; i < len; i++) {
             char c = s.charAt(i);
-            boolean ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
-                    || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '*'
-                    || c == '?' || c == ',' || c == '-';
-            if (!ok) return false;
+            if (c >= 128 || !DEX_PATTERN_CHARS[c]) return false;
         }
         return true;
     }
