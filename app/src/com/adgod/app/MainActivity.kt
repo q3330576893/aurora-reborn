@@ -417,7 +417,7 @@ class AppState(private val activity: ComponentActivity) {
                 activity.runOnUiThread {
                     if (generation == logGeneration) logLines = recent
                 }
-                log("adgod 3.5.0 就绪 · 28 项任务 · 全部本地执行")
+                log("adgod 3.5.1 就绪 · 28 项任务 · 全部本地执行")
             } catch (_: Throwable) {
             }
         }, "adgod-startup-log").apply { isDaemon = true }.start()

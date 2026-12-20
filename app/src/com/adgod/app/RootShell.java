@@ -10,11 +10,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * root 命令执行器：一次性 su -c，不常驻 shell、不起 daemon、不联网。
+ * root 命令执行器：一次性 su + stdin 管道喂脚本，不常驻 shell、不起 daemon、不联网。
  *
  * 本轮加固要点：
- *  1) 参数一律用 String[] 传递（new String[]{su, "-c", cmd} / {"/system/bin/sh","-c",cmd}），
- *     绝不 Runtime.exec(String) 拼整串 —— 空格、单双引号、换行、中文都不会被再解析一次。
+ *  1) 脚本绝不作 argv 参数（su -c 整段脚本在真机报 error=7 Argument list too long，
+ *     v3.5.0 全任务 0.0 秒失败）：argv 只有 {su}，脚本经 stdin 写入后关流，
+ *     参数总长恒定 <64 字节，与脚本大小无关。
  *  2) stdout 与 stderr 各起一条守护线程实时消费：管道缓冲区（约 64KB）写满时 su 会阻塞，
  *     只 waitFor 不读流是最常见的“清理卡死”原因。
  *  3) 输出按 byte[] 收集，最后 new String(bytes, UTF-8)：二进制安全，遇到 \0、截断的多字节
@@ -189,7 +190,7 @@ public final class RootShell {
     /**
      * 以 root 执行命令。
      *
-     * @param cmd       交给 su 的脚本内容（可以多行；原样作为一个 argv 元素传给 su -c）
+     * @param cmd       交给 su 的脚本内容（可以多行；经 stdin 管道写入，绝不作 argv）
      * @param timeoutMs 超时毫秒；&lt;=0 时用默认 30s
      */
     public static Result exec(String cmd, long timeoutMs) {
@@ -212,7 +213,7 @@ public final class RootShell {
             return new Result(Result.NO_SU, "",
                     "未找到 su：设备未 root，或 su 未安装/未授权（检查 Magisk/KernelSU 的授权与 PATH）");
         }
-        Result r = spawn(new String[]{su, "-c", cmd}, timeoutMs);
+        Result r = spawn(new String[]{su}, cmd, timeoutMs);
         if (r.exit == Result.SPAWN_FAILED) {
             // su 文件在、但 fork/exec 失败（被删、无执行权限、SELinux 拒绝等）：
             // 对上层统一按“没有可用的 su”处理，返回 -1 并保留具体原因。
@@ -320,7 +321,7 @@ public final class RootShell {
 
     // ---------------------------------------------------------------- 进程细节
 
-    private static Result spawn(String[] argv, long timeoutMs) {
+    private static Result spawn(String[] argv, String stdinScript, long timeoutMs) {
         Process p = null;
         Drain out = null;
         Drain err = null;
@@ -335,8 +336,18 @@ public final class RootShell {
             out.start();
             err.start();
 
-            // 立即闭合子进程 stdin：命令若意外读 stdin，不该挂在我们的管道上
-            closeQuietly(p.getOutputStream());
+            // 脚本经 stdin 喂给 su（argv 恒定短，杜绝 error=7 参数过长）。
+            // 独立写线程：脚本可超管道缓冲，边写 shell 边消费；写完关流，
+            // shell 读到 EOF 后以最后一条命令的退出码退出。
+            final java.io.OutputStream stdin = p.getOutputStream();
+            final byte[] scriptBytes = (stdinScript + "\n").getBytes(UTF8);
+            Thread writer = new Thread(() -> {
+                try { stdin.write(scriptBytes); stdin.flush(); }
+                catch (Throwable ignored) {}
+                finally { closeQuietly(stdin); }
+            }, "ar-su-in");
+            writer.setDaemon(true);
+            writer.start();
 
             boolean done = p.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
             if (!done) {
