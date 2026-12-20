@@ -1944,20 +1944,9 @@ public final class Cleaner {
             if (xlen == plen) {
                 if (p.equals(x)) return true;
             } else if (xlen > 0 && x.charAt(xlen - 1) == '/') {
-                if (plen >= xlen) {
-                    boolean ok = true;
-                    for (int i = 0; i < xlen; i++) {
-                        if (p.charAt(i) != x.charAt(i)) { ok = false; break; }
-                    }
-                    if (ok) return true;
-                }
-            } else if (plen >= xlen) {
-                boolean ok = true;
-                for (int i = 0; i < xlen; i++) {
-                    if (p.charAt(i) != x.charAt(i)) { ok = false; break; }
-                }
-                if (ok && (plen == xlen || p.charAt(xlen) == '/')) return true;
-            }
+                if (plen >= xlen && p.startsWith(x)) return true;
+            } else if (plen >= xlen && p.startsWith(x)
+                    && (plen == xlen || p.charAt(xlen) == '/')) return true;
         }
         return false;
     }
@@ -1975,14 +1964,7 @@ public final class Cleaner {
                 if (p.equals(x)) return true;
             } else {
                 String px = prefix[i];
-                int pxlen = px.length();
-                if (plen >= pxlen) {
-                    boolean ok = true;
-                    for (int j = 0; j < pxlen; j++) {
-                        if (p.charAt(j) != px.charAt(j)) { ok = false; break; }
-                    }
-                    if (ok) return true;
-                }
+                if (plen >= px.length() && p.startsWith(px)) return true;
             }
         }
         return false;
@@ -2622,11 +2604,9 @@ public final class Cleaner {
     /** path 必须严格位于 root 之下（分隔符为 '/'）；避免每候选拼接 root + "/"。 */
     private static boolean pathUnderRoot(String path, String root) {
         int rootLen = root.length();
-        if (path.length() <= rootLen || !(path.charAt(root.length()) == '/')) return false;
-        for (int i = 0; i < rootLen; i++) {
-            if (path.charAt(i) != root.charAt(i)) return false;
-        }
-        return true;
+        if (path.length() <= rootLen) return false;
+        if (!(path.charAt(root.length()) == '/')) return false;
+        return path.startsWith(root);
     }
 
     /** 规则根必须在扫描和删除两端相同；拒绝路径别名、目录根和回收站。 */
