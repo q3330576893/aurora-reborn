@@ -184,7 +184,7 @@ def compile_cleaner(workdir: Path) -> Path:
     return classes
 
 
-def trash_shell_helper() -> str:
+def trash_shell_helper(include_move: bool = True) -> str:
     """Compile the production trash shell helper (trashShellFunctions + its Java helpers)."""
     source = CLEANER.read_text()
     method = re.search(
@@ -248,6 +248,10 @@ def trash_shell_helper() -> str:
         r"    private static String trashConsumeFunction\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
+    move = re.search(
+        r"    private static String trashMoveFunctions\(\) \{\n.*?^    \}",
+        source, re.M | re.S,
+    ).group()
     escape_fn = re.search(
         r"    private static String escape\(String s\) \{\n.*?^    \}",
         source, re.M | re.S,
@@ -260,9 +264,11 @@ def trash_shell_helper() -> str:
         java = Path(tmp) / "TrashShell.java"
         java.write_text(
             "public class TrashShell {\nprivate static final String SD = \"/storage/emulated/0\";\n" + line_count + "\n" + display + "\n" + probe + "\n" + canon + "\n" + decode + "\n" + purge + "\n" + restore_worker + "\n" + delete_worker + "\n" + batch_awk + "\n" + purge_out + "\n" + restore_pass + "\n" + delete_pass
-            + "\n" + core + "\n" + consume + "\n" + escape_fn + "\n" + q_fn + "\n" + method
+            + "\n" + core + "\n" + move + "\n" + consume + "\n" + escape_fn + "\n" + q_fn + "\n" + method
             + "\npublic static void main(String[] args) {"
-            + "System.out.print(trashShellFunctions());}\n}\n"
+            + "System.out.print(trashShellFunctions()"
+            + (" + trashMoveFunctions()" if include_move else "")
+            + ");}\n}\n"
         )
         subprocess.run(["javac", "--release", "17", str(java)], check=True)
         return subprocess.run(

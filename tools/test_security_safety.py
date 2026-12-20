@@ -164,8 +164,11 @@ class SecuritySafetyTest(CleanerSandboxTest):
             + "  done\n"
             + f"  {shlex.quote(real_mv)} \"$@\"\n"
             + "}\n"
-            + f"adgod_trash_move {shlex.quote(str(src))} {shlex.quote(str(dest))}\n"
-            + "echo RC=$?\n"
+            # 第 284 轮：无调用方的 adgod_trash_move 包装已删除，直接组合锁 + 移动 + 解锁。
+            + "adgod_lock_index || exit 1\n"
+            + f"adgod_trash_move_locked {shlex.quote(str(src))} {shlex.quote(str(dest))}\n"
+            + "adgod_mv_rc=$?; adgod_unlock_index\n"
+            + "echo RC=$adgod_mv_rc\n"
         )
         result = subprocess.run(SHELL, input=fail_cmd, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -177,8 +180,10 @@ class SecuritySafetyTest(CleanerSandboxTest):
         # Successful move still writes the index record.
         ok_cmd = (
             helper + overrides
-            + f"\nadgod_trash_move {shlex.quote(str(src))} {shlex.quote(str(dest))}\n"
-            + "echo RC=$?\n"
+            + "\nadgod_lock_index || exit 1\n"
+            + f"adgod_trash_move_locked {shlex.quote(str(src))} {shlex.quote(str(dest))}\n"
+            + "adgod_mv_rc=$?; adgod_unlock_index\n"
+            + "echo RC=$adgod_mv_rc\n"
         )
         result = subprocess.run(SHELL, input=ok_cmd, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)

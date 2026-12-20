@@ -5461,11 +5461,19 @@ class CleanupPerfTest(CleanerSandboxTest):
         consume_mark = 'adgod_consume_index() {'
         consume_body = 'adgod_fast_n=$(awk -F"$ADGOD_TAB" -v mf='
 
-        for name, script in (("move", move), ("trashlist", tl), ("delete", selected_del)):
+        for name, script in (("move", move), ("delete", selected_del)):
             self.assertIn("adgod_trash_move_locked", script, name)
             self.assertNotIn(consume_mark, script, name)
             self.assertNotIn(consume_body, script, name)
             self.assertNotIn("adgod_selected()", script, name)
+        # 第 284 轮：回收站列表也是纯读取路径，不再携带移动函数库，只保留核心锁/解析。
+        self.assertIn("adgod_lock_index() {", tl)
+        self.assertIn("adgod_lock_index || exit 1;", tl)
+        self.assertNotIn("adgod_trash_move_locked", tl)
+        self.assertNotIn("adgod_index_append_open() {", tl)
+        self.assertNotIn(consume_mark, tl)
+        self.assertNotIn(consume_body, tl)
+        self.assertNotIn("adgod_selected()", tl)
         for name, script in (("trashrestore", restore), ("trashempty", empty)):
             self.assertIn(consume_mark, script, name)
             self.assertIn(consume_body, script, name)
@@ -6249,6 +6257,76 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(zero.exists())
         self.assertFalse(lonely.exists())
+
+    def test_round284_trash_lib_omits_move_functions_and_dead_helpers(self):
+        # 第 284 轮：回收站函数库按实际需要裁剪——不移动文件的回收站脚本不再内嵌
+        # 索引追加/回滚与移动函数（约 3.4KB/脚本）；同时删除零引用的
+        # adgod_disp() 与 adgod_trash_move()，adgod_index_key() 移入消费库。
+        self.write_cfg("config.md", "回收站=0\n")
+        for task in ("scan", "trash1", "empty", "memtrim"):
+            s = self.export("script", task)
+            self.assertNotIn("adgod_disp", s, task)
+            self.assertIn("ADGOD_LF=", s, task)
+        self.write_cfg("config.md", "回收站=1\n")
+        # 调用 adgod_rm_list/adgod_scan_flush 的脚本仍携带完整函数库。
+        for task in ("scan", "trash1", "empty"):
+            s = self.export("script", task)
+            self.assertIn("adgod_trash_move_locked_b64() {", s, task)
+            self.assertIn("adgod_trash_move_locked() {", s, task)
+            self.assertIn("adgod_index_append_open() {", s, task)
+            self.assertNotIn("adgod_trash_move() {", s, task)
+            self.assertNotIn("adgod_disp", s, task)
+            self.assertEqual(s.count("adgod_trash_move_locked_b64() {"), 1, task)
+        # 不移动文件的回收站脚本只保留锁/路径/索引解析基础库，不再携带移动函数与 index_key。
+        for task in ("memtrim", "f2fs", "dex2", "sjk", "emptydir", "guilei", "mover"):
+            s = self.export("script", task)
+            self.assertNotIn("adgod_trash_move_locked() {", s, task)
+            self.assertNotIn("adgod_trash_move_locked_b64() {", s, task)
+            self.assertNotIn("adgod_index_append_open() {", s, task)
+            self.assertNotIn("adgod_index_drop_record_locked() {", s, task)
+            self.assertNotIn("adgod_index_key() {", s, task)
+            self.assertIn("adgod_lock_index() {", s, task)
+        # 勾选删除脚本（回收站=1）直接调用移动/追加函数，仍须携带完整库且无死函数。
+        delete = self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")
+        self.assertIn("adgod_trash_move_locked_b64() {", delete)
+        self.assertIn("adgod_index_append_open() {", delete)
+        self.assertIn("adgod_trash_move_locked() {", delete)
+        self.assertNotIn("adgod_trash_move() {", delete)
+        self.assertNotIn("adgod_disp", delete)
+        # 恢复/清空/列表库不再携带移动函数，只保留消费库中的 index_key。
+        import test_common
+        helper = test_common.trash_shell_helper(include_move=False)
+        full_helper = test_common.trash_shell_helper()
+        self.assertIn("adgod_lock_index() {", helper)
+        self.assertIn("adgod_index_key() {", helper)
+        self.assertIn("adgod_consume_index() {", helper)
+        for miss in ("adgod_trash_move_locked() {", "adgod_trash_move_locked_b64() {",
+                     "adgod_index_append_open() {", "adgod_index_drop_record_locked() {",
+                     "adgod_trash_move() {", "adgod_disp"):
+            self.assertNotIn(miss, helper, miss)
+        # 体积上限：移动任务与纯删除任务都缩小约 4KB。
+        self.assertLess(len(self.export("script", "scan")), 28500)
+        self.assertLess(len(self.export("script", "trash1")), 41000)
+        self.assertLess(len(self.export("script", "f2fs")), 18200)
+        self.assertLess(len(self.export("script", "memtrim")), 17600)
+        self.assertLess(len(delete), 38000)
+        batch = self.export("batch", "scan", "memtrim", "logcat")
+        self.assertIn("adgod_trash_move_locked_b64() {", batch)
+        self.assertLess(len(batch), 31000)
+        # 行为：携带移动库的回收站任务仍能写入索引，不含移动库的任务也可直接运行。
+        (self.sd / "tmp").mkdir(parents=True, exist_ok=True)
+        f = self.sd / "tmp" / "t284a.tmp"
+        f.write_bytes(b"x" * 9)
+        r = self.run_script(self.export("script", "scan"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(f.exists())
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 1, records)
+        r2 = self.run_script(self.export("script", "emptydir"))
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        r3 = self.run_script(self.export("script", "memtrim"))
+        self.assertEqual(r3.returncode, 0, r3.stderr)
 
 
 if __name__ == "__main__":

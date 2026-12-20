@@ -347,9 +347,8 @@ public final class Cleaner {
      * 被 parseStats 误加进统计，也会拆乱日志行。仅清洗显示，真实删除/恢复路径不变。
      */
     private static String displayShFunction() {
-        return "ADGOD_LF='\n'; ADGOD_CR='\r'; export ADGOD_LF ADGOD_CR; "
-            + "adgod_disp() { adgod_disp_v=$1; adgod_disp_v=${adgod_disp_v%%\"$ADGOD_LF\"*}; "
-            + "adgod_disp_v=${adgod_disp_v%%\"$ADGOD_CR\"*}; printf '%s\\n' \"$adgod_disp_v\"; }; ";
+        // 只导出换行/回车分隔符变量（白名单匹配与显示清洗直接内联使用）；旧 adgod_disp() 已无调用，删除。
+        return "ADGOD_LF='\n'; ADGOD_CR='\r'; export ADGOD_LF ADGOD_CR; ";
     }
 
     /**
@@ -583,7 +582,14 @@ public final class Cleaner {
      */
     private static String prelude(boolean trash, boolean white, boolean rmdir, boolean mv, boolean est,
                                   String consumer) {
-        String p = preludeCore(trash, white, est);
+        // 只有会调用 adgod_rm_list（回收站移动 worker）或直接调用移动/追加函数的脚本才需要移动函数库。
+        boolean moveLib = trash && (containsIdent(consumer, "adgod_rm_list")
+                || containsIdent(consumer, "adgod_scan_flush")
+                || containsIdent(consumer, "adgod_trash_move_locked")
+                || containsIdent(consumer, "adgod_trash_move_locked_b64")
+                || containsIdent(consumer, "adgod_index_append_open")
+                || containsIdent(consumer, "adgod_index_append_close"));
+        String p = preludeCore(trash, white, est, moveLib);
         if (!rmdir) p = dropDefinition(p, "adgod_rmdir_list() {", "adgod_mv_list() {");
         if (!mv) p = dropDefinition(p, "adgod_mv_list() {", null);
         return pruneHelpers(p, consumer, trash);
@@ -593,15 +599,6 @@ public final class Cleaner {
     private static boolean isIdentChar(char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
                 || (c >= '0' && c <= '9') || c == '_';
-    }
-
-    /**
-     * 定义引用检查：disp 定义同时提供 ADGOD_LF/ADGOD_CR 两个共享变量（白名单匹配 worker 使用），
-     * 任一个被引用都要保留；其余定义按主标识符判断。
-     */
-    private static boolean refsIdent(String text, int defIndex, String ident) {
-        if (containsIdent(text, ident)) return true;
-        return defIndex == 1 && (containsIdent(text, "ADGOD_LF") || containsIdent(text, "ADGOD_CR"));
     }
 
     /** 按标识符边界检查 text 是否引用了 ident。 */
@@ -629,7 +626,6 @@ public final class Cleaner {
         // 终点哨兵为 null 时取下一个现存定义的起点。
         String[][] defs = {
             {"line_count", "adgod_line_count() {", "ADGOD_LF=", "adgod_line_count"},
-            {"disp", "ADGOD_LF=", "ADGOD_EST=${ADGOD_EST:-0};", "adgod_disp"},
             {"unique_dest", "adgod_unique_dest() {", null, "adgod_unique_dest"},
             {"pf", "adgod_pf() {", null, "adgod_pf"},
             {"tab", "ADGOD_TAB=${ADGOD_TAB-}", null, "ADGOD_TAB"},
@@ -649,8 +645,8 @@ public final class Cleaner {
         java.util.List<Integer> present = new java.util.ArrayList<Integer>();
         int last = -1;
         for (int i = 0; i < n; i++) {
-            // 回收站模式的 line_count/disp 在函数库串里（已被单引号包裹），不做顶层裁剪。
-            if (trash && i < 2) { start[i] = -1; continue; }
+            // 回收站模式的 line_count 在函数库串里（已被单引号包裹），不做顶层裁剪。
+            if (trash && i == 0) { start[i] = -1; continue; }
             start[i] = p.indexOf(defs[i][1]);
             if (start[i] < 0) continue;
             if (start[i] <= last) return p; // 顺序异常时保持原样，保守不裁剪
@@ -674,11 +670,11 @@ public final class Cleaner {
             changed = false;
             for (int i : new java.util.ArrayList<Integer>(kept)) {
                 String ident = defs[i][3];
-                boolean used = refsIdent(consumer, i, ident);
+                boolean used = containsIdent(consumer, ident);
                 if (!used) {
                     for (int j : kept) {
                         if (j == i) continue;
-                        if (refsIdent(span.get(j), i, ident)) { used = true; break; }
+                        if (containsIdent(span.get(j), ident)) { used = true; break; }
                     }
                 }
                 if (!used) { kept.remove(i); changed = true; }
@@ -703,7 +699,7 @@ public final class Cleaner {
         return script.substring(0, i) + script.substring(j);
     }
 
-    private static String preludeCore(boolean trash, boolean white, boolean est) {
+    private static String preludeCore(boolean trash, boolean white, boolean est, boolean moveLib) {
         String trashInit = trash
             ? "ADGOD_TRASH=1; ADGOD_TRASH_DIR='" + SD + "/.adgod-trash'; "
               + "mkdir -p \"$ADGOD_TRASH_DIR\" 2>/dev/null; export ADGOD_TRASH ADGOD_TRASH_DIR; "
@@ -711,7 +707,7 @@ public final class Cleaner {
         return (trash ? "" : lineCountSh() + displayShFunction())
             + "ADGOD_EST=${ADGOD_EST:-0}; ADGOD_TAG=${ADGOD_TAG:-}; " + trashInit
             + "ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; "
-            + (trash ? trashLibPrelude() + "adgod_lock_index || exit 1; adgod_unlock_index; " : "")
+            + (trash ? trashLibPrelude(moveLib) + "adgod_lock_index || exit 1; adgod_unlock_index; " : "")
             // adgod_unique_dest 只被删除/移动 worker 的非预估分支调用，预估脚本不需要定义。
             + (est ? "" : uniqueMvFunction())
             + findPrintfProbeFunction()
@@ -817,8 +813,9 @@ public final class Cleaner {
      * 回收站核心函数库入口：脚本只内嵌一份 trashCoreFunctions 文本，先写入私有临时文件，
      * 当前 shell 与 xargs 移动 worker 都 source 该文件，避免前奏再内嵌第二份（约 20KB）。
      */
-    private static String trashLibPrelude() {
-        return "adgod_tl_src=" + q(trashCoreFunctions()) + "; "
+    private static String trashLibPrelude(boolean includeMove) {
+        String lib = includeMove ? trashCoreFunctions() + trashMoveFunctions() : trashCoreFunctions();
+        return "adgod_tl_src=" + q(lib) + "; "
             + "ADGOD_TRASH_LIB=/data/local/tmp/.adgod-tl.$$; "
             + "rm -f \"$ADGOD_TRASH_LIB\" 2>/dev/null; "
             + "if ! { printf '%s\\n' \"$adgod_tl_src\" > \"$ADGOD_TRASH_LIB\"; } 2>/dev/null; then "
@@ -934,12 +931,6 @@ public final class Cleaner {
             + "    esac\n"
             + "    adgod_pair_safe \"$ADGOD_PARSED_DEST\" \"$ADGOD_PARSED_ORIG\"\n"
             + "}\n"
-            + "adgod_index_key() {\n"
-            + "    adgod_kd=$ADGOD_PARSED_DEST_B64; adgod_ko=$ADGOD_PARSED_ORIG_B64\n"
-            + "    if [ -z \"$adgod_kd\" ]; then adgod_b64_fill \"$ADGOD_PARSED_DEST\" || return 1; adgod_kd=$ADGOD_B64_RESULT; fi\n"
-            + "    if [ -z \"$adgod_ko\" ]; then adgod_b64_fill \"$ADGOD_PARSED_ORIG\" || return 1; adgod_ko=$ADGOD_B64_RESULT; fi\n"
-            + "    ADGOD_RECORD_KEY=\"$adgod_kd$ADGOD_TAB$adgod_ko\"\n"
-            + "}\n"
             + "adgod_pair_b64() {\n"
             + "    case \"$1\" in\n"
             + "        *[!A-Za-z0-9_./-]*) ;;\n"
@@ -1004,8 +995,15 @@ public final class Cleaner {
             + "        mv -f \"$adgod_migration\" \"$ADGOD_INDEX_FILE\" || { rm -f \"$adgod_migration\"; adgod_unlock_index; return 1; }\n"
             + "    fi\n"
             + "}\n"
-            + "adgod_unlock_index() { exec 9>&-; }\n"
-            + "adgod_index_append_open() { if [ \"${ADGOD_IDX_WFD:-0}\" = 1 ]; then return 0; fi; exec 3>> \"$ADGOD_INDEX_FILE\" || return 1; ADGOD_IDX_WFD=1; }\n"
+            + "adgod_unlock_index() { exec 9>&-; }\n";
+    }
+
+    /**
+     * 回收站移动专用函数（索引追加/回滚与移动）：只有会调用 adgod_rm_list 的回收站脚本、
+     * 勾选删除脚本与移动 worker 需要；恢复/清空/不含移动任务不再携带（约 3.4KB）。
+     */
+    private static String trashMoveFunctions() {
+        return "adgod_index_append_open() { if [ \"${ADGOD_IDX_WFD:-0}\" = 1 ]; then return 0; fi; exec 3>> \"$ADGOD_INDEX_FILE\" || return 1; ADGOD_IDX_WFD=1; }\n"
             + "adgod_index_append_close() { if [ \"${ADGOD_IDX_WFD:-0}\" = 1 ]; then exec 3>&-; ADGOD_IDX_WFD=0; fi; }\n"
             + "adgod_index_append_locked() {\n"
             + "    adgod_pair_b64 \"$1\" \"$2\" || return 1\n"
@@ -1054,20 +1052,18 @@ public final class Cleaner {
             + "    if mv -n \"$adgod_src\" \"$adgod_target\" 2>/dev/null && ! adgod_path_present \"$adgod_src\" && adgod_path_present \"$adgod_target\"; then return 0; fi\n"
             + "    if adgod_path_present \"$adgod_src\" && ! adgod_path_present \"$adgod_target\"; then adgod_index_drop_and_reopen_locked \"$adgod_target\" \"$adgod_src\" || true; fi\n"
             + "    return 1\n"
-            + "}\n"
-            + "adgod_trash_move() {\n"
-            + "    adgod_src=$1; adgod_target=$2\n"
-            + "    adgod_pair_safe \"$adgod_target\" \"$adgod_src\" || return 1\n"
-            + "    if ! adgod_path_present \"$adgod_src\" || adgod_path_present \"$adgod_target\"; then return 1; fi\n"
-            + "    adgod_lock_index || return 1\n"
-            + "    adgod_trash_move_locked \"$adgod_src\" \"$adgod_target\"; adgod_mv_rc=$?\n"
-            + "    adgod_unlock_index; return $adgod_mv_rc\n"
             + "}\n";
     }
 
     /** 回收站消费（列表恢复/删除/清空）：只被回收站弹窗脚本使用，规则垃圾移动 worker 不需要。 */
     private static String trashConsumeFunction() {
-        return "adgod_consume_index() {\n"
+        return "adgod_index_key() {\n"
+            + "    adgod_kd=$ADGOD_PARSED_DEST_B64; adgod_ko=$ADGOD_PARSED_ORIG_B64\n"
+            + "    if [ -z \"$adgod_kd\" ]; then adgod_b64_fill \"$ADGOD_PARSED_DEST\" || return 1; adgod_kd=$ADGOD_B64_RESULT; fi\n"
+            + "    if [ -z \"$adgod_ko\" ]; then adgod_b64_fill \"$ADGOD_PARSED_ORIG\" || return 1; adgod_ko=$ADGOD_B64_RESULT; fi\n"
+            + "    ADGOD_RECORD_KEY=\"$adgod_kd$ADGOD_TAB$adgod_ko\"\n"
+            + "}\n"
+            + "adgod_consume_index() {\n"
             + "    adgod_mode=$1; adgod_all=$2; n=0; b=0; adgod_failure=0\n"
             + "    adgod_use_fast=${adgod_fast_select:-0}; adgod_fast_select=0\n"
             + "    adgod_lock_index || { echo '回收站索引加锁失败' >&2; return 1; }\n"

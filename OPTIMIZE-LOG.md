@@ -7446,3 +7446,33 @@
 ### 后续
 
 - 第 284 轮候选：`trashCoreFunctions` 按恢复/清空 vs 仅移动拆分（prelude 回收站脚本与恢复/清空脚本共用同一大库，恢复/清空特有函数可拆出）；`adgod_rm_list` 执行 worker 的 `rmListDeleteBody` 仍占约 4KB×2（est/execute），可评估更紧的内嵌；`runAllScript` 的 batch 任务每项还可能带重复 `adgod_pf` 等；也可转向玻璃 GPU 渲染/定时后台/UI 动效轮换（OPTIMIZE-LOG 已连续多轮 Cleaner，考虑换主题）。
+
+## 第 284 轮（2026-12-20）— 主题 Cleaner：回收站函数库按移动需求拆分 + 删除零引用死函数
+
+### 调研
+
+- 第 283 轮后回收站脚本仍整体内嵌 `trashCoreFunctions()`（约 20KB）：包含索引追加/回滚（`adgod_index_append_open/close`、`adgod_index_append_locked`、`adgod_index_drop_and_reopen_locked`、`adgod_index_drop_record_locked`）与移动核心（`adgod_trash_move_locked`、`adgod_trash_move_locked_b64`，合计约 3.4KB）。这些只被 `adgod_rm_list` 的移动 worker、勾选删除脚本与批量移动体调用；`回收站=1` 下的 memtrim/f2fs/dex2/sjk/emptydir/guilei/mover、恢复/清空/列表脚本都**不移动文件**，却每份都携带。
+- 另有零引用死函数：`adgod_disp()`（显示清洗已内联，只剩共享变量 `ADGOD_LF`/`ADGOD_CR` 仍有引用）和 `adgod_trash_move()`（只做 锁→`adgod_trash_move_locked`→解锁 的包装，已无调用方；调用方直接用同样三步）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashCoreFunctions()` 拆出 `trashMoveFunctions()`（`adgod_index_append_open/close`、`adgod_index_append_locked`、`adgod_index_drop_and_reopen_locked`、`adgod_index_drop_record_locked`、`adgod_trash_move_locked`、`adgod_trash_move_locked_b64`）。
+  - `preludeCore(...)` 新增 `moveLib` 参数；`prelude(...)` 用 `containsIdent` 检查 consumer（任务体）是否引用 `adgod_rm_list`/`adgod_scan_flush`/`adgod_trash_move_locked(_b64)`/`adgod_index_append_open/close`，只有需要时才把 `trashMoveFunctions()` 拼进 `trashLibPrelude`；仅移动函数库文件共享机制不变（仍单份写入 `$ADGOD_TRASH_LIB`）。
+  - `adgod_index_key()` 从核心库移入 `trashConsumeFunction()`（只有恢复/清空/列表消费路径使用）。
+  - 删除零引用的 `adgod_disp()` 包装（`displayShFunction()` 只保留 `ADGOD_LF`/`ADGOD_CR` 导出）；删除无调用方的 `adgod_trash_move()` 包装。
+- 测试：
+  - `tools/test_common.py`：`trash_shell_helper(include_move=True)` 默认拼 `trashMoveFunctions()`，可关掉测纯基础库。
+  - `tools/test_cleanup_perf.py` 新增 `test_round284_trash_lib_omits_move_functions_and_dead_helpers`：回收站=0 无 `adgod_disp`；回收站=1 的 scan/trash1/empty 仍含完整移动库且无 `adgod_trash_move()`/`adgod_disp`；memtrim/f2fs/dex2/sjk/emptydir/guilei/mover 不含移动函数与 `index_key`、保留锁；勾选删除脚本仍含完整库；helper(include_move=False) 含 `adgod_index_key`/`adgod_consume_index`、无移动函数；体积上限 scan<28.5K、trash1<41K、f2fs<18.2K、memtrim<17.6K、delete<38K、batch<31K；动态验证移动写索引且不含移动库的脚本可直接运行。
+  - 更新旧断言：`test_cleanup_perf.py::test_round281...`（tl 不再含移动函数）、`test_code_quality.py`（`adgod_disp` 改为断言 `ADGOD_LF=`/无 `adgod_disp`）、`test_core_logic.py::test_trash_mode_selection_delete_skips_size_probe`（改用 `adgod_lock_index() {` 计数 1 次）、`test_security_safety.py`（SIGKILL/失败回报用 锁→`adgod_trash_move_locked`→解锁 直接组合）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 194、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（回收站=1，第 281 轮后→本轮）：scan 30,429→27,922、trash1 52,858→40,339、empty 33,090→30,568、emptydir 32,195→18,898、memtrim 21,476→17,167、f2fs 17,689、delete apkclean 45,218→37,381、batch(scan+memtrim+logcat) 31,349→30,456；回收站=0：scan 7,412、trash1 19,829、memtrim 730、f2fs 1,252、empty 10,058（不变）。
+- 136 份 script/estimate 导出脚本（两种回收站配置 × 34 模式）经 `sh -n` 全部通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 285 轮候选：`回收站=1` 下恢复/清空脚本携带完整 `trashCoreFunctions` + `trashConsumeFunction` + 恢复/删除 worker，仍是最大单份（empty ~30KB）；`trashCoreFunctions` 里只被恢复/清空用的 worker 脚本可再按入口裁；`batch` 仍共享单前奏但每任务体重复 `adgod_pf` 等；或转向玻璃 GPU 渲染/定时后台/UI 动效轮换（已连续第 280~284 轮 Cleaner，可考虑换主题）。

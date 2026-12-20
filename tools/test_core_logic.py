@@ -1379,8 +1379,11 @@ class CoreLogicTest(unittest.TestCase):
         device = "/storage/emulated/0/Download/pkg.apk"
         script = self.java("delete", "apkclean", b64(device))
         script = self.sandbox(script).replace(b64(device), b64(str(pkg)))
-        # 第 281 轮：回收站核心函数只写一份库文本，xargs worker 从库文件 source（不再是 2 份）。
-        self.assertEqual(script.count("adgod_disp() {"), 1)
+        # 第 281/284 轮：回收站核心函数只写一份库文本（xargs worker 从库文件 source），
+        # 零引用的 adgod_disp() 已删除，只保留 ADGOD_LF/CR 分隔符变量。
+        self.assertNotIn("adgod_disp()", script)
+        self.assertIn("ADGOD_LF=", script)
+        self.assertEqual(script.count("adgod_lock_index() {"), 1)
         self.assertNotIn('sz=$(stat -c %s "$f")', script)
         bindir = self.root / "bin"
         bindir.mkdir(exist_ok=True)
