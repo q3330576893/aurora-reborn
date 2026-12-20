@@ -8061,3 +8061,30 @@
 ### 后续
 
 - 第 308 轮候选：主题 A —— `videoScript` 每缓存目录一次 `date` 的预算检查（30 目录）；或 `dupscan` 逐候选 `sha256sum` 批量化评估；或 `storageScan` 失败项逐条 awk 转义合并；或轮换主题 B（玻璃渲染）/ D（UI）/ F（体积启动）/ G（后台电池）。
+
+## 第 308 轮（2026-12-20）— 主题 A：dupscan 分片哈希由每候选一次 `sha256sum` 改为每分片一次 `xargs sha256sum --`（带逐文件回退）
+
+### 调研
+
+- `bench_cleanup.py` 快照显示 dupscan 的每候选外进程只剩 `sha256sum`：32 个同大小候选 → 32 次 `sha256sum`（4 个 worker 每文件 fork 一次），是 dupscan 最大头；其余 find/awk/sort 已是最少次数。
+- 仓库内既有的批处理惯例（`stat -c %s --`、`du -sk`、`base64 -w 4`）都是「一次批量 + 行数对齐校验 + 失败退回逐条」，本轮把同一模式用在哈希：每分片把合格路径写 NUL 清单并逐条记 1/0 标记，`xargs -0 -n 256 sha256sum --` 整批求哈希，行数与哈希格式全合法才按标记顺序回填 `$T/hashed.$k`；任何不合（含老版 sha256sum 不认 `--`、文件名换行导致输出拆行、不可读文件）都退回原逐文件 `sha256sum < "$f"` 口径，错误语义（可读但哈希失败则 exit 1）不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `dupHashWorkerSh(String candFile, boolean encoded)`：报告版裸路径 / 勾选版 Base64 路径共用的哈希 worker 模板（第一趟校验+清单+标记 → 整批 `xargs -0 -n 256 sha256sum --` → 校验行数/格式（含 GNU 转义行 `\` 前缀剥离）→ 按标记顺序写 `h\tsz\t第三列`；单条合格记录或任何不合即走逐文件回退 `dupHashEmitSh`）。
+  - `hashShards(String candFile, boolean encoded, String onFail)` 改为调用该模板；`dupScan` 与 `scanlist dupscan` 两个调用点改为传 `false`/`true`（不再各自拼 workerBody）。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round308_dupscan_hash_batched_per_shard_with_fallback`（10 个 1.5MB 同内容文件：4 个分片各 1 次 `sha256sum --`、9 个候选正确；包装器拒绝 `--` 时退回逐文件 `sha256sum <` 且输出与快路径逐字节一致）；既有 dupscan 计数断言 11 → 4 并断言带 `--`；round282 体积上限 scanlist dupscan 14000 → 15200（+0.9KB 备注）。
+  - `tools/test_core_logic.py`：round299 `dupHashEmitSh(` 计数 3 → 2（定义 + worker 回退段调用）。
+- 基准（`tools/bench_cleanup.py`，32 个同大小候选）：sha256sum 32 → 4 次；dupscan script 258.6ms → 103.5ms、scanlist 217.9ms → 83.9ms（宿主机，仅供参考）；输出哈希一致。
+- 体积：`scanlist dupscan` 14000→14874 字节；`script dupscan` 5685 字节。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 204、core_logic 74、code_quality 8（含 SuArgLengthRegressionTest）、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收（设备 toybox `sha256sum --` 兼容性未实测：若不认 `--` 会整批失败并自动退回逐文件口径，结果不变）；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 309 轮候选：主题 A —— `videoScript` 每缓存目录一次 `date` 的预算检查；或 `storageScan` 失败项逐条 awk 转义合并为一次；或主题 E —— `selectionWorker` 与勾选批量 open 的编码/解码段进一步单一源；或轮换主题 B（玻璃渲染）/ D（UI）/ F（体积启动）/ G（后台电池）。

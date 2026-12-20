@@ -3086,7 +3086,8 @@ class CoreLogicTest(unittest.TestCase):
         # 哈希校验与候选分组只在 Java 源里存在一份；生成脚本文本与旧版等价。
         src = CLEANER.read_text(encoding="utf-8")
         self.assertEqual(src.count("sha256sum <"), 1, src.count("sha256sum <"))
-        self.assertEqual(src.count("dupHashEmitSh("), 3, src.count("dupHashEmitSh("))
+        # 第 308 轮：dupHashEmitSh 只被哈希 worker 模板的逐文件回退段调用一次（2 = 1 定义 + 1 调用）。
+        self.assertEqual(src.count("dupHashEmitSh("), 2, src.count("dupHashEmitSh("))
         self.assertEqual(src.count("dupCandidateGroupSh("), 3, src.count("dupCandidateGroupSh("))
         self.assertEqual(src.count("dupCandidateAwk()"), 2, src.count("dupCandidateAwk()"))
         report = self.java("script", "dupscan")

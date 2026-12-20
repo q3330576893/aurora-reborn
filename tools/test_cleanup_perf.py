@@ -344,7 +344,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(items.issubset(expected), items - expected)
         lines = log.read_text().splitlines()
         self.assertFalse(any(l.startswith(("stat ", "cut ")) for l in lines), lines)
-        self.assertEqual(sum(1 for l in lines if l.startswith("sha256sum")), 11, lines)
+        # 第 308 轮：4 个分片各一次整批 `sha256sum --`，不再每个候选一次。
+        sha_calls = [l for l in lines if l.startswith("sha256sum")]
+        self.assertEqual(len(sha_calls), 4, lines)
+        self.assertTrue(all(" -- " in l for l in sha_calls), sha_calls)
         fallback = self.run_script("ADGOD_PF=0; " + script, bindir)
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertEqual(fast.stdout, fallback.stdout)
@@ -372,6 +375,44 @@ class CleanupPerfTest(CleanerSandboxTest):
         result = self.run_script(script)
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("ADGOD_SCAN_DONE", result.stdout)
+
+    def test_round308_dupscan_hash_batched_per_shard_with_fallback(self):
+        # 第 308 轮：dupscan 分片哈希由「每候选一次 sha256sum」改为「每分片一次 xargs 整批 sha256sum --」，
+        # 输出行数/哈希格式任一不合就退回逐文件 sha256sum < 口径；两条路径结果一致。
+        import shlex
+        import shutil
+        files = []
+        for i in range(10):
+            f = self.sd / f"h{i}.bin"
+            f.write_bytes(b"same-bytes" * 150000)
+            files.append(str(f))
+        script = self.export("scanlist", "dupscan")
+        self.assertIn("xargs -0 -n 256 sha256sum --", script)
+        bindir, log = self.wrappers("sha256sum")
+        fast = self.run_script(script, bindir)
+        self.assertEqual(fast.returncode, 0, fast.stderr)
+        items = self.parse_scan_items(fast.stdout)
+        self.assertEqual(len(items), 9, items)  # 同内容 10 份，首份保留，其余 9 份为候选
+        self.assertTrue(items.issubset(set(files)), items - set(files))
+        calls = [l for l in log.read_text().splitlines() if l.startswith("sha256sum")]
+        self.assertEqual(len(calls), 4, calls)  # 4 个分片各一次整批
+        self.assertTrue(all(" -- " in l for l in calls), calls)
+        # 回退：包装器拒绝 `--`（模拟老版 sha256sum）→ 整批失败并退回逐文件 sha256sum <。
+        log.unlink()
+        real = shutil.which("sha256sum")
+        wrapper = bindir / "sha256sum"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'sha256sum %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "for a do [ \"$a\" != \"--\" ] || exit 1; done\n"
+            f"exec {shlex.quote(real)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        fb = self.run_script(script, bindir)
+        self.assertEqual(fb.returncode, 0, fb.stderr)
+        self.assertEqual(fb.stdout, fast.stdout)
+        calls = [l for l in log.read_text().splitlines() if l.startswith("sha256sum")]
+        self.assertGreaterEqual(len(calls), 14, calls)  # 4 次整批尝试 + 10 个逐文件回退
+        self.assertTrue(any(l.strip() == "sha256sum" for l in calls), calls)
 
     def test_bigfiles_inline_metadata_matches_fallback(self):
         self.write_cfg("scan.md", "大文件阈值MB=1\n")
@@ -6244,7 +6285,8 @@ class CleanupPerfTest(CleanerSandboxTest):
                 self.assertIn("ADGOD_SEL_LIB", d, f"{task}:{trash}")
         self.write_cfg("config.md", "回收站=0\n")
         self.assertLess(len(self.export("scanlist", "apkclean")), 12500)
-        self.assertLess(len(self.export("scanlist", "dupscan")), 14000)
+        # 第 308 轮：哈希 worker 加整批 sha256sum + 逐文件回退约多 0.9KB。
+        self.assertLess(len(self.export("scanlist", "dupscan")), 15200)
         self.assertLess(len(self.export("scanlist", "cachetop")), 10000)
         self.assertLess(len(self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")), 27500)
         self.assertLess(len(self.export("delete", "dupscan", "/storage/emulated/0/Download/x.apk")), 29000)
