@@ -1894,7 +1894,7 @@ public final class Cleaner {
         if (path == null || path.length() == 0 || path.charAt(0) != '/' || path.contains("\u0000")
                 || path.contains("\n") || path.contains("\r")) return null;
         int len = path.length();
-        java.util.ArrayList<String> stack = new java.util.ArrayList<String>();
+        StringBuilder sb = new StringBuilder();
         int i = 0;
         while (i < len) {
             while (i < len && path.charAt(i) == '/') i++;
@@ -1904,17 +1904,15 @@ public final class Cleaner {
             int segLen = i - start;
             if (segLen == 1 && path.charAt(start) == '.') continue;
             if (segLen == 2 && path.charAt(start) == '.' && path.charAt(start + 1) == '.') {
-                if (!stack.isEmpty()) stack.remove(stack.size() - 1);
+                if (sb.length() > 0) {
+                    int slash = sb.lastIndexOf("/");
+                    if (slash >= 0) sb.setLength(slash);
+                }
                 continue;
             }
-            String seg = path.substring(start, i);
-            stack.add(seg);
+            sb.append('/').append(path, start, i);
         }
-        if (stack.isEmpty()) return "/";
-        StringBuilder sb = new StringBuilder();
-        for (String seg : stack) {
-            sb.append('/').append(seg);
-        }
+        if (sb.length() == 0) return "/";
         return sb.toString();
     }
 

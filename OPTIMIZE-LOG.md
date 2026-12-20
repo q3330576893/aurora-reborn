@@ -8206,3 +8206,17 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - 其余 `tools/*.py` 串行全过。
 - `git diff --check` 通过。
+
+## 第 366 轮（2026-12-20）— 主题 E：白名单路径规范化避免集合分配
+
+### 改动
+
+- `Cleaner.normalizeWhitePath`：用单个 `StringBuilder` 直接折叠 `.`/`..` 段，移除 `ArrayList<String>` 与每段 `substring` 分配；`..` 通过截断最后一个斜杠实现，语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
