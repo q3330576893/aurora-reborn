@@ -1993,7 +1993,7 @@ public final class Cleaner {
 
     /** `/data/local/tmp/` 前缀判定，避免重复 startsWith 字符串扫描。 */
     private static boolean isDataLocalTmpPath(String s) {
-        if (s == null || s.length() < 16) return false;
+        if (s == null || s.length() < 16 || s.charAt(0) != '/') return false;
         return s.startsWith("/data/local/tmp/");
     }
 
