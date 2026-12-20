@@ -8262,3 +8262,17 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - 其余 `tools/*.py` 串行全过。
 - `git diff --check` 通过。
+
+## 第 370 轮（2026-12-20）— 主题 E：勾选路径不安全段检测去冗余
+
+### 改动
+
+- `Cleaner.hasUnsafeSelectionSegment`：移除冗余的 `//` 预扫描，因分段遍历已能检出空段；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
