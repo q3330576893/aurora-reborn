@@ -1237,9 +1237,7 @@ public final class Cleaner {
     private static boolean isAndroidDataCacheRoot(String p) {
         int prefixLen = ANDROID_DATA_PREFIX.length();
         if (p.length() <= prefixLen) return false;
-        for (int i = 0; i < prefixLen; i++) {
-            if (p.charAt(i) != ANDROID_DATA_PREFIX.charAt(i)) return false;
-        }
+        if (!p.startsWith(ANDROID_DATA_PREFIX)) return false;
         int relStart = prefixLen;
         if (p.length() < relStart + 7) return false;
         int slash = p.indexOf('/', relStart);
