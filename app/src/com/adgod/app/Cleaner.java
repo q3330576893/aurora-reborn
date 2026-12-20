@@ -2556,7 +2556,7 @@ public final class Cleaner {
             char first = path.charAt(segStart);
             if (segLen == 1 && path.charAt(segStart) == '.') return true;
             if (segLen == 2 && path.charAt(segStart) == '.' && path.charAt(segStart + 1) == '.') return true;
-            if (segLen == 12 && path.regionMatches(segStart, ".adgod-trash", 0, 12)) return true;
+            if (segLen == 12 && path.charAt(segStart) == '.' && path.regionMatches(segStart, ".adgod-trash", 0, 12)) return true;
             segStart = i + 1;
         }
         return false;
