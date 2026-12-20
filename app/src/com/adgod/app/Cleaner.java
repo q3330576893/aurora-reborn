@@ -1769,8 +1769,17 @@ public final class Cleaner {
 
     // ------------------------------------------------------------- 配置/路径工具
 
+    private static final boolean[] CONFIG_SPACE_CHARS = new boolean[128];
+    static {
+        CONFIG_SPACE_CHARS[' '] = true;
+        CONFIG_SPACE_CHARS['\t'] = true;
+        CONFIG_SPACE_CHARS['\r'] = true;
+        CONFIG_SPACE_CHARS['\f'] = true;
+        CONFIG_SPACE_CHARS['\u000B'] = true;
+    }
+
     private static boolean isConfigSpace(char c) {
-        return c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\u000B';
+        return c < 128 && CONFIG_SPACE_CHARS[c];
     }
 
     private static final boolean[] DEX_PATTERN_CHARS = new boolean[128];
