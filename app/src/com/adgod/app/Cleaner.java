@@ -1286,12 +1286,11 @@ public final class Cleaner {
         return Math.min(star, question);
     }
 
-    /** 仅当黑名单/内置根可能重叠时插入去重步骤，无重叠配置不增加排序开销。 */
+    /** 仅当传入的扫描根可能重叠时插入去重步骤，无重叠配置不增加排序开销。 */
     private static boolean trashNeedsDedupe(List<String> junk) {
         for (int i = 0; i < junk.size(); i++) {
             String a = junk.get(i);
             boolean ag = a.indexOf('*') >= 0 || a.indexOf('?') >= 0;
-            if (!ag && isAndroidDataCacheRoot(a)) return true;
             String aprefix = ag ? a.substring(0, firstWildcard(a)) : "";
             for (int j = i + 1; j < junk.size(); j++) {
                 String b = junk.get(j);
@@ -1301,6 +1300,20 @@ public final class Cleaner {
                 if (bg && a.startsWith(b.substring(0, firstWildcard(b)))) return true;
                 if (!ag && (a.startsWith(b + "/") || b.startsWith(a + "/"))) return true;
             }
+        }
+        return false;
+    }
+
+    /** 是否有显式文件根覆盖自动扫描的 Android/data cache 子树。 */
+    private static boolean trashOverlapsAndroidCacheSweep(List<String> roots) {
+        String base = SD + "/Android/data";
+        for (String root : roots) {
+            if (root.equals(base)) return true;
+            if (!root.startsWith(base + "/")) continue;
+            if (root.indexOf('*') >= 0 || root.indexOf('?') >= 0) return true;
+            String relative = root.substring(base.length() + 1);
+            int slash = relative.indexOf('/');
+            if (slash < 0 || "files".equals(relative.substring(slash + 1))) return true;
         }
         return false;
     }
@@ -1349,8 +1362,6 @@ public final class Cleaner {
             if (isWhitePrepared(whiteLower, whitePrefix, e)) continue;
             if (!junk.contains(e)) junk.add(e);
         }
-        boolean needsDedupe = trashNeedsDedupe(junk);
-
         StringBuilder sb = new StringBuilder();
         sb.append(head("规则垃圾清理")).append(tmpInit()).append(deadlineInit(70)).append("d2=0; ");
         if (white.isEmpty()) {
@@ -1388,15 +1399,25 @@ public final class Cleaner {
         // 走两遍（默认黑名单就列了 5 个此类根）；空目录清理仍保留这些根，因为广扫
         // 只收文件、不收空目录。
         List<String> roots = new ArrayList<String>();
+        List<String> fileRoots = new ArrayList<String>();
         StringBuilder findArgs = new StringBuilder();
         for (String d : junk) {
             boolean glob = d.indexOf('*') >= 0 || d.indexOf('?') >= 0;
-            if (glob) findArgs.append(d).append(" ");
+            if (glob) {
+                fileRoots.add(d);
+                findArgs.append(d).append(" ");
+            }
             else {
                 roots.add(d);
-                if (!isAndroidDataCacheRoot(d)) findArgs.append(q(d)).append(" ");
+                if (!isAndroidDataCacheRoot(d)) {
+                    fileRoots.add(d);
+                    findArgs.append(q(d)).append(" ");
+                }
             }
         }
+        boolean needsFileDedupe = trashNeedsDedupe(fileRoots)
+                || trashOverlapsAndroidCacheSweep(fileRoots);
+        boolean needsEmptyDirDedupe = trashNeedsDedupe(roots);
         sb.append("adgod_timeout 20 find ").append(findArgs).append("-type f -print0 >> \"$L\" 2>/dev/null; ");
         // Android/data 下所有外部 cache（规则垃圾的核心项之一）：两次循环 find 合并为
         // 一次 find 的两个 glob 路径。-mindepth 1 排除名为 cache 的普通文件根，
@@ -1404,7 +1425,7 @@ public final class Cleaner {
         sb.append("adgod_timeout 20 find ").append(q(SD + "/Android/data")).append("/*/cache ")
           .append(q(SD + "/Android/data")).append("/*/files/cache ")
           .append("-mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
-        if (needsDedupe) {
+        if (needsFileDedupe) {
             sb.append("if [ -s \"$L\" ]; then LC_ALL=C sort -z -u \"$L\" > \"$T/lst.u\" 2>/dev/null ")
               .append("&& mv -f \"$T/lst.u\" \"$L\" || rm -f \"$T/lst.u\"; fi; ");
         }
@@ -1418,7 +1439,7 @@ public final class Cleaner {
             sb.append("adgod_timeout 20 find ");
             for (String d : roots) sb.append(q(d)).append(" ");
             sb.append("-depth -mindepth 1 -type d -empty -print0 > \"$L2\" 2>/dev/null; ");
-            if (needsDedupe) {
+            if (needsEmptyDirDedupe) {
                 sb.append("if [ -s \"$L2\" ]; then LC_ALL=C sort -z -u \"$L2\" > \"$T/lst2.u\" 2>/dev/null ")
                   .append("&& mv -f \"$T/lst2.u\" \"$L2\" || rm -f \"$T/lst2.u\"; fi; ");
             }

@@ -7325,3 +7325,26 @@
 ### 后续
 
 - 第 281 轮候选：显式 cache 根跳过文件遍历后，默认配置仍会因 `needsDedupe` 跑一次 `sort -z -u`；评估把去重判定改为基于跳过后的根集合（并对同时列出的父目录/Android/data glob 保守保留），从而省掉这次排序，同时保留 round88 的重复计数语义。
+
+## 第 281 轮（newsites round 214，2026-12-20）— 主题 A：按实际扫描根跳过缓存候选表排序
+
+### 调研
+
+- 按接续工单抓取 deepnote `main` 的 `e83b0b1`；当前分支已有 `82ab612`，两提交所改 6 个文件的结果内容相同，stdin 喂入 su 与参数长度回归均已存在，因此不重复 cherry-pick。
+- 阅读本地 Toybox（HEAD `887dc65`，0BSD）`toys/posix/sort.c`：`-z` 按 NUL 分隔读取候选，随后 `qsort` 并以 `-u` 压缩重复项；当扫描根已保证互斥时，整表排序是不必要的额外进程和候选表处理。
+- round213 后，显式 Android cache 根已从文件 find 移除，但原 `trashNeedsDedupe(junk)` 仍因这些根无条件打开 `$L` 和 `$L2` 排序；文件扫描根与空目录扫描根现在可能有不同的重叠关系，不能继续共用一个门控。
+
+### 改动
+
+- `Cleaner.java`：分别构造文件根和空目录根；文件列表只在有效根互相重叠、或剩余显式根可能覆盖自动 Android/data cache sweep 时执行 `sort -z -u`；空目录列表独立判断嵌套根，避免漏掉其去重。
+- `tools/test_cleanup_perf.py`：缓存专用根只由自动 sweep 收集时断言省去排序且估算/清理仍一致；新增 Android/data 包父根与自动 cache sweep 重叠回归，确认排序仍保留；新增嵌套 cache 空目录回归，确认只排序空目录列表。更新 round213 与缓存重叠回归以断言不再启用多余排序。
+
+### 验证
+
+- 串行运行全部 `tools/*.py`：全部通过；cleanup 193、code quality 8、core logic 60、UI 98、battery 14、security 12、size/startup 3、trash legacy 13、module installer 7；glass render ALL PASS，`test_common.py` 无独立测试入口。
+- `bench_cleanup.py` 七项基准通过；`make_icon.py` 五档图标生成通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 282 轮候选：继续审计规则垃圾扫描的根匹配门控和任务预算交互，优先找仍会重复读取大树或在预算耗尽后启动昂贵后处理的路径；也可轮转到 storage/appTop 的预算与部分结果提示。

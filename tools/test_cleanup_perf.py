@@ -512,7 +512,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         (foo / ".nomedia").write_bytes(b"")
         (foo / "f4").write_bytes(b"4" * 11)
         script = self.export("script", "trash1")
-        self.assertIn("sort -z -u", script)
+        self.assertNotIn("sort -z -u", script)
         estimate = self.run_script(self.export("estimate", "trash1"))
         self.assertEqual(estimate.returncode, 0, estimate.stderr)
         self.assertIn("STAT=4|32", estimate.stdout)
@@ -525,6 +525,37 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse((foo / "f4").exists())
         self.assertTrue((mm / "sub" / ".nomedia").exists())
         self.assertTrue((foo / ".nomedia").exists())
+
+    def test_trash1_dedupes_android_data_parent_against_cache_sweep(self):
+        self.write_cfg("blacklist.md", "/storage/emulated/0/Android/data/com.tencent.mm\n")
+        cache = self.sd / "Android" / "data" / "com.tencent.mm" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "f1").write_bytes(b"1" * 5)
+        (cache / ".nomedia").write_bytes(b"")
+        script = self.export("script", "trash1")
+        self.assertIn("LC_ALL=C sort -z -u", script)
+        estimate = self.run_script(self.export("estimate", "trash1"))
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=1|5", estimate.stdout)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|5", result.stdout)
+        self.assertFalse((cache / "f1").exists())
+
+    def test_trash1_nested_android_cache_roots_dedupe_empty_dirs_only(self):
+        parent = "/storage/emulated/0/Android/data/com.tencent.mm/cache"
+        self.write_cfg("blacklist.md", parent + "\n" + parent + "/sub\n")
+        empty = self.sd / "Android" / "data" / "com.tencent.mm" / "cache" / "sub" / "empty"
+        empty.mkdir(parents=True)
+        script = self.export("script", "trash1")
+        self.assertEqual(script.count("LC_ALL=C sort -z -u"), 1, script.count("LC_ALL=C sort -z -u"))
+        estimate = self.run_script(self.export("estimate", "trash1"))
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=1|0", estimate.stdout)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+        self.assertFalse(empty.exists())
 
     def test_trash1_deduplicates_nested_blacklist_roots(self):
         self.write_cfg("blacklist.md",
@@ -5646,6 +5677,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         first_file_find = script.split("-type f -print0", 1)[0]
         self.assertNotIn(str(cache), first_file_find)
         self.assertIn(str(cache), script)
+        self.assertNotIn("sort -z -u", script)
         estimate = self.run_script(self.export("estimate", "trash1"))
         self.assertEqual(estimate.returncode, 0, estimate.stderr)
         self.assertIn("STAT=3|21", estimate.stdout)
