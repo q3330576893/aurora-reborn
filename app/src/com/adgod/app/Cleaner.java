@@ -2543,11 +2543,15 @@ public final class Cleaner {
 
     /** 勾选扫描候选：支持 -printf 时每条记录自带大小（`S大小<TAB>路径\0`），省掉逐文件 stat。 */
     private static String selectionFind(String root, String predicate, boolean append) {
+        return selectionFind(root, predicate, append, 30);
+    }
+
+    private static String selectionFind(String root, String predicate, boolean append, int timeoutSeconds) {
         String redirect = (append ? ">>" : ">") + " \"$L\"";
         return "if [ -d " + q(root) + " ]; then "
-                + "if adgod_pf; then find " + q(root) + " " + predicate
+                + "if adgod_pf; then adgod_sel_timeout " + timeoutSeconds + " find " + q(root) + " " + predicate
                 + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null " + redirect + " || exit 1; "
-                + "else find " + q(root) + " " + predicate
+                + "else adgod_sel_timeout " + timeoutSeconds + " find " + q(root) + " " + predicate
                 + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null " + redirect + " || exit 1; fi; fi; ";
     }
 
@@ -2696,7 +2700,7 @@ public final class Cleaner {
                     + q(selectionProtocolFunctions() + corpseBatchBody()) + " sh \"$T\" < \"$T/dirs\" || exit 1; fi; ";
         } else if ("dupscan".equals(id)) {
             int minMb = valInt(cfg(c, "scan.md", cfgCache), "重复最小MB", 1);
-            body = selectionFind(SD, "-type f -size +" + minMb + "M", false)
+            body = selectionFind(SD, "-type f -size +" + minMb + "M", false, 120)
                     + "{ " + selectionWorker("[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
                         + "adgod_path_b64 \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
                         + "printf '%s\\t%s\\n' \"$sz\" \"$e\" || exit 1; ")
@@ -2722,7 +2726,7 @@ public final class Cleaner {
                     + "xargs -0 -n 256 sh -c " + q(selectionProtocolFunctions() + cacheTopBatchBody()) + " sh \"$T\" < \"$T/dirs\" >> \"$T/top\" || exit 1; "
                     + "sort -rn \"$T/top\" | head -30 | awk -F'\\t' '{printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $1, $2}'; fi; ";
         } else {
-            body = selectionFind(SD, "-type l", false)
+            body = selectionFind(SD, "-type l", false, 60)
                     + selectionWorker("[ -L \"$f\" ] && [ ! -e \"$f\" ] || continue; adgod_emit_item 0 \"$f\" || exit 1; ");
         }
         return selectionTmpInit() + ensureSizeProbe() + tabVar() + selectionProtocolFunctions() + body + "printf 'ADGOD_SCAN_DONE\\n'; ";

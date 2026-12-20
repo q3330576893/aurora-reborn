@@ -1323,6 +1323,34 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(candidate.exists())
         self.assertTrue(old_log.exists())
 
+    def test_round209_selection_find_timeouts_fail_closed(self):
+        import shlex
+        import shutil
+
+        apk = self.export("scanlist", "apkclean")
+        duplicate = self.export("scanlist", "dupscan")
+        broken = self.export("scanlist", "brokenlink")
+        self.assertIn("adgod_sel_timeout 30 find '/storage/emulated/0/Download'", apk)
+        self.assertIn("adgod_sel_timeout 120 find '/storage/emulated/0'", duplicate)
+        self.assertIn("adgod_sel_timeout 60 find '/storage/emulated/0'", broken)
+
+        bindir, log = self.wrappers("timeout")
+        real_timeout = shutil.which("timeout")
+        self.assertIsNotNone(real_timeout)
+        wrapper = bindir / "timeout"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'timeout %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            f"[ \"$3\" = {shlex.quote(str(self.sd))} ] && exit 124\n"
+            f"exec {shlex.quote(real_timeout)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        for task, seconds in (("dupscan", "120"), ("brokenlink", "60")):
+            result = self.run_script(self.export("scanlist", task), bindir)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertNotIn("ADGOD_SCAN_DONE", result.stdout)
+            self.assertEqual(self.parse_scan_items(result.stdout), set())
+            self.assertIn(f"timeout {seconds} find {self.sd}", log.read_text())
+
     # ------------------------------------------------ round 101 wc trim and empty dir pass merge
 
     def test_empty_script_merges_dir_lists_and_trims_counts_without_tr(self):

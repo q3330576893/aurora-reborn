@@ -7207,3 +7207,26 @@
 ### 后续
 
 - 第 276 轮候选：审计 `selectionFind`/缓存 top 分析等仍无有界扫描预算的引擎路径，优先处理整盘 find 超时与部分结果正确性。
+
+## 第 276 轮（newsites round 209，2026-12-20）— 主题 A/C：勾选扫描 find 分级超时与完整性失败关闭
+
+### 调研
+
+- 审计 `selectionFind`：APK、旧文件、日志、重复文件与失效链接的勾选候选 find 尚未加限时；`scanListScript` 最后才输出 `ADGOD_SCAN_DONE`，而 `finishScan` 只接收完整标记的结果，因此扫描中断可安全失败关闭，不能展示/删除不完整候选。
+- 对照 UI `RootShell.run(..., 240000L)` 上限与普通任务已有预算：局部 Download/截图根用较短限时，`dupscan` 全盘遍历留 120 秒，`brokenlink` 全盘遍历留 60 秒，避免 find 无限占用 root 执行队列。
+- 阅读 Toybox `toys/other/timeout.c`（本地 Toybox，0BSD）：timeout 会向命令进程组发信号，默认超时退出码为 124；仅借鉴系统工具提供的进程级限时，不复制上游实现。
+
+### 改动
+
+- `Cleaner.java`：`selectionFind` 默认用 `adgod_sel_timeout 30` 包装 find，并新增秒数重载；重复文件扫描使用 120 秒，失效链接扫描使用 60 秒。超时/扫描失败保留 `|| exit 1`，不输出 `ADGOD_SCAN_DONE`。
+- `tools/test_cleanup_perf.py`：新增 round209，检查局部/全盘超时参数；模拟 `dupscan` 与 `brokenlink` find 超时，验证命令失败、无候选记录、无完整标记。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery 14、cleanup 186、code quality 8、core logic 60、security 12、size/startup 3、trash legacy 13、UI 98；module installer 通过，glass render ALL PASS；`test_common.py` 无独立测试入口。
+- `tools/bench_cleanup.py` 七项基准均通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 277 轮候选：审计全盘勾选扫描的 `.adgod-trash` 排除是否只过滤结果而未 prune 目录，评估能否避免遍历回收站数据。
