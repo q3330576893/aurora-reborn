@@ -1253,10 +1253,12 @@ public final class Cleaner {
     }
 
     private static int firstWildcard(String s) {
-        int star = s.indexOf('*'), question = s.indexOf('?');
-        if (star < 0) return question;
-        if (question < 0 || star < question) return star;
-        return question;
+        int len = s.length();
+        for (int i = 0; i < len; i++) {
+            char c = s.charAt(i);
+            if (c == '*' || c == '?') return i;
+        }
+        return -1;
     }
 
     /** 仅当黑名单/内置根可能重叠时插入去重步骤，无重叠配置不增加排序开销。 */

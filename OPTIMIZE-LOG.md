@@ -8290,3 +8290,17 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - 其余 `tools/*.py` 串行全过。
 - `git diff --check` 通过。
+
+## 第 372 轮（2026-12-20）— 主题 E：通配符位置查找单遍扫描
+
+### 改动
+
+- `Cleaner.firstWildcard`：由两次 `indexOf` 改为单遍字符扫描，减少重复遍历；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
