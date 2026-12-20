@@ -1926,7 +1926,7 @@ public final class Cleaner {
         String p = path.toLowerCase(java.util.Locale.US);
         int plen = p.length();
         for (String w : white) {
-            if (w == null || w.length() == 0) continue;
+            if (w == null || w.isEmpty()) continue;
             String x = w.toLowerCase(java.util.Locale.US);
             int xlen = x.length();
             if (xlen == plen) {
