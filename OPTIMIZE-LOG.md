@@ -8344,3 +8344,17 @@
 - `tools/test_core_logic.py` 60 tests OK。
 - `tools/test_security_safety.py` 12 tests OK。
 - `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 403 轮（2026-12-20）— 主题 E：selectionRoot 安全段检测吸收冗余扫描
+
+### 改动
+
+- `Cleaner.hasUnsafeSelectionSegment`：新增 NUL 检测，单遍覆盖。
+- `Cleaner.selectionRoot`：移除 `contains("\u0000")`/`contains("//")`/尾斜杠三项冗余校验，全部由安全段检测覆盖；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_code_quality.py` 10 tests OK。

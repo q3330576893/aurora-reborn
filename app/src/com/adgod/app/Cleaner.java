@@ -2577,6 +2577,7 @@ public final class Cleaner {
         int segStart = 1;
         for (int i = 1; i <= len; i++) {
             char c = (i < len) ? path.charAt(i) : '/';
+            if (c == '\u0000') return true;
             if (c != '/') continue;
             int segLen = i - segStart;
             if (segLen == 0) return true;
@@ -2639,8 +2640,6 @@ public final class Cleaner {
     /** 规则根必须在扫描和删除两端相同；拒绝路径别名、目录根和回收站。 */
     private static String selectionRoot(String id, String path) {
         if (!isSelectable(id) || path == null || path.length() == 0 || path.charAt(0) != '/'
-                                || path.contains("\u0000") || path.contains("//")
-                                || path.charAt(path.length() - 1) == '/'
                 || hasUnsafeSelectionSegment(path)) return null;
         if ("apkclean".equals(id)) {
             return pathUnderRoot(path, SD + "/Download") ? SD + "/Download" : null;
