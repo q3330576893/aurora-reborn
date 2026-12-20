@@ -1862,7 +1862,7 @@ public final class Cleaner {
 
     /** 比较等号前键名，避免 substring/trim 分配。 */
     private static boolean trimmedKeyEquals(String line, int eq, String key) {
-        if (line == null || key == null) return false;
+        if (line == null || key == null || key.length() == 0) return false;
         int start = 0;
         while (start < eq && line.charAt(start) <= ' ') start++;
         int end = eq;
@@ -1872,7 +1872,7 @@ public final class Cleaner {
     }
 
     private static String val(String text, String key) {
-        if (text == null || text.length() == 0) return "";
+        if (text == null || text.length() == 0 || key == null || key.length() == 0) return "";
         for (String raw : configLines(text)) {
             String line = trimSubstring(raw, 0, raw.length());
             if (line.length() > 0 && line.charAt(0) == '#') continue;
@@ -1885,6 +1885,7 @@ public final class Cleaner {
     }
 
     private static int valInt(String text, String key, int def) {
+        if (text == null || text.length() == 0) return def;
         String v = val(text, key);
         if (v.length() == 0) return def;
         try {
