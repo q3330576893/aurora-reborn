@@ -62,7 +62,7 @@ public final class RuleDoc {
     }
 
     private static String toDisplay(String name) {
-        if (name == null) return "";
+        if (name == null || name.length() == 0) return "";
         String d = name.trim();
         int cut = Math.max(d.lastIndexOf('/'), d.lastIndexOf('\\'));
         if (cut >= 0) d = d.substring(cut + 1);

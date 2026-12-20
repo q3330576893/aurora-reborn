@@ -1260,7 +1260,7 @@ public final class Cleaner {
     }
 
     private static int firstWildcard(String s) {
-        if (s == null) return -1;
+        if (s == null || s.length() == 0) return -1;
         int star = s.indexOf('*');
         int qm = s.indexOf('?');
         if (star < 0) return qm;
@@ -1871,7 +1871,7 @@ public final class Cleaner {
     }
 
     private static String val(String text, String key) {
-        if (text == null) return "";
+        if (text == null || text.length() == 0) return "";
         for (String raw : configLines(text)) {
             String line = trimSubstring(raw, 0, raw.length());
             if (line.length() > 0 && line.charAt(0) == '#') continue;
@@ -2044,7 +2044,7 @@ public final class Cleaner {
     }
 
     private static boolean safeJunkPath(String p) {
-        if (p == null) return false;
+        if (p == null || p.length() == 0) return false;
         String s = p;
         if (s.length() > 0 && (s.charAt(0) <= ' ' || s.charAt(s.length() - 1) <= ' '))
             s = trimSubstring(s, 0, s.length());
@@ -2068,7 +2068,7 @@ public final class Cleaner {
     }
 
     private static boolean safeRulePath(String p) {
-        if (p == null) return false;
+        if (p == null || p.length() == 0) return false;
         String s = p;
         if (s.length() > 0 && (s.charAt(0) <= ' ' || s.charAt(s.length() - 1) <= ' '))
             s = trimSubstring(s, 0, s.length());
@@ -2081,7 +2081,7 @@ public final class Cleaner {
     }
 
     private static String norm(String p) {
-        if (p == null) return "";
+        if (p == null || p.length() == 0) return "";
         String s = p;
         if (s.length() > 0 && (s.charAt(0) <= ' ' || s.charAt(s.length() - 1) <= ' '))
             s = trimSubstring(s, 0, s.length());
@@ -2093,7 +2093,7 @@ public final class Cleaner {
 
     private static String escape(String s) {
         // 单遍扫描，避免 String.replace 的整串扫描与中间字符串。
-        if (s == null) return "";
+        if (s == null || s.length() == 0) return "";
         int idx = s.indexOf("'");
         if (idx < 0) return s;
         StringBuilder sb = new StringBuilder(s.length() + 8);
@@ -2108,7 +2108,7 @@ public final class Cleaner {
     }
 
     private static String q(String s) {
-        if (s == null) return "''";
+        if (s == null || s.length() == 0) return "''";
         return "'" + escape(s) + "'";
     }
 
@@ -2508,7 +2508,7 @@ public final class Cleaner {
     // 完成标记缺失、协议无效或 root 输出截断时，UI 必须拒绝整批候选。
 
     public static boolean isSelectable(String id) {
-        if (id == null) return false;
+        if (id == null || id.length() == 0) return false;
         switch (id) {
             case "apkclean": case "oldfile": case "corpse": case "dupscan":
             case "cachetop": case "logfiles": case "brokenlink":
@@ -2647,7 +2647,7 @@ public final class Cleaner {
 
     /** path 必须严格位于 root 之下（分隔符为 '/'）；避免每候选拼接 root + "/"。 */
     private static boolean pathUnderRoot(String path, String root) {
-        if (path == null || root == null) return false;
+        if (path == null || root == null || path.length() == 0 || root.length() == 0) return false;
         int rootLen = root.length();
         if (path.length() <= rootLen || rootLen == 0) return false;
         if (path.charAt(0) != root.charAt(0)) return false;

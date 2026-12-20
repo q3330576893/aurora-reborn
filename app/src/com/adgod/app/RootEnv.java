@@ -74,7 +74,7 @@ public final class RootEnv {
 
     /** 内部名 → 中文显示名；未知名字原样返回。 */
     public static String displayNameOf(String internal) {
-        if (internal == null) return "";
+        if (internal == null || internal.length() == 0) return "";
         String n = baseName(internal);
         for (String[] p : CONF) if (p[0].equals(n)) return p[1];
         return internal;
@@ -95,7 +95,7 @@ public final class RootEnv {
      *  3) 未知名字原样返回（旧 API 允许自定义文件名）。
      */
     private static String resolveName(String name) {
-        if (name == null) return "";
+        if (name == null || name.length() == 0) return "";
         String d = baseName(name);
         if (d.length() == 0) return "";
         for (String[] p : CONF) {

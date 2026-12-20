@@ -8979,3 +8979,30 @@
 - `tools/test_trash_legacy_warnings.py` 13 tests OK。
 - `tools/test_glass_render.py` ALL PASS。
 - `tools/test_module_installer.py` OK。
+
+## 第 444 轮（2026-12-20）— 主题 E：多处空串快速返回
+
+### 改动
+
+- `Cleaner.isSelectable`：id 为 null 或空串时直接返回 false，跳过 switch。
+- `Cleaner.firstWildcard`：s 为 null 或空串时直接返回 -1，与 indexOf 语义一致。
+- `Cleaner.safeJunkPath` / `safeRulePath`：p 为 null 或空串时直接返回 false。
+- `Cleaner.norm` / `escape`：空串直接返回，避免后续扫描。
+- `Cleaner.q`：空串直接返回 `''`。
+- `Cleaner.pathUnderRoot`：path/root 为空时直接返回 false。
+- `Cleaner.val`：text 为空时直接返回空串。
+- `RootEnv.displayNameOf` / `resolveName`：空串直接返回空串。
+- `RuleDoc.toDisplay`：空串直接返回空串。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。
