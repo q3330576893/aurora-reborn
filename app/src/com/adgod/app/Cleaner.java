@@ -1246,10 +1246,10 @@ public final class Cleaner {
         if (slash <= relStart) return false;
         int restStart = slash + 1;
         int restLen = p.length() - restStart;
-        return (restLen == 5 && p.regionMatches(restStart, "cache", 0, 5))
-                || (restLen >= 6 && p.regionMatches(restStart, "cache/", 0, 6))
-                || (restLen == 11 && p.regionMatches(restStart, "files/cache", 0, 11))
-                || (restLen >= 12 && p.regionMatches(restStart, "files/cache/", 0, 12));
+        return (restLen == 5 && p.charAt(restStart) == 'c' && p.regionMatches(restStart, "cache", 0, 5))
+                || (restLen >= 6 && p.charAt(restStart) == 'c' && p.regionMatches(restStart, "cache/", 0, 6))
+                || (restLen == 11 && p.charAt(restStart) == 'f' && p.regionMatches(restStart, "files/cache", 0, 11))
+                || (restLen >= 12 && p.charAt(restStart) == 'f' && p.regionMatches(restStart, "files/cache/", 0, 12));
     }
 
     private static int firstWildcard(String s) {
