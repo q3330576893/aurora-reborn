@@ -8102,3 +8102,15 @@
 - `tools/test_core_logic.py` 60 tests OK。
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - `git diff --check` 通过。
+
+## 第 358 轮（2026-12-20）— 主题 E：trimSubstring 空范围与越界防护
+
+### 改动
+
+- `Cleaner.trimSubstring`：增加 `start >= end` 提前返回空串与循环后边界检查，避免 `substring` 越界；无空白时复用原字符串。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `git diff --check` 通过。
