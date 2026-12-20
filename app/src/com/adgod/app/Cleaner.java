@@ -2505,11 +2505,15 @@ public final class Cleaner {
     // 路径字段始终使用规范 Base64；大小、哈希排序等中间文件也不存裸路径。
     // 完成标记缺失、协议无效或 root 输出截断时，UI 必须拒绝整批候选。
 
-    private static final java.util.Set<String> SELECTABLE_IDS = new java.util.HashSet<String>(java.util.Arrays.asList(
-            "apkclean", "oldfile", "corpse", "dupscan", "cachetop", "logfiles", "brokenlink"));
-
     public static boolean isSelectable(String id) {
-        return id != null && SELECTABLE_IDS.contains(id);
+        if (id == null) return false;
+        switch (id) {
+            case "apkclean": case "oldfile": case "corpse": case "dupscan":
+            case "cachetop": case "logfiles": case "brokenlink":
+                return true;
+            default:
+                return false;
+        }
     }
 
     private static String selectionProtocolFunctions() {
