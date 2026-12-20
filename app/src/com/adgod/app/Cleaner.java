@@ -1939,12 +1939,15 @@ public final class Cleaner {
     /** 已预计算小写白名单与带 "/" 前缀的版本，候选只需 lowercase 一次。 */
     private static boolean isWhitePrepared(String[] lower, String[] prefix, String path) {
         String p = path.toLowerCase(java.util.Locale.US);
+        int plen = p.length();
         for (int i = 0; i < lower.length; i++) {
             String x = lower[i];
             if (x.isEmpty()) continue;
-            if (x.length() == p.length()) {
+            int xlen = x.length();
+            if (plen < xlen) continue;
+            if (xlen == plen) {
                 if (p.startsWith(x)) return true;
-            } else if (p.startsWith(prefix[i])) {
+            } else if (plen >= prefix[i].length() && p.startsWith(prefix[i])) {
                 return true;
             }
         }

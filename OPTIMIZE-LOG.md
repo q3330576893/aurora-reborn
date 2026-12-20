@@ -8127,3 +8127,16 @@
 - `tools/test_cleanup_perf.py` 182 tests OK。
 - 其余 `tools/*.py` 串行全过。
 - `git diff --check` 通过。
+
+## 第 360 轮（2026-12-20）— 主题 E：isWhitePrepared 长度快速分支
+
+### 改动
+
+- `Cleaner.isWhitePrepared`：候选路径长度小于白名单项时提前跳过，减少 `startsWith` 全串扫描。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- 其余 `tools/*.py` 串行全过。
+- `git diff --check` 通过。
