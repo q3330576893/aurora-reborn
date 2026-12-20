@@ -10,11 +10,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * root 命令执行器：一次性 su -c，不常驻 shell、不起 daemon、不联网。
+ * root 命令执行器：一次性 su + stdin 管道喂脚本，不常驻 shell、不起 daemon、不联网。
  *
  * 本轮加固要点：
- *  1) 参数一律用 String[] 传递，绝不 Runtime.exec(String) 拼整串 —— 空格、单双引号、换行、中文都不会被再解析一次。
- *     脚本内容写入临时文件，su 只接收短小的 "sh <file>" 命令，避免 "Argument list too long"。
+ *  1) 脚本绝不作 argv 参数（su -c 整段脚本在真机报 error=7 Argument list too long，
+ *     v3.5.0 全任务 0.0 秒失败）：argv 只有 {su}，脚本经 stdin 写入后关流，
+ *     参数总长恒定 <64 字节，与脚本大小无关。
  *  2) stdout 与 stderr 各起一条守护线程实时消费：管道缓冲区（约 64KB）写满时 su 会阻塞，
  *     只 waitFor 不读流是最常见的“清理卡死”原因。
  *  3) 输出按 byte[] 收集，最后 new String(bytes, UTF-8)：二进制安全，遇到 \0、截断的多字节
@@ -189,7 +190,7 @@ public final class RootShell {
     /**
      * 以 root 执行命令。
      *
-     * @param cmd       交给 su 的脚本内容（可以多行；原样作为一个 argv 元素传给 su -c）
+     * @param cmd       交给 su 的脚本内容（可以多行；经 stdin 管道写入，绝不作 argv）
      * @param timeoutMs 超时毫秒；&lt;=0 时用默认 30s
      */
     public static Result exec(String cmd, long timeoutMs) {
@@ -212,54 +213,15 @@ public final class RootShell {
             return new Result(Result.NO_SU, "",
                     "未找到 su：设备未 root，或 su 未安装/未授权（检查 Magisk/KernelSU 的授权与 PATH）");
         }
-        // 不把整段脚本作为 su 的 argv 传入：超长脚本会触发 "Argument list too long" (E2BIG)。
-        // 统一写入临时脚本文件，su 只接收短小的 "sh <file>" 命令，再由 sh 执行文件内容。
-        java.io.File tmp = null;
-        try {
-            tmp = writeTempScript(cmd);
-            String shellCmd = "sh " + quotePath(tmp.getAbsolutePath());
-            Result r = spawn(new String[]{su, "-c", shellCmd}, timeoutMs);
-            if (r.exit == Result.SPAWN_FAILED) {
-                // su 文件在、但 fork/exec 失败（被删、无执行权限、SELinux 拒绝等）：
-                // 对上层统一按“没有可用的 su”处理，返回 -1 并保留具体原因。
-                forgetSu();   // 换一个候选路径再试
-                return new Result(Result.NO_SU, r.out, "无法启动 su：" + r.err,
-                        false, r.truncated, r.outBytes, r.errBytes);
-            }
-            return r;
-        } catch (Throwable t) {
-            String msg = t.getMessage();
-            if (msg == null) msg = "";
-            return new Result(Result.SPAWN_FAILED, "", "无法写入临时脚本：" + msg,
-                    false, false, 0L, 0L);
-        } finally {
-            if (tmp != null) try { tmp.delete(); } catch (Throwable ignored) {}
+        Result r = spawn(new String[]{su}, cmd, timeoutMs);
+        if (r.exit == Result.SPAWN_FAILED) {
+            // su 文件在、但 fork/exec 失败（被删、无执行权限、SELinux 拒绝等）：
+            // 对上层统一按“没有可用的 su”处理，返回 -1 并保留具体原因。
+            forgetSu();   // 换一个候选路径再试
+            return new Result(Result.NO_SU, r.out, "无法启动 su：" + r.err,
+                    false, r.truncated, r.outBytes, r.errBytes);
         }
-    }
-
-    /** 把脚本写入可被 root 读取的临时文件，避免整段脚本进入 su 的 argv。 */
-    private static java.io.File writeTempScript(String cmd) throws java.io.IOException {
-        String t = System.getProperty("java.io.tmpdir");
-        java.io.File dir = (t == null || t.length() == 0) ? new java.io.File("/data/local/tmp") : new java.io.File(t);
-        if (!dir.isDirectory() || !dir.canWrite()) {
-            dir = new java.io.File("/data/local/tmp");
-        }
-        java.io.File f = java.io.File.createTempFile("adgod-shell-", ".sh", dir);
-        f.setReadable(true, false);
-        java.io.FileOutputStream fos = new java.io.FileOutputStream(f);
-        try {
-            fos.write(cmd == null ? new byte[0] : cmd.getBytes(UTF8));
-            fos.flush();
-        } finally {
-            fos.close();
-        }
-        return f;
-    }
-
-    /** 为 shell 命令引用路径：简单路径直接加单引号，避免空格/特殊字符破坏。 */
-    private static String quotePath(String path) {
-        if (path == null) return "''";
-        return "'" + path.replace("'", "'\\''") + "'";
+        return r;
     }
 
     public static Result exec(String cmd) {
@@ -271,8 +233,9 @@ public final class RootShell {
         Result r = execRaw("id -u", 6000L);
         if (!r.ok() || r.truncated) return false;
         String s = r.out.trim();
-        int start = s.lastIndexOf('\n') + 1;
-        return s.length() > 0 && start == s.length() - 1 && s.charAt(start) == '0';
+        int nl = s.lastIndexOf('\n');
+        if (nl >= 0) s = s.substring(nl + 1).trim();
+        return "0".equals(s);
     }
 
     /** 不走 su，只在已知目录 + PATH 里找可执行文件。 */
@@ -353,23 +316,12 @@ public final class RootShell {
     /** 单引号转义，供拼 shell 片段的调用方使用。 */
     public static String quote(String s) {
         if (s == null) return "''";
-        int idx = s.indexOf("'");
-        if (idx < 0) return "'" + s + "'";
-        StringBuilder sb = new StringBuilder(s.length() + 8);
-        sb.append('\'');
-        int start = 0;
-        while (idx >= 0) {
-            sb.append(s, start, idx).append("'\\''");
-            start = idx + 1;
-            idx = s.indexOf("'", start);
-        }
-        sb.append(s, start, s.length()).append('\'');
-        return sb.toString();
+        return "'" + s.replace("'", "'\\''") + "'";
     }
 
     // ---------------------------------------------------------------- 进程细节
 
-    private static Result spawn(String[] argv, long timeoutMs) {
+    private static Result spawn(String[] argv, String stdinScript, long timeoutMs) {
         Process p = null;
         Drain out = null;
         Drain err = null;
@@ -384,8 +336,18 @@ public final class RootShell {
             out.start();
             err.start();
 
-            // 立即闭合子进程 stdin：命令若意外读 stdin，不该挂在我们的管道上
-            closeQuietly(p.getOutputStream());
+            // 脚本经 stdin 喂给 su（argv 恒定短，杜绝 error=7 参数过长）。
+            // 独立写线程：脚本可超管道缓冲，边写 shell 边消费；写完关流，
+            // shell 读到 EOF 后以最后一条命令的退出码退出。
+            final java.io.OutputStream stdin = p.getOutputStream();
+            final byte[] scriptBytes = (stdinScript + "\n").getBytes(UTF8);
+            Thread writer = new Thread(() -> {
+                try { stdin.write(scriptBytes); stdin.flush(); }
+                catch (Throwable ignored) {}
+                finally { closeQuietly(stdin); }
+            }, "ar-su-in");
+            writer.setDaemon(true);
+            writer.start();
 
             boolean done = p.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
             if (!done) {
@@ -496,10 +458,10 @@ public final class RootShell {
         if (t == null) return "未知错误";
         String msg = t.getMessage();
         if (msg == null) msg = "";
-        if (t instanceof IOException && msg.indexOf("Cannot run program") >= 0) {
+        if (t instanceof IOException && msg.contains("Cannot run program")) {
             return "无法启动 su（设备未 root，或 su 未安装/未授权）: " + msg;
         }
-        if (msg.indexOf("Permission denied") >= 0) {
+        if (msg.contains("Permission denied")) {
             return "su 已执行但被拒绝（未授权或 SELinux 限制）: " + msg;
         }
         return t.getClass().getName() + (msg.length() == 0 ? "" : ": " + msg);
