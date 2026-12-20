@@ -1952,7 +1952,7 @@ public final class Cleaner {
             if (plen < xlen) continue;
             if (xlen == plen) {
                 if (p.equals(x)) return true;
-            } else if (xlen > 0 && x.charAt(xlen - 1) == '/') {
+            } else if (x.charAt(xlen - 1) == '/') {
                 if (p.startsWith(x)) return true;
             } else if (p.startsWith(x)
                     && (plen == xlen || p.charAt(xlen) == '/')) return true;

@@ -8368,3 +8368,14 @@
 ### 验证
 
 - `tools/test_cleanup_perf.py` 182 tests OK。
+
+## 第 405 轮（2026-12-20）— 主题 E：isWhite 尾斜杠判定去冗余长度检查
+
+### 改动
+
+- `Cleaner.isWhite`：白名单项已过滤空值，去掉 `xlen > 0 &&` 冗余判断；语义保持不变。
+
+### 验证
+
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
