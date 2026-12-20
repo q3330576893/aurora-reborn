@@ -489,12 +489,13 @@ public final class Cleaner {
     /**
      * 同大小候选的至多 4 路并行 SHA-256。
      * 4 个后台 worker 各读自己的分片（candFile + ".$k"，由 dupCandidateAwk 一次切好）；
-     * wait 逐个回收并检查退出码；合并后统一排序，输出与串行版一致。最多 4 个哈希同时运行，
+     * wait 逐个回收并检查退出码；随后第 296 轮起直接把 4 份 hashed 分片交给
+     * 一次 sort（不再经 cat 拼接到 $T/hashed 中转），输出与串行版一致。最多 4 个哈希同时运行，
      * 进程数不随候选数增长；候选表为空时直接生成空结果，不启动 worker。
      */
     private static String hashShards(String candFile, String readVars, String workerBody, String onFail) {
         return tabVar()
-            + "if [ ! -s \"" + candFile + "\" ]; then : > \"$T/hashed\" || { " + onFail + "; }; : > \"$T/hsorted\" || { " + onFail + "; }; "
+            + "if [ ! -s \"" + candFile + "\" ]; then : > \"$T/hsorted\" || { " + onFail + "; }; "
             + "else for k in 0 1 2 3; do : > \"$T/hashed.$k\" || { " + onFail + "; }; done; "
             + "adgod_pids=''; "
             + "trap 'kill $adgod_pids 2>/dev/null; wait; " + onFail + ";' HUP INT TERM; "
@@ -503,8 +504,7 @@ public final class Cleaner {
             + "done < \"" + candFile + ".$k\"; exec 6>&-; exit 0 ) & adgod_pids=\"$adgod_pids $!\"; done; "
             + "adgod_hash_failed=0; for adgod_pid in $adgod_pids; do wait \"$adgod_pid\" || adgod_hash_failed=1; done; "
             + "trap 'exit 1' HUP INT TERM; [ \"$adgod_hash_failed\" = 0 ] || { " + onFail + "; }; "
-            + ": > \"$T/hashed\" || { " + onFail + "; }; for k in 0 1 2 3; do cat \"$T/hashed.$k\" >> \"$T/hashed\" 2>/dev/null || { " + onFail + "; }; done; "
-            + "sort \"$T/hashed\" > \"$T/hsorted\" || { " + onFail + "; }; fi; ";
+            + "sort \"$T/hashed.0\" \"$T/hashed.1\" \"$T/hashed.2\" \"$T/hashed.3\" > \"$T/hsorted\" || { " + onFail + "; }; fi; ";
     }
 
     /**

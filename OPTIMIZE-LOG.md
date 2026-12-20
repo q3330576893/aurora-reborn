@@ -7765,3 +7765,28 @@
 ### 后续
 
 - 第 296 轮候选：`dupScan` 的最终分组 awk 与 `scanListScript("dupscan")` 的条目输出可共用同一 `hsorted` 列布局（前者 `h\tsz\tf`、后者 `h\tsz\te` 已同构，可抽取共享 "分组预扫描" 帮助方法对照）；或 `trashConsumeCore` 慢速回退循环与快路径仍未复用的 v2 行选择判定；或轮换主题 D/E/F/G（启动、后台、代码质量）。
+
+## 第 296 轮（2026-12-20）— 主题 A/F：dupscan 去掉 $T/hashed 中转与 cat 拼接，4 份分片直接一次 sort
+
+### 调研
+
+- 第 295 轮收尾：4 个 hash worker 分片写好后，旧流程还要 `: > "$T/hashed"` + 4 次 `cat "$T/hashed.$k" >> "$T/hashed"` 拼接，再 `sort "$T/hashed"`。等于多一次全量读+写（N 行）与一个临时文件；cat 循环里还是每片一个外进程。
+- 成熟工具（GNU/BSD/toybox `sort` 都接受多个输入文件并在一次调用内全局排序，等价于旧式管道 `cat f* | sort` 但少一个管道阶段与一份中间文件；`sort_file` 语义见 POSIX sort）——把 4 份分片直接作为 sort 的输入文件即可，输出与拼接后排序逐字节相同。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `hashShards`：
+  - 删除空候选分支里无用的 `: > "$T/hashed"`（只保留 `: > "$T/hsorted"`）；
+  - 非空分支删除 `: > "$T/hashed"` 与 4 次 `cat "$T/hashed.$k" >> "$T/hashed"`，改为 `sort "$T/hashed.0" "$T/hashed.1" "$T/hashed.2" "$T/hashed.3" > "$T/hsorted" || { onFail; }`；
+  - 该函数 docstring 合入第 296 轮说明（261→295 遗留 docstring 已在上轮整理）。
+  - 失败/中断语义不变：worker 失败仍通过 `adgod_hash_failed` 走 `onFail`，sort 失败也走 `onFail`。
+- 测试：
+  - `tools/test_core_logic.py` 新增 `test_round296_hash_shards_sort_four_shards_directly_without_hashed_concat`：断言两处 dupscan 脚本都是 4 分片一次 sort，且不再出现 `$T/hashed"` 中间文件、`cat "$T/hashed.$k" >> "$T/hashed"`、`sort "$T/hashed"`；空候选断言改为 `if [ ! -s "$T/cand" ]; then : > "$T/hsorted"`。
+- 体积：dupscan 报告/勾选脚本各缩短约 120B，临时文件由 6 个（cand，cand.0..3，hashed，hashed.0..3，hsorted）减到无 `hashed` 中转。
+- 基准（`bench_cleanup.py --files 60 --repeat 1 --baseline-ref HEAD`）：dupscan 报告版输出 hash 与基线一致（`535fac51f811`，scanlist `42fd4c672aca`）；scanlist median 325.4→287.9ms。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 200、core_logic 64、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 297 轮候选：`androidDataCacheBatches` / `thumbClean` 的 Android/data 枚举循环里每个缓存目录都 `$(date +%s)` 一次（外进程），可改为每个 16 目录批次 / 每轮 find 前检查一次，语义等价（两次 find 之间只有 shell 内建操作）；或 `storageScan` TOP30 循环每项一个 awk + base64 进程，可考虑合并；或轮换主题 D/G/B。
