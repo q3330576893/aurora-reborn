@@ -1205,6 +1205,106 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(probe), 1, calls)
         self.assertFalse([l for l in calls if l.startswith("tr ")], calls)
 
+    def test_round309_trash_move_batch_covers_all_pad_remainders(self):
+        # 第 309 轮：回收站批量移动的 NUL 补位/还原对源路径长度 mod 3 = 0/1/2 全覆盖。
+        import base64 as _b64
+        self.write_cfg("config.md", "回收站=1\n")
+        base = self.sd / ".thumbnails"
+        base.mkdir(parents=True, exist_ok=True)
+        sources = set()
+        for rem in (0, 1, 2):
+            stem = "t"
+            while (len(str(base)) + 1 + len(stem) + 4) % 3 != rem:
+                stem += "x"
+            f = base / (stem + ".tmp")
+            f.write_bytes(b"q" * (rem + 1))
+            sources.add(str(f))
+        script = self.export("script", "trash1")
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=", result.stdout)
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 3, records)
+        origs = {_b64.b64decode(l.split("\t")[2]).decode() for l in records}
+        self.assertEqual(origs, sources)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+    def test_round309_dupscan_hash_batch_single_record_and_bad_output_fallback(self):
+        # 第 309 轮：分片内仅 1 条合格记录时不启批（直接逐文件 sha256sum <）；
+        # 整批输出行数对但哈希格式非法时也必须退回逐文件口径，结果与快路径一致。
+        import os
+        import shlex
+        import shutil
+        files = []
+        for i in range(10):
+            f = self.sd / f"r309_{i}.bin"
+            f.write_bytes(b"round309-bytes" * 120000)
+            files.append(str(f))
+        script = self.export("scanlist", "dupscan")
+        bindir, log = self.wrappers("sha256sum")
+        fast = self.run_script(script, bindir)
+        self.assertEqual(fast.returncode, 0, fast.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", fast.stdout)
+        items = self.parse_scan_items(fast.stdout)
+        self.assertEqual(len(items), 9, items)
+        # 非法哈希格式（行数对齐但非十六进制）→ 必须回退逐文件并产出同样结果。
+        log.unlink()
+        real = shutil.which("sha256sum")
+        bogus = "z" * 64
+        wrapper = bindir / "sha256sum"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'sha256sum %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "for a do\n"
+            "  if [ \"$a\" = \"--\" ]; then\n"
+            "    for b do [ \"$b\" = \"--\" ] || printf '%s  %s\\n' '" + bogus + "' \"$b\"; done\n"
+            "    exit 0\n"
+            "  fi\n"
+            "done\n"
+            f"exec {shlex.quote(real)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        fb = self.run_script(script, bindir)
+        self.assertEqual(fb.returncode, 0, fb.stderr)
+        self.assertEqual(self.parse_scan_items(fb.stdout), items)
+        calls = [l for l in log.read_text().splitlines() if l.startswith("sha256sum")]
+        self.assertGreaterEqual(len(calls), 13, calls)
+        self.assertTrue(any(l.strip() == "sha256sum" for l in calls), calls)
+        # 单记录分片：只留 2 份同内容文件 → 2 个候选分在两个分片（各 1 条）→ 逐文件 sha256sum（无 --）。
+        for i in range(2, 10):
+            os.unlink(self.sd / f"r309_{i}.bin")
+        log.unlink()
+        bindir2, log2 = self.wrappers("sha256sum")
+        one = self.run_script(script, bindir2)
+        self.assertEqual(one.returncode, 0, one.stderr)
+        self.assertEqual(len(self.parse_scan_items(one.stdout)), 1, one.stdout)
+        calls = [l for l in log2.read_text().splitlines() if l.startswith("sha256sum")]
+        self.assertEqual(len(calls), 2, calls)
+        self.assertFalse(any(" -- " in l for l in calls), calls)
+
+    def test_round309_storage_batch_encode_all_remainders(self):
+        # 第 309 轮：storageScan 批量 NUL 补位编码对路径长度 mod 3 = 0/1/2 全部无损还原。
+        base = self.sd
+        dirs = []
+        for rem in (0, 1, 2):
+            name = "d"
+            while len(str(base / name)) % 3 != rem:
+                name += "y"
+            d = base / name
+            d.mkdir()
+            (d / "f.bin").write_bytes(b"x" * (10 + rem))
+            dirs.append(d)
+        bindir, log = self.wrappers("base64")
+        result = self.run_script(self.export("script", "storage"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ranked = [l for l in result.stdout.splitlines() if " MB " in l]
+        self.assertEqual(len(ranked), 3, result.stdout)
+        for d in dirs:
+            self.assertTrue(any(str(d) in l for l in ranked), (str(d), ranked))
+        calls = log.read_text().splitlines()
+        self.assertEqual(len([l for l in calls if l == "base64 -w 4"]), 1, calls)
+        self.assertEqual(len([l for l in calls if l == "base64 -w 0"]), 1, calls)
+
     # ------------------------------------------------ round 96 cachetop batched du selection
 
     # ------------------------------------------------ round 132 package list shell parsing
