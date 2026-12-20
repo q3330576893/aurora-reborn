@@ -1865,9 +1865,7 @@ public final class Cleaner {
     private static String val(String text, String key) {
         if (text == null) return "";
         for (String raw : configLines(text)) {
-            String line = raw;
-            if (line.length() > 0 && (line.charAt(0) <= ' ' || line.charAt(line.length() - 1) <= ' '))
-                line = trimSubstring(line, 0, line.length());
+            String line = trimSubstring(raw, 0, raw.length());
             if (line.length() > 0 && line.charAt(0) == '#') continue;
             int eq = line.indexOf('=');
             if (eq < 0) eq = line.indexOf('＝');
@@ -1892,9 +1890,7 @@ public final class Cleaner {
         List<String> l = new ArrayList<String>();
         if (text == null) return l;
         for (String raw : configLines(text)) {
-            String s = raw;
-            if (s.length() > 0 && (s.charAt(0) <= ' ' || s.charAt(s.length() - 1) <= ' '))
-                s = trimSubstring(s, 0, s.length());
+            String s = trimSubstring(raw, 0, raw.length());
             if (s.length() == 0) continue;
             if (s.length() > 0 && (s.charAt(0) == '#' || s.charAt(0) == '=')) continue;
             int eq = s.indexOf('=');
