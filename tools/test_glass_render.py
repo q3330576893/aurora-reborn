@@ -710,6 +710,47 @@ def test_selection_recomposition_scoping():
     assert "state.trashChecked.getOrElse(i)" in trash_summary
 
 
+def test_recomposition_modifier_factories_remembered():
+    tabs = BOTTOM_TABS.read_text()
+    button = LIQUID_BUTTON.read_text()
+
+    # Round 292: LiquidButton's ground-shadow + glass chain is one remembered factory.
+    assert "val glassModifier: Modifier = remember(" in button
+    assert "backdrop, surfaceColor, rim, shadowCache, layerBlock, interactiveHighlight, maxDragScalePx," in button
+    assert ".then(glassModifier)" in button
+    assert button.count("buttonTransform(size, maxDragScalePx)") == 2
+
+    # Round 292: the always-composed dock draw modifiers are remembered factories too.
+    for factory in (
+        "val panelLayerModifier = remember(animation, geometry, isLtr) {",
+        "val baseShadowModifier = remember(",
+        "val baseGlassModifier = remember(",
+        "val lensShadowModifier = remember(lensFrameModifier, lensShadowCache, baseHeightPx) {",
+        "val labelsSurfaceModifier = remember(",
+    ):
+        assert factory in tabs, factory
+    assert "Modifier.matchParentSize().then(baseShadowModifier)" in tabs
+    assert "Modifier.matchParentSize().then(labelsSurfaceModifier)" in tabs
+    assert ".then(baseGlassModifier)" in tabs
+    # Round 294: the two foreground-lens drawPlainBackdrop chains are remembered too.
+    assert "val lensBackdropModifier = remember(" in tabs
+    assert "val labelBackdropModifier = remember(" in tabs
+    assert "Modifier.matchParentSize().then(lensBackdropModifier)" in tabs
+    assert "Modifier.matchParentSize().then(labelBackdropModifier)" in tabs
+    assert tabs.count("Modifier.drawPlainBackdrop(") == 2
+    assert tabs.count(".then(panelLayerModifier)") == 2
+    # The borrowed lens draw modifier reuses the remembered lens frame instead of a new chain.
+    assert "Box(lensShadowModifier)" in tabs
+    assert "lensFrameModifier\n                        .drawBehind {" not in tabs
+    # Replay/layer wiring stays inside the remembered base shadow factory.
+    assert re.search(
+        r"val baseShadowModifier = remember\([\s\S]*?\.drawBehind \{[\s\S]*?"
+        r"\.then\(if \(lensMounted\) Modifier\.layerBackdrop\(recordedBase\) else Modifier\)\s*"
+        r"\.then\(if \(lensMounted\) Modifier\.backdropReplay\(baseReplay\) else Modifier\)",
+        tabs,
+    ), "base shadow replay chain must live in the remembered modifier factory"
+
+
 def main():
     results = []
     info = test_lens_padding_covers_samples()
@@ -730,6 +771,8 @@ def main():
     results.append("dominantStage allocation-free chain: ok")
     test_button_transform_memo()
     results.append("button transform memo: ok")
+    test_recomposition_modifier_factories_remembered()
+    results.append("recomposition modifier factories remembered: ok")
     for line in results:
         print(line)
     print("ALL PASS")

@@ -335,8 +335,10 @@ class CodeQualityTest(unittest.TestCase):
         self.assertEqual(
             source.count('String pmListLoop = "while IFS= read -r p; do '), 1)
         self.assertEqual(source.count("sb.append(pmListLoop)"), 2)
-        self.assertIn("private static String packageParseSh()", source)
-        self.assertEqual(source.count("packageParseSh()"), 5)
+        # 第 289 轮：packageParseSh 拆成 packageLinesSh（app/dex2）与 packageIndexSh（corpse）两变体。
+        self.assertNotIn("packageParseSh()", source)
+        self.assertEqual(source.count("packageLinesSh()"), 3)
+        self.assertEqual(source.count("packageIndexSh()"), 3)
         self.assertEqual(
             source.count('String selfSkip = "case \\"$p\\" in com.adgod.app) continue;; esac; "'), 1)
         self.assertEqual(source.count("append(selfSkip)"), 2)
@@ -647,7 +649,7 @@ class CodeQualityTest(unittest.TestCase):
         for token in (
             "class CleanerSandboxTest(unittest.TestCase)",
             "def compile_cleaner(workdir: Path) -> Path",
-            "def trash_shell_helper() -> str",
+            "def trash_shell_helper(include_move: bool = True) -> str",
             "def extract_kotlin_block(source: str, signature_prefix: str) -> str",
             'def extract_fun_body(source: str, name: str, marker: str = "fun ") -> str',
             "def kotlin_string_literal_to_python(literal: str) -> str",
@@ -706,10 +708,15 @@ class CodeQualityTest(unittest.TestCase):
                  "com.adgod.app.Export", "script", "trash1"],
                 check=True, capture_output=True, text=True,
             )
-            self.assertIn("adgod_disp()", r.stdout)
-        helper = test_common.trash_shell_helper()
+            # 第 284 轮：零引用的 adgod_disp() 死函数已删除，仅保留 ADGOD_LF/CR 变量。
+            self.assertNotIn("adgod_disp", r.stdout)
+            self.assertIn("ADGOD_LF=", r.stdout)
+        helper = test_common.trash_shell_helper(include_move=False)
         self.assertIn("adgod_lock_index()", helper)
-        self.assertIn("adgod_disp()", helper)
+        self.assertIn("adgod_index_key()", helper)
+        self.assertNotIn("adgod_disp", helper)
+        # 恢复/清空/列表用的 shell helper 不携带移动函数库。
+        self.assertNotIn("adgod_trash_move_locked()", helper)
 
 
 if __name__ == "__main__":

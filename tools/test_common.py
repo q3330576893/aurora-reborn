@@ -139,6 +139,12 @@ CLEANER_STUBS = {
         "    android.content.Context ctx = new android.content.Context();\n"
         "    if (\"script\".equals(mode)) {\n"
         "      System.out.print(Cleaner.scriptFor(ctx, args[1]));\n"
+        "    } else if (\"batch\".equals(mode)) {\n"
+        "      List<String> ids = new ArrayList<String>();\n"
+        "      for (int i = 1; i < args.length; i++) ids.add(args[i]);\n"
+        "      String s = Cleaner.batchScriptFor(ctx, ids.toArray(new String[0]),\n"
+        "          new ArrayList<String>(), new ArrayList<String>());\n"
+        "      System.out.print(s == null ? \"\" : s);\n"
         "    } else if (\"estimate\".equals(mode)) {\n"
         "      System.out.print(Cleaner.estimateScript(ctx, new String[]{args[1]}));\n"
         "    } else if (\"scanlist\".equals(mode)) {\n"
@@ -178,7 +184,7 @@ def compile_cleaner(workdir: Path) -> Path:
     return classes
 
 
-def trash_shell_helper() -> str:
+def trash_shell_helper(include_move: bool = True) -> str:
     """Compile the production trash shell helper (trashShellFunctions + its Java helpers)."""
     source = CLEANER.read_text()
     method = re.search(
@@ -198,16 +204,21 @@ def trash_shell_helper() -> str:
         r"    private static String base64Probe\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
+    # 第 305 轮：批量 Base64 补位改为 NUL 字节，pad 改写函数表删除，只剩规范校验。
     canon = re.search(
-        r"    private static String base64CanonFunction\(\) \{\n.*?^    \}",
+        r"    private static String base64CanonOnlyFunction\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
     decode = re.search(
         r"    private static String base64DecodeFunction\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
+    # 第 303 轮：purgeSizeWorker/corpseSizeWorker 共用 duSizeWorkerSh 模板。
     purge = re.search(
         r"    private static String purgeSizeWorker\(\) \{\n.*?^    \}",
+        source, re.M | re.S,
+    ).group() + "\n" + re.search(
+        r"    private static String duSizeWorkerSh\(String duExpr, String var, boolean unknown\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
     restore_worker = re.search(
@@ -218,10 +229,23 @@ def trash_shell_helper() -> str:
         r"    private static String deleteWorkerSh\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
+    # 第 291 轮：batchDecode 与勾选预扫描合并为 consumeDecodeAwkScript；canon/补位改写抽成共用帮助方法。
     batch_awk = re.search(
-        r"    private static String batchDecodeAwkScript\(\) \{\n.*?^    \}",
+        r"    private static String consumeDecodeAwkScript\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
+    # 第 307 轮：V2 行结构/规范字段判定、d/o 成对补位与解码流前缀也抽成共用 Java 帮助方法。
+    awk_helpers = "\n".join(
+        re.search(pat, source, re.M | re.S).group()
+        for pat in (
+            r"    private static String awkCanonFunction\(\) \{\n.*?^    \}",
+            r"    private static String awkPadFix\(String v\) \{\n.*?^    \}",
+            r"    private static String awkV2LineBadCond\(\) \{\n.*?^    \}",
+            r"    private static String awkV2CanonBadCond\(\) \{\n.*?^    \}",
+            r"    private static String awkPadFixPair\(\) \{\n.*?^    \}",
+            r"    private static String awkV2EmitB64\(String target\) \{\n.*?^    \}",
+        )
+    )
     purge_out = re.search(
         r"    private static String purgeOutputAwkScript\(\) \{\n.*?^    \}",
         source, re.M | re.S,
@@ -234,12 +258,40 @@ def trash_shell_helper() -> str:
         r"    private static String deleteSecondPassAwkScript\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
-    core = re.search(
-        r"    private static String trashCoreFunctions\(\) \{\n.*?^    \}",
+    # 第 290 轮：trashCoreFunctions(move, consume, list) 按需拼 cleanup_work 文件名清单。
+    # 第 293 轮：路径守卫函数（root/parent/pair_safe/path_present）抽成共用 Java 帮助方法。
+    path_helpers = "\n".join(
+        re.search(pat, source, re.M | re.S).group()
+        for pat in (
+            r"    private static String pathPresentSh\(String tail\) \{\n.*?^    \}",
+            r"    private static String rootForPathSh\(String tail\) \{\n.*?^    \}",
+            r"    private static String pairSafeSh\(String tail\) \{\n.*?^    \}",
+            r"    private static String parentSafeSh\(\) \{\n.*?^    \}",
+        )
+    )
+    core = path_helpers + "\n" + re.search(
+        r"    private static String cleanupWorkFn\(boolean move, boolean consume, boolean list\) \{\n.*?^    \}",
+        source, re.M | re.S,
+    ).group() + "\n" + re.search(
+        r"    private static String trashCoreFunctions\(boolean move, boolean consume, boolean list\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
-    consume = re.search(
-        r"    private static String trashConsumeFunction\(\) \{\n.*?^    \}",
+    # 第 285 轮：trashConsumeFunction 拆成两个包装 + trashConsumeCore(true,true) 生成器，
+    # 三段都要带入测试用 TrashShell（帮助函数取双模式完整版）。
+    consume = "\n".join(
+        re.search(pat, source, re.M | re.S).group()
+        for pat in (
+            r"    private static String trashConsumeFunction\(\) \{\n.*?^    \}",
+            r"    private static String trashConsumeFunction\(boolean restore\) \{\n.*?^    \}",
+            r"    private static String trashConsumeCore\(boolean restore, boolean delete\) \{\n.*?^    \}",
+        )
+    )
+    # 第 302 轮：adgod_trash_move_locked / _b64 共用 trashMoveLockedSh 模板。
+    move = re.search(
+        r"    private static String trashMoveFunctions\(\) \{\n.*?^    \}",
+        source, re.M | re.S,
+    ).group() + "\n" + re.search(
+        r"    private static String trashMoveLockedSh\(boolean precomputed\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
     escape_fn = re.search(
@@ -253,10 +305,12 @@ def trash_shell_helper() -> str:
     with tempfile.TemporaryDirectory(prefix="adgod-trash-java-") as tmp:
         java = Path(tmp) / "TrashShell.java"
         java.write_text(
-            "public class TrashShell {\nprivate static final String SD = \"/storage/emulated/0\";\n" + line_count + "\n" + display + "\n" + probe + "\n" + canon + "\n" + decode + "\n" + purge + "\n" + restore_worker + "\n" + delete_worker + "\n" + batch_awk + "\n" + purge_out + "\n" + restore_pass + "\n" + delete_pass
-            + "\n" + core + "\n" + consume + "\n" + escape_fn + "\n" + q_fn + "\n" + method
+            "public class TrashShell {\nprivate static final String SD = \"/storage/emulated/0\";\n" + line_count + "\n" + display + "\n" + probe + "\n" + canon + "\n" + decode + "\n" + purge + "\n" + restore_worker + "\n" + delete_worker + "\n" + batch_awk + "\n" + awk_helpers + "\n" + purge_out + "\n" + restore_pass + "\n" + delete_pass
+            + "\n" + core + "\n" + move + "\n" + consume + "\n" + escape_fn + "\n" + q_fn + "\n" + method
             + "\npublic static void main(String[] args) {"
-            + "System.out.print(trashShellFunctions());}\n}\n"
+            + "System.out.print(trashShellFunctions()"
+            + (" + trashMoveFunctions()" if include_move else "")
+            + ");}\n}\n"
         )
         subprocess.run(["javac", "--release", "17", str(java)], check=True)
         return subprocess.run(

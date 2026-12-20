@@ -1379,8 +1379,11 @@ class CoreLogicTest(unittest.TestCase):
         device = "/storage/emulated/0/Download/pkg.apk"
         script = self.java("delete", "apkclean", b64(device))
         script = self.sandbox(script).replace(b64(device), b64(str(pkg)))
-        # One top-level prelude definition plus the xargs trash worker's own copy (was 3 with duplicate prelude).
-        self.assertEqual(script.count("adgod_disp() {"), 2)
+        # 第 281/284 轮：回收站核心函数只写一份库文本（xargs worker 从库文件 source），
+        # 零引用的 adgod_disp() 已删除，只保留 ADGOD_LF/CR 分隔符变量。
+        self.assertNotIn("adgod_disp()", script)
+        self.assertIn("ADGOD_LF=", script)
+        self.assertEqual(script.count("adgod_lock_index() {"), 1)
         self.assertNotIn('sz=$(stat -c %s "$f")', script)
         bindir = self.root / "bin"
         bindir.mkdir(exist_ok=True)
@@ -2211,7 +2214,7 @@ class CoreLogicTest(unittest.TestCase):
         source = CLEANER.read_text()
         self.assertIn(r"if [ \"$3\" = 1 ]; then printf '%b.' \"$adgod_out\" > \"$adgod_bo\"", source)
         self.assertIn(r'adgod_b64_dec \"$1\" \"$adgod_dout\" 1', source)
-        self.assertIn(r'adgod_b64_dec \"$adgod_encoded\" \"$T/b64\" 1', source)
+        self.assertIn(r'adgod_b64_dec \"$adgod_encoded\" \"$T/p.$adgod_i\" 1', source)
         self.assertIn(r'adgod_b64_dec \"$1\" \"$adgod_sdout\" 1', source)
         self.assertNotIn(r"printf '.' >> \"$adgod_dout\"", source)
         self.assertNotIn(r"printf '.' >> \"$adgod_sdout\"", source)
@@ -2504,23 +2507,31 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn("private static String cfg(Context c, String name, java.util.Map<String, String> cfgCache)", source)
         self.assertIn("if (cfgCache.containsKey(name)) return cfgCache.get(name);", source)
         run_all = source.split("public static RootShell.Result runAllOnce", 1)[1].split("\n    }", 1)[0]
-        self.assertIn("java.util.Map<String, String> cfgCache = new java.util.HashMap<String, String>();", run_all)
-        self.assertIn("scriptFor(c, id, false, cfgCache)", run_all)
+        # 第 274 轮：一键批量脚本改用共享前奏，配置缓存与任务体构建移到 batchScriptFor。
+        self.assertIn("batchScriptFor(c, ids, safeIds, skippedIds)", run_all)
+        batch = source.split("static String batchScriptFor(Context c, String[] ids,", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("java.util.Map<String, String> cfgCache = new java.util.HashMap<String, String>();", batch)
+        # 第 279 轮：任务体按 est 只生成可达分支，批量/预估调用带上 est 参数。
+        # 第 287 轮：批量体不写白名单函数库（wlLib=false）；单项 trash1 才写。
+        self.assertIn("scriptBody(c, id, cfgCache, false, \"trash1\".equals(id))", batch)
         est = source.split("public static String estimateScript", 1)[1].split("\n    }", 1)[0]
         self.assertIn("scriptFor(c, id, true, cfgCache)", est)
         script_for = source.split("private static String scriptFor(Context c, String id, boolean estimate,", 1)[1].split("\n    }", 1)[0]
-        for call in ("trashScript(c, cfgCache)", "fstrimScript(c, cfgCache)",
-                     "dex2Script(c, cfgCache)", "dbScript(c, cfgCache)",
-                     "sortScript(c, \"file_sort.md\", \"文件归类\", cfgCache)",
+        self.assertIn("scriptBody(c, id, cfgCache, est, white)", script_for)
+        script_body = source.split("private static String scriptBody(Context c, String id,", 1)[1].split("\n    }", 1)[0]
+        for call in ("trashScript(c, cfgCache, est, wlLib)", "fstrimScript(c, cfgCache, est)",
+                     "dex2Script(c, cfgCache, est)", "dbScript(c, cfgCache, est)",
+                     "sortScript(c, \"file_sort.md\", \"文件归类\", cfgCache, est)",
                      "oldFile(c, cfgCache)", "dupScan(c, cfgCache)", "bigFiles(c, cfgCache)"):
-            self.assertIn(call, script_for)
+            self.assertIn(call, script_body)
         self.assertNotIn('cfg(c, "config.md")', source)
         self.assertNotIn('cfg(c, "scan.md")', source)
-        scan_list = source.split("private static String scanListScript(Context c, String id, java.util.Map<String, String> cfgCache)", 1)[1].split("\n    }", 1)[0]
+        scan_list = source.split("private static String scanListScript(Context c, String id, java.util.Map<String, String> cfgCache,", 1)[1].split("\n    }", 1)[0]
         self.assertIn("cfg(c, \"scan.md\", cfgCache)", scan_list)
         delete_sel = source.split("private static String deleteSelectedScript(Context c, String id, List<String> paths, java.util.Map<String, String> cfgCache)", 1)[1].split("\n    }", 1)[0]
         self.assertIn("cfg(c, \"config.md\", cfgCache)", delete_sel)
-        self.assertIn("scanListScript(c, id, cfgCache)", delete_sel)
+        # 第 289 轮：勾选删除内嵌扫描不再重复带 adgod_pf 定义（前奏已提供）。
+        self.assertIn("scanListScript(c, id, cfgCache, false)", delete_sel)
 
 
     def test_round248_trash_selected_precomputes_awk_index_marks(self):
@@ -2828,6 +2839,439 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(sum(1 for l in calls2 if l.startswith("base64 -d")), 0, calls2)
         self.assertEqual(index.read_text(encoding="utf-8"), "".join(records[20:]))
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
+    def test_round291_selected_prep_merges_marks_and_decode_single_index_pass(self):
+        import shlex
+        import shutil
+        # 源码层：canon/补位改写由三个 awk 共用一份 Java 源；勾选消费路径改用合并预扫描。
+        source = CLEANER.read_text()
+        self.assertIn("private static String awkCanonFunction()", source)
+        self.assertIn("private static String awkPadFix(String v)", source)
+        self.assertIn("private static String consumeDecodeAwkScript()", source)
+        self.assertNotIn("batchDecodeAwkScript()", source)
+        self.assertNotIn("selectedPrepAwkScript()", source)
+        self.assertEqual(source.count("if (s !~ /^[A-Za-z0-9+\\\\/=]+$/) return 0"), 1)
+        consume = source.split("private static String trashConsumeCore(boolean restore, boolean delete)", 1)[1].split("\n    }", 1)[0]
+        self.assertNotIn("print ((k in m)?1:0)", consume)
+        self.assertIn("consumeDecodeAwkScript()", consume)
+
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        log = self.root / "calls.log"
+        for tool in ("awk", "grep"):
+            real = shutil.which(tool)
+            wrapper = bindir / tool
+            body = "#!/bin/sh\n"
+            body += "printf '%s\\n' " + shlex.quote(tool) + " >> " + shlex.quote(str(log)) + "\n"
+            if tool == "awk":
+                body += "for a in \"$@\"; do case \"$a\" in *marksf=*) printf 'awk:prep\\n' >> " + shlex.quote(str(log)) + ";; *nextf=*) printf 'awk:second\\n' >> " + shlex.quote(str(log)) + ";; *'getline m < mf'*) printf 'awk:batchdecode\\n' >> " + shlex.quote(str(log)) + ";; esac; done\n"
+            body += "exec " + shlex.quote(real) + " \"$@\"\n"
+            wrapper.write_text(body)
+            wrapper.chmod(0o755)
+
+        def selected_script(restore, pairs, chosen):
+            args = ["trashselected", "true" if restore else "false"]
+            for dest, orig in chosen:
+                args.append(b64(self.device_path(dest) + "\u001f" + self.device_path(orig)))
+            script = self.sandbox(self.java(*args))
+            for dest, orig in pairs:
+                script = script.replace(b64(self.device_path(dest)), b64(str(dest)))
+                script = script.replace(b64(self.device_path(orig)), b64(str(orig)))
+            return script
+
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+
+        # 勾选恢复 40/60：只跑一次合并预扫描 + 第二遍合并 awk，不再跑 batchDecode。
+        records, pairs = [], []
+        for i in range(60):
+            dest = trash / f"r291-{i}"
+            dest.write_bytes(b"p-%d" % i)
+            orig = self.sd / f"r291-{i}.txt"
+            records.append(record(dest, orig))
+            pairs.append((dest, orig))
+        index.write_text("".join(records), encoding="utf-8")
+        restore_script = selected_script(True, pairs, pairs[:40])
+        for needle in ('-v marksf="$adgod_marks_file"', '-v outok=1', 'print n "|" bad'):
+            self.assertIn(needle, restore_script)
+        log.write_text("")
+        result = self.run_script(restore_script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=40|0", result.stdout)
+        for i, (dest, orig) in enumerate(pairs):
+            self.assertEqual(dest.exists(), i >= 40, i)
+            if i < 40:
+                self.assertEqual(orig.read_bytes(), b"p-%d" % i)
+        self.assertEqual(index.read_text(encoding="utf-8"), "".join(records[40:]))
+        calls = log.read_text().splitlines()
+        self.assertEqual(calls.count("awk:prep"), 1, calls)
+        self.assertEqual(calls.count("awk:second"), 1, calls)
+        self.assertNotIn("awk:batchdecode", calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 勾选删除 40/60：同样只跑合并预扫描 + 删除第二遍。
+        records, pairs = [], []
+        total = 0
+        for i in range(60):
+            dest = trash / f"d291-{i}"
+            size = (i % 5) + 1
+            dest.write_bytes(b"d" * size)
+            orig = self.sd / f"d291-{i}.txt"
+            records.append(record(dest, orig))
+            pairs.append((dest, orig))
+            if i < 40:
+                total += size
+        index.write_text("".join(records), encoding="utf-8")
+        delete_script = selected_script(False, pairs, pairs[:40])
+        log.write_text("")
+        result2 = self.run_script(delete_script, bindir)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        self.assertIn(f"STAT=40|{total}", result2.stdout)
+        for i, (dest, _orig) in enumerate(pairs):
+            self.assertEqual(dest.exists(), i >= 40, i)
+        self.assertEqual(index.read_text(encoding="utf-8"), "".join(records[40:]))
+        calls2 = log.read_text().splitlines()
+        self.assertEqual(calls2.count("awk:prep"), 1, calls2)
+        self.assertEqual(calls2.count("awk:second"), 1, calls2)
+        self.assertNotIn("awk:batchdecode", calls2)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 混入旧格式行：bad=1 保留完整 marks 并回退慢速逐条，慢循环不再逐行 grep 勾选文件。
+        records, pairs = [], []
+        for i in range(60):
+            dest = trash / f"m291-{i}"
+            dest.write_bytes(b"m")
+            orig = self.sd / f"m291-{i}.txt"
+            records.append(record(dest, orig))
+            pairs.append((dest, orig))
+        legacy = "legacy-291-row\n"
+        index.write_text("".join(records) + legacy, encoding="utf-8")
+        mixed_script = selected_script(True, pairs, pairs[:40])
+        log.write_text("")
+        result3 = self.run_script(mixed_script, bindir)
+        self.assertEqual(result3.returncode, 0, result3.stderr)
+        self.assertIn("STAT=40|0", result3.stdout)
+        for i, (dest, orig) in enumerate(pairs):
+            self.assertEqual(dest.exists(), i >= 40, i)
+            if i < 40:
+                self.assertTrue(orig.exists(), i)
+        self.assertEqual(index.read_text(encoding="utf-8"), "".join(records[40:]) + legacy)
+        calls3 = log.read_text().splitlines()
+        self.assertEqual(calls3.count("awk:prep"), 1, calls3)
+        self.assertEqual(calls3.count("awk:second"), 0, calls3)
+        self.assertNotIn("awk:batchdecode", calls3)
+        self.assertEqual(calls3.count("grep"), 0, calls3)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
+    def test_round293_path_guards_single_source_java_helpers(self):
+        # 第 293 轮：核心库与三个 xargs worker 共用的路径守卫函数改为单一 Java 源。
+        source = CLEANER.read_text()
+        for helper in (
+            "private static String pathPresentSh(String tail)",
+            "private static String rootForPathSh(String tail)",
+            "private static String pairSafeSh(String tail)",
+            "private static String parentSafeSh()",
+        ):
+            self.assertIn(helper, source)
+        self.assertEqual(source.count('"adgod_root_for_path() {\\n"'), 1)
+        self.assertEqual(source.count('"adgod_pair_safe() {\\n"'), 1)
+        self.assertEqual(source.count('"adgod_parent_safe() {\\n"'), 1)
+        self.assertEqual(source.count('"adgod_path_present() { [ -e \\"$1\\" ] || [ -L \\"$1\\" ]; }"'), 1)
+        core = source.split("private static String trashCoreFunctions(boolean move, boolean consume, boolean list)", 1)[1].split("\n    }", 1)[0]
+        for call in ("pathPresentSh(\"\\n\")", "rootForPathSh(\"}\\n\")", "parentSafeSh()", "pairSafeSh(\"}\\n\")"):
+            self.assertIn(call, core)
+        delete_w = source.split("private static String deleteWorkerSh()", 1)[1].split("\n    }", 1)[0]
+        self.assertIn('pathPresentSh("; ")', delete_w)
+        self.assertIn('rootForPathSh("}\\n")', delete_w)
+        self.assertIn('pairSafeSh("}\\n")', delete_w)
+        restore_w = source.split("private static String restoreWorkerSh()", 1)[1].split("\n    }", 1)[0]
+        self.assertIn('rootForPathSh("}\\n")', restore_w)
+        self.assertIn('pairSafeSh("}\\n")', restore_w)
+        self.assertIn("parentSafeSh()", restore_w)
+        list_w = source.split("private static String trashListWorkerSh()", 1)[1].split("\n    }", 1)[0]
+        self.assertIn('rootForPathSh("}; ")', list_w)
+        self.assertIn('pairSafeSh("}; ")', list_w)
+        self.assertNotIn("adgod_root_for_path() {", list_w)
+
+        # 生成的脚本仍按入口携带所需守卫副本（core 1 份，worker 内再嵌 1 份）。
+        restore = self.java("trashrestore")
+        empty = self.java("trashempty")
+        tl = self.java("trashlist")
+        sel = self.java("trashselected", "true")
+        self.assertEqual(restore.count("adgod_root_for_path() {"), 2)
+        self.assertEqual(restore.count("adgod_pair_safe() {"), 2)
+        self.assertEqual(restore.count("adgod_parent_safe() {"), 2)
+        self.assertEqual(empty.count("adgod_root_for_path() {"), 2)
+        self.assertEqual(empty.count("adgod_pair_safe() {"), 2)
+        self.assertEqual(empty.count("adgod_parent_safe() {"), 1)
+        self.assertEqual(tl.count("adgod_root_for_path() {"), 2)
+        self.assertEqual(tl.count("adgod_pair_safe() {"), 2)
+        self.assertEqual(tl.count("adgod_parent_safe() {"), 1)
+        self.assertEqual(sel.count("adgod_root_for_path() {"), 2)
+        self.assertEqual(sel.count("adgod_parent_safe() {"), 2)
+        # worker 不需要换行结尾时保留 `}; ` 连接形式（列表 worker）。
+        self.assertIn('    esac\n}; adgod_pair_safe() {\n', tl)
+        self.assertIn('    adgod_root_for_path "$adgod_orig"\n}; adgod_st=$1;', tl)
+
+
+    def test_round295_hash_shards_split_cand_once_and_read_own_shard(self):
+        # 第 295 轮：dupscan 的 4 个 hash worker 不再各读整份 cand 并逐行 i%4 过滤，
+        # 改为一次 awk 切成 cand.0..3 分片后各读自己的分片；分片归属与原 i%4 一致。
+        report = self.java("script", "dupscan")
+        scan = self.java("scanlist", "dupscan")
+        group = 'awk -v d="$T" -F\'\\t\' \'BEGIN{for(k=0;k<4;k++) printf "" > (d "/cand." k)}'
+        for script in (report, scan):
+            self.assertIn(group, script)
+            self.assertEqual(script.count(group), 1, script)
+            self.assertIn('print b > (d "/cand." (cn%4))', script)
+            self.assertIn('print > (d "/cand." (cn%4))', script)
+            self.assertIn("done < \"$T/cand.$k\"; exec 6>&-; exit 0 )", script)
+            self.assertIn('exec 6>> "$T/hashed.$k" || exit 1;', script)
+            self.assertNotIn('i=$((i+1)); [ $((i%4)) -eq "$k" ] || continue;', script)
+            self.assertNotIn('done < "$T/cand";', script)
+            self.assertNotIn('{print > (d "/cand." (NR%4))}', script)
+        # 空候选时不启动 4 个 hash worker，直接产出空 hsorted。
+        self.assertIn('if [ ! -s "$T/cand" ]; then : > "$T/hsorted"', report)
+
+    def test_round296_hash_shards_sort_four_shards_directly_without_hashed_concat(self):
+        # 第 296 轮：去掉 $T/hashed 中转文件与 cat 拼接，4 份 hashed 分片直接一次 sort 成 hsorted。
+        report = self.java("script", "dupscan")
+        scan = self.java("scanlist", "dupscan")
+        sorter = 'sort "$T/hashed.0" "$T/hashed.1" "$T/hashed.2" "$T/hashed.3" > "$T/hsorted"'
+        for script in (report, scan):
+            self.assertIn(sorter, script)
+            self.assertNotIn('cat "$T/hashed.$k" >> "$T/hashed"', script)
+            self.assertNotIn('$T/hashed"', script)
+            self.assertNotIn(': > "$T/hashed"', script)
+            # worker 输出分片仍经 FD 6，分片文件本身保留为 sort 输入。
+            self.assertIn('exec 6>> "$T/hashed.$k" || exit 1;', script)
+            self.assertNotIn('sort "$T/hashed"', script)
+
+    def test_round297_android_data_deadline_checked_per_batch_and_every_64_dirs(self):
+        # 第 297 轮：Android/data 缓存枚举循环不再每个目录取一次 date。
+        #  - androidDataCacheBatches：预算检查移到每 16 目录一批的 find 前与最后一批 find 前；
+        #  - thumbClean：每 64 个应用目录检查一次，find 前再查一次。
+        batch_check = ('if [ "$#" -ge 16 ]; then if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; '
+                       'then adgod_expired=1; adgod_ad_stop=1; break; fi; adgod_timeout 10 find')
+        old_per_dir = ('|| continue; if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; '
+                       'then adgod_expired=1; adgod_ad_stop=1; break; fi; set --')
+        for task in ("scan", "empty", "logfiles"):
+            script = self.java("script", task)
+            self.assertIn(batch_check, script, task)
+            self.assertNotIn(old_per_dir, script, task)
+            self.assertIn('if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else adgod_timeout 10 find', script, task)
+        # 每 16 目录一批：循环体内只在批次边界前查 date，收集目录的 `set --` 后紧跟批次判断。
+        scan = self.java("script", "scan")
+        self.assertIn('set -- "$@" "$adgod_ac"; if [ "$#" -ge 16 ]; then if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then '
+                      'adgod_expired=1; adgod_ad_stop=1; break; fi; adgod_timeout 10 find', scan)
+        self.assertEqual(scan.count('if [ "$adgod_ad_stop" != 1 ] && [ "$#" -gt 0 ]; then if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; '
+                                  'then adgod_expired=1; else adgod_timeout 10 find'), 1, scan)
+        self.assertNotIn('continue; if [ "$(date +%s)"', scan)
+        thumb = self.java("script", "thumbclean")
+        self.assertIn('adgod_img_n=$((adgod_img_n+1)); if [ $((adgod_img_n % 64)) -eq 0 ]', thumb)
+        self.assertNotIn('|| continue; if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; adgod_img_stop=1; break; fi; ', thumb)
+        self.assertIn('if [ "$adgod_img_stop" != 1 ] && [ "$#" -gt 0 ] && [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; elif', thumb)
+        # 动态：预算已用完时 scan 不跑任何 find，直接返回部分结果提示。
+        result = self.run_script(self.sandbox("ADGOD_DEADLINE=1; export ADGOD_DEADLINE; " + scan))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", result.stdout)
+        self.assertIn("STAT=0|0", result.stdout)
+
+    def test_round299_dupscan_hash_worker_and_candidate_group_single_source(self):
+        # 第 299 轮：dupscan 报告版与勾选版共用 dupHashEmitSh / dupCandidateGroupSh，
+        # 哈希校验与候选分组只在 Java 源里存在一份；生成脚本文本与旧版等价。
+        src = CLEANER.read_text(encoding="utf-8")
+        self.assertEqual(src.count("sha256sum <"), 1, src.count("sha256sum <"))
+        # 第 308 轮：dupHashEmitSh 只被哈希 worker 模板的逐文件回退段调用一次（2 = 1 定义 + 1 调用）。
+        self.assertEqual(src.count("dupHashEmitSh("), 2, src.count("dupHashEmitSh("))
+        self.assertEqual(src.count("dupCandidateGroupSh("), 3, src.count("dupCandidateGroupSh("))
+        self.assertEqual(src.count("dupCandidateAwk()"), 2, src.count("dupCandidateAwk()"))
+        report = self.java("script", "dupscan")
+        scan = self.java("scanlist", "dupscan")
+        for script, third in ((report, "$f"), (scan, "$e")):
+            self.assertIn("h=$(sha256sum < \"$f\" 2>/dev/null) || { [ -f \"$f\" ] && [ -r \"$f\" ] && exit 1; continue; }; ", script)
+            self.assertIn("h=${h%% *}; [ \"${#h}\" -eq 64 ] || continue; ", script)
+            self.assertIn("printf \"%s\\t%s\\t%s\\n\" \"$h\" \"$sz\" \"" + third + "\" >&6 || exit 1; ", script)
+        self.assertIn('"$T/sized.n" > "$T/cand" || { rm -rf "$T"; exit 1; }; ', report)
+        self.assertIn('"$T/sized" > "$T/cand" || exit 1; ', scan)
+
+    def test_round300_cachetop_and_corpse_du_batch_bodies_single_source(self):
+        # 第 300 轮：勾选候选的 du 批处理骨架（一次 du -sk 批、行数对齐判定、回退循环、
+        # 临时文件收尾）在 Java 源里只保留一份 duBatchBodySh，cachetop/corpse 只提供每行处理段。
+        src = CLEANER.read_text(encoding="utf-8")
+        self.assertEqual(src.count("duBatchBodySh("), 3, src.count("duBatchBodySh("))
+        self.assertEqual(src.count("adgod_tmp/du.$$"), 1, src.count("adgod_tmp/du.$$"))
+        top = self.java("scanlist", "cachetop")
+        corpse = self.java("scanlist", "corpse")
+        skeleton = ('adgod_tmp=$1; shift; adgod_n=$#; adgod_dup="$adgod_tmp/du.$$"; adgod_ok=0; '
+                    'adgod_b64_batch_open "$adgod_tmp" "$@"; '
+                    'if [ "$adgod_n" -gt 0 ]; then du -sk "$@" > "$adgod_dup" 2>/dev/null; ')
+        for script, per_line in (
+                (top, '[ "$sz" -gt 1024 ] || continue; adgod_path_b64 "$f" || exit 1; e=$ADGOD_B64_RESULT; [ -n "$e" ] || exit 1; '
+                        'printf \'%s\\t%s\\n\' "$((sz*1024))" "$e"; '),
+                (corpse, 'sz=$((sz*1024)); adgod_emit_item "$sz" "$f" || exit 1; ')):
+            self.assertEqual(script.count('adgod_dup="$adgod_tmp/du.$$"'), 1, script[-400:])
+            self.assertIn(skeleton, script)
+            # worker 体经 q() 单引号转义后内嵌在 sh -c 参数里。
+            self.assertIn(per_line.replace("'", "'\\''"), script)
+            self.assertIn("adgod_b64_batch_close; rm -f \"$adgod_dup\" 2>/dev/null; ", script)
+
+    def test_round301_storage_rank_single_awk_and_shared_escape_fn(self):
+        # 第 301 轮：storage TOP30 的条形/转义/标签输出合并为一次 awk（原每条一个 awk 进程），
+        # 路径解码仍走无 fork 的 Shell 实现写入 $T/p.<行号>；失败列表与排名共用同一 awk 转义体。
+        src = CLEANER.read_text(encoding="utf-8")
+        self.assertEqual(src.count("storageAwkEscapeFn()"), 3, src.count("storageAwkEscapeFn()"))
+        script = self.java("script", "storage")
+        # 两份自包含 awk 程序（失败列表 + 排名）各带一份函数定义与一处调用。
+        self.assertEqual(script.count("adgod_esc("), 4, script.count("adgod_esc("))
+        self.assertIn("function adgod_esc(s,  i,c,e)", script)
+        # 失败列表仍用 adgod_storage_show + 共用转义体。
+        self.assertIn("NR>1{printf \"\\\\n\"} {printf \"%s\", adgod_esc($0)}", script)
+        # 排名只跑一次 awk，参数为 dir=$T，读 $T/top 与 $T/p.<FNR>，输出与旧格式一致。
+        self.assertEqual(script.count('LC_ALL=C awk -v dir="$T"'), 1, script)
+        self.assertNotIn("awk -v size=", script)
+        self.assertNotIn('> "$T/fmt"', script)
+        self.assertNotIn('> "$T/shown"', script)
+        self.assertNotIn("adgod_read_var", script)
+        self.assertIn('adgod_b64_dec "$adgod_encoded" "$T/p.$adgod_i" 1', script)
+        self.assertIn('if ! LC_ALL=C awk -v dir="$T"', script)
+        self.assertIn('printf "%.1f MB %s [%s] %s\\n", $1/1048576, bar, $3, adgod_esc(path)', script)
+        # 标签/符号链接标注在主循环算好写入 sizes 第三列。
+        self.assertIn('printf \'%s\\t%s\\t%s\\n\' "$sz" "$ADGOD_STORAGE_ENC" "$adgod_tag" >&6; then', script)
+        self.assertIn('[ ! -L "$d" ] || adgod_tag=\'符号链接自身（未跟随目标）\'', script)
+
+    def test_round301_storage_rank_output_matches_expected(self):
+        for name, size in (("Alpha", 10), ("Beta", 30), ("Gamma", 20)):
+            d = self.sd / name
+            d.mkdir()
+            (d / "f.bin").write_bytes(b"x" * size)
+        weird = self.sd / "A\nB\tC"
+        weird.mkdir()
+        (weird / "f.bin").write_bytes(b"y" * 25)
+        result = self.run_script(self.sandbox(self.java("script", "storage")))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ranked = [l for l in result.stdout.splitlines() if " MB " in l]
+        self.assertEqual(len(ranked), 4, result.stdout)
+        self.assertIn(str(self.sd / "Beta"), ranked[0])
+        self.assertTrue(any("A\\nB\\tC" in l for l in ranked), ranked)
+        self.assertIn("归属未知", ranked[0])
+        self.assertIn("STAT=0|0", result.stdout)
+
+    def test_round302_budget_notice_rm_stat_head_and_trash_move_single_source(self):
+        # 第 302 轮（纯 Java 源去重，生成脚本文本与第 301 轮逐字节一致）：
+        #  - 时间预算耗尽提示文案只存于 budgetNoticeSh（为 20 处调用共用）；
+        #  - adgod_rm_list 估计/删除两个 body 共用 rmBatchStatHeadSh 的批量 stat 前奏；
+        #  - adgod_trash_move_locked / _b64 共用 trashMoveLockedSh 模板。
+        src = CLEANER.read_text(encoding="utf-8")
+        self.assertEqual(src.count("已达单次时间预算，已返回部分结果，剩余项目下次继续"), 1)
+        self.assertEqual(src.count("budgetNoticeSh("), 21, src.count("budgetNoticeSh("))
+        self.assertEqual(src.count("rmBatchStatHeadSh("), 3, src.count("rmBatchStatHeadSh("))
+        self.assertEqual(src.count("adgod_sn=0; while IFS= read -r adgod_ln"), 1)
+        self.assertEqual(src.count("trashMoveLockedSh("), 3, src.count("trashMoveLockedSh("))
+        self.assertNotIn('"adgod_trash_move_locked() {\\n"', src)
+        self.assertNotIn('"adgod_trash_move_locked_b64() {\\n"', src)
+        self.assertEqual(src.count('adgod_path_present \\"$adgod_src\\" && ! adgod_path_present \\"$adgod_target\\"'), 1)
+        # 生成脚本里的两个移动函数、批量 stat 前奏与提示仍按名称/内容存在。
+        self.write_cfg("config.md", "回收站=1\n")
+        trash = self.java("script", "trash1")
+        for fn in ("adgod_trash_move_locked() {", "adgod_trash_move_locked_b64() {"):
+            self.assertEqual(trash.count(fn), 1, fn)
+        self.assertIn("if [ -e \"$T/stop\" ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; ", trash)
+        # 批量 stat 前奏在删除模式的 adgod_rm_list body（回收站=0）里。
+        self.write_cfg("config.md", "回收站=0\n")
+        scan = self.java("script", "scan")
+        self.assertEqual(scan.count("stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "), 1, scan)
+        self.assertIn("adgod_pf=\"$ADGOD_RM_TMP/rm.$$\"; adgod_mf=\"$ADGOD_RM_TMP/meta.$$\"; adgod_n=$#; adgod_bok=0; adgod_idx=0; stat -c %s", scan)
+
+    def test_round303_du_size_workers_single_template(self):
+        # 第 303 轮（纯 Java 源去重，生成脚本文本与第 302 轮逐字节一致）：
+        # purgeSizeWorker / corpseSizeWorker 共用 duSizeWorkerSh，只传 du 命令、变量名与失败口径。
+        src = CLEANER.read_text(encoding="utf-8")
+        self.assertEqual(src.count("duSizeWorkerSh("), 3, src.count("duSizeWorkerSh("))
+        self.assertEqual(src.count(r'for adgod_dd in \"$@\"; do adgod_u=$('), 2)
+        self.assertIn('duSizeWorkerSh("du -sb", "adgod_sz", false)', src)
+        self.assertIn('duSizeWorkerSh("timeout 10 du -sk", "adgod_kb", true)', src)
+        # 生成脚本里的回退 worker 仍保留各自的无效值处理。
+        corpse = self.java("script", "corpse")
+        snippet = "adgod_kb=${adgod_u%%[!0-9]*}; case \"$adgod_kb\" in ''|*[!0-9]*) printf '%s\\n' '?';;"
+        # worker 体经 q() 单引号转义后内嵌在 sh -c 参数里。
+        self.assertIn(snippet.replace("'", "'\\''"), corpse)
+
+    def test_round304_storage_path_encoding_single_batch(self):
+        # 第 304 轮：storageScan 已测量项目路径由逐条 base64 改为整批一次 `base64 -w 4`
+        #（按 3 字节补位写 $T/enc.in，纯 Shell 按组数还原 + 共用 pad 函数），
+        # 逐条 adgod_storage_enc 仅保留为 -w 不支持 / 非字节长度时的回退分支。
+        src = CLEANER.read_text(encoding="utf-8")
+        # 路径补位用 NUL 字节（零位天然规范）；补位表已在第 305 轮整体删除。
+        self.assertNotIn("base64PadFunction", src)
+        script = self.java("script", "storage")
+        self.assertEqual(script.count("base64 -w 4 < \"$T/enc.in\" > \"$T/enc.raw\""), 1)
+        self.assertIn("adgod_enc_batch=0; adgod_enc_groups=0", script)
+        self.assertIn("exec 8>> \"$T/enc.in\"", script)
+        self.assertIn("case \"$adgod_tpad\" in 1) adgod_tnul='\\000';; 2) adgod_tnul='\\000\\000';;", script)
+        self.assertIn('printf "%s$adgod_tnul" "$d" >&8', script)
+        self.assertIn('case "$adgod_rrem" in 1) adgod_rb="${adgod_rb%??}==";; 2) adgod_rb="${adgod_rb%?}=";; esac', script)
+        # 批量分支写入组数与余数，逐条回退分支仍保留。
+        self.assertIn('printf \'%s\\t%s\\t%s\\t%s\\n\' "$sz" "$adgod_trem" "$adgod_tg" "$adgod_tag"', script)
+        self.assertIn('adgod_storage_enc "$T/dpath" "$T/enc"', script)
+        self.assertIn("路径编码失败：扫描未完成", script)
+
+    def test_round305_batch_base64_nul_padding_single_source(self):
+        # 第 305 轮：全部批量 Base64 编码（回收站移动、勾选 worker/批量 open、勾选回收站删除）
+        # 补位由空格改为 NUL 字节（零位使末组高 6 位天然规范）；pad 查表函数整体删除，
+        # 还原统一改为按余数去掉末 1/2 字符补 = / ==。
+        src = CLEANER.read_text(encoding="utf-8")
+        for gone in ("base64PadFunction", "adgod_b64_pad1", "adgod_b64_pad2", "ADGOD_B64_PAD"):
+            self.assertNotIn(gone, src)
+        self.write_cfg("config.md", "回收站=1\nSQLite额外优化=0\n")
+        scripts = [
+            self.java("script", "trash1"),
+            self.java("scanlist", "apkclean"),
+            self.java("scanlist", "cachetop"),
+            self.java("scanlist", "corpse"),
+            self.java("delete", "apkclean", b64("/storage/emulated/0/Download/x.apk")),
+        ]
+        for script in scripts:
+            unfolded = script.replace("'\\''", "'")
+            for gone in ("adgod_b64_pad1", "adgod_b64_pad2", "ADGOD_B64_PAD", "%s%*s"):
+                self.assertNotIn(gone, unfolded)
+            self.assertNotIn("adgod_b64_pad", unfolded)
+        # NUL 补位与后缀还原四处单一写法均在生成脚本中出现。
+        trash1 = scripts[0].replace("'\\''", "'")
+        self.assertIn('printf "%s$adgod_tbnu" "$adgod_tbd" >&7 2>/dev/null', trash1)
+        self.assertIn('adgod_tbout="${adgod_tbe%??}=="', trash1)
+        self.assertIn('adgod_tbout="${adgod_tbe%?}="', trash1)
+        sc = scripts[1].replace("'\\''", "'")
+        self.assertIn('printf "%s$adgod_rnul" "$adgod_rp" >&6 2>/dev/null', sc)
+        self.assertIn('adgod_pre_enc="${adgod_eb%??}=="', sc)
+        self.assertIn('printf "%s$adgod_bnul" "$adgod_bp" >&7 2>/dev/null', scripts[2].replace("'\\''", "'"))
+        dl = scripts[4].replace("'\\''", "'")
+        self.assertIn('printf "%s$adgod_tbnu" "$adgod_tbd" >&6 2>/dev/null', dl)
+        self.assertIn('adgod_db64="${adgod_de%??}=="', dl)
+        self.write_cfg("config.md", "回收站=0\nSQLite额外优化=0\n")
+
+    def test_round307_trash_v2_awk_fragments_single_source(self):
+        # 第 307 轮（纯 Java 源去重，136 份导出脚本与第 306 轮逐字节一致）：
+        # 列表预扫描与消费预扫描共用 V2 行结构判定 / 规范字段判定 / d,o 成对补位 / 解码流前缀。
+        src = CLEANER.read_text(encoding="utf-8")
+        self.assertEqual(src.count("awkV2LineBadCond("), 4, src.count("awkV2LineBadCond("))
+        self.assertEqual(src.count("awkV2CanonBadCond("), 4, src.count("awkV2CanonBadCond("))
+        self.assertEqual(src.count("awkPadFixPair("), 3, src.count("awkPadFixPair("))
+        self.assertEqual(src.count("awkV2EmitB64("), 4, src.count("awkV2EmitB64("))
+        self.assertEqual(src.count('NF != 3 || $1 != \\"ADGOD_TRASH_V2\\"'), 1)
+        self.assertEqual(src.count("!canon(d) || !canon(o)"), 1)
+        self.assertEqual(src.count('printf \\"%sAAAA%sAAAA\\", d, o > '), 1)
+        trashlist = self.java("trashlist")
+        self.assertEqual(trashlist.count('NF != 3 || $1 != "ADGOD_TRASH_V2"'), 1)
+        self.assertEqual(trashlist.count('printf "%sAAAA%sAAAA", d, o > b64'), 1)
+        restore = self.java("trashrestore")
+        self.assertEqual(restore.count('NF != 3 || $1 != "ADGOD_TRASH_V2"'), 2)
+        self.assertEqual(restore.count('printf "%sAAAA%sAAAA", d, o > '), 2)
+        self.assertIn('if (!canon(d) || !canon(o)) { bad=1; exit 1 }', restore)
 
 
 if __name__ == "__main__":

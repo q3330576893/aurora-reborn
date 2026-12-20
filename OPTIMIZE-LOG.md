@@ -7136,3 +7136,955 @@
 ### 后续
 
 - 第 273 轮候选：给 ScheduleReceiver 长任务做前台/持久化替代（JobScheduler）探查；或继续 Cleaner：`corpseScan`/`cacheTopScan` 批量 stat/du 预算、selectionFind 整盘超时；也可回到玻璃 GPU/UI 主题轮换。
+
+## 第 273 轮（2026-12-19）— 主题 Cleaner：回收站移动/列表路径剔除 `adgod_consume_index` 大函数
+
+### 调研
+
+- 第 243 轮把勾选删除脚本函数化后，`trashShellFunctions()` 仍把 `adgod_consume_index`（恢复/清空索引重写函数，约 20KB）与核心函数一起注入所有回收站入口。
+- 规则垃圾清理（`trash1`）与回收站列表（`trashlist`）只做 `adgod_trash_move_locked*`/读取索引，从不调用 `adgod_consume_index`；`prelude`/`adgod_rm_list` 的每条 `xargs -n 256 sh -c` worker 也重复携带该函数体，脚本体积与每个 worker 的解析开销被无谓放大。
+- 恢复（`trashrestore`）、清空（`trashempty`）、勾选删除/恢复（`trashSelectedScript`）仍需 consume，保持完整版。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：复用已有的 `trashCoreFunctions()` 拆分——
+  - `prelude(trash)`、`adgod_rm_list` 回收站 worker 的 `sh -c` 脚本、`trashListScript()` 改用 `trashCoreFunctions()`（线计数/Base64/路径校验/索引锁与移动均在其内）。
+  - `trashRestoreScript`/`trashEmptyScript`/`trashSelectedScript` 继续走 `trashShellFunctions()`（核心 + consume）。
+- `tools/test_cleanup_perf.py`：新增 `test_round273_trash_core_split_omits_consume_on_move_paths`：移动/列表/勾选删除脚本不含 `adgod_consume_index()` 与 `adgod_fast_n=$(awk…` 片段、回收站列表比完整版短 20KB 以上；移动 40 个文件仍全部入索引（V2 记录 40 条、`STAT=41|0`），恢复脚本仍携带 consume 并能全部恢复。
+
+### 验证
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_cleanup_perf.py`：183 项通过（含新增用例），退出码 0。
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 183、code_quality 8、core_logic 60、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 274 轮候选：继续 Cleaner 脚本体积/worker 载荷（`rmListBatchBody`、`adgod_rmdir_list` worker 内联函数、`selectionFind` 整盘超时），或转向定时/后台（`ScheduleReceiver` 长任务）与玻璃渲染主题轮换。
+
+## 第 274 轮（2026-12-19）— 主题 Cleaner：一键批量清理共享函数前奏（脚本体积 8.6 倍缩减）
+
+### 调研
+
+- 本地测量（真实 `Cleaner.java` 编译导出脚本）：一键清理走 `runAllOnce`，每个任务脚本都由 `scriptFor` 生成 `prelude + 任务体`，于是 N 项开启任务把约 50~96KB 的公共函数前奏（`trashCoreFunctions` + 各 `adgod_*` 函数 + 内嵌 worker 字符串）重复注入 N 份。11 项常见任务（回收站=1）合计 **1,078,852 字节**。
+- 任务之间只需要变量/退出状态隔离（已由 `( ... )` 子 shell 保证）；POSIX sh 的函数定义由子 shell 继承，因此公共前奏只需在批次开头注入一次。
+- 回收站模式的 prelude 里带 `adgod_lock_index || exit 1; adgod_unlock_index;` 能力探测：在批次顶层执行 `exit 1` 会中止整批，旧行为是每个任务子 shell 各自失败并逐项报错；共享前奏版改为记录 `adgod_batch_lock`，由每个任务子 shell 开头的守卫 `exit 1`，保持逐任务隔离与「任务失败：id（退出码 1）」展示。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 从 `scriptFor` 抽出 `scriptBody(Context, String, Map)`（单项任务体，不含前奏）；`scriptFor` 逻辑与输出逐字节不变。
+  - 新增 `batchScriptFor(Context, String[] ids, List safeIds, List skippedIds)`（包内可见，供测试）：先用 `cfgCache` 读一次 `回收站` 决定前奏变体，再按原跳过/去重规则收集任务体；空批次返回 null。
+  - `runAllOnce` 改为调用 `batchScriptFor`，不再为每个任务拼完整前奏。
+  - `preludeForBatch(trash)`：回收站模式把顶层锁探测替换为 `adgod_batch_lock` 标记；`BATCH_TASK_PREFIX` 在每个任务子 shell 开头执行锁守卫并复位 `ADGOD_EST=0; ADGOD_TAG='';`。
+  - `runAllScript(ids, skipped, scripts)` 保留原三参签名（旧测试/兼容），内部委托四参重载；四参仅在 `sharedPrelude != null` 时在批次头部注入一次前奏并给每个任务加前缀。
+- 测试：
+  - `tools/test_common.py`：Export 夹具新增 `batch` 模式调用 `Cleaner.batchScriptFor`。
+  - `tools/test_cleanup_perf.py` 新增 `test_round274_batch_script_shares_single_prelude`：15 个 id（含重复 `scan`、只读 `dupscan`、需勾选 `logfiles`/`apkclean`）批量脚本中 `adgod_sumv/adgod_rm_list/adgod_rmdir_list` 定义各 1 份、任务前缀数量 = 11、跳过提示正确、批量体积 < 逐项之和的 1/5；单项脚本仍保留完整前奏；回收站模式下批量脚本与逐项脚本在隔离树中统计与入站原路径集合一致；注入恒失败 `flock` 时整批不中止、逐项 `任务失败：scan（退出码 1）` 且不移动任何文件。
+  - `tools/test_core_logic.py` `test_round196...` 同步断言配置缓存与任务体构建迁移到 `batchScriptFor`/`scriptBody`（配置共享语义不变）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 184、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 本地基准（11 项任务，回收站=1，同机 7 次取中位/最优）：脚本 1,078,852 → 125,334 字节（8.61 倍）；空树整批执行 median 149.8ms → 83.5ms、best 144.3ms → 77.7ms（约 1.8 倍，主要是 dash 解析开销）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 275 轮候选：批量/estimate 脚本的 `estimateScript` 同样把 N 份前奏拼接（预估批量可复用同一共享前奏思路）；或继续 `rmListBatchBody`/worker 载荷、`selectionFind` 整盘超时；也可转向玻璃渲染或定时后台主题轮换。
+
+## 第 275 轮（2026-12-19）— 主题 Cleaner：`adgod_rm_list` 按前奏变体特化，剔除不可达分支的 worker 载荷
+
+### 调研
+
+- `prelude(false)` 恒设 `ADGOD_TRASH=0`、`prelude(true)` 恒设 `ADGOD_TRASH=1`；脚本内没有任何地方再改写 `ADGOD_TRASH`，而 `adgod_rm_list` 仍同时内嵌两条分支的 xargs worker 字符串：
+  - 非回收站脚本（含默认 `回收站=0`、全部分析/勾选/预估脚本）内嵌 `trashCoreFunctions + trashMoveBatchBody` 约 12.7KB 的回收站移动 worker（永不可达）；
+  - 回收站脚本内嵌非回收站 `rmListBatchBody(false)` 约 12.0KB（永不可达）。
+- 另外回收站分支里 `adgod_p` 恒为空（`[ "$ADGOD_TRASH" != 1 ]` 为假），连带 `-P 4` 能力探测也是死代码。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `prelude(boolean trash)`：
+  - `adgod_rm_list` 只生成该变体可达的删除分支：回收站使用 `trashCoreFunctions() + trashMoveBatchBody()`，非回收站使用 `rmListBatchBody(false)`；预估分支保留在两边（非回收站带 `$adgod_p`，回收站不带，与旧行为一致）。
+  - 非回收站变体无条件计算 `adgod_p`/`-P 4` 探测；回收站变体不再生成该探测与 `ADGOD_TRASH` 判断。函数名、`adgod_l/adgod_r` 约定与统计/回退口径不变。
+- 测试 `tools/test_cleanup_perf.py` 新增 `test_round275_rm_list_specialized_per_trash_variant`：
+  - 静态断言两种配置的 `script`/`estimate`/`delete` 脚本不再含 `if [ "$ADGOD_TRASH"`，非回收站变体含 `adgod_mf="$ADGOD_RM_TMP/meta.$$"`/`-P 4` 不含 `adgod_trash_move_locked_b64`，回收站变体反之；单项脚本上限 46KB/86KB。
+  - 动态验证非回收站直接删除（不入回收站）、回收站入索引（V2 原路径 Base64 匹配）、预估不删除且 `STAT` 正确。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 185、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（真实 `Cleaner.java` 导出，前后对比）：`回收站=0` 每项脚本 56,290→43,568 / 57,977→45,255（-12,722 字节，约 -22%）；`回收站=1` 每项 95,988→84,003 / 97,675→85,690（-11,985 字节，约 -12%）；`trash1`/`thumbclean`/`empty` 同等幅度。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 276 轮候选：`adgod_rmdir_list`/`adgod_mv_list` 同样按模式特化（勾选/预估里 `WHITE_SKIP_CASE` 等大块仅在需要时注入）；或看 `ADGOD_EST` 在回收站变体中的可达性；也可转向玻璃渲染/定时后台/UI 主题轮换。
+
+## 第 276 轮（2026-12-19）— 主题 Cleaner：白名单保护块只注入 trash1 脚本（每脚本再省约 27.5KB）
+
+### 调研
+
+- `WHITE_SKIP_CASE`（大小写/符号链接规范化 + 白名单前缀匹配）约 4.5KB。它被 `SKIP_CASE` 与 `adgod_rmdir_list` 两个 worker 各嵌入一次、`SKIP_CASE` 又在 `adgod_rm_list` 的预估/删除 worker 与 `trashMoveBatchBody` 各出现一次，单脚本重复 4~6 段。
+- 整个引擎只有 `trashScript`（任务 `trash1`）会在运行时把 `ADGOD_WHITE_LIST` 指向白名单文件；其他所有脚本由 `prelude` 固定 `ADGOD_WHITE_LIST=''`，`if [ -n "$ADGOD_WHITE_LIST" ]` 永不成立，这段代码只被解析执行判断。`emptyDirScript` 的 worker 同样恒为空（`ADGOD_WHITE_LIST` 从未在该任务赋值）。
+- 白名单相关回归（大小写、符号链接别名、目录缓存、大写回退等）全部走 `trash1`，非 trash1 任务没有白名单语义依赖。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 拆分 `SKIP_CASE_CORE`（不含白名单）与 `SKIP_CASE = SKIP_CASE_CORE + WHITE_SKIP_CASE`；新增 `skipCase(boolean white)`、`whiteSkip(boolean white)`。
+  - `prelude(boolean trash, boolean white)`、`preludeForBatch(trash, white)`、`rmListBatchBody(estimate, white)`、`rmListDeleteBody(white)`、`trashMoveBatchBody(white)` 按 `white` 决定是否嵌入白名单块；`adgod_rmdir_list` 两个 worker 改用 `whiteSkip(white)`。
+  - `scriptFor`：`white = "trash1".equals(id)`；`batchScriptFor`：仅当批次包含 `trash1` 时 `white=true`；`deleteSelectedScript` 传 `white=false`。
+  - `emptyDirScript` worker 去掉无意义的 `WHITE_SKIP_CASE`（该任务从不设置白名单）。
+  - `trashDirClimbWorker`（仅 trash1 使用）保持 `WHITE_SKIP_CASE` 不变。
+- 测试 `tools/test_cleanup_perf.py` 新增 `test_round276_whitelist_block_only_for_trash1`：
+  - 两种回收站配置下：`trash1`（script/estimate）保留白名单元数据与块，scan/empty/emptydir/thumbclean/logcat/app 及 estimate/scanlist/delete 均不含 `adgod_wmode`/`adgod_fc_dir=`，`ADGOD_WHITE_LIST` 仅剩 prelude 的空值赋值 2 处；批量仅含 trash1 时注入白名单块。
+  - 脚本上限：`回收站=0` scan < 18KB、`回收站=1` scan < 59KB、两任务批脚本 < 62KB。
+  - 行为：trash1 仍保护白名单目录并移动其余文件（STAT=2|0，含清空变空目录）；`empty` 对白名单目录内空文件的行为与改动前一致（不读白名单）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 186、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（真实 `Cleaner.java` 导出，第 275 轮后 → 本轮）：`回收站=0` 单项 45,255→17,752（-27,503，约 -61%）；`回收站=1` 单项 85,690→58,187（-27,503，约 -32%）；`trash1` 保持 49,913 / 90,348（白名单块完整保留）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 277 轮候选：`adgod_mv_list`（仅 guilei/mover 使用，约 3.3KB）与 `adgod_scan_flush`/`adgod_countv` 等按任务裁剪；`adgod_rm_list` 预估/删除两个 worker（各约 10KB）可评估只在 `ADGOD_EST` 可达的脚本里保留预估分支；也可转向玻璃渲染/定时后台/UI 主题轮换。
+
+## 第 277 轮（2026-12-19）— 主题 Cleaner：按任务裁剪 `adgod_rmdir_list` / `adgod_mv_list` 前奏定义
+
+### 调研
+
+- 前两轮把脚本前奏按回收站/白名单变体裁剪后，剩余重复主要来自"只有少数任务调用的公共函数"：`adgod_rmdir_list`（约 2.9KB）只被 `empty`/`emptydir`/`trash1` 调用，`adgod_mv_list`（约 3.3KB）只被 `guilei`/`mover`（`sortScript`）调用；其余 15+ 任务以及勾选删除/扫描脚本都完全不用它们，却每份脚本都携带定义（勾选删除脚本也带两份约 6.2KB 死载荷）。
+- `adgod_rmdir_list` 与 `adgod_mv_list` 在 `prelude` 末尾按固定顺序紧邻输出，可确定性地按定义头标记裁剪，不需要改动各函数主体。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `prelude(boolean trash, boolean white)` 改名为 `preludeCore`；新增 `prelude(trash, white, rmdir, mv)` 调用 `preludeCore` 后按需裁剪 `adgod_rmdir_list() {`/`adgod_mv_list() {` 定义（新增 `dropDefinition(script, from, to)`）。
+  - 新增 `needsRmdirList(List)`（`empty`/`emptydir`/`trash1`）与 `needsMvList(List)`（`guilei`/`mover`）。
+  - `scriptFor`：`rmdir = empty|emptydir|trash1`、`mv = guilei|mover`；`batchScriptFor`/`preludeForBatch` 按批次内任务集合取并集；`deleteSelectedScript` 用 `prelude(trash, false, false, false)`（勾选删除脚本不调用两者）。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round277_prune_rmdir_and_mv_list_per_task`：两种回收站配置下逐任务断言 rmdir/mv 定义出现或缺失（含 estimate、scanlist、delete、批量并集）；体积上限 memtrim<10.5KB、scan<12.5KB（回收站=0）/52KB+（回收站=1）；动态验证 `guilei` 仍按规则移动、`empty` 仍删空目录、`emptydir` 仍删深层空目录。
+  - 更新 `test_round233_delete_selected_reuses_append_fd_for_rm_list` 一处断言：旧字符串误命中 `adgod_mv_list` worker 的同名片段，改为断言真正的 `adgod_del_item` FD 6 写入语句（本轮裁剪后暴露，非行为回归）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 187、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（真实 `Cleaner.java` 导出，第 276 轮后 → 本轮）：`回收站=0` scan 17,752→11,613、memtrim 16,065→9,926（相对第 273 轮前 56,290 已 -82%）；`回收站=1` scan 58,187→52,048、memtrim 56,500→50,361；guilei/mover 保留 mv 定义、empty/emptydir/trash1 保留 rmdir 定义。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 278 轮候选：`adgod_rm_list` 的预估分支在非预估脚本中不可达（再约 3.2KB/脚本）；`prelude` 中 `uniqueMvFunction()`/`adgod_scan_flush`/`adgod_countv` 等也可按任务裁剪；`trash` 模式脚本仍内嵌两份 `trashCoreFunctions`（顶层 + worker），可评估把函数库写入私有目录文件后 source 去重；也可转向玻璃渲染/定时后台/UI 主题轮换。
+
+## 第 278 轮（2026-12-19）— 主题 Cleaner：预估分支只注入可能以 ADGOD_EST=1 运行的脚本
+
+### 调研
+
+- 第 277 轮把 `adgod_rmdir_list`/`adgod_mv_list` 按任务裁剪后，剩余最大死载荷是三个列表函数里的 `ADGOD_EST=1` 预估分支：`adgod_rm_list` 的预估 worker（内嵌 `rmListBatchBody(true)`，约 2.1KB）、`adgod_rmdir_list` 的计数 worker（约 0.25KB）、`adgod_mv_list` 的 `adgod_countv` 分支。
+- `scriptFor` 里只有 `estimate || reportOnly`（分析任务与勾选删除任务）的脚本会写 `ADGOD_EST=1`；其余执行脚本在 body 前固定写 `ADGOD_EST=0`，`batchScriptFor`（`preludeForBatch`）与 `deleteSelectedScript` 同样固定 0。这些执行脚本永远走不到预估分支，却仍携带并解析它们（trash1 回收站变体因白名单块更大，单脚本约 15KB）。
+- 预估脚本（`estimate` 与 `reportOnly`）的 `ADGOD_EST=1` 分支仍全部保留，语义不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `preludeCore(trash, white, est)` 与 `prelude(trash, white, rmdir, mv, est)` 新增 `est` 参数；`est=true` 时保留 `adgod_rm_list`/`adgod_rmdir_list`/`adgod_mv_list` 三处 `if [ "$ADGOD_EST" = 1 ]` 预估分支，`est=false` 时整段不注入。
+  - `scriptFor`：`est = estimate || reportOnly`，分别传 `est=true`（`prelude(false, ...)` + `ADGOD_EST=1`）与 `est=false`。
+  - `preludeForBatch`、`deleteSelectedScript` 传入 `est=false`（两者脚本体固定 `ADGOD_EST=0`）。
+- 测试 `tools/test_cleanup_perf.py` 新增 `test_round278_estimate_branch_only_in_estimate_scripts`：
+  - 两种回收站配置下：全部执行任务脚本（含 empty/emptydir/trash1/guilei/mover）与批量、勾选删除脚本均不含三处预估分支标记且含 `ADGOD_EST=0; ADGOD_TAG=''; `；分析任务（dupscan/apkclean/oldfile/bigfiles）脚本保留 `adgod_rm_list` 预估分支；`estimate` 脚本按其所需定义保留对应预估分支。
+  - 体积上限：`回收站=0` scan < 9.5KB、memtrim < 7.8KB、trash1 < 33KB、三任务批 < 12KB；`回收站=1` scan < 50.5KB、trash1 < 73.5KB。
+  - 行为：`estimate guilei` 只统计不移动（STAT=3|0，源文件保留、目标目录不创建）；`script guilei` 正常移动。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 188、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（真实 `Cleaner.java` 导出，第 277 轮后 → 本轮）：`回收站=0` scan 11,613→9,211、memtrim 9,926→7,524、trash1 46,660→31,724（-14,936，含白名单预估 worker）、guilei 13,065→10,563；`回收站=1` scan 52,048→49,655、trash1 87,095→72,168；三任务批 14,195→11,793（`回收站=0`）；estimate 脚本不变（scan 11,681、trash1 46,728）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 279 轮候选：任务体内 `if [ "$ADGOD_EST" = 1 ]` 分支在固定 `ADGOD_EST=0` 的执行脚本与批处理里同样不可达（scan/memtrim/app/system/wx/qq/dy/sjk/dbvacuum 等都有），可按 est 裁剪任务体；`adgod_countv`/`adgod_sum_count`/`uniqueMvFunction` 定义可按任务裁剪；`trash` 模式脚本仍内嵌两份 `trashCoreFunctions`（顶层 + worker），可评估文件 source 去重；也可转向玻璃渲染/定时后台/UI 主题轮换。
+
+## 第 279 轮（2026-12-19）— 主题 Cleaner：任务体按 est 只生成可达分支
+
+### 调研
+
+- 第 278 轮把前奏里的 `ADGOD_EST` 分支按 `est` 裁剪后，任务体内还剩 9 处运行时 `if [ "$ADGOD_EST" = 1 ]` 分派：`trash1`（空目录清理的预估/爬升 worker 分派）、`logcat`（logcat -c 清缓冲）、`f2fs`（TRIM/GC）、`dex2`（包列表预估 vs 编译）、`sjk`（数据库数预估 vs xargs 优化 worker）、`guilei`/`mover`（mkdir+mv vs 计数）、`dbvacuum`（预估计数 vs integrity_check+VACUUM）、`memtrim`（drop_caches）、`emptydir`（预估 rmdir_list vs 爬升 worker）。
+- `scriptFor` 里执行脚本恒 `ADGOD_EST=0`、预估/分析/勾选脚本恒 `ADGOD_EST=1`，batch 恒 0；因此每类脚本只生成实际可达的一支即可，预估脚本可省掉执行 worker（`trash1` 的 `trashDirClimbWorker` 约 5KB，`emptydir`/`sjk`/`f2fs`/`dbvacuum` 各约 1KB），执行脚本去掉预估小分叉。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `scriptBody(c, id, cfgCache, est)` 新增 `est` 参数；`scriptFor` 先算 `est = estimate || reportOnly` 再生成 body；`batchScriptFor` 传 `false`。
+  - 9 个生成器按 `est` 只输出可达分支：`trashScript`、`logcatScript`、`fstrimScript`、`dex2Script`、`dbScript`、`sortScript`、`dbVacuum`、`memTrimScript`、`emptyDirScript`（`est=true` 时跳过 worker/mkdir/mv/系统操作，`est=false` 时跳过预估输出分支）。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round279_task_body_est_branch_pruned_per_mode`：两种回收站配置下逐任务断言执行脚本只含执行标记、预估脚本只含预估标记（含 guilei/mover 的 mkdir/mv 与计数分支），批处理只含执行分支；体积上限（estimate trash1 < 42KB、emptydir < 13.5KB、sjk < 10.5KB、f2fs < 9.8KB、dbvacuum < 10.2KB、memtrim < 9.7KB、script dex2 < 8.5KB）；动态验证 estimate logcat 只计数不删、script logcat 删除、estimate memtrim/emptydir 无副作用且计数正确。
+  - 更新 `tools/test_core_logic.py::test_round196_batch_script_generation_shares_config_reads` 的签名断言（第 279 轮新签名 `scriptBody(c, id, cfgCache, est)` / `scriptBody(c, id, cfgCache, false)`）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 189、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（`回收站=0`，第 278 轮后 → 本轮）：estimate trash1 46,728→41,649（-5,079）、estimate emptydir 14,278→13,177、estimate sjk 11,217→10,360、estimate f2fs 10,524→9,561、estimate dbvacuum 11,096→10,058、estimate memtrim 9,994→9,553、script dex2 8,699→8,407、script memtrim 7,524→7,448；`trash=1` 对等缩小。
+- 所有任务 script/estimate 导出脚本经 `sh -n` 语法检查通过（两种回收站配置 × 27 任务）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 280 轮候选：`adgod_countv`/`adgod_sum_count`/`uniqueMvFunction` 前奏定义按任务裁剪（仅 sjk/guilei/mover 等使用）；`trash` 模式脚本仍内嵌两份 `trashCoreFunctions`（顶层 + worker），可评估私有目录文件 source 去重（约 20KB+）；分析/勾选任务前奏仅走 `adgod_rm_list` 预估分支，可进一步裁剪 execute worker（`rmListDeleteBody` 约 10KB）与 `trashCoreFunctions`/`uniqueMvFunction` 等不可达定义；也可转向玻璃渲染/定时后台/UI 主题轮换。
+
+## 第 280 轮（2026-12-19）— 主题 Cleaner：预估/分析脚本去掉不可达的执行 worker
+
+### 调研
+
+- 第 278/279 轮把预估分叉裁剪到前奏与任务体后，`est=true` 脚本（`estimate` 与分析/勾选任务）里 `adgod_rm_list`/`adgod_rmdir_list`/`adgod_mv_list` 仍同时携带 `if [ "$ADGOD_EST" = 1 ]; then <预估>; return 0; fi;` 之后的整套执行 worker：`rmListBatchBody(false)` 的删除 worker（约 4.5KB）、`adgod_rmdir_list` 的 rmdir 爬升 worker（约 3.5KB）、`adgod_mv_list` 的移动 worker（约 3KB，含内嵌 `uniqueMvFunction`）。
+- 但 est 脚本在调用任何函数前就固定 `ADGOD_EST=1`，三个函数的预估分支都以 `return 0` 结束，执行 worker 永不可达；`uniqueMvFunction()` 定义只被这些执行 worker 与 `sortScript` 非预估分支调用，est 脚本也无需定义。
+- 因此 est 前奏只注入各自预估 worker，执行前奏保持原样（第 280 轮前已有全部回归覆盖执行路径）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `preludeCore(trash, white, est)`：`est=true` 时 `adgod_unique_dest` 不再定义；`adgod_rm_list` 只输出预估 worker + `return 0`（不再包 `if [ "$ADGOD_EST" = 1 ]` 也不再追加执行 worker）；`adgod_rmdir_list` 只输出计数 worker + 求和 + `return 0`；`adgod_mv_list` 只输出 `adgod_countv` 计数 + `return 0`。`est=false` 分支行为不变。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round280_estimate_scripts_drop_execute_workers`：两种回收站配置下 `estimate`（trash1/scan/empty/emptydir/guilei/mover/logcat/sjk）与分析/勾选脚本（dupscan/apkclean/oldfile/cachetop/brokenlink）均不含删除/rmdir/mv 执行 worker 与 `adgod_unique_dest() {` 定义且保留 `ADGOD_EST=1; ADGOD_TAG='[分析] '; `；执行脚本、批处理、勾选删除脚本仍保留各自 worker；体积上限 estimate scan < 7.2KB、trash1 < 20KB、emptydir < 6.6KB、guilei < 6KB、dupscan < 8.3KB；动态验证 estimate scan 只计数不删、script scan 删除。
+  - 更新两处旧断言：`test_round275_rm_list_specialized_per_trash_variant`（estimate scan 改为断言不含删除 worker、含预估 worker）、`test_round278_estimate_branch_only_in_estimate_scripts`（est 标记改为 `= 1 ]; then while IFS= read -r adgod_sz; do f=$1; shift;`）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 190、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 279 轮后 → 本轮）：estimate trash1 41,649→19,209（-22,440，约 -54%）；estimate scan 11,681→7,043；estimate emptydir 13,177→6,453；estimate guilei 13,552→5,823；estimate mover 13,563→5,834；estimate sjk 10,360→5,722；estimate f2fs 9,561→4,923；estimate dbvacuum 10,058→5,420；estimate memtrim 9,553→4,915；estimate dex2 10,565→5,927；estimate logcat 10,401→5,763。执行脚本不变。
+- 所有任务 script/estimate 导出脚本经 `sh -n` 语法检查通过（两种回收站配置 × 27 任务）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 281 轮候选：执行脚本前奏里 `adgod_countv`/`adgod_sum_count`/`findPrintfProbeFunction` 等定义按任务裁剪；`trash` 模式脚本仍内嵌两份 `trashCoreFunctions`（顶层 + worker 内嵌，约 20KB+），可评估把函数定义写入 `$T` 私有文件后由 worker `.` source 去重（需核实 mksh/toybox sh 兼容与 FD 限制）；`adgod_rm_list` 预估 worker 的 `rmListBatchBody(true)` 里也内嵌 `skipCase(white)`（trash1 预估约 4.5KB 白名单块，可评估白名单仅用规范化前缀较简化版）；也可转向玻璃渲染/定时后台/UI 主题轮换。
+
+## 第 281 轮（2026-12-19）— 主题 Cleaner：回收站核心函数库文件共享，去掉第二份内嵌（每脚本约 -19KB）
+
+### 调研
+
+- `回收站=1` 时每个脚本前奏同时内嵌两份 `trashCoreFunctions()`（约 22KB/份）：一份顶层定义，一份塞进 `adgod_rm_list` 的 `xargs -0 -n 256 sh -c '<函数库 + trashMoveBatchBody>'` 移动 worker（子 `sh` 不继承父 shell 函数）。`trash=1` 脚本因此比 `trash=0` 多约 40KB，批处理脚本同样重复携带。
+- 移动 worker 是串行 xargs（回收站为索引一致性不做并行），改法是把函数库文本写入一个临时文件，顶层 shell 与 worker 都 `.` source 该文件，脚本只内嵌一份文本。
+- 兼容性：mksh/toybox sh 均支持 `. 文件` 与变量 `export`；未用 `export -f`。worker 通过环境变量 `ADGOD_TRASH_LIB` 取路径。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `trashLibPrelude()`：把 `trashCoreFunctions()` 用单引号字面量写入 `ADGOD_TRASH_LIB=/data/local/tmp/.adgod-tl.$$`（写入前 `rm -f` 避免被预置符号链接跟随；失败回退 `/tmp/.adgod-tl.$$`），`export ADGOD_TRASH_LIB` 后 source；source 前检查可读否则报错退出（fail-closed）。
+  - `preludeCore` 的 `trash=true` 分支改用 `trashLibPrelude()`。
+  - `adgod_rm_list` 的回收站 worker 改为 `ADGOD_TRASH_WORKER=1` + `. "$ADGOD_TRASH_LIB" 2>/dev/null || exit 1;` + `trashMoveBatchBody(white)`，不再内嵌函数库。
+  - `adgod_cleanup_work` 末尾仅在非 worker（`ADGOD_TRASH_WORKER` 未设）时删除 `$ADGOD_TRASH_LIB`，避免首个 worker 退出就删掉后续批次要 source 的库文件；EXIT trap 在顶层脚本结束时清理。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round281_trash_core_functions_shared_via_lib_file`：`回收站=1` 下 scan/trash1/empty 脚本 `adgod_lock_index() {` 恰好 1 次、含 `ADGOD_TRASH_LIB`/`ADGOD_TRASH_WORKER=1`/source 语句，`回收站=0` 不含；体积上限 scan < 31KB、trash1 < 53.5KB、batch < 40KB；动态验证回收站移动仍写 `ADGOD_TRASH_V2` 索引、`$T` 外无 `.adgod-tl.*` 残留，批量两任务在子 shell 间共享库文件均成功移动。
+  - 更新 5 处旧静态断言以适配函数库单引号包裹（`'\''` 还原后断言，不修改执行脚本）：`test_round228_pair_b64_merges_padding_and_second_path_write`、`test_round238_index_drop_record_rewrite_reuses_append_fd`、`test_round240_b64_output_single_read_when_nowrap`、`test_round241_large_line_counts_use_single_wc`、`test_round274_batch_script_shares_single_prelude`（批量共享倍数断言 5→4）；`tools/test_core_logic.py::test_trash_mode_selection_delete_skips_size_probe` 中 `adgod_disp() {` 出现次数 2→1。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 191、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（`回收站=1`，第 280 轮后 → 本轮）：scan 49,655→30,429、trash1 72,084→52,858、empty 52,316→33,090、emptydir 51,421→32,195、三任务批 52,189→32,963、batch(scan+empty+guilei) 59,048→39,822；`回收站=0` 不变。
+- 所有任务 script/estimate 导出脚本经 `sh -n` 语法检查通过（两种回收站配置 × 27 任务）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 282 轮候选：回收站核心库里只被恢复/清空入口使用的函数（`adgod_consume`、restore 相关）仍全在 `trashCoreFunctions`，可拆分为移动必需子集给 prelude、完整集给恢复/清空脚本；执行脚本前奏里 `adgod_countv`/`adgod_sum_count`/`findPrintfProbeFunction` 等定义按任务裁剪；勾选删除/扫描脚本（`selectionProtocolFunctions`）也有大量重复定义可按任务裁剪；也可转向玻璃渲染/定时后台/UI 主题轮换。
+
+## 第 282 轮（2026-12-19）— 主题 Cleaner：勾选协议函数库文件共享（scanlist/delete 每份 -6.4KB）
+
+### 调研
+
+- `scanListScript`（分析/勾选任务的候选复验脚本）在 `回收站=0` 时约 16~20KB，其中 `selectionProtocolFunctions()`（约 6.4KB：Base64 编解码、`adgod_emit_item`/`adgod_decode_item`、batch 优化等）重复出现两次：顶层一次，`selectionWorker()` 的 `xargs sh -c`（以及 `corpseBatchBody`、`cacheTopBatchBody` 两个 worker）又各自内嵌一份。`deleteSelectedScript` 又内嵌整份 `scanListScript`，同一份重复再次带入。
+- 第 281 轮的库文件方案（写入临时文件后 source）同样适用：`selectionTmpInit()` 已创建 `$T` 并 `trap 'rm -rf "$T"' EXIT`，把协议函数写入 `$T/.selib` 后顶层与 worker 都 source 即可，退出自动清理。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `selectionLibPrelude()`：把 `selectionProtocolFunctions()` 写入 `$T/.selib`，`export ADGOD_SEL_LIB` 后 source；写入/加载失败 fail-closed 退出。
+  - `scanListScript` 改用 `selectionLibPrelude()` 替代顶层内嵌 `selectionProtocolFunctions()`。
+  - `selectionWorker()`、`corpseBatchBody` worker、`cacheTopBatchBody` worker 开头改为 `. "$ADGOD_SEL_LIB" 2>/dev/null || exit 1;`，不再各自内嵌协议函数。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round282_selection_protocol_shared_via_lib_file`：7 个勾选/分析任务的 scanlist 与两种回收站配置下的 delete 脚本中 `adgod_b64_canon() {`/`adgod_emit_item() {` 只 1 份（回收站=1 delete 因 trashCoreFunctions 自带 canon 为 2）、含 `ADGOD_SEL_LIB` 与 worker source 语句；体积上限 scanlist apkclean < 12.5KB、dupscan < 14KB、cachetop < 10KB、delete apkclean < 27.5KB、delete dupscan < 29KB；动态验证带空格/换行文件名仍能正确列出并只删勾选项。
+  - 更新 `test_round240_b64_output_single_read_when_nowrap` 的 scanlist 静态断言（还原单引号库串后再断言，不改执行脚本）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 192、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 281 轮后 → 本轮）：scanlist apkclean 18,515→12,126、dupscan 20,053→13,664、oldfile 19,269→12,880、cachetop 16,173→9,784、brokenlink 18,366→11,977；delete apkclean 33,440→27,051（`回收站=0`）/ 51,607→45,218（`回收站=1`）；delete dupscan 34,960→28,571。
+- 所有任务 script/estimate/scanlist/delete 导出脚本经 `sh -n` 语法检查通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 283 轮候选：`trashCoreFunctions` 拆分移动必需子集（prelude 只带移动/索引追加函数，恢复/清空脚本单独带完整集）可再省数 KB；`deleteSelectedScript` 非回收站 batchSize 分支的 `base64DecodeFunction`/`adgod_read_var` 与勾选协议库重名可评估复用（需保证父 shell 可用）；执行前奏按任务的 `adgod_countv`/`adgod_sum_count` 等裁剪；也可转向玻璃渲染/定时后台/UI 主题轮换。
+
+## 第 283 轮（2026-12-19）— 主题 Cleaner：前奏通用辅助定义按实际引用裁剪
+
+### 调研
+
+- 第 276~282 轮把列表函数与协议函数按模式/任务裁剪后，前奏里剩余约 6~7KB 的通用辅助定义（`adgod_line_count`、`adgod_disp`、`adgod_unique_dest`、`adgod_pf`、`ADGOD_TAB`、`adgod_sumv`、`adgod_timeout`、`adgod_deadline_hit`、`adgod_progress_flush`、`adgod_scan_flush`、`adgod_countv`、`adgod_sum_count`、`adgod_rm_list` 约 4.1KB）仍然无条件注入所有任务。实际上 f2fs/memtrim/guilei(无规则)/dex2/sjk 等任务从不调用 `adgod_rm_list`，delete 脚本只用 `adgod_line_count`/`adgod_pf`/`ADGOD_TAB`，分析脚本也只引用少数辅助。
+- 任务体与函数之间的引用是静态可判定的（Java 侧生成 body 文本后按标识符边界查找），可用不动点算法：一个定义只在其主标识符（`adgod_disp` 额外含共享变量 `ADGOD_LF`/`ADGOD_CR`）被 consumer（任务体/批处理体）或其它保留定义引用时才保留。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `pruneHelpers(p, consumer, trash)`、`containsIdent`/`isIdentChar`/`refsIdent`：在 `prelude(...)` 末尾按定义标记计算各辅助段范围，按引用不动点裁剪后重组；`prelude`/`preludeForBatch` 新增 consumer 参数，`scriptFor` 传任务体、`batchScriptFor` 传拼接后的批量体、`deleteSelectedScript` 先构建任务体再拼接裁剪后的前奏。
+  - 安全边界：`回收站=1` 时 `adgod_line_count`/`adgod_disp` 在函数库串内（单引号包裹）不做顶层裁剪；定义顺序异常时保守返回原前奏；`adgod_disp` 段同时提供 `ADGOD_LF`/`ADGOD_CR`，白名单匹配 worker 引用其中任一即保留（本轮实测踩到，已由回归拦截并修正）。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round283_prune_unused_helper_definitions_per_script`：两种回收站配置下 memtrim/f2fs/guilei/mover 无 `adgod_rm_list` 等未用定义，dex2 保留 `adgod_timeout`、sjk 保留 `adgod_countv`、empty 保留 `adgod_rmdir_list` 但不带 `adgod_unique_dest`，delete 脚本只留 `line_count`/`pf`/`tab`，corpse/dupscan 只留各自引用，批量取并集；体积上限（memtrim < 800、f2fs < 1.4KB、emptydir < 2.7KB、guilei < 900、scan < 7.6KB、delete < 24KB、`回收站=1` scan < 30KB、trash1 < 42KB）；动态验证 estimate memtrim 与 empty 清理仍正常。
+  - 更新旧静态断言：`test_rmdir_and_mv_list_set_global_count_without_subshell`（改用有规则配置的 empty/guilei 与 estimate trash1）、`test_round275`（delete 脚本不再携带 `adgod_rm_list` 执行 worker）、`test_round277`（trash1/emptydir 执行脚本不再带 `adgod_rmdir_list` 定义，预估仍带）、`test_round278`（apkclean 保留预估 rm worker，dupscan/oldfile/bigfiles 裁剪；guilei/mover 需规则才保留 mv 预估分支）、`test_round280`（empty 不再带 `adgod_unique_dest`，delete 不带删除 worker）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 193、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 282 轮后 → 本轮，`回收站=0`）：memtrim 7,448→676、f2fs 7,970→1,198、emptydir 10,977→2,407、guilei(无规则) 10,563→638、dex2 8,407→1,997、sjk 8,647→2,364、trash1 31,640→19,983、scan 9,211→7,358、logcat 8,126→6,043、delete apkclean 27,051→20,918、batch(scan+memtrim+logcat) 11,682→9,829；`回收站=1`：memtrim 28,666→21,476、empty 33,090→31,461、delete apkclean 45,218→38,274、batch 32,963→31,349。
+- 所有任务 script/estimate/scanlist/delete 导出脚本经 `sh -n` 语法检查通过（两种回收站配置 × 28 模式）。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 284 轮候选：`trashCoreFunctions` 按恢复/清空 vs 仅移动拆分（prelude 回收站脚本与恢复/清空脚本共用同一大库，恢复/清空特有函数可拆出）；`adgod_rm_list` 执行 worker 的 `rmListDeleteBody` 仍占约 4KB×2（est/execute），可评估更紧的内嵌；`runAllScript` 的 batch 任务每项还可能带重复 `adgod_pf` 等；也可转向玻璃 GPU 渲染/定时后台/UI 动效轮换（OPTIMIZE-LOG 已连续多轮 Cleaner，考虑换主题）。
+
+## 第 284 轮（2026-12-20）— 主题 Cleaner：回收站函数库按移动需求拆分 + 删除零引用死函数
+
+### 调研
+
+- 第 283 轮后回收站脚本仍整体内嵌 `trashCoreFunctions()`（约 20KB）：包含索引追加/回滚（`adgod_index_append_open/close`、`adgod_index_append_locked`、`adgod_index_drop_and_reopen_locked`、`adgod_index_drop_record_locked`）与移动核心（`adgod_trash_move_locked`、`adgod_trash_move_locked_b64`，合计约 3.4KB）。这些只被 `adgod_rm_list` 的移动 worker、勾选删除脚本与批量移动体调用；`回收站=1` 下的 memtrim/f2fs/dex2/sjk/emptydir/guilei/mover、恢复/清空/列表脚本都**不移动文件**，却每份都携带。
+- 另有零引用死函数：`adgod_disp()`（显示清洗已内联，只剩共享变量 `ADGOD_LF`/`ADGOD_CR` 仍有引用）和 `adgod_trash_move()`（只做 锁→`adgod_trash_move_locked`→解锁 的包装，已无调用方；调用方直接用同样三步）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashCoreFunctions()` 拆出 `trashMoveFunctions()`（`adgod_index_append_open/close`、`adgod_index_append_locked`、`adgod_index_drop_and_reopen_locked`、`adgod_index_drop_record_locked`、`adgod_trash_move_locked`、`adgod_trash_move_locked_b64`）。
+  - `preludeCore(...)` 新增 `moveLib` 参数；`prelude(...)` 用 `containsIdent` 检查 consumer（任务体）是否引用 `adgod_rm_list`/`adgod_scan_flush`/`adgod_trash_move_locked(_b64)`/`adgod_index_append_open/close`，只有需要时才把 `trashMoveFunctions()` 拼进 `trashLibPrelude`；仅移动函数库文件共享机制不变（仍单份写入 `$ADGOD_TRASH_LIB`）。
+  - `adgod_index_key()` 从核心库移入 `trashConsumeFunction()`（只有恢复/清空/列表消费路径使用）。
+  - 删除零引用的 `adgod_disp()` 包装（`displayShFunction()` 只保留 `ADGOD_LF`/`ADGOD_CR` 导出）；删除无调用方的 `adgod_trash_move()` 包装。
+- 测试：
+  - `tools/test_common.py`：`trash_shell_helper(include_move=True)` 默认拼 `trashMoveFunctions()`，可关掉测纯基础库。
+  - `tools/test_cleanup_perf.py` 新增 `test_round284_trash_lib_omits_move_functions_and_dead_helpers`：回收站=0 无 `adgod_disp`；回收站=1 的 scan/trash1/empty 仍含完整移动库且无 `adgod_trash_move()`/`adgod_disp`；memtrim/f2fs/dex2/sjk/emptydir/guilei/mover 不含移动函数与 `index_key`、保留锁；勾选删除脚本仍含完整库；helper(include_move=False) 含 `adgod_index_key`/`adgod_consume_index`、无移动函数；体积上限 scan<28.5K、trash1<41K、f2fs<18.2K、memtrim<17.6K、delete<38K、batch<31K；动态验证移动写索引且不含移动库的脚本可直接运行。
+  - 更新旧断言：`test_cleanup_perf.py::test_round281...`（tl 不再含移动函数）、`test_code_quality.py`（`adgod_disp` 改为断言 `ADGOD_LF=`/无 `adgod_disp`）、`test_core_logic.py::test_trash_mode_selection_delete_skips_size_probe`（改用 `adgod_lock_index() {` 计数 1 次）、`test_security_safety.py`（SIGKILL/失败回报用 锁→`adgod_trash_move_locked`→解锁 直接组合）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 194、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（回收站=1，第 281 轮后→本轮）：scan 30,429→27,922、trash1 52,858→40,339、empty 33,090→30,568、emptydir 32,195→18,898、memtrim 21,476→17,167、f2fs 17,689、delete apkclean 45,218→37,381、batch(scan+memtrim+logcat) 31,349→30,456；回收站=0：scan 7,412、trash1 19,829、memtrim 730、f2fs 1,252、empty 10,058（不变）。
+- 136 份 script/estimate 导出脚本（两种回收站配置 × 34 模式）经 `sh -n` 全部通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 285 轮候选：`回收站=1` 下恢复/清空脚本携带完整 `trashCoreFunctions` + `trashConsumeFunction` + 恢复/删除 worker，仍是最大单份（empty ~30KB）；`trashCoreFunctions` 里只被恢复/清空用的 worker 脚本可再按入口裁；`batch` 仍共享单前奏但每任务体重复 `adgod_pf` 等；或转向玻璃 GPU 渲染/定时后台/UI 动效轮换（已连续第 280~284 轮 Cleaner，可考虑换主题）。
+
+## 第 285 轮（2026-12-20）— 主题 Cleaner：回收站消费函数按模式生成（恢复/清空各去约 12~13KB）
+
+### 调研
+
+- 第 284 轮后，恢复/清空/勾选回收站脚本仍内嵌完整 `adgod_consume_index`（约 29KB，加上核心库合计 44.7KB），但每次调用只用一个模式（`adgod_consume_index restore 1` / `delete 1` / `restore|delete 0`）。函数体同时携带：
+  - 恢复快路径：`batchDecodeAwkScript`（1.4KB）+ `restoreWorkerSh`（4.4KB）+ `restoreSecondPassAwkScript`（0.8KB）+ 分块/合并/提交壳 ~3KB；
+  - 删除/清空快路径：`batchDecodeAwkScript`（1.4KB）+ `deleteWorkerSh`（1.9KB）+ `deleteSecondPassAwkScript`（0.8KB）+ purge 清理 `purgeSizeWorker`/`purgeOutputAwkScript`（~0.3KB）+ 壳 ~5KB；
+  - 慢路径里的 `elif [ "$adgod_mode" = restore ] … else … fi` 两支。
+- 调用点模式都是编译期常量（MainActivity 的 恢复全部 / 清空 / 勾选恢复 / 勾选删除），可按模式生成两份互斥的最小函数体。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashConsumeFunction()` 拆成 `trashConsumeCore(boolean restore, boolean delete)` 生成器 + 两个包装：`trashConsumeFunction()`（双模式，测试/兼容用）与 `trashConsumeFunction(boolean restore)`（单模式）。
+  - `trashConsumeCore` 按标志拼接：`delete` 才输出 purge 初始化（`adgod_pw`/`exec 6/7/4`）、删除快路径（`adgod_del_fast` 预扫+二段+慢路径外层的 `if [ "$adgod_del_fast" != 1 ]` 包装）与末尾 purge 清理块；`restore` 才输出恢复快路径（`adgod_fast` 预扫、`restoreWorkerSh` 分块、`restoreSecondPassAwkScript` 与快路径内提交）；慢路径 `adgod_mode` 分支按标志生成：单模式时直接 `else <该模式体> fi`，双模式保持原 `elif … else … fi`。
+  - 新增 `trashShellFunctions(boolean restore)`；`trashRestoreScript()` 用 `trashShellFunctions(true)`、`trashEmptyScript()` 用 `trashShellFunctions(false)`、`trashSelectedScript(items, restore)` 用 `trashShellFunctions(restore)`。
+- 测试：
+  - `tools/test_common.py`：`trash_shell_helper` 的 Java 抽取改为同时带入 `trashConsumeFunction()`/`trashConsumeFunction(boolean)`/`trashConsumeCore(boolean,boolean)` 三段（帮助函数仍取双模式完整版）。
+  - `tools/test_cleanup_perf.py` 新增 `test_round285_consume_function_split_by_mode`：恢复脚本含恢复 worker/恢复二段 awk/`adgod_rp_marks`，不含删除 worker/purge/`adgod_del_fast`/`已永久删除`；清空脚本含删除 worker/purge/`adgod_purge`，不含恢复快路径/`adgod_rp_marks`/`chunkv=128`/`已恢复`；体积上限 trashrestore<32KB、trashempty<33KB；动态验证恢复两条记录后文件回到原位置且索引清空、清空脚本删除两条记录并清索引。
+  - 更新 `test_round273_trash_core_split_omits_consume_on_move_paths`：按模式分别断言恢复/删除快路径标记，体积差阈值 18KB→8KB。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 195、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 284 轮→本轮）：trashrestore 44,706→31,508（-13,198）、trashempty 44,705→32,624（-12,081）、trashSelected(restore=true) 31,849、trashSelected(restore=false) 32,965；trashlist 22,611、任务脚本/delete 脚本不变。
+- 139 份导出脚本（trashlist/trashrestore/trashempty + 两种回收站配置 × 34 任务 × script/estimate）经 `sh -n` 全部通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 286 轮候选：`trashCoreFunctions`（15.6KB）里 `adgod_read_var`/`adgod_b64_dec` 等仅恢复/列表路径用到的慢速 Base64 解码可评估按需拆分；恢复/清空脚本仍内嵌两份 `adgod_pair_safe`/`adgod_parent_safe`（worker 各自一份，合计 ~3KB）可考虑 worker 只 source 库文件；`回收站=1` 的 trash1 脚本 40.3KB 仍是最大单份（移动 worker + 规则垃圾体），可分析 trashMoveBatchBody/rmListDeleteBody 内嵌；或转向玻璃 GPU 渲染/定时后台/UI 动效轮换换主题。
+
+## 第 286 轮（2026-12-20）— 主题 Cleaner：worker 内跳过/白名单守卫去重为单次函数定义
+
+### 调研
+
+- 第 285 轮后，`trash1`（规则垃圾清理）脚本仍是白名单逻辑重复最多的一处：`skipCase(white)`（`SKIP_CASE_CORE` ~0.6KB + `WHITE_SKIP_CASE` ~3.9KB）在每个 rm-list worker 里被内嵌两份——`trashMoveBatchBody` / `rmListDeleteBody` / `rmListBatchBody(estimate)` 都分了「批量 stat 对齐分支」与「回退分支」两个循环，各拷一份跳过/白名单代码；`adgod_rmdir_list` 的 execute worker 也同样是两分支各一份 `RMDIR_SKIP_CASE + whiteSkip(white)`。整份 `trash1` 脚本里 `WHITE_SKIP_CASE` 出现 3 份（worker 2 份 + 目录爬升 worker 1 份，共约 11.8KB），`estimate trash1` 同样 3 份。
+- 两个分支在同一个 `sh -c` 脚本内（同一 shell 进程），可以用一个函数共享；`WHITE_SKIP_CASE` 内层 `while IFS= read -r adgod_w` 的 `|| continue` 属于内层循环，不能一并改成跳过文件（本轮实测踩到并修正）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `skipCaseFn(white)`/`skipCall()`：把 `skipCase(white)` 转成 worker 顶部单次定义的 `adgod_skipf() { … return 0(跳过)/1(处理); };`，循环处只调用 `adgod_skipf && continue;`。转换用 `skipCaseAsFn()`：外层文件循环的 `continue` 改 `return 0`，并显式恢复 `[ -n "$adgod_w" ] || continue;` 内层循环语义。
+  - 新增 `rmdirSkipFn(white)`/`rmdirSkipCall()`：`adgod_rmdir_list` execute worker 的两分支共用 `adgod_skipdir()`。
+  - `rmListBatchBody`（estimate）、`rmListDeleteBody`、`trashMoveBatchBody` 均在 worker 顶部定义一次 `adgod_skipf`，两处 `skipCase(white)` 换成 `skipCall()`；`adgod_rmdir_list` execute worker 顶部定义 `adgod_skipdir`，两处换 `rmdirSkipCall()`。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round286_skip_guard_defined_once_per_worker`：两种回收站配置下 trash1/estimate trash1/scan 各只定义 1 次 `adgod_skipf()` 且调用 2 次；`adgod_skipf` 体内保留 `[ -n "$adgod_w" ] || continue;`、只有 1 个 `continue`；empty 只定义/调用 1/2 次 `adgod_skipdir`；体积上限（trash1 回收站1<36.5K、回收站0<16K，estimate<14K，scan<7.1K/27.6K，empty<9.7K/30.2K）；动态验证白名单目录内文件保留、其余 `.tmp` 被清且 `STAT=` 正常。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 196、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 285 轮→本轮）：trash1（回收站=1）40,339→36,005、trash1（回收站=0）19,829→15,495、estimate trash1 18,010→13,676、scan（回收站=1）27,922→27,517、（回收站=0）7,412→7,007、empty（回收站=1）30,568→30,123、（回收站=0）10,058→9,613；batch(trash1,empty) 24,899。
+- 139 份导出脚本（trashlist/trashrestore/trashempty + 两种回收站配置 × 34 任务 × script/estimate）经 `sh -n` 全部通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 287 轮候选：`trash1` 里目录爬升 worker（`trashDirClimbWorker`）仍内嵌一份 `WHITE_SKIP_CASE`（~3.9KB）；`回收站=1` 时可让它 source `$ADGOD_TRASH_LIB` 并把 `adgod_skipdir`/白名单守卫放进共享库文件，或改为由父 shell 单次调用（非 xargs）；`adgod_rmdir_list` estimate 分支仍单份内嵌 RMDIR+whiteSkip；`trashCoreFunctions`（15.6KB）里 `adgod_read_var`/`adgod_b64_dec` 等慢速路径可按入口裁剪；或转向玻璃 GPU 渲染/定时后台/UI 动效换主题（Cleaner 已连续第 280~286 轮）。
+
+## 第 287 轮（2026-12-20）— 主题 Cleaner：白名单跳过守卫经 $T/wl.lib 共享（trash1 每份再省约 3.7KB）
+
+### 调研
+
+- 第 286 轮把同一 worker 内两份守卫合并成一次函数定义后，单项 `trash1` 脚本里 `WHITE_SKIP_CASE`（约 3.9KB，随 `adgod_skipf` 函数约 4.4KB）仍被两个**不同**的 `sh -c` worker 各内嵌一份：`adgod_rm_list` 的移动/预估 worker（`trashMoveBatchBody`/`rmListBatchBody`）与目录爬升 worker（`trashDirClimbWorker`），预估脚本里则是 rm_list worker + `adgod_rmdir_list` 预估 worker。两个 worker 都在 `trashScript` 的 `$T`（tmpInit 创建、结尾 `rm -rf "$T"` 清理）生命周期内运行，可经文件共享一份函数定义（第 281/282 轮的库文件方案）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `whiteLibWrite()`：在 `trashScript` 的 `tmpInit()` 后写入 `$T/wl.lib`（`rm -f` 后写字面量 `skipCaseFn(true)`，失败 fail-closed 退出），`ADGOD_WL_LIB="$T/wl.lib"` 并 `export`。
+  - 新增 `skipWorkerPrelude(white, wlLib)`：`wlLib` 时只输出 `. "$ADGOD_WL_LIB" 2>/dev/null || exit 1; `，否则仍内嵌 `skipCaseFn(white)`。
+  - `rmListBatchBody` / `rmListDeleteBody` / `trashMoveBatchBody` 增加 `wlLib` 参数并用 `skipWorkerPrelude`；`adgod_rmdir_list` 预估 worker 在 `wlLib` 时同样 source 库并用 `adgod_skipf && continue;`；`trashDirClimbWorker(roots, wlLib)` 在 `wlLib` 时 source 库，守卫改为内联 `RMDIR_SKIP_CASE`（去掉 continue）+ `adgod_skipf || adgod_protected=0`。
+  - `prelude`/`preludeCore` 增加 `wlLib` 参数；`scriptFor` 对单项任务传 `white`（仅 trash1），`preludeForBatch`/`deleteSelectedScript` 传 `false`（批量共享前奏与勾选脚本保持内嵌单份，避免跨任务子 shell 依赖）；`scriptBody`/`trashScript` 增加 `wlLib` 参数并在批量路径传 `false`（批量不写无用库）。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round287_white_skip_lib_shared_via_temp_file`：两种回收站配置下单项 trash1（执行/预估）写 `$T/wl.lib` 并导出 `ADGOD_WL_LIB`、`adgod_skipf() { ` 只 1 份、worker source 至少 2 处、爬升 worker 用 `adgod_skipf || adgod_protected=0`；scan/empty/memtrim 与 batch(trash1,empty) 不含 `ADGOD_WL_LIB` 且 batch 仍 1 份内嵌函数；体积上限 trash1 回收站0<12K、estimate<10.2K、回收站1<32.5K；动态验证白名单保护仍生效且运行后 `$T` 无 `.adgod.*` 残留。
+  - 适配旧断言：`test_round231_whitelist_caches_lowercase_real_directory`（摘取 `adgod_skipf()` 函数体并把 harness 改为调用函数；`continue`→`return 0`）、`test_round286_skip_guard_defined_once_per_worker`（预估脚本 rm_list×2 + rmdir 预估×1 共 3 处调用）、`test_core_logic.py::test_round196`（scriptBody/trashScript 新签名）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 197、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 286 轮→本轮）：trash1（回收站=1）36,005→32,303、trash1（回收站=0）15,495→11,793、estimate trash1 13,676→10,022；scan/empty/batch 不变（batch(trash1,empty) 24,899）。
+- 139 份导出脚本（trashlist/trashrestore/trashempty + 两种回收站配置 × 34 任务 × script/estimate）经 `sh -n` 全部通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 288 轮候选：批量共享前奏含 trash1 时仍内嵌完整白名单守卫（batch(trash1,empty) 24.9KB），可在批次开头统一写一次 wl.lib（不依赖各任务 `$T`，用 /data/local/tmp 临时文件 + trap 清理）供批次内所有 worker source；`trashCoreFunctions`（15.6KB）里 `adgod_read_var`/`adgod_b64_dec` 等慢速解码可按入口裁剪；或转向玻璃 GPU 渲染/定时后台/UI 动效轮换（Cleaner 已连续第 280~287 轮）。
+
+## 第 288 轮（2026-12-20）— 主题 Cleaner：白名单跳过库前奏统一写入（批量含 trash1 每份再省约 3.4KB）
+
+### 调研
+
+- 第 287 轮把单项 trash1 的白名单跳过守卫写入 `$T/wl.lib`，但批量共享前奏（`preludeForBatch`）仍传 `wlLib=false`，含 trash1 的批量脚本（一键批量清理常见组合）仍内嵌一份完整白名单守卫（约 4.4KB）；且 `$T` 由各任务体创建/删除，批量共享前奏在任务子 shell 之外的时刻才能写入，不能沿用 `$T` 路径。
+- 回收站脚本已有 `trashLibPrelude()`（写 `/data/local/tmp/.adgod-tl.$$` + /tmp 回退，失败 fail-closed）与 `adgod_cleanup_work` EXIT trap 清理；非回收站脚本无清理 trap（`scanListScript` 等独立脚本除外）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `whiteLibPrelude()`（替换第 287 轮的 `whiteLibWrite()`）：在前奏把 `skipCaseFn(true)` 写入 `/data/local/tmp/.adgod-wl.$$`（`rm -f` 后写字面量，失败回退 `/tmp/.adgod-wl.$$`，仍失败 fail-closed 退出），`export ADGOD_WL_LIB`。
+  - `preludeCore` 在 `wlLib` 时输出 `whiteLibPrelude()`：回收站脚本放在 `trashLibPrelude()` 之后（EXIT trap 已由库安装）；非回收站脚本附带 `WL_LIB_TRAP_SH`（`trap ... EXIT` 清理库文件，子 shell 不继承 trap）。
+  - `adgod_cleanup_work` 在非 worker 时一并 `rm -f "$ADGOD_WL_LIB"`（回收站脚本清理通道）。
+  - `preludeForBatch` 传入 `wlLib=white`（批量含 trash1 时前奏写一次库）；`batchScriptFor` 对 trash1 任务体传 `wlLib=true`（目录爬升 worker 用库）；`trashScript` 不再在 `$T` 写库。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round288_batch_white_skip_lib_shared`：两种回收站配置下 batch(trash1,empty,scan) 只写 1 次 `ADGOD_WL_LIB=/data/local/tmp/.adgod-wl.$$`、1 份 `adgod_skipf() { `、≥2 处 worker source；不含 trash1 的批次不写；体积上限（batch(trash1,empty) 回收站0<21.8K、回收站1<42.5K，batch(trash1,scan,empty) 回收站0<24.8K）；动态验证两种配置下 batch(trash1,empty) 白名单保护生效、清理完成且 `.adgod-wl.*`/`.adgod-tl.*`/`.adgod.*` 无残留（回收站=1 时索引有记录）。
+  - 适配旧断言：`test_round287_white_skip_lib_shared_via_temp_file`（库路径改为 `/data/local/tmp/.adgod-wl.$$`，批量断言改为写库；体积阈值更新）、`test_round286`（empty 回收站1 上限 30200→30300，库文本略增 70B）、`test_core_logic.py::test_round196`（批量 scriptBody 末参改为 `"trash1".equals(id)`）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 198、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 287 轮→本轮）：batch(trash1,empty) 回收站=0 24,899→21,522（-3,377）、回收站=1 42,088（首次统一）；batch(trash1,scan,empty) 回收站=0 24,215；单项 trash1 回收站=1 32,303→32,621（+318，库写入回退逻辑）、回收站=0 11,793→12,118、estimate 10,022→10,347；非白名单任务仅 trash=1 脚本 +76B（cleanup_work 增加清理）。
+- 145 份导出脚本（trashlist/trashrestore/trashempty + 两种回收站配置 × 34 任务 × script/estimate + 6 组 batch）经 `sh -n` 全部通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 289 轮候选：`trashCoreFunctions`（15.6KB）里 `adgod_read_var`/`adgod_b64_dec` 等慢速解码可按入口裁剪；`adgod_rmdir_list` estimate 分支仍单份内嵌 RMDIR+whiteSkip（非白名单任务不受影响）；也可转向玻璃 GPU 渲染/定时后台/UI 动效/启动性能轮换换主题（Cleaner 已连续第 280~288 轮）。
+
+## 第 289 轮（2026-12-20）— 主题 Cleaner：核心库补位函数下放到移动库、包名解析按需、勾选删除去重复 pf
+
+### 调研
+
+- 逐脚本扫描函数定义/引用发现三处 284~288 轮后仍残留的通用定义（按入口裁剪不彻底）：
+  1. `adgod_b64_pad1`/`adgod_b64_pad2`（约 690B）在 `trashCoreFunctions` 里随 `base64CanonFunction()` 注入所有回收站脚本，但只被批量 Base64 编码路径调用（`trashMoveBatchBody` 的 `adgod_tb_dec` 与勾选回收站删除）；`trashlist`/`trashrestore`/`trashempty`、无移动任务的回收站脚本都零引用。
+  2. `packageParseSh()` 同时定义 `adgod_pkg_lines`（app/dex2 用）与 `adgod_pkg_index`（corpse/corpse 扫描用），各任务都多带另一份（约 220~280B）。
+  3. `deleteSelectedScript` 内嵌 `scanListScript`，而前奏已定义 `adgod_pf`（子 shell 继承函数），`ensureSizeProbe()` 又完整内嵌一份定义（约 200B/脚本）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `base64CanonFunction()` 拆为 `base64CanonOnlyFunction()` + `base64PadFunction()`（组合输出与原串字节一致）；`trashCoreFunctions()` 改用 `base64CanonOnlyFunction()`，`trashMoveFunctions()` 开头拼 `base64PadFunction()`（移动 worker 与勾选回收站删除都经广告源库拿到）。
+  - `packageParseSh()` 拆为 `packageLinesSh()` / `packageIndexSh()` 并删除无调用方的 `packageParseSh()`；`appCacheScript`/`dex2Script` 用 `packageLinesSh()`，`corpseScan`/`scanListScript` corpse 分支用 `packageIndexSh()`。
+  - `scanListScript(..., boolean ensureProbe)`：公开入口传 `true`，`deleteSelectedScript` 传 `false`（前奏已有 `adgod_pf`）。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round289_trim_pad_and_pkg_helpers_and_duplicate_pf`：app/dex2 只带 `adgod_pkg_lines`、corpse 只带 `adgod_pkg_index`；两种回收站配置下 delete 脚本 `adgod_pf() {` 只 1 份；trashlist/trashrestore/trashempty 无 `adgod_b64_pad1/2` 定义但保留 `adgod_b64_canon`；回收站=1 的 trash1 仍从 move 库拿到补位函数、memtrim 不带；体积上限（trashlist<22.1K、trashrestore<31K、trashempty<32.1K、memtrim<16.7K、dex2<1.8K、delete<20.7K）；动态验证回收站恢复仍正常。
+  - 适配：`tools/test_common.py`（canon 抽取补 `base64PadFunction`/`base64CanonOnlyFunction`）、`test_core_logic.py::test_round196`（scanListScript 新签名、deleteSelected 调 `scanListScript(c, id, cfgCache, false)`）、`test_code_quality.py`（`packageParseSh` 改为断言 `packageLinesSh`/`packageIndexSh` 各 3 处）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 199、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 288 轮→本轮）：trashlist 22,691→22,002、trashrestore 31,588→30,899、trashempty 32,704→32,015、memtrim（回收站1）17,167→16,558、dex2（回收站1）18,493→17,580、dex2（回收站0）1,976→1,752、delete apkclean 回收站0 20,764→20,566 / 回收站1 37,461→37,263；app/corpse 各 -220~280B。
+- 209 份导出脚本（trashlist/trashrestore/trashempty + 两种回收站配置 × 34 任务 × script/estimate/scanlist + delete）经 `sh -n` 全部通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 290 轮候选：`trashCoreFunctions` 里 `adgod_line_count`/`displayShFunction` 在无 consume/移动的回收站任务（f2fs/sjk/dex2/emptydir/guilei…）仍零引用可再按入口裁剪；`adgod_read_var`/`adgod_b64_dec` 等慢速路径可评估按入口拆；或轮换到玻璃 GPU 渲染/定时后台/启动性能主题（Cleaner 已连续第 280~289 轮 10 轮）。
+
+## 第 290 轮（2026-12-20）— 主题 Cleaner：按入口裁剪 adgod_line_count 与 cleanup_work 临时文件名清单
+
+### 调研
+
+- 第 289 轮后逐脚本扫描定义/引用，`trashCoreFunctions`（约 15.6KB）里仍有两处“一份通用定义服务所有入口”的残留：
+  1. `adgod_line_count`（191B，`lineCountSh()`）随核心库注入所有回收站脚本，但 7 个无移动/消费/列表路径的回收站任务（emptydir/memtrim/f2fs/dex2/sjk/guilei/mover）完全零引用；真正需要它的只有 move worker（`trashMoveBatchBody` 的 `.tb.raw` 与 move 批记录）、消费脚本（`adgod_consume_index` 统计 `.fres`）和 `trashlist`。
+  2. `adgod_cleanup_work`（1,243B）无条件 `rm -f` 33 个 `.work.$$.*` 临时文件：base 组（`.in/.out/.dec/.dec.out`，b64 编解码，所有回收站脚本用）、tb 组（`.tb.in/.raw/.mk`，仅移动 worker 创建，注意 worker 的 `$$` 是子进程 PID）、consume 组（`.purge.d/.r/.m/.s/.b`、`.chosen/.marks/.fout/.ferr/.fnext/.fradd/.fmadd/.pout/.fb64/.fres/.fb64.*/.fres.*`）、list 组（`.tl.d/.m/.s/.b64/.bin/.st/.cnt/.all/.out`）。其它组对不经过该路径的入口是纯冗余（约 0.4~1.0KB/脚本）。
+- 调研成熟 OSS（Termux `termux-exec`/`libtermux` 的 per-entry 最小脚本、Android toybox `mkfs`/`rm` 包装和 AOSP `init` 的 workdir 清理）都采用“只清自己会建的文件”这一最小清理面思路，既减字节也缩小误删面。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `cleanupWorkFn(boolean move, boolean consume, boolean list)`：按入口拼 base + 可选 tb / consume / list 文件名组，尾部统一处理 `ADGOD_TRASH_WORKER` 与 `$ADGOD_TRASH_LIB`/`$ADGOD_WL_LIB` 清理。
+  - `trashCoreFunctions(boolean move, boolean consume, boolean list)` 取代无参版本，改用 `cleanupWorkFn(...)`；`lineCountSh()` 从核心库移出：`trashMoveFunctions()`（连同 `base64PadFunction()`）与 `trashConsumeCore(...)`、`trashListScript()` 各自按需拼入。
+  - 调用方：`trashLibPrelude(includeMove)` → `trashCoreFunctions(includeMove, false, false)`；`trashShellFunctions()`（测试帮助函数）→ `(true, true, true)`；`trashShellFunctions(boolean restore)` → `(false, true, false)`；`trashListScript()` → `(false, false, true) + lineCountSh()`。
+- 测试：
+  - `tools/test_common.py` 抽取 `cleanupWorkFn` 并把 `trashCoreFunctions` 正则改为新签名。
+  - `tools/test_cleanup_perf.py` 新增 `test_round290_trash_work_names_and_line_count_trimmed_per_entry`：move 脚本（scan）有 `.tb.in` + `adgod_line_count()` 且无 tl/purge/fb64/fres；7 个非移动回收站任务无 `adgod_line_count()` 与 tb/tl/purge 名；restore/empty 有 `adgod_line_count()` + `.purge.d` + `.fb64.` 且无 tb/tl；trashlist 有 `.tl.d` 无 tb/purge/fres；batch 含 tb 不含 tl；体积上限（memtrim<16K、dex2<17K、emptydir<17.7K、trashrestore<30.8K、trashempty<31.9K、trashlist<21.7K）；动态验证回收站移动、列表解码路径、清空后索引目录无 `.work.*` 残留且 `$ADGOD_TRASH_LIB` 已清理。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 200、core_logic 60、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 脚本体积（第 289 轮→本轮，回收站=1）：trash1 32,303→31,727、scan 27,597→26,703、empty 30,203→29,309、app 26,554→25,660、logcat 26,282→25,388、thumbclean 26,583→25,689、emptydir 18,289→17,101、memtrim 16,558→15,370、f2fs 17,080→15,892、dex2 17,580→16,392、sjk 18,246→17,058、guilei 16,520→15,332、mover 16,531→15,343、trashlist 22,002→21,313、trashrestore 30,899→30,488、trashempty 32,015→31,604；batch(scan,empty,guilei) 回收站=1 33,118、回收站=0 13,359。
+- 59 份导出脚本（两种回收站配置 × 13 任务 × script/estimate + batch + thrashlist/trashrestore/trashempty）经 `sh -n` 全部通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 291 轮候选：`trashrestore`/`trashempty`/`trashlist` 体积仍约 21~32KB，其中 `trashConsumeCore` 的 v2 快路径 awk、慢路径循环与 `trashListScript` 的 pre-awk 有重复的索引解析逻辑可再合并；或轮换主题到玻璃 GPU 渲染 / 定时后台 / UI 动效 / 启动性能（Cleaner 已连续 11 轮 280~290）。
+
+## 第 291 轮（2026-12-20）— 主题 Cleaner：勾选恢复/删除索引只读一次（marks 与解码流合并预扫描），awk 校验/补位共用 Java 源
+
+### 调研
+
+- 第 290 轮候选：`trashConsumeCore` 的勾选快路径先用一次 marks awk 由 `ADGOD_SEL_CHOSEN` 读取整个索引生成每行 marks（1/0/2），随后 batchDecode awk 再完整读取同一索引写出解码流；大索引/多勾选时同一索引被 awk 全量扫描两遍（加第二遍合并 awk 共 3 遍）。
+- 逐个 awk 脚本比对发现 `batchDecodeAwkScript()` 与 `trashListPreAwkScript()` 各自内嵌一份逐字相同的 `canon(s)` 函数与两行补位改写（`==`→`AA`、`=`→`A`），属 Java 源重复。
+- 成熟 OSS（`xargs`/`find -exec` 类批处理、`rsync`/`unzip` 等一次性预扫描模式）都把“选择判定 + 校验 + 输出解码流”放在单遍扫描里；索引解析同理可单遍完成。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `awkCanonFunction()` 与 `awkPadFix(String v)`：`consumeDecodeAwkScript()`、`trashListPreAwkScript()` 共用同一份 Java 源生成 canon 与补位改写（生成脚本文本不变）。
+  - 删除 `batchDecodeAwkScript()` 与临时 `selectedPrepAwkScript()`，改为统一 `consumeDecodeAwkScript()`：`marksf` 为空时走严格校验（全量恢复/清空，`ARGV[1]=/dev/null` 占位，末尾输出 `n|bad`，bad 时 exit 1）；`marksf` 非空时一次扫描同时写 marks（1/0/2，逐行对齐索引）与规范化解码流（勾选模式），末尾输出 `n|bad`，bad=1 时仍保留完整 marks 供慢速逐条回退。`chunkv` 区分恢复分片 128 与删除单文件 `''`。
+  - `trashConsumeCore`：预扫描统一提前到 purge 初始化之后、恢复/删除分支之前；`adgod_pre_ok`/`adgod_pre_n`/`adgod_pre_bad` 记录结果，恢复/删除快路径直接复用 `adgod_pre_n`，不再各自再跑一次 awk；`adgod_marks_file` 仅在勾选且 marks 可写时非空。恢复分支不再引用 `adgod_purge`（保持第 285 轮按模式裁剪）；删除分支 gate 为 `adgod_purge=1`。
+  - 测试：
+    - `tools/test_core_logic.py` 新增 `test_round291_selected_prep_merges_marks_and_decode_single_index_pass`：源码断言 canon 只出现一份、`batchDecodeAwkScript`/`selectedPrepAwkScript` 已移除、`consumeDecodeAwkScript()` 被消费路径引用；用 awk/grep 包装器动态验证勾选恢复 40/60、勾选删除 40/60 各只跑 1 次合并预扫描 + 1 次第二遍 awk（不再有 batchDecode），混入旧格式行时 bad=1 回退慢循环且 marks 完整（grep 调用 0 次），无 `.work.*` 残留。
+    - 适配旧断言：`tools/test_common.py`（抽取 `consumeDecodeAwkScript` 与两个共用 awk 帮助方法）、`test_cleanup_perf.py`（第 254 轮 awk 标记、第 273 轮恢复/清空 chunkv 标记、第 285 轮预扫描标记，第 289/290 轮体积上限按本轮 +0.65KB 调整：trashrestore<31400、trashempty<32500）。
+- 体积：trashrestore 30,488→31,135（+647B）、trashempty 31,604→32,261（+657B）、trashlist 21,313 不变；换得勾选恢复/删除少一次全量索引 awk 扫描与进程。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 200、core_logic 61、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`bench_cleanup.py` 正常输出，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 292 轮候选：`trashlist` 的 `trashListPreAwkScript` 仍保留自己的 canon/补位移位拼接，可与刷新后的 `consumeDecodeAwkScript` 再做函数级合并（如统一输出格式参数化）；或清理 `trashConsumeCore` 慢速循环里与快路径重复的 v2 行选择判定；或轮换主题到玻璃 GPU 渲染 / 定时后台 / UI 动效 / 启动性能（Cleaner 已连续 12 轮 280~291）。
+
+## 第 292 轮（2026-12-20）— 主题 B：液态玻璃重组时复用绘制 Modifier 工厂（LiquidButton / LiquidBottomTabs）
+
+### 调研
+
+- 第 291 轮后续建议轮换主题（Cleaner 已连续 12 轮）。本轮转玻璃 GPU/重组性能：检查 `LiquidButton.kt` 与 `LiquidBottomTabs.kt` 的组合期分配。
+- 第 151/161 轮已把底栏 `lensFrameModifier`/`recordingCanvasModifier`、`layerBlock`、mix/几何/文本样式 `remember` 起来，但：
+  - `LiquidButton` 仍在每次重组内联构造 `.drawBehind {}` 与 `.then(if (backdrop != null) Modifier.drawBackdrop(shape/effects/highlight/onDrawSurface))`，共 5 个 lambda/Modifier 元素；其依赖（backdrop、surfaceColor、rim、shadowCache、layerBlock、interactiveHighlight、maxDragScalePx）在重组间稳定。
+  - `LiquidBottomTabs` 中始终挂载的绘制链（base 阴影 + layerBackdrop/backdropReplay、base 玻璃 `drawBackdrop`/`drawWithContent`、面板 `graphicsLayer`、lens 阴影、labels 裁切 + layerBackdrop/backdropReplay）仍是内联 lambda，每次标签切换/父级重组都会重建。
+- 参考 Compose 官方“remember modifier factories / defer state reads”与 Kyant backdrop 的 modifier 用法：复用 Modifier 元素能减少组合期分配与节点更新。
+
+### 改动
+
+- `liquid-dock/.../internal/LiquidButton.kt`：新增 `glassModifier`（`remember(backdrop, surfaceColor, rim, shadowCache, layerBlock, interactiveHighlight, maxDragScalePx)`），把地面阴影与玻璃/底色绘制链收进单一复用 Modifier；`Row` 改为 `modifier.then(glassModifier)`。`buttonTransform(size, maxDragScalePx)` 仍保留两处消费者（layer 与阴影），每帧缓存语义不变。
+- `liquid-dock/.../internal/LiquidBottomTabs.kt`：新增复用工厂 `panelLayerModifier`、`baseShadowModifier`、`baseGlassModifier`、`lensShadowModifier`、`labelsSurfaceModifier`（键覆盖动画/几何/尺寸/方向/缓存/lensMounted 等全部变化来源），替换树中内联的 `.drawBehind`/`.drawBackdrop`/`.drawWithContent`/`.graphicsLayer` 链；base 阴影与 labels 的 layerBackdrop + backdropReplay 接线原样保留在工厂内（第 161/161 轮契约不变）。`recordingCanvasModifier` 仍传给两处录屏包装，`lensFrameModifier` 仍被 lens 阴影工厂复用。
+- 测试：`tools/test_glass_render.py` 新增 `test_recomposition_modifier_factories_remembered()`（校验 6 个 remembered modifier 工厂、复用调用点、base 阴影 replay 链位于工厂内、内联 lens 阴影链已移除），并接入 `main()` 输出。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 200、core_logic 61、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收（宿主机无 Kotlin/Android 编译工具链，Kotlin 改动仅静态校验）；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 293 轮候选：`LiquidBottomTabs` 内 `if (lensMounted)` 的两个 `drawPlainBackdrop` 仍每次挂载构造 effects/shape lambda，可把非空 backdrop 以参数工厂抽取（或仅在 mounted 期间复用缓存）；`MainActivity` 的 `LogAnnotationCache.annotate` 每次日志更新重建整段 AnnotatedString，可按行增量缓存；或轮换回 Cleaner（如统一 `trashListPreAwkScript` 与消费 awk 的输出格式/选择判定）或启动/后台主题。
+
+## 第 293 轮（2026-12-20）— 主题 E：路径守卫函数单一 Java 源（核心库与 3 个 xargs worker 去重）
+
+### 调研
+
+- 逐方法扫描 `Cleaner.java` 发现回收站安全守卫在 Java 源里被复制了多份：`adgod_path_present` 4 处、`adgod_root_for_path` 4 处、`adgod_pair_safe` 4 处、`adgod_parent_safe` 2 处（核心库 `trashCoreFunctions` 与 `deleteWorkerSh` / `restoreWorkerSh` / `trashListWorkerSh`）。每份生成文本虽都需随各 worker 的 `sh -c` 脚本内嵌（worker 进程独立），但 Java 源里 4 份拷贝意味着任何边界修正（如第 3 轮审计的 `../../`、`.index*` 拒绝规则）都要同步 4 处，易分叉。
+- 成熟清洗工具（如 SD Maid 的 worker 脚本生成、Termux 的 per-worker prelude）通常把共享守卫集中到一个生成函数，再按 worker 需要的“结束符/组合方式”参数化输出。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 4 个 Java 生成帮助方法：`pathPresentSh(String tail)`、`rootForPathSh(String tail)`、`pairSafeSh(String tail)`、`parentSafeSh()`；`tail` 参数保持原有换行 `}\n` 与紧凑 `}; ` 两种拼接形式，因此生成脚本与改前逐字一致。
+  - `trashCoreFunctions`、`deleteWorkerSh`、`restoreWorkerSh`、`trashListWorkerSh` 改用上述帮助方法，删除 4 份内联守卫定义（Java 源净减约 150 行重复字符串）。
+- 测试：`tools/test_core_logic.py` 新增 `test_round293_path_guards_single_source_java_helpers`（源码断言每个守卫定义只存在一份 Java 字面量、各入口调用对应帮助方法、worker 内不再有内联定义；动态生成 trashrestore/trashempty/trashlist/trashselected 断言每个脚本内守卫副本数仍为 core 1 份 + worker 1 份，且列表 worker 仍为 `}; ` 紧凑拼接）。
+- 适配：`tools/test_common.py::trash_shell_helper` 抽取新增的 4 个帮助方法供测试用 TrashShell 编译。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 200、core_logic 62、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 生成脚本体积与第 291 轮完全一致：trashrestore 31,135、trashempty 32,261、trashlist 21,313。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 294 轮候选：`adgod_parent_safe` 的 realpath 4 槽缓存在核心库被所有入口携带，但 trashmove/list 之外仍有可裁剪空间；或把 `adgod_b64_fill`/`adgod_decode_path` 等核心函数按入口进一步拆分；或轮换到启动性能/后台电池主题（如 `ScheduleReceiver` 通知格式化器复用、`AdgodScheduler.onAlarm` 复用 configValues Map 避免重复扫描）。
+
+## 第 294 轮（2026-12-20）— 主题 B：前景透镜两个 drawPlainBackdrop 改为 remembered Modifier
+
+### 调研
+
+- 第 292 轮后续：`LiquidBottomTabs` 中 `if (lensMounted)` 内的前景透镜底座/标签两个 `Modifier.drawPlainBackdrop`（各带 `shape` 与 `effects` lambda，内部还有 `lensCenter`/`basePosition`/`baseSize` 三个局部闭包）仍在每次挂载/重组时重建；依赖的 animation、geometry、dimensions、lensBackdrop、recordedLabels 都是稳定对象。
+- 查看本地参考仓库 `research-repo-wb/android-liquid-glass/backdrop/src/commonMain/kotlin/com/kyant/backdrop/DrawBackdropModifier.kt`：`drawPlainBackdrop` 接收的 `shape`/`effects` 是普通 lambda，没有任何内部缓存；每次调用还会构造 `ShapeProvider` 和 `DrawBackdropElement`。因此在 Compose 侧 remember 整个 Modifier 能避免元素/闭包重建，effects 仍每帧读取 `animation.frame`。
+
+### 改动
+
+- `liquid-dock/.../internal/LiquidBottomTabs.kt`：在 `if (lensMounted && lensBd != null && labelBd != null)` 内新增 `lensBackdropModifier` 与 `labelBackdropModifier` 两个 `remember(...)` 工厂（键覆盖 backdrop、高度、宽度、tab 宽度/数量、animation、geometry、dimensions、isLtr、direction），把原两个 `drawPlainBackdrop` 与 `basePosition`/`baseSize`/`lensCenter` 闭包收进工厂；effects 内公式与原实现一致。
+- 测试：`tools/test_glass_render.py::test_recomposition_modifier_factories_remembered` 补充断言两个透镜 backdrop 工厂存在、树中使用 remembered modifier、`Modifier.drawPlainBackdrop(` 仍为 2 处。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 200、core_logic 62、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收（Kotlin 改动仅静态与现有测试校验）；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 295 轮候选：轮换回 Cleaner/后台/启动主题——`AdgodScheduler.onAlarm` 仍创建新 Calendar 与重复扫描 config（可复用 `configValues` 与 `Calendar.getInstance()` 局部复用）；`MainActivity` 的 `openLogPaths`/`LogAnnotationCache` 可避免整段重建；或为 `storageScan` TOP30 的单次 awk 输出做安全批量化（保留路径编码/转义）。
+
+## 第 295 轮（2026-12-20）— 主题 A：dupscan 候选分片由一次 awk 切好，4 个 hash worker 各读自己的分片
+
+### 调研
+
+- 前一轮遗留的半成品（工作区未提交）：`dupscan`（报告版 `dupScan` 与勾选复验版 `scanListScript("dupscan")`）的 4 路 SHA-256 worker 原本各自 `while read` 整份 `$T/cand`，再靠 `i=$((i+1)); [ $((i%4)) -eq $k ]] || continue` 丢掉 3/4 的行，等于候选表被完整读 4 遍 + 每行 4 次算术判定 + 分支。
+- 成熟 OSS 的分区并行（GNU `parallel --pipepart`、`sort`/`split` 预分片 + 每 worker 独占一份输入、MapReduce 的静态分区）都是先做一次分区写盘，worker 只流式读自己那一片，避免重复读取与行过滤；分片归属按序号轮转，保证输出可预测合并。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `dupCandidateAwk()`：一次遍历 `sized`，同时写 stdout（`$T/cand`，与原分组口径完全一致）与 4 个分片文件 `$T/cand.0..3`（BEGIN 先截断）；分片归属与原 `i%4`（i 从 1 起）逐行一致：候选序号 1/2/3/4 → `cand.1/cand.2/cand.3/cand.0`。
+  - `dupScan` 与 `scanListScript("dupscan")` 的 awk 改为 `awk -v d="$T" -F'\t' '<dupCandidateAwk>' ... > "$T/cand"`。
+  - `hashShards(candFile, ...)`：worker 不再 `i%4` 过滤，直接 `done < "candFile.$k"`；同时整理了该方法与前一轮遗留 docstring（去掉重复/过时说明，合为一份准确注释）。
+  - 分片文件位于 `$T`，随 `rm -rf "$T"` / `adgod_cleanup_work` 一起清理，无新增残留。
+- 测试：
+  - `tools/test_core_logic.py` 新增 `test_round295_hash_shards_split_cand_once_and_read_own_shard`：源码断言分组 awk 只出现 1 处、两个 dupscan 入口都用它、worker 读 `$T/cand.$k`、旧的 `i%4` 过滤与整份 `done < "$T/cand"` 已移除、空候选仍不启动 worker。
+  - `tools/test_cleanup_perf.py` 适配第 295 轮分片读取断言（`done < "$T/cand.$k"; exec 6>&-; exit 0 )`）。
+- 体积：dupscan 报告/勾选脚本 awk 参数各 +8B，worker 每路少一次 `$((...))` 判定；候选表由 4 次全量读降为 1 次（每行只读 1 遍，另 3 份为 awk 写出的分片）。
+- 基准（`bench_cleanup.py --files 60 --repeat 2 --baseline-ref HEAD`）：dupscan 输出 hash 与基线一致（`9ca33134…`，scanlist `e75fc5b5…`）；本机 dupscan 报告版 best 194.5→203.9ms、median 242.3→206.1ms（小样本噪声内，主要收益在真机大候选表的 4 遍读取降为 1 遍）。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 200、core_logic 63（含本轮新增）、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`bench_cleanup.py` 正常输出，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 296 轮候选：`dupScan` 的最终分组 awk 与 `scanListScript("dupscan")` 的条目输出可共用同一 `hsorted` 列布局（前者 `h\tsz\tf`、后者 `h\tsz\te` 已同构，可抽取共享 "分组预扫描" 帮助方法对照）；或 `trashConsumeCore` 慢速回退循环与快路径仍未复用的 v2 行选择判定；或轮换主题 D/E/F/G（启动、后台、代码质量）。
+
+## 第 296 轮（2026-12-20）— 主题 A/F：dupscan 去掉 $T/hashed 中转与 cat 拼接，4 份分片直接一次 sort
+
+### 调研
+
+- 第 295 轮收尾：4 个 hash worker 分片写好后，旧流程还要 `: > "$T/hashed"` + 4 次 `cat "$T/hashed.$k" >> "$T/hashed"` 拼接，再 `sort "$T/hashed"`。等于多一次全量读+写（N 行）与一个临时文件；cat 循环里还是每片一个外进程。
+- 成熟工具（GNU/BSD/toybox `sort` 都接受多个输入文件并在一次调用内全局排序，等价于旧式管道 `cat f* | sort` 但少一个管道阶段与一份中间文件；`sort_file` 语义见 POSIX sort）——把 4 份分片直接作为 sort 的输入文件即可，输出与拼接后排序逐字节相同。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `hashShards`：
+  - 删除空候选分支里无用的 `: > "$T/hashed"`（只保留 `: > "$T/hsorted"`）；
+  - 非空分支删除 `: > "$T/hashed"` 与 4 次 `cat "$T/hashed.$k" >> "$T/hashed"`，改为 `sort "$T/hashed.0" "$T/hashed.1" "$T/hashed.2" "$T/hashed.3" > "$T/hsorted" || { onFail; }`；
+  - 该函数 docstring 合入第 296 轮说明（261→295 遗留 docstring 已在上轮整理）。
+  - 失败/中断语义不变：worker 失败仍通过 `adgod_hash_failed` 走 `onFail`，sort 失败也走 `onFail`。
+- 测试：
+  - `tools/test_core_logic.py` 新增 `test_round296_hash_shards_sort_four_shards_directly_without_hashed_concat`：断言两处 dupscan 脚本都是 4 分片一次 sort，且不再出现 `$T/hashed"` 中间文件、`cat "$T/hashed.$k" >> "$T/hashed"`、`sort "$T/hashed"`；空候选断言改为 `if [ ! -s "$T/cand" ]; then : > "$T/hsorted"`。
+- 体积：dupscan 报告/勾选脚本各缩短约 120B，临时文件由 6 个（cand，cand.0..3，hashed，hashed.0..3，hsorted）减到无 `hashed` 中转。
+- 基准（`bench_cleanup.py --files 60 --repeat 1 --baseline-ref HEAD`）：dupscan 报告版输出 hash 与基线一致（`535fac51f811`，scanlist `42fd4c672aca`）；scanlist median 325.4→287.9ms。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 200、core_logic 64、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 297 轮候选：`androidDataCacheBatches` / `thumbClean` 的 Android/data 枚举循环里每个缓存目录都 `$(date +%s)` 一次（外进程），可改为每个 16 目录批次 / 每轮 find 前检查一次，语义等价（两次 find 之间只有 shell 内建操作）；或 `storageScan` TOP30 循环每项一个 awk + base64 进程，可考虑合并；或轮换主题 D/G/B。
+
+## 第 297 轮（2026-12-20）— 主题 G/A：Android/data 缓存枚举的预算检查由每目录一次 date 改为每批/每 64 目录一次
+
+### 调研
+
+- grep `date +%s` 发现两类循环内的外进程：`androidDataCacheBatches` 在 `for adgod_ac ...` 内对每个存在的缓存目录（每个应用最多 cache/code_cache/files/cache 三个）调一次 `date +%s`，`thumbClean` 在 `for adgod_ad` 内对每个 Android/data 一级应用目录调一次 `date +%s`（数百个应用就是数百次 fork+exec toybox date；Android 上每次外进程约 5~10ms）。
+- 两次 find 之间循环体只有 `[ -d ]`/`case`/`set --` 等 shell 内建操作（微秒级），预算判定的粒度从“每目录”降到“每批 find 前”（androidDataCacheBatches 每 16 目录一批）与“每 64 目录 + find 前”（thumbClean）对实际截止时间没有可感知差异。
+- 成熟做法（xargs/find 批处理、GNU parallel 的调度粒度）：时间/资源检查按“工作单元（批）”而不是按“枚举项”做，检查次数与真正耗时的外进程数同阶。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `androidDataCacheBatches`：抽出 `expiredSh`（批次边界用，含 `break`），循环体内去掉 `set --` 前的每目录 date；改为 `set -- "$@" "$adgod_ac"; if [ "$#" -ge 16 ]; then <预算检查> adgod_timeout 10 find ...`；最后一批 find 前同样检查一次（`... then adgod_expired=1; else adgod_timeout 10 find ...`）。因调用脚本都由 `deadlineInit` 导出 `ADGOD_DEADLINE`，去掉多余的 `${ADGOD_DEADLINE:-}` 空值保护（旧写法两处共 72B），scan 脚本体积回到 7,045B（第 286 轮上限 7100）。
+  - `thumbClean`：`adgod_img_n` 计数，每 64 个应用目录检查一次；循环后 find 前再检查一次（`adgod_img_stop` 语义保留，预算耗尽时不跑 find 并置 `adgod_expired=1`）。
+- 测试：`tools/test_core_logic.py` 新增 `test_round297_android_data_deadline_checked_per_batch_and_every_64_dirs`：对 scan/empty/logfiles 断言批次边界检查形式、旧的每目录检查已移除、最后一批的 else 分支检查；thumbclean 断言 64 目录计数与 find 前检查；动态跑一次 `ADGOD_DEADLINE=1` 的 scan，确认不跑任何 find、输出部分结果提示与 `STAT=0|0`。
+- 外进程：`androidDataCacheBatches` 从每缓存目录 1 次 date 降到每 16 目录 1 次（+最后一批 1 次）；`thumbClean` 从每应用目录 1 次降到每 64 目录 1 次 + 1 次。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 200、core_logic 65、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 298 轮候选：`trashConsumeCore` 慢速回退循环里与快路径重复的 v2 行选择/`marks` 判定可合并（第 291 轮后续清单遗留）；`corpseScan` 报告循环对每个疑似目录调 `adgod_deadline_hit`（内含 date 外进程，可每 32 条检查一次）；或轮换主题 E/D/F。
+
+## 第 298 轮（2026-12-20）— 主题 G/A：corpse 报告循环的预算检查每 32 条一次（快路径无外进程时）
+
+### 调研
+
+- 第 297 轮后续清单：`corpseScan` 报告循环对每个疑似残留目录调 `adgod_deadline_hit`，其内部是 `date +%s`（外进程）。批量 `stat`/`du`（第 102/145 轮）已把循环体变成纯内建操作（`read -r <&4`/`<&5` + `printf`），此时每目录一次 date 完全没必要：数百个疑似目录就是数百次 fork+exec。
+- 但该循环在快路径失败时会回退逐目录 `timeout 10 du -sk` / `stat -c %y`（每条可达数秒），因此不能无条件降频。
+- 做法：只有 `$adgod_sz_ok$adgod_mt_ok = 11`（两条批量路径都可用）时按 32 条一次检查（首条立即查）；任一快路径不可用则保持每条都查——与成熟批处理“按工作单元节流检查”一致，不放大最坏延迟。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `corpseScan` 报告循环：
+  - 新增计数器 `adgod_dh_n=0;`，循环内 `adgod_dh_n=$((adgod_dh_n+1)); if [ "$adgod_sz_ok$adgod_mt_ok" = 11 ] && [ $((adgod_dh_n % 32)) -ne 1 ]; then :; elif adgod_deadline_hit; then break; fi;` 取代原 `if adgod_deadline_hit; then break; fi;`。
+- 测试：`tools/test_cleanup_perf.py` 新增 `test_round298_corpse_report_throttles_deadline_checks`：40 个疑似残留目录 + date 包装器计数，断言脚本含节流条件、报告 40 处，且 `date +%s` 调用 ≤4 次（预算起始 1 次 + 循环第 1/33 条各 1 次），远少于逐条 41 次。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 201（含本轮新增）、core_logic 65、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 299 轮候选：`dupScan` 与 `scanListScript("dupscan")` 的 sha 校验 worker 体、分组 awk 头仍是两处几乎相同的 Java 字符串，可抽出一份 Java 源帮助方法避免漂移（纯 E 主题）；或轮换主题 B/D/F（玻璃、UI、启动/体积）。
+
+## 第 299 轮（2026-12-20）— 主题 E：dupscan 哈希校验段与候选分组调用收敛为单一 Java 源
+
+### 调研
+
+- 第 295/296 轮改 dupscan 时，报告版 `dupScan` 与勾选复验版 `scanListScript("dupscan")` 的哈希 worker 体（sha256sum 失败判定、长度 64 校验、字符集校验、printf 输出）与候选分组 awk 调用在 Java 源里各写了两份，只有第三列变量（`$f` / `$e`）与失败分支（清理退出 / `exit 1`）不同；两份 sha256sum 字面量一旦边界修正（如第 19x 轮的不可读文件判失败）就要同步改两处。
+- 成熟做法的经验：同一 shell 逻辑在多入口复用就只保留一份生成源（第 293 轮路径守卫同理），参数化差异部分而不是复制文本。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `dupHashEmitSh(String thirdVar)`：哈希读取失败且文件仍存在可读时 `exit 1`（让扫描失败而不是误报完整），长度/字符集非法跳过，输出 `"$h" "$sz" "$thirdVar"` 到 FD 6；两处调用分别传 `"$f"`（报告版）与 `"$e"`（勾选版，编码路径）。
+  - 新增 `dupCandidateGroupSh(String sizedFile, String failClause)`：包装 `dupCandidateAwk()` 的 awk 调用，写 `$T/cand` 与 4 个分片；报告版传 `{ rm -rf "$T"; exit 1; }`，勾选版传 `exit 1`，生成文本与旧版逐字一致（仅勾选版 printf 引号由单引号归一为双引号，语义等价）。
+  - 整理 `hashShards` 的 docstring 位置（原被新增方法隔开）。
+- 测试：`tools/test_core_logic.py` 新增 `test_round299_dupscan_hash_worker_and_candidate_group_single_source`：Java 源内 `sha256sum <` 只剩 1 处、`dupHashEmitSh(`/`dupCandidateGroupSh(` 各 3 处（1 定义 + 2 调用）、`dupCandidateAwk()` 2 处；两入口生成脚本都含完整校验段与对应第三列变量，失败分支文本正确。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 201、core_logic 66、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 300 轮候选：扫描生成脚本里“定义了但本任务从不引用”的前奏函数（第 277~285 轮做过一轮裁剪，可复查剩余）；或 `storageScan` TOP30 格式化/转义的每项 awk 进程；或轮换主题 B/D/G/F。
+
+## 第 300 轮（2026-12-20）— 主题 E：cachetop / corpse 勾选候选的 du 批处理 worker 骨架收敛为单一 Java 源
+
+### 调研
+
+- 对 `Cleaner.java` 做“单处引用”静态扫描（生成脚本里的 `adgod_*` 函数定义、私有 Java 方法全部有引用或仅被测试反射引用），确认前几轮裁剪后已无未使用前奏函数。
+- 逐段比对勾选候选批处理 worker：`cacheTopBatchBody` 与 `corpseBatchBody` 的 du 批处理骨架逐字相同（`adgod_tmp/adgod_n/adgod_dup` 初始化、`adgod_b64_batch_open`、一次 `du -sk "$@"` 写临时文件、内建 `read` 数行、`case` 数字校验、行数=参数数判定、按行 `while ... adgod_b64_batch_next`、对齐失败时逐目录回退 `du -sk`、收尾 `adgod_b64_batch_close` + `rm -f`），只有每行的处理语句不同（缓存排行要阈值过滤+编码输出，残留要把 KB 转字节+`adgod_emit_item`）。两份 15 行 Java 拼接只差中间两行，修改回退/对齐逻辑要同步两处。
+- 与第 293/299 轮相同的思路：把共享 shell 骨架收到一个生成方法，参数化差异行。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `duBatchBodySh(String batchLine, String fallbackLine)`，承载 du 批处理骨架，两处 per-line 段作为参数传入。
+  - `cacheTopBatchBody()` / `corpseBatchBody()` 改为各只提供快路径行与回退行两段文本，调用 `duBatchBodySh`；生成的脚本与改前逐字一致。
+- 测试：`tools/test_core_logic.py` 新增 `test_round300_cachetop_and_corpse_du_batch_bodies_single_source`：Java 源里 `duBatchBodySh(` 3 处（1 定义 + 2 调用）、`adgod_tmp/du.$$` 只剩 1 处；生成的两份 scanlist 脚本各含一份骨架与对应的快/回退 per-line 段（按 `q()` 单引号转义后断言）。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 201、core_logic 67、code_quality 8（含 SuArgLengthRegressionTest 2 项）、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 301 轮候选：继续做 Java 源近重复段收敛（如 `purgeSizeWorker`/`corpseSizeWorker`、`trashListPreAwkScript` 与消费侧 canon 段）；或回到性能主题——`storageScan` TOP30 格式化/转义的每项 awk 改为批量；或轮换主题 B/D/F/G。
+
+## 第 301 轮（2026-12-20）— 主题 A：storageScan TOP30 排名由每条一个 awk 改为单次 awk，转义体与失败列表共用
+
+### 调研
+
+- 工单优先项：`storageScan` 的 TOP30 排行循环对每条目都启动一个 `LC_ALL=C awk -v size -v max`（最多 30 个外进程，加上 `$T/shown`、`$T/fmt` 两个临时文件每条的写+读），而循环内的路径解码（`adgod_b64_dec`）已是纯 Shell 内建实现、无 fork。
+- 同一脚本里 `adgod_storage_show` 的失败原因转义 awk 与排行 awk 的逐字符转义逻辑逐字相同（反斜杠/TAB/CR/控制字符 → `?`，换行由记录分隔产生 `\n`），两处各自维护。
+- 成熟做法（批处理、减少每项 fork）：逐项只做无法批次的纯内建解码，把可以合并的输出计算（条形、MB、转义、标签）交给一次 awk；共享的转义规则只保留一份。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `storageAwkEscapeFn()`：`adgod_esc(s)` awk 函数（`\`→`\\`、TAB→`\t`、CR→`\r`、LF→`\n`、其他控制字符→`?`，其它字节原样）；`adgod_storage_show` 与排名 awk 共用。`adgod_storage_show` 改为 `NR>1{printf "\\n"} {printf "%s", adgod_esc($0)}`（输出与旧逐字符循环逐字节相同）。
+  - 新增 `storageRankAwkScript()`：单次 awk 读 `$T/top`（大小\t路径编码\t标签），按 `FNR` 读取 Shell 解码出的 `$T/p.<行号>`（`adgod_b64_dec` 带 `.` 标记，含换行路径可无损还原，读完 `close()`），首条成功项定 max，输出与旧格式完全一致 `%.1f MB %s [%s] %s`。
+  - 主循环就地计算条目分类标签（Android/媒体/下载文档/归属未知 + 符号链接覆盖）并写入 `$T/sizes` 第三列，排名阶段不再重建路径/重新分类。
+  - 排名阶段：Shell 循环逐条 `adgod_b64_dec "$adgod_encoded" "$T/p.$adgod_i" 1`（解码失败仍报 `排名路径解码失败：结果不完整` 并计数），随后一次 `LC_ALL=C awk -v dir="$T" '<rank>' "$T/top"`；删除 `$T/shown`、`$T/fmt` 与逐条 `awk -v size=`；移除 storage 前奏中不再使用的 `adgod_read_var` 定义。
+- 测试：
+  - `tools/test_core_logic.py` 新增 `test_round301_storage_rank_single_awk_and_shared_escape_fn`（源码/脚本契约：转义体单源、排名只 1 次 awk、无 `$T/fmt`/`$T/shown`/`adgod_read_var`、标签第三列）与 `test_round301_storage_rank_output_matches_expected`（动态跑 storage 脚本验证排行顺序、特殊路径转义、标签与 `STAT=0|0`）；适配第 232 轮源码断言中的解码目标改为 `$T/p.$adgod_i`。
+  - `tools/test_cleanup_perf.py`：`test_storage_scan_single_awk_per_ranked_item` 与 `test_storage_scan_escapes_special_paths_in_single_awk` 收紧为 `awk` 调用恰好 1 次；`test_storage_scan_encodes_paths_from_file_without_subshell` 改断言新解码目标与 `-v dir="$T"`、无 `$T/fmt`；`test_round235_storage_scan_reuses_append_fds_for_sizes_and_fail` 改为三列 `printf`。
+- 外进程：30 项排行由 30 次 awk + 约 30 次 `$T/shown` 写/`$T/fmt` 写读降为 1 次 awk；base64 编码仍为每项 1 次（`du` 与 `base64 -w 0` 属于测量/编码必需，未变）。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 201、core_logic 69、code_quality 8（含 SuArgLengthRegressionTest）、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 302 轮候选：主题 E —— `rmListBatchBody(estimate)` 与 `rmListDeleteBody` 的批量 stat 前奏（stat -c %s、内建数行、bok 判定）在 Java 源里仍两份；`adgod_trash_move_locked` 与 `adgod_trash_move_locked_b64` 两个函数只差索引写入行；`if [ -e "$T/stop" ]; then echo '已达单次时间预算…'` 在 6 处重复；`purgeSizeWorker`/`corpseSizeWorker` 可参数化共享 du 循环骨架。
+
+## 第 302 轮（2026-12-20）— 主题 E：预算提示、rm_list 批量 stat 前奏、回收站移动函数三处 Java 源去重
+
+### 调研
+
+- 工单优先项之一（统一重复段）。对 `Cleaner.java` 字符串字面量做频次统计发现：
+  - 时间预算耗尽提示 `已达单次时间预算，已返回部分结果，剩余项目下次继续` 在 Java 源里复制了 21 处（`$T/stop`、`adgod_expired=1`、`adgod_bl_rc=124` 三种条件）；
+  - `adgod_rm_list` 的估计 body 与删除 body 的批量 stat 前奏（`stat -c %s -- "$@"` 写 `sz.$$`、内建 `read` 数行与数字校验、行数=参数数才置 `adgod_bok=1`）逐字相同；
+  - `adgod_trash_move_locked` 与 `adgod_trash_move_locked_b64` 的路径守卫、mv 与索引回滚段完全相同，只差签名与索引写入行。
+- 与第 293/299/300 轮一致的单一源原则：一处逻辑只留一份 Java 生成源，差异用参数表达。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `budgetNoticeSh(String cond)`：`if <cond>; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; `。替换全部 20 处调用点（含 estimate 与各 task 脚本里的 6 处内联段）；源内文案只剩 helper 一处。
+  - 新增 `rmBatchStatHeadSh(String extraVars, String extraAfterBok)`：`adgod_rm_list` 估计/删除 body 共用；估计传 `("", "")`，删除传 `(adgod_pf/adgod_mf 声明, " adgod_idx=0;")`。
+  - 新增 `trashMoveLockedSh(boolean precomputed)`：生成两个移动函数（`adgod_trash_move_locked` / `adgod_trash_move_locked_b64`），`trashMoveFunctions()` 各调用一次。
+- 测试/工具：
+  - `tools/test_core_logic.py` 新增 `test_round302_budget_notice_rm_stat_head_and_trash_move_single_source`（各帮助方法定义+调用次数、源内提示文案仅 1 处、生成脚本里两个移动函数与批量 stat 前奏仍按名称存在）。
+  - `tools/test_common.py::trash_shell_helper` 抽取方法清单加入 `trashMoveLockedSh(boolean)`（测试用 TrashShell 需要编译它）。
+- 生成脚本：对 84 份导出脚本（27 task × script/estimate/scanlist + trashlist/trashrestore/trashempty）与第 301 轮逐字节对比，**0 处差异**（纯 Java 源去重，无行为/体积变化）。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 201、core_logic 70、code_quality 8（含 SuArgLengthRegressionTest）、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 303 轮候选：`purgeSizeWorker`/`corpseSizeWorker` 的 du 循环骨架；`trashConsumeCore` 慢速回退与快路径的 v2 选择判定；或轮换主题 B（玻璃渲染）/ D（UI）/ F（体积启动）/ G（后台电池）。
+
+## 第 303 轮（2026-12-20）— 主题 E：回收站永久删除 / 残留报告 du 逐项回退 worker 收敛为单一 Java 源模板
+
+### 调研
+
+- 工单接续项（第 302 轮日志的候选）：`purgeSizeWorker`（回收站永久删除回退，`du -sb`，无效归 0）与 `corpseSizeWorker`（残留报告回退，`timeout 10 du -sk`，失败/无效输出 `?`）的 shell 循环骨架逐字相同，只差 du 命令、结果变量名和无效值口径；`adgod_trash_purge_list` 里的大索引批量快路径又内联了第三份 `du -sb` 循环。
+- 与第 299/300/302 轮一致的单一源原则：一处循环骨架只保留一份 Java 生成源，差异用参数表达。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `duSizeWorkerSh(String duExpr, String var, boolean unknown)`：参数化 du 命令、结果变量名和失败口径（`unknown=false` → 无效归 0 并打印数字；`unknown=true` → du 非零退出或无效输出打印 `?`）。
+  - `purgeSizeWorker()` → `duSizeWorkerSh("du -sb", "adgod_sz", false)`；`corpseSizeWorker()` → `duSizeWorkerSh("timeout 10 du -sk", "adgod_kb", true)`。
+  - `adgod_trash_purge_list` 批量快路径的 `worker` 由内联字符串改为 `purgeSizeWorker()`。
+- 测试/工具：
+  - `tools/test_core_logic.py` 新增 `test_round303_du_size_workers_single_template`（`duSizeWorkerSh(` 定义+调用 3 处、源内 du 循环 `for adgod_dd in "$@"; do adgod_u=$(` 仅 2 处、两处调用参数断言、corpse 生成脚本中 `?` 兜底仍在）。
+  - `tools/test_common.py::trash_shell_helper` 抽取方法清单加入 `duSizeWorkerSh(String, String, boolean)`（测试用 TrashShell 需要编译它）。
+- 生成脚本：`purgeSizeWorker` / `corpseSizeWorker` 输出与第 302 轮逐字符一致（纯 Java 源去重，无行为/体积变化）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（`/home/hatch/workspace/jdk17/bin` 加入 PATH）：cleanup_perf 201、core_logic 71、code_quality 8（含 SuArgLengthRegressionTest）、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 304 轮候选：`trashConsumeCore` 慢速回退与快路径的 v2 选择判定；或 `trashListPreAwkScript` 与消费侧 canon 段去重；或轮换主题 A（清理引擎性能，如批量而非逐项 spawn）/ B（玻璃渲染）/ D（UI）/ F（体积启动）/ G（后台电池）。
+
+## 第 304 轮（2026-12-20）— 主题 A：storageScan 已测量项目路径由逐条 base64 改为整批一次 `base64 -w 4`
+
+### 调研
+
+- 第 301 轮把 TOP30 排名的逐条 awk 合并为一次 awk 后，storageScan 主循环里仍剩下的每项外进程是：`timeout du -sb`（测量必需，保留）、`adgod_storage_enc`（每项一次 `base64 -w 0`，另写 `$T/dpath`/`$T/enc` 两个临时文件再读回）。
+- 路径编码可以整批做：成熟做法（本仓库回收站批量移动 `trashMoveBatchBody`、勾选 worker 的 `adgod_enc_on` 流）就是「每条路径补位到 3 字节对齐 → 一次 `base64` → 按组数切回」。本轮复用同一思路做 storageScan，并把补位改成 NUL 字节：零位使末组高 6 位天然是规范值，还原只需按余数把末 2/1 字符换成 `==` / `=`，不再需要引入回收站的 pad 改写函数表。
+- 保留能力门：`ADGOD_B64W=1` 与 `${#adgod_bl}=3`（字节长度口径）才走批量，否则维持原逐条 `adgod_storage_enc`（含无 `-w` 设备的 `tr` 回退）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`（`storageScan`）：
+  - 主循环前打开 `$T/enc.in`（fd 8），供整批补位路径流；`adgod_enc_batch=1` 时才启用。
+  - 主循环成功分支：批量模式下按路径字节长度算 `rem/pad/groups`，写 `sz\trem\tgroups\ttag` 到 `$T/sizes`（fd 6）并把路径补 NUL 字节写 fd 8；逐条回退分支保持原样。
+  - 循环后新增整批还原段：一次 `base64 -w 4 < $T/enc.in > $T/enc.raw`，`wc -l` 校验总组数，纯 Shell 按行组数读回 4 字符组拼接、按余数改回规范 `==`/`=`，写出 `sz\tb64\ttag` 并 `mv` 回 `$T/sizes`（后续 sort/TOP30/decode/rank 完全不变）。组数不对齐即报「路径编码失败：扫描未完成」，不输出可能错位的排名。
+  - 回退分支保留 `adgod_storage_enc "$T/dpath" "$T/enc"`（无 `-w` 或非字节口径）。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round304_storage_paths_encoded_in_single_batch_base64`（5 项含换行/制表符/130 字符长路径：`base64 -w 4` 恰好 1 次、`base64 -w 0` 仅探测 1 次、无 `tr`、排名内容逐项还原） ；`test_storage_scan_encodes_paths_from_file_without_subshell` 收紧为 `-w 0` 1 次 + `-w 4` 1 次。
+  - `tools/test_core_logic.py` 新增 `test_round304_storage_path_encoding_single_batch`（批量门、补位/还原文本、回退分支仍在）。
+- 外进程：已测量项目路径编码由 N 次 `base64` + 2N 次临时文件写读降为 1 次 `base64 -w 4` + 1 次 `wc -l`；storage 脚本 8305 → 10298 字节（多出批量门/还原段，保留逐条回退）。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 202、core_logic 72、code_quality 8（含 SuArgLengthRegressionTest）、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 305 轮候选：主题 A/E —— `trashListPreAwkScript` 与消费侧 `consumeDecodeAwkScript` 的 canon/pad 段去重；或 `videoScript` 每缓存目录一次 `date` 预算检查（30 个目录）评估按批；或 `dupscan` 逐候选 `sha256sum` 的批量化可行性；或轮换主题 B（玻璃渲染）/ D（UI）/ F（体积启动）/ G（后台电池）。
+
+## 第 305 轮（2026-12-20）— 主题 E/F：批量 Base64 补位统一改用 NUL 字节，删除 pad 查表函数（脚本更小、单一写法）
+
+### 调研
+
+- 第 304 轮在 storageScan 里验证了「NUL 补位 + 后缀改回规范 `==`/`=`」：补位字节为零时，末组第 2/3 字符的低位天然为 0，规范 Base64 只需按余数去掉末 2/1 字符补 `==`/`=`，不再需要对末位字符做 16/32 分支的 pad 查表。
+- 仓库里其余三处批量 Base64 编码（回收站批量移动 `trashMoveBatchBody`、勾选 worker 的 `adgod_enc_on` 流、勾选批量 `adgod_b64_batch_open/next`、勾选回收站删除 dest 预编码）仍用空格补位 + `adgod_b64_pad1/pad2` 查表（`base64PadFunction`，约 0.7KB，被回收站移动库与勾选函数库各带一份）。统一成 NUL 补位后查表函数整体可删。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 删除 `base64PadFunction()` 与 `base64CanonFunction()`（校验统一用 `base64CanonOnlyFunction()`；`trashMoveFunctions()` 不再拼 pad 库）。
+  - 四处批量编码补位改 NUL：`adgod_b64_batch_open`（`adgod_bnul`）、`selectionWorker`（`adgod_rnul`）、`trashMoveBatchBody`（`adgod_tbnu`）、`deleteSelectedScript` dest 预编码（`adgod_tbnu`），写法统一为 `adgod_*nul=''; ...; printf "%s$adgod_*nul" "$path" >&fd`。
+  - 四处还原统一为后缀写法：余 1 → `${v%??}==`，余 2 → `${v%?}=`（`adgod_pre_enc` / `adgod_tbout` / `adgod_db64`）。
+- 测试：
+  - `tools/test_common.py`：TrashShell 测试只抽取 `base64CanonOnlyFunction()`。
+  - `tools/test_cleanup_perf.py`：round217/218/219/226 的补位文本断言改为 NUL 写法并否定 `%s%*s`；round289 断言回收站/选择脚本不再含 pad 函数、收紧体积上限（batch trash1+empty 回收站=1 42500→41500，delete apkclean 20700→20300）。
+  - `tools/test_core_logic.py`：新增 `test_round305_batch_base64_nul_padding_single_source`（源内无 pad 表/`%s%*s`，四类脚本均含 NUL 补位与后缀还原文本）。
+- 体积：`scanlist apkclean` 12126 → 11489 字节（-637）；`batch trash1+empty`（回收站=1）40755 字节；行为回归（特殊文件名/中文名/长路径、30+ 候选批量、回收站移动与恢复）全部通过。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：core_logic 73、code_quality 8（含 SuArgLengthRegressionTest）、cleanup_perf 202、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 306 轮候选：主题 A —— `oldFile` 报告在 awk 内直接累计数量/字节（去掉每文件 `$R` 写与 Shell 求和循环）；或 `videoScript` 每缓存目录一次 `date`；或 `trashListPreAwkScript`/`consumeDecodeAwkScript` 的 V2 字段校验/pad/emit 段 Java 源去重；或轮换主题 B/D/G。
+
+## 第 306 轮（2026-12-20）— 主题 A：oldFile 报告的个数/字节在单次 awk 内累计（去掉每文件写 $R 与 Shell 求和循环）
+
+### 调研
+
+- `oldFile`（旧文件报告，只读）在按大小收集后，用 `awk -F'\t' -v out="$R" '{printf ...; printf "1 %s\n", $1 >> out}'` 为每个文件再写一行到 `$R`，随后 `adgod_sumv "$R"` 在 Shell 里逐行 read+算术求和。`$R` 只有这一处用途，不参与任何勾选/删除逻辑。
+- 同批报告任务（bigfiles/dupscan）已在单次 awk 内用 `END{printf "STAT=%d|%d\n", n, b}` 直接出结果；oldFile 也照此在 awk 内 `BEGIN{n=0;b=0}` + 累计并直接输出文案与 STAT，省掉 N 行临时文件写与 N 次 Shell 循环迭代，`adgod_sumv` 在 oldfile 脚本里因无引用被 `pruneHelpers` 裁掉。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`（`oldFile`）：awk 改为 `BEGIN{n=0; b=0} {printf "%s 字节  %s\n", $1, $2; n++; b+=$1} END{printf "旧文件 %s 个，共 %s 字节（只报告，点「处理」可勾选删除）\nSTAT=%s|%s\n", n, b, n, b}`，删除 `-v out="$R"` 与 `1 %s >> out`、`adgod_sumv "$R"` 与对应 echo。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round306_oldfile_report_sums_inside_awk`（0 项与 2 项两场景文案与 `STAT` 口径、awk 恰好 1 次、脚本无 `adgod_sumv`/`>> out`）；`test_prelude_sum_and_count_helpers_avoid_command_substitution` 的 oldfile 断言改为新 awk 文本并否定 `adgod_sumv`。
+- 外进程/脚本：oldfile 报告由「1 次 awk + N 行 $R 写 + Shell 求和循环」变为「1 次 awk」；脚本 3494 字节（裁剪掉 `adgod_sumv` 定义）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 203、core_logic 73、code_quality 8（含 SuArgLengthRegressionTest）、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 307 轮候选：主题 E —— `trashListPreAwkScript`/`consumeDecodeAwkScript` 的 V2 行校验+字段补位+emit 段 Java 源去重；或主题 A —— `videoScript` 每缓存目录一次 `date` 的预算检查；或 `dupscan` 逐候选 `sha256sum` 批量化评估；或轮换主题 B/D/G。
+
+## 第 307 轮（2026-12-20）— 主题 E：回收站 V2 索引行 awk 判定/补位/解码流前缀收成共用 Java 源（导出脚本逐字节不变）
+
+### 调研
+
+- 发现物：`trashListPreAwkScript`（回收站列表预扫描）与 `consumeDecodeAwkScript`（恢复/清空/勾选消费预扫描）两段 awk 里逐字重复的片段：
+  - 行结构判定 `NF != 3 || $1 != "ADGOD_TRASH_V2"`（源内 3 处）；
+  - 规范字段判定 `!canon(d) || !canon(o)`（源内 3 处）；
+  - `awkPadFix("d") + awkPadFix("o")` 成对调用（源内 2 处）；
+  - 解码流前缀写入 `printf "%sAAAA%sAAAA", d, o > <target>`（源内 3 处）。
+- 与第 299/302/303 轮一致的单一源原则：抽取 Java 帮助方法拼装片段，生成脚本文本保持逐字节不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `awkV2LineBadCond()`、`awkV2CanonBadCond()`、`awkPadFixPair()`、`awkV2EmitB64(String target)` 四个帮助方法（均在 `awkPadFix` 之后，带第 307 轮注释）。
+  - `trashListPreAwkScript()` 与 `consumeDecodeAwkScript()` 全部改用这四个方法拼装；源内三处判定/前缀文本各只剩定义里的 1 处。
+- 测试/工具：
+  - `tools/test_common.py::trash_shell_helper` 抽取方法清单加入四个新方法（测试用 TrashShell 需要编译它们）。
+  - `tools/test_core_logic.py` 新增 `test_round307_trash_v2_awk_fragments_single_source`（四个帮助方法定义+调用次数、源内判定/前缀各 1 处、trashlist/trashrestore 生成脚本里判定与 `%sAAAA%sAAAA` 前缀出现次数）。
+- 生成脚本：对 136 份导出（27 task × script/estimate/scanlist + 7 个可勾选任务的 delete/scanlist + trashlist/trashrestore/trashempty + batch，回收站=0/1）与第 306 轮逐字节对比，**0 处差异**（纯 Java 源去重，无行为/体积变化）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：core_logic 74、code_quality 8（含 SuArgLengthRegressionTest）、cleanup_perf 203、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 308 轮候选：主题 A —— `videoScript` 每缓存目录一次 `date` 的预算检查（30 目录）；或 `dupscan` 逐候选 `sha256sum` 批量化评估；或 `storageScan` 失败项逐条 awk 转义合并；或轮换主题 B（玻璃渲染）/ D（UI）/ F（体积启动）/ G（后台电池）。
+
+## 第 308 轮（2026-12-20）— 主题 A：dupscan 分片哈希由每候选一次 `sha256sum` 改为每分片一次 `xargs sha256sum --`（带逐文件回退）
+
+### 调研
+
+- `bench_cleanup.py` 快照显示 dupscan 的每候选外进程只剩 `sha256sum`：32 个同大小候选 → 32 次 `sha256sum`（4 个 worker 每文件 fork 一次），是 dupscan 最大头；其余 find/awk/sort 已是最少次数。
+- 仓库内既有的批处理惯例（`stat -c %s --`、`du -sk`、`base64 -w 4`）都是「一次批量 + 行数对齐校验 + 失败退回逐条」，本轮把同一模式用在哈希：每分片把合格路径写 NUL 清单并逐条记 1/0 标记，`xargs -0 -n 256 sha256sum --` 整批求哈希，行数与哈希格式全合法才按标记顺序回填 `$T/hashed.$k`；任何不合（含老版 sha256sum 不认 `--`、文件名换行导致输出拆行、不可读文件）都退回原逐文件 `sha256sum < "$f"` 口径，错误语义（可读但哈希失败则 exit 1）不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `dupHashWorkerSh(String candFile, boolean encoded)`：报告版裸路径 / 勾选版 Base64 路径共用的哈希 worker 模板（第一趟校验+清单+标记 → 整批 `xargs -0 -n 256 sha256sum --` → 校验行数/格式（含 GNU 转义行 `\` 前缀剥离）→ 按标记顺序写 `h\tsz\t第三列`；单条合格记录或任何不合即走逐文件回退 `dupHashEmitSh`）。
+  - `hashShards(String candFile, boolean encoded, String onFail)` 改为调用该模板；`dupScan` 与 `scanlist dupscan` 两个调用点改为传 `false`/`true`（不再各自拼 workerBody）。
+- 测试：
+  - `tools/test_cleanup_perf.py` 新增 `test_round308_dupscan_hash_batched_per_shard_with_fallback`（10 个 1.5MB 同内容文件：4 个分片各 1 次 `sha256sum --`、9 个候选正确；包装器拒绝 `--` 时退回逐文件 `sha256sum <` 且输出与快路径逐字节一致）；既有 dupscan 计数断言 11 → 4 并断言带 `--`；round282 体积上限 scanlist dupscan 14000 → 15200（+0.9KB 备注）。
+  - `tools/test_core_logic.py`：round299 `dupHashEmitSh(` 计数 3 → 2（定义 + worker 回退段调用）。
+- 基准（`tools/bench_cleanup.py`，32 个同大小候选）：sha256sum 32 → 4 次；dupscan script 258.6ms → 103.5ms、scanlist 217.9ms → 83.9ms（宿主机，仅供参考）；输出哈希一致。
+- 体积：`scanlist dupscan` 14000→14874 字节；`script dupscan` 5685 字节。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 204、core_logic 74、code_quality 8（含 SuArgLengthRegressionTest）、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收（设备 toybox `sha256sum --` 兼容性未实测：若不认 `--` 会整批失败并自动退回逐文件口径，结果不变）；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 309 轮候选：主题 A —— `videoScript` 每缓存目录一次 `date` 的预算检查；或 `storageScan` 失败项逐条 awk 转义合并为一次；或主题 E —— `selectionWorker` 与勾选批量 open 的编码/解码段进一步单一源；或轮换主题 B（玻璃渲染）/ D（UI）/ F（体积启动）/ G（后台电池）。
