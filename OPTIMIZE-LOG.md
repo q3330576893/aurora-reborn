@@ -7300,3 +7300,28 @@
 ### 后续
 
 - 第 280 轮候选：审计 `storageScan` 的 210 秒预算与逐项 `du` 交错是否把最慢分区留到最后、以及 `appTopScan` 超时后的部分结果提示；或继续把 `cacheTopScan`/`corpseScan` 的「已知缓存根/残留根枚举」抽成共享 shell helper 以减少重复逻辑。
+
+## 第 280 轮（newsites round 213，2026-12-20）— 主题 A：规则垃圾清理跳过重复遍历的应用缓存根
+
+### 调研
+
+- 复核本地 ncdu（`rofl0r/ncdu`，HEAD `a216bc2`，MIT）`src/dir_scan.c`：每个目录只 `readdir` 一次并逐项 `lstat`，同一子树不会被第二次遍历；这是磁盘分析器能保持可用的前提。
+- 对照既有 SD Maid SE 阅读笔记（round 1）：候选流先物化一次，避免多个 sleuth 重复遍历文件系统；共享区域只走一遍。
+- 审计 `trashScript`：默认 `blacklist.md` 列了 5 个 `Android/data/<pkg>/cache` 根，文件阶段先按显式根 `find` 一遍，随后又用 `Android/data/*/cache` 广扫同一子树；`sort -z -u` 只能去掉重复输出，重复的目录项读取/stat 仍然发生。
+- 空目录阶段只 `find` 非 glob 根，广扫 glob 不参与；因此显式根不能直接从 `roots` 删除，只应从文件收集的 `find` 参数中省略。
+
+### 改动
+
+- `Cleaner.java` `trashScript`：文件遍历根与空目录根分离。`isAndroidDataCacheRoot(d)` 为真的显式根不再进入文件 `find` 参数（其文件已由 `Android/data/*/cache`、`Android/data/*/files/cache` 广扫覆盖），但仍保留在 `roots` 中用于空目录清理与爬升边界；`sort -z -u` 去重兜底与 `needsDedupe` 判定保持不变。
+- `tools/test_cleanup_perf.py`：新增 round213 回归，断言生成脚本第一个文件 `find` 的参数前缀不含显式 cache 根、脚本仍保留该根供空目录阶段使用，并验证预估/实际清理的文件数与字节不变、根目录本身保留。
+
+### 验证
+
+- 串行运行 `tools/test_cleanup_perf.py`：**191 项通过**（新增 1 项）；trash 相关 35 项全过。
+- 串行其余：code quality 8、core logic 60、security 12、size/startup 3、battery 14、trash legacy 13、module installer 7、glass render ALL PASS。
+- `bench_cleanup.py` 七项基准通过；`make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 281 轮候选：显式 cache 根跳过文件遍历后，默认配置仍会因 `needsDedupe` 跑一次 `sort -z -u`；评估把去重判定改为基于跳过后的根集合（并对同时列出的父目录/Android/data glob 保守保留），从而省掉这次排序，同时保留 round88 的重复计数语义。

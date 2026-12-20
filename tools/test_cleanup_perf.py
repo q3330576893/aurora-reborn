@@ -5630,6 +5630,32 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(stat_calls), 1, stat_calls)
         self.assertEqual(du_calls, [], du_calls)
 
+    def test_round213_trash_skips_blacklisted_android_cache_root_in_file_find(self):
+        # 默认黑名单会列 Android/data/<pkg>/cache；它的文件已由 Android/data/*/cache
+        # 广扫覆盖，文件遍历不应再重复走这个子树，但空目录清理仍要保留该根。
+        self.write_cfg("blacklist.md", "/storage/emulated/0/Android/data/com.tencent.mm/cache\n")
+        cache = self.sd / "Android" / "data" / "com.tencent.mm" / "cache"
+        (cache / "sub").mkdir(parents=True)
+        (cache / "f1").write_bytes(b"1" * 5)
+        (cache / "sub" / "f2").write_bytes(b"2" * 7)
+        other = self.sd / "Android" / "data" / "com.other" / "cache"
+        other.mkdir(parents=True)
+        (other / "f3").write_bytes(b"3" * 9)
+        # 生成脚本里显式 cache 根只应出现在空目录 find 中；文件 find 由广扫 glob 覆盖。
+        script = self.sandbox(self.export("script", "trash1"))
+        first_file_find = script.split("-type f -print0", 1)[0]
+        self.assertNotIn(str(cache), first_file_find)
+        self.assertIn(str(cache), script)
+        estimate = self.run_script(self.export("estimate", "trash1"))
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=3|21", estimate.stdout)
+        result = self.run_script(self.export("script", "trash1"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((cache / "f1").exists())
+        self.assertFalse((cache / "sub" / "f2").exists())
+        self.assertFalse((other / "f3").exists())
+        self.assertTrue(cache.exists())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

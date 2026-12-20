@@ -1383,6 +1383,10 @@ public final class Cleaner {
         // 目录根被遍历；文件根自身匹配 -type f（与旧 -maxdepth 0 回退一致）；缺失根只打印
         // stderr（已丢弃）并继续其余路径——toybox find 对每个路径独立 dirtree_flagread。
         // glob 根不加引号，由 shell 在 find 启动前展开；未匹配时字面量传入仅产生抑制的错误。
+        // 文件遍历根与空目录根分开：Android/data 下已知 cache/files/cache 根的文件
+        // 已被下面的广扫 glob 覆盖，文件遍历时跳过它们，避免同一 cache 子树被 find
+        // 走两遍（默认黑名单就列了 5 个此类根）；空目录清理仍保留这些根，因为广扫
+        // 只收文件、不收空目录。
         List<String> roots = new ArrayList<String>();
         StringBuilder findArgs = new StringBuilder();
         for (String d : junk) {
@@ -1390,7 +1394,7 @@ public final class Cleaner {
             if (glob) findArgs.append(d).append(" ");
             else {
                 roots.add(d);
-                findArgs.append(q(d)).append(" ");
+                if (!isAndroidDataCacheRoot(d)) findArgs.append(q(d)).append(" ");
             }
         }
         sb.append("adgod_timeout 20 find ").append(findArgs).append("-type f -print0 >> \"$L\" 2>/dev/null; ");
