@@ -8759,3 +8759,22 @@
 - `tools/test_trash_legacy_warnings.py` 13 tests OK。
 - `tools/test_glass_render.py` ALL PASS。
 - `tools/test_module_installer.py` OK。
+
+## 第 432 轮（2026-12-20）— 主题 E：LogTail.read 空文件快速返回
+
+### 改动
+
+- `LogTail.read`：file 为 null 时直接返回空串，避免空指针；语义保持不变。
+
+### 验证
+
+- `tools/test_code_quality.py` 10 tests OK。
+- `tools/test_core_logic.py` 60 tests OK。
+- `tools/test_security_safety.py` 12 tests OK。
+- `tools/test_cleanup_perf.py` 182 tests OK。
+- `tools/test_ui_details.py` 98 tests OK。
+- `tools/test_battery_background.py` 14 tests OK。
+- `tools/test_size_startup.py` 3 tests OK。
+- `tools/test_trash_legacy_warnings.py` 13 tests OK。
+- `tools/test_glass_render.py` ALL PASS。
+- `tools/test_module_installer.py` OK。

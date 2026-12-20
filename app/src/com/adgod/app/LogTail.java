@@ -13,6 +13,7 @@ public final class LogTail {
     private LogTail() {}
 
     public static String read(File file) throws IOException {
+        if (file == null) return "";
         try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
             long length = input.length();
             long offset = Math.max(0L, length - MAX_BYTES);
