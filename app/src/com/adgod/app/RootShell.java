@@ -250,7 +250,7 @@ public final class RootShell {
         }
         String path = null;
         try { path = System.getenv("PATH"); } catch (Throwable ignored) {}
-        if (path != null) {
+        if (path != null && path.length() > 0) {
             int start = 0, len = path.length();
             while (start <= len) {
                 int end = path.indexOf(':', start);
