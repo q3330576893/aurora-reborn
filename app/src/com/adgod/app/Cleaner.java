@@ -885,38 +885,14 @@ public final class Cleaner {
              + "if [ -n \"${ADGOD_WL_LIB:-}\" ]; then rm -f \"$ADGOD_WL_LIB\" 2>/dev/null; fi; }; }\n";
     }
 
-    /** 回收站核心：路径校验、Base64 编码、索引锁/追加与移动；回收站各入口与移动 worker 共用。 */
-    private static String trashCoreFunctions(boolean move, boolean consume, boolean list) {
-        // 第 290 轮：adgod_line_count 与 cleanup_work 的文件名清单按入口裁剪（move/tb、consume、list/tl）。
-        return displayShFunction()
-            + "ADGOD_TRASH_DIR='/storage/emulated/0/.adgod-trash'\n"
-            + "ADGOD_INDEX_DIR='/data/data/com.adgod.app/files/.adgod-recycle'\n"
-            + "ADGOD_SD='/storage/emulated/0'\n"
-            + "ADGOD_TAB=$(printf '\\t')\n"
-            + base64Probe() + "\n"
-            + base64CanonOnlyFunction() + "\n"
-            + base64DecodeFunction() + "\n"
-            + cleanupWorkFn(move, consume, list)
-            + "trap 'adgod_cleanup_work' EXIT\n"
-            + "adgod_b64_fill() { ADGOD_B64_RESULT=''; adgod_bin=\"$ADGOD_INDEX_DIR/.work.$$.in\"; adgod_bout=\"$ADGOD_INDEX_DIR/.work.$$.out\"; "
-            + "if printf '%s' \"$1\" > \"$adgod_bin\" 2>/dev/null; then "
-            + "if [ \"$ADGOD_B64W\" = 1 ]; then base64 -w 0 < \"$adgod_bin\" > \"$adgod_bout\" 2>/dev/null || return 1; adgod_encoded=''; IFS= read -r adgod_encoded < \"$adgod_bout\" || [ -n \"$adgod_encoded\" ] || adgod_encoded=''; "
-            + "else base64 < \"$adgod_bin\" > \"$adgod_bout\" 2>/dev/null || return 1; adgod_encoded=''; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_ln=${adgod_ln%\"$ADGOD_CR\"}; adgod_encoded=\"$adgod_encoded$adgod_ln\"; done < \"$adgod_bout\"; fi; "
-            + "else if [ \"$ADGOD_B64W\" = 1 ]; then adgod_encoded=$(printf '%s' \"$1\" | base64 -w 0 2>/dev/null) || return 1; "
-            + "else adgod_encoded=$(printf '%s' \"$1\" | base64 2>/dev/null) || return 1; adgod_encoded=$(printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'); fi; fi; "
-            + "ADGOD_B64_RESULT=$adgod_encoded; }\n"
-            + "adgod_path_present() { [ -e \"$1\" ] || [ -L \"$1\" ]; }\n"
-            + "adgod_read_var() { adgod_rv=''; { if IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; then adgod_rv=$adgod_rl; "
-            + "while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do adgod_rv=\"$adgod_rv\n$adgod_rl\"; done; fi; } < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }\n"
-            + "adgod_decode_path() {\n"
-            + "    adgod_b64_canon \"$1\" || return 1\n"
-            + "    adgod_dout=\"$ADGOD_INDEX_DIR/.work.$$.dec.out\"\n"
-            + "    if adgod_b64_dec \"$1\" \"$adgod_dout\" 1; then "
-            + "adgod_read_var \"$adgod_dout\"; ADGOD_DECODED=${ADGOD_READ_RESULT%.}; "
-            + "else ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null; printf '.'); ADGOD_DECODED=${ADGOD_DECODED%.}; fi\n"
-            + "    [ -n \"$ADGOD_DECODED\" ]\n"
-            + "}\n"
-            + "adgod_root_for_path() {\n"
+    /** 路径存在判定（含失效软链接）；核心库与三个 xargs worker 共用同一份 Java 源。 */
+    private static String pathPresentSh(String tail) {
+        return "adgod_path_present() { [ -e \"$1\" ] || [ -L \"$1\" ]; }" + tail;
+    }
+
+    /** 路径白名单根判定（核心库与三个 xargs worker 共用一份 Java 源，避免安全守卫分叉）。 */
+    private static String rootForPathSh(String tail) {
+        return "adgod_root_for_path() {\n"
             + "    case \"$1\" in\n"
             + "        \"$ADGOD_SD\"/*) ADGOD_PATH_ROOT=$ADGOD_SD;;\n"
             + "        /cache/*) ADGOD_PATH_ROOT=/cache;;\n"
@@ -931,8 +907,26 @@ public final class Cleaner {
             + "        /data/system/dropbox/*) ADGOD_PATH_ROOT=/data/system/dropbox;;\n"
             + "        *) return 1;;\n"
             + "    esac\n"
-            + "}\n"
-            + "adgod_parent_safe() {\n"
+            + tail;
+    }
+
+    /** 回收站对象与原路径的边界校验（核心库与三个 xargs worker 共用）。 */
+    private static String pairSafeSh(String tail) {
+        return "adgod_pair_safe() {\n"
+            + "    adgod_dest=$1; adgod_orig=$2\n"
+            + "    case \"$adgod_dest\" in \"$ADGOD_TRASH_DIR\"/*) ;; *) return 1;; esac\n"
+            + "    adgod_leaf=${adgod_dest#\"$ADGOD_TRASH_DIR\"/}\n"
+            + "    case \"$adgod_leaf\" in ''|.|..|*/*|index.tsv|.index*|.record*|.decode*) return 1;; esac\n"
+            + "    case \"$adgod_orig\" in /*) ;; *) return 1;; esac\n"
+            + "    case \"$adgod_orig\" in */) return 1;; esac\n"
+            + "    case \"$adgod_orig\" in *'/../'*|*'/./'*|*/..|*/.|*//*|/|\"$ADGOD_SD\"|/data|\"$ADGOD_TRASH_DIR\"|\"$ADGOD_TRASH_DIR\"/*) return 1;; esac\n"
+            + "    adgod_root_for_path \"$adgod_orig\"\n"
+            + tail;
+    }
+
+    /** 恢复父目录安全校验（含 root/parent realpath 4 槽缓存；核心库与恢复 worker 共用）。 */
+    private static String parentSafeSh() {
+        return "adgod_parent_safe() {\n"
             + "    adgod_root_for_path \"$1\" || return 1\n"
             + "    adgod_parent=${1%/*}\n"
             + "    while ! adgod_path_present \"$adgod_parent\"; do\n"
@@ -961,17 +955,43 @@ public final class Cleaner {
             + "    fi\n"
             + "    [ -n \"$adgod_real_root\" ] && [ -n \"$adgod_real_parent\" ] || return 1\n"
             + "    case \"$adgod_real_parent\" in \"$adgod_real_root\"|\"$adgod_real_root\"/*) return 0;; *) return 1;; esac\n"
+            + "}\n";
+    }
+
+    /** 回收站核心：路径校验、Base64 编码、索引锁/追加与移动；回收站各入口与移动 worker 共用。 */
+    private static String trashCoreFunctions(boolean move, boolean consume, boolean list) {
+        // 第 290 轮：adgod_line_count 与 cleanup_work 的文件名清单按入口裁剪（move/tb、consume、list/tl）。
+        return displayShFunction()
+            + "ADGOD_TRASH_DIR='/storage/emulated/0/.adgod-trash'\n"
+            + "ADGOD_INDEX_DIR='/data/data/com.adgod.app/files/.adgod-recycle'\n"
+            + "ADGOD_SD='/storage/emulated/0'\n"
+            + "ADGOD_TAB=$(printf '\\t')\n"
+            + base64Probe() + "\n"
+            + base64CanonOnlyFunction() + "\n"
+            + base64DecodeFunction() + "\n"
+            + cleanupWorkFn(move, consume, list)
+            + "trap 'adgod_cleanup_work' EXIT\n"
+            + "adgod_b64_fill() { ADGOD_B64_RESULT=''; adgod_bin=\"$ADGOD_INDEX_DIR/.work.$$.in\"; adgod_bout=\"$ADGOD_INDEX_DIR/.work.$$.out\"; "
+            + "if printf '%s' \"$1\" > \"$adgod_bin\" 2>/dev/null; then "
+            + "if [ \"$ADGOD_B64W\" = 1 ]; then base64 -w 0 < \"$adgod_bin\" > \"$adgod_bout\" 2>/dev/null || return 1; adgod_encoded=''; IFS= read -r adgod_encoded < \"$adgod_bout\" || [ -n \"$adgod_encoded\" ] || adgod_encoded=''; "
+            + "else base64 < \"$adgod_bin\" > \"$adgod_bout\" 2>/dev/null || return 1; adgod_encoded=''; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_ln=${adgod_ln%\"$ADGOD_CR\"}; adgod_encoded=\"$adgod_encoded$adgod_ln\"; done < \"$adgod_bout\"; fi; "
+            + "else if [ \"$ADGOD_B64W\" = 1 ]; then adgod_encoded=$(printf '%s' \"$1\" | base64 -w 0 2>/dev/null) || return 1; "
+            + "else adgod_encoded=$(printf '%s' \"$1\" | base64 2>/dev/null) || return 1; adgod_encoded=$(printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'); fi; fi; "
+            + "ADGOD_B64_RESULT=$adgod_encoded; }\n"
+            + pathPresentSh("\n")
+            + "adgod_read_var() { adgod_rv=''; { if IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; then adgod_rv=$adgod_rl; "
+            + "while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do adgod_rv=\"$adgod_rv\n$adgod_rl\"; done; fi; } < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }\n"
+            + "adgod_decode_path() {\n"
+            + "    adgod_b64_canon \"$1\" || return 1\n"
+            + "    adgod_dout=\"$ADGOD_INDEX_DIR/.work.$$.dec.out\"\n"
+            + "    if adgod_b64_dec \"$1\" \"$adgod_dout\" 1; then "
+            + "adgod_read_var \"$adgod_dout\"; ADGOD_DECODED=${ADGOD_READ_RESULT%.}; "
+            + "else ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null; printf '.'); ADGOD_DECODED=${ADGOD_DECODED%.}; fi\n"
+            + "    [ -n \"$ADGOD_DECODED\" ]\n"
             + "}\n"
-            + "adgod_pair_safe() {\n"
-            + "    adgod_dest=$1; adgod_orig=$2\n"
-            + "    case \"$adgod_dest\" in \"$ADGOD_TRASH_DIR\"/*) ;; *) return 1;; esac\n"
-            + "    adgod_leaf=${adgod_dest#\"$ADGOD_TRASH_DIR\"/}\n"
-            + "    case \"$adgod_leaf\" in ''|.|..|*/*|index.tsv|.index*|.record*|.decode*) return 1;; esac\n"
-            + "    case \"$adgod_orig\" in /*) ;; *) return 1;; esac\n"
-            + "    case \"$adgod_orig\" in */) return 1;; esac\n"
-            + "    case \"$adgod_orig\" in *'/../'*|*'/./'*|*/..|*/.|*//*|/|\"$ADGOD_SD\"|/data|\"$ADGOD_TRASH_DIR\"|\"$ADGOD_TRASH_DIR\"/*) return 1;; esac\n"
-            + "    adgod_root_for_path \"$adgod_orig\"\n"
-            + "}\n"
+            + rootForPathSh("}\n")
+            + parentSafeSh()
+            + pairSafeSh("}\n")
             + "adgod_parse_index_line() {\n"
             + "    adgod_line=$1; ADGOD_PARSED_DEST=''; ADGOD_PARSED_ORIG=''; ADGOD_PARSED_DEST_B64=''; ADGOD_PARSED_ORIG_B64=''\n"
             + "    case \"$adgod_line\" in\n"
@@ -3342,33 +3362,9 @@ public final class Cleaner {
     private static String deleteWorkerSh() {
         return "ADGOD_SD=" + q(SD) + "; ADGOD_TRASH_DIR=" + q(SD + "/.adgod-trash") + "; "
             + "ADGOD_LF='\n'; ADGOD_CR='\r'; "
-            + "adgod_path_present() { [ -e \"$1\" ] || [ -L \"$1\" ]; }; "
-            + "adgod_root_for_path() {\n"
-            + "    case \"$1\" in\n"
-            + "        \"$ADGOD_SD\"/*) ADGOD_PATH_ROOT=$ADGOD_SD;;\n"
-            + "        /cache/*) ADGOD_PATH_ROOT=/cache;;\n"
-            + "        /data/cache/*) ADGOD_PATH_ROOT=/data/cache;;\n"
-            + "        /data/data/*) ADGOD_PATH_ROOT=/data/data;;\n"
-            + "        /data/user/0/*) ADGOD_PATH_ROOT=/data/user/0;;\n"
-            + "        /data/user_de/0/*) ADGOD_PATH_ROOT=/data/user_de/0;;\n"
-            + "        /data/local/tmp/*) ADGOD_PATH_ROOT=/data/local/tmp;;\n"
-            + "        /data/log/*) ADGOD_PATH_ROOT=/data/log;;\n"
-            + "        /data/tombstones/*) ADGOD_PATH_ROOT=/data/tombstones;;\n"
-            + "        /data/anr/*) ADGOD_PATH_ROOT=/data/anr;;\n"
-            + "        /data/system/dropbox/*) ADGOD_PATH_ROOT=/data/system/dropbox;;\n"
-            + "        *) return 1;;\n"
-            + "    esac\n"
-            + "}\n"
-            + "adgod_pair_safe() {\n"
-            + "    adgod_dest=$1; adgod_orig=$2\n"
-            + "    case \"$adgod_dest\" in \"$ADGOD_TRASH_DIR\"/*) ;; *) return 1;; esac\n"
-            + "    adgod_leaf=${adgod_dest#\"$ADGOD_TRASH_DIR\"/}\n"
-            + "    case \"$adgod_leaf\" in ''|.|..|*/*|index.tsv|.index*|.record*|.decode*) return 1;; esac\n"
-            + "    case \"$adgod_orig\" in /*) ;; *) return 1;; esac\n"
-            + "    case \"$adgod_orig\" in */) return 1;; esac\n"
-            + "    case \"$adgod_orig\" in *'/../'*|*'/./'*|*/..|*/.|*//*|/|\"$ADGOD_SD\"|/data|\"$ADGOD_TRASH_DIR\"|\"$ADGOD_TRASH_DIR\"/*) return 1;; esac\n"
-            + "    adgod_root_for_path \"$adgod_orig\"\n"
-            + "}\n"
+            + pathPresentSh("; ")
+            + rootForPathSh("}\n")
+            + pairSafeSh("}\n")
             + "adgod_dfile=$1; shift; exec 6>> \"$adgod_dfile\" || exit 1; "
             + "while [ \"$#\" -ge 2 ]; do adgod_dest=$1; adgod_orig=$2; shift 2; "
             + "adgod_name=$adgod_orig; adgod_name=${adgod_name%%\"$ADGOD_LF\"*}; adgod_name=${adgod_name%%\"$ADGOD_CR\"*}; "
@@ -3383,63 +3379,10 @@ public final class Cleaner {
     private static String restoreWorkerSh() {
         return "ADGOD_SD=" + q(SD) + "; ADGOD_TRASH_DIR=" + q(SD + "/.adgod-trash") + "; "
             + "ADGOD_LF='\n'; ADGOD_CR='\r'; "
-            + "adgod_path_present() { [ -e \"$1\" ] || [ -L \"$1\" ]; }; "
-            + "adgod_root_for_path() {\n"
-            + "    case \"$1\" in\n"
-            + "        \"$ADGOD_SD\"/*) ADGOD_PATH_ROOT=$ADGOD_SD;;\n"
-            + "        /cache/*) ADGOD_PATH_ROOT=/cache;;\n"
-            + "        /data/cache/*) ADGOD_PATH_ROOT=/data/cache;;\n"
-            + "        /data/data/*) ADGOD_PATH_ROOT=/data/data;;\n"
-            + "        /data/user/0/*) ADGOD_PATH_ROOT=/data/user/0;;\n"
-            + "        /data/user_de/0/*) ADGOD_PATH_ROOT=/data/user_de/0;;\n"
-            + "        /data/local/tmp/*) ADGOD_PATH_ROOT=/data/local/tmp;;\n"
-            + "        /data/log/*) ADGOD_PATH_ROOT=/data/log;;\n"
-            + "        /data/tombstones/*) ADGOD_PATH_ROOT=/data/tombstones;;\n"
-            + "        /data/anr/*) ADGOD_PATH_ROOT=/data/anr;;\n"
-            + "        /data/system/dropbox/*) ADGOD_PATH_ROOT=/data/system/dropbox;;\n"
-            + "        *) return 1;;\n"
-            + "    esac\n"
-            + "}\n"
-            + "adgod_pair_safe() {\n"
-            + "    adgod_dest=$1; adgod_orig=$2\n"
-            + "    case \"$adgod_dest\" in \"$ADGOD_TRASH_DIR\"/*) ;; *) return 1;; esac\n"
-            + "    adgod_leaf=${adgod_dest#\"$ADGOD_TRASH_DIR\"/}\n"
-            + "    case \"$adgod_leaf\" in ''|.|..|*/*|index.tsv|.index*|.record*|.decode*) return 1;; esac\n"
-            + "    case \"$adgod_orig\" in /*) ;; *) return 1;; esac\n"
-            + "    case \"$adgod_orig\" in */) return 1;; esac\n"
-            + "    case \"$adgod_orig\" in *'/../'*|*'/./'*|*/..|*/.|*//*|/|\"$ADGOD_SD\"|/data|\"$ADGOD_TRASH_DIR\"|\"$ADGOD_TRASH_DIR\"/*) return 1;; esac\n"
-            + "    adgod_root_for_path \"$adgod_orig\"\n"
-            + "}\n"
-            + "adgod_parent_safe() {\n"
-            + "    adgod_root_for_path \"$1\" || return 1\n"
-            + "    adgod_parent=${1%/*}\n"
-            + "    while ! adgod_path_present \"$adgod_parent\"; do\n"
-            + "        [ \"$adgod_parent\" != \"$ADGOD_PATH_ROOT\" ] && [ -n \"$adgod_parent\" ] || return 1\n"
-            + "        adgod_parent=${adgod_parent%/*}\n"
-            + "    done\n"
-            + "    [ -d \"$adgod_parent\" ] || return 1\n"
-            + "    if [ \"${ADGOD_RR_K1:-}\" = \"$ADGOD_PATH_ROOT\" ] && [ -n \"${ADGOD_RR_V1:-}\" ]; then adgod_real_root=$ADGOD_RR_V1\n"
-            + "    elif [ \"${ADGOD_RR_K2:-}\" = \"$ADGOD_PATH_ROOT\" ] && [ -n \"${ADGOD_RR_V2:-}\" ]; then adgod_real_root=$ADGOD_RR_V2\n"
-            + "    elif [ \"${ADGOD_RR_K3:-}\" = \"$ADGOD_PATH_ROOT\" ] && [ -n \"${ADGOD_RR_V3:-}\" ]; then adgod_real_root=$ADGOD_RR_V3\n"
-            + "    elif [ \"${ADGOD_RR_K4:-}\" = \"$ADGOD_PATH_ROOT\" ] && [ -n \"${ADGOD_RR_V4:-}\" ]; then adgod_real_root=$ADGOD_RR_V4\n"
-            + "    else\n"
-            + "        adgod_real_root=$(readlink -f \"$ADGOD_PATH_ROOT\" && printf '.') || return 1\n"
-            + "        adgod_real_root=${adgod_real_root%.}; adgod_real_root=${adgod_real_root%?}\n"
-            + "        [ -n \"$adgod_real_root\" ] || return 1\n"
-            + "        ADGOD_RR_K4=${ADGOD_RR_K3:-}; ADGOD_RR_V4=${ADGOD_RR_V3:-}; ADGOD_RR_K3=${ADGOD_RR_K2:-}; ADGOD_RR_V3=${ADGOD_RR_V2:-}; ADGOD_RR_K2=${ADGOD_RR_K1:-}; ADGOD_RR_V2=${ADGOD_RR_V1:-}; ADGOD_RR_K1=$ADGOD_PATH_ROOT; ADGOD_RR_V1=$adgod_real_root\n"
-            + "    fi\n"
-            + "    if [ \"${ADGOD_RP_K1:-}\" = \"$adgod_parent\" ] && [ -n \"${ADGOD_RP_V1:-}\" ]; then adgod_real_parent=$ADGOD_RP_V1\n"
-            + "    elif [ \"${ADGOD_RP_K2:-}\" = \"$adgod_parent\" ] && [ -n \"${ADGOD_RP_V2:-}\" ]; then adgod_real_parent=$ADGOD_RP_V2\n"
-            + "    elif [ \"${ADGOD_RP_K3:-}\" = \"$adgod_parent\" ] && [ -n \"${ADGOD_RP_V3:-}\" ]; then adgod_real_parent=$ADGOD_RP_V3\n"
-            + "    elif [ \"${ADGOD_RP_K4:-}\" = \"$adgod_parent\" ] && [ -n \"${ADGOD_RP_V4:-}\" ]; then adgod_real_parent=$ADGOD_RP_V4\n"
-            + "    else\n"
-            + "        adgod_real_parent=$(readlink -f \"$adgod_parent\" && printf '.') || return 1\n"
-            + "        adgod_real_parent=${adgod_real_parent%.}; adgod_real_parent=${adgod_real_parent%?}\n"
-            + "        ADGOD_RP_K4=${ADGOD_RP_K3:-}; ADGOD_RP_V4=${ADGOD_RP_V3:-}; ADGOD_RP_K3=${ADGOD_RP_K2:-}; ADGOD_RP_V3=${ADGOD_RP_V2:-}; ADGOD_RP_K2=${ADGOD_RP_K1:-}; ADGOD_RP_V2=${ADGOD_RP_V1:-}; ADGOD_RP_K1=$adgod_parent; ADGOD_RP_V1=$adgod_real_parent\n"
-            + "    fi\n"
-            + "    [ -n \"$adgod_real_root\" ] && [ -n \"$adgod_real_parent\" ] || return 1\n"
-            + "    case \"$adgod_real_parent\" in \"$adgod_real_root\"|\"$adgod_real_root\"/*) return 0;; *) return 1;; esac\n"
-            + "}\n"
+            + pathPresentSh("; ")
+            + rootForPathSh("}\n")
+            + pairSafeSh("}\n")
+            + parentSafeSh()
             + "while [ \"$#\" -ge 2 ]; do adgod_dest=$1; adgod_orig=$2; shift 2; "
             + "adgod_name=$adgod_orig; adgod_name=${adgod_name%%\"$ADGOD_LF\"*}; adgod_name=${adgod_name%%\"$ADGOD_CR\"*}; "
             + "adgod_st=0; "
@@ -3542,33 +3485,9 @@ public final class Cleaner {
     /** 回收站列表批量解码 worker：接收 NUL 分隔的解码路径对，校验后输出状态与仍存在的对象路径。 */
     private static String trashListWorkerSh() {
         return "ADGOD_SD=" + q(SD) + "; ADGOD_TRASH_DIR=" + q(SD + "/.adgod-trash") + "; "
-            + "adgod_path_present() { [ -e \"$1\" ] || [ -L \"$1\" ]; }; "
-            + "adgod_root_for_path() {\n"
-            + "    case \"$1\" in\n"
-            + "        \"$ADGOD_SD\"/*) ADGOD_PATH_ROOT=$ADGOD_SD;;\n"
-            + "        /cache/*) ADGOD_PATH_ROOT=/cache;;\n"
-            + "        /data/cache/*) ADGOD_PATH_ROOT=/data/cache;;\n"
-            + "        /data/data/*) ADGOD_PATH_ROOT=/data/data;;\n"
-            + "        /data/user/0/*) ADGOD_PATH_ROOT=/data/user/0;;\n"
-            + "        /data/user_de/0/*) ADGOD_PATH_ROOT=/data/user_de/0;;\n"
-            + "        /data/local/tmp/*) ADGOD_PATH_ROOT=/data/local/tmp;;\n"
-            + "        /data/log/*) ADGOD_PATH_ROOT=/data/log;;\n"
-            + "        /data/tombstones/*) ADGOD_PATH_ROOT=/data/tombstones;;\n"
-            + "        /data/anr/*) ADGOD_PATH_ROOT=/data/anr;;\n"
-            + "        /data/system/dropbox/*) ADGOD_PATH_ROOT=/data/system/dropbox;;\n"
-            + "        *) return 1;;\n"
-            + "    esac\n"
-            + "}; "
-            + "adgod_pair_safe() {\n"
-            + "    adgod_dest=$1; adgod_orig=$2\n"
-            + "    case \"$adgod_dest\" in \"$ADGOD_TRASH_DIR\"/*) ;; *) return 1;; esac\n"
-            + "    adgod_leaf=${adgod_dest#\"$ADGOD_TRASH_DIR\"/}\n"
-            + "    case \"$adgod_leaf\" in ''|.|..|*/*|index.tsv|.index*|.record*|.decode*) return 1;; esac\n"
-            + "    case \"$adgod_orig\" in /*) ;; *) return 1;; esac\n"
-            + "    case \"$adgod_orig\" in */) return 1;; esac\n"
-            + "    case \"$adgod_orig\" in *'/../'*|*'/./'*|*/..|*/.|*//*|/|\"$ADGOD_SD\"|/data|\"$ADGOD_TRASH_DIR\"|\"$ADGOD_TRASH_DIR\"/*) return 1;; esac\n"
-            + "    adgod_root_for_path \"$adgod_orig\"\n"
-            + "}; "
+            + pathPresentSh("; ")
+            + rootForPathSh("}; ")
+            + pairSafeSh("}; ")
             + "adgod_st=$1; adgod_dl=$2; adgod_cf=$3; shift 3; "
             + "printf '%s\\n' \"$#\" >> \"$adgod_cf\" || exit 1; "
             + "exec 6>> \"$adgod_st\" || exit 1; exec 7>> \"$adgod_dl\" || exit 1; "

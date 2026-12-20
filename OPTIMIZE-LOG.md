@@ -7699,3 +7699,25 @@
 ### 后续
 
 - 第 293 轮候选：`LiquidBottomTabs` 内 `if (lensMounted)` 的两个 `drawPlainBackdrop` 仍每次挂载构造 effects/shape lambda，可把非空 backdrop 以参数工厂抽取（或仅在 mounted 期间复用缓存）；`MainActivity` 的 `LogAnnotationCache.annotate` 每次日志更新重建整段 AnnotatedString，可按行增量缓存；或轮换回 Cleaner（如统一 `trashListPreAwkScript` 与消费 awk 的输出格式/选择判定）或启动/后台主题。
+
+## 第 293 轮（2026-12-20）— 主题 E：路径守卫函数单一 Java 源（核心库与 3 个 xargs worker 去重）
+
+### 调研
+
+- 逐方法扫描 `Cleaner.java` 发现回收站安全守卫在 Java 源里被复制了多份：`adgod_path_present` 4 处、`adgod_root_for_path` 4 处、`adgod_pair_safe` 4 处、`adgod_parent_safe` 2 处（核心库 `trashCoreFunctions` 与 `deleteWorkerSh` / `restoreWorkerSh` / `trashListWorkerSh`）。每份生成文本虽都需随各 worker 的 `sh -c` 脚本内嵌（worker 进程独立），但 Java 源里 4 份拷贝意味着任何边界修正（如第 3 轮审计的 `../../`、`.index*` 拒绝规则）都要同步 4 处，易分叉。
+- 成熟清洗工具（如 SD Maid 的 worker 脚本生成、Termux 的 per-worker prelude）通常把共享守卫集中到一个生成函数，再按 worker 需要的“结束符/组合方式”参数化输出。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 4 个 Java 生成帮助方法：`pathPresentSh(String tail)`、`rootForPathSh(String tail)`、`pairSafeSh(String tail)`、`parentSafeSh()`；`tail` 参数保持原有换行 `}\n` 与紧凑 `}; ` 两种拼接形式，因此生成脚本与改前逐字一致。
+  - `trashCoreFunctions`、`deleteWorkerSh`、`restoreWorkerSh`、`trashListWorkerSh` 改用上述帮助方法，删除 4 份内联守卫定义（Java 源净减约 150 行重复字符串）。
+- 测试：`tools/test_core_logic.py` 新增 `test_round293_path_guards_single_source_java_helpers`（源码断言每个守卫定义只存在一份 Java 字面量、各入口调用对应帮助方法、worker 内不再有内联定义；动态生成 trashrestore/trashempty/trashlist/trashselected 断言每个脚本内守卫副本数仍为 core 1 份 + worker 1 份，且列表 worker 仍为 `}; ` 紧凑拼接）。
+- 适配：`tools/test_common.py::trash_shell_helper` 抽取新增的 4 个帮助方法供测试用 TrashShell 编译。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 200、core_logic 62、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 生成脚本体积与第 291 轮完全一致：trashrestore 31,135、trashempty 32,261、trashlist 21,313。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 294 轮候选：`adgod_parent_safe` 的 realpath 4 槽缓存在核心库被所有入口携带，但 trashmove/list 之外仍有可裁剪空间；或把 `adgod_b64_fill`/`adgod_decode_path` 等核心函数按入口进一步拆分；或轮换到启动性能/后台电池主题（如 `ScheduleReceiver` 通知格式化器复用、`AdgodScheduler.onAlarm` 复用 configValues Map 避免重复扫描）。

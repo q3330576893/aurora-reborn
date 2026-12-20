@@ -254,7 +254,17 @@ def trash_shell_helper(include_move: bool = True) -> str:
         source, re.M | re.S,
     ).group()
     # 第 290 轮：trashCoreFunctions(move, consume, list) 按需拼 cleanup_work 文件名清单。
-    core = re.search(
+    # 第 293 轮：路径守卫函数（root/parent/pair_safe/path_present）抽成共用 Java 帮助方法。
+    path_helpers = "\n".join(
+        re.search(pat, source, re.M | re.S).group()
+        for pat in (
+            r"    private static String pathPresentSh\(String tail\) \{\n.*?^    \}",
+            r"    private static String rootForPathSh\(String tail\) \{\n.*?^    \}",
+            r"    private static String pairSafeSh\(String tail\) \{\n.*?^    \}",
+            r"    private static String parentSafeSh\(\) \{\n.*?^    \}",
+        )
+    )
+    core = path_helpers + "\n" + re.search(
         r"    private static String cleanupWorkFn\(boolean move, boolean consume, boolean list\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group() + "\n" + re.search(

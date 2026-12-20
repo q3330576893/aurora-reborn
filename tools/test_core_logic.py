@@ -2967,5 +2967,56 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_round293_path_guards_single_source_java_helpers(self):
+        # 第 293 轮：核心库与三个 xargs worker 共用的路径守卫函数改为单一 Java 源。
+        source = CLEANER.read_text()
+        for helper in (
+            "private static String pathPresentSh(String tail)",
+            "private static String rootForPathSh(String tail)",
+            "private static String pairSafeSh(String tail)",
+            "private static String parentSafeSh()",
+        ):
+            self.assertIn(helper, source)
+        self.assertEqual(source.count('"adgod_root_for_path() {\\n"'), 1)
+        self.assertEqual(source.count('"adgod_pair_safe() {\\n"'), 1)
+        self.assertEqual(source.count('"adgod_parent_safe() {\\n"'), 1)
+        self.assertEqual(source.count('"adgod_path_present() { [ -e \\"$1\\" ] || [ -L \\"$1\\" ]; }"'), 1)
+        core = source.split("private static String trashCoreFunctions(boolean move, boolean consume, boolean list)", 1)[1].split("\n    }", 1)[0]
+        for call in ("pathPresentSh(\"\\n\")", "rootForPathSh(\"}\\n\")", "parentSafeSh()", "pairSafeSh(\"}\\n\")"):
+            self.assertIn(call, core)
+        delete_w = source.split("private static String deleteWorkerSh()", 1)[1].split("\n    }", 1)[0]
+        self.assertIn('pathPresentSh("; ")', delete_w)
+        self.assertIn('rootForPathSh("}\\n")', delete_w)
+        self.assertIn('pairSafeSh("}\\n")', delete_w)
+        restore_w = source.split("private static String restoreWorkerSh()", 1)[1].split("\n    }", 1)[0]
+        self.assertIn('rootForPathSh("}\\n")', restore_w)
+        self.assertIn('pairSafeSh("}\\n")', restore_w)
+        self.assertIn("parentSafeSh()", restore_w)
+        list_w = source.split("private static String trashListWorkerSh()", 1)[1].split("\n    }", 1)[0]
+        self.assertIn('rootForPathSh("}; ")', list_w)
+        self.assertIn('pairSafeSh("}; ")', list_w)
+        self.assertNotIn("adgod_root_for_path() {", list_w)
+
+        # 生成的脚本仍按入口携带所需守卫副本（core 1 份，worker 内再嵌 1 份）。
+        restore = self.java("trashrestore")
+        empty = self.java("trashempty")
+        tl = self.java("trashlist")
+        sel = self.java("trashselected", "true")
+        self.assertEqual(restore.count("adgod_root_for_path() {"), 2)
+        self.assertEqual(restore.count("adgod_pair_safe() {"), 2)
+        self.assertEqual(restore.count("adgod_parent_safe() {"), 2)
+        self.assertEqual(empty.count("adgod_root_for_path() {"), 2)
+        self.assertEqual(empty.count("adgod_pair_safe() {"), 2)
+        self.assertEqual(empty.count("adgod_parent_safe() {"), 1)
+        self.assertEqual(tl.count("adgod_root_for_path() {"), 2)
+        self.assertEqual(tl.count("adgod_pair_safe() {"), 2)
+        self.assertEqual(tl.count("adgod_parent_safe() {"), 1)
+        self.assertEqual(sel.count("adgod_root_for_path() {"), 2)
+        self.assertEqual(sel.count("adgod_parent_safe() {"), 2)
+        # worker 不需要换行结尾时保留 `}; ` 连接形式（列表 worker）。
+        self.assertIn('    esac\n}; adgod_pair_safe() {\n', tl)
+        self.assertIn('    adgod_root_for_path "$adgod_orig"\n}; adgod_st=$1;', tl)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
