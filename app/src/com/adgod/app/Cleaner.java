@@ -2576,6 +2576,14 @@ public final class Cleaner {
         return false;
     }
 
+    private static final boolean[] PACKAGE_CHARS = new boolean[128];
+    static {
+        for (char c = 'A'; c <= 'Z'; c++) PACKAGE_CHARS[c] = true;
+        for (char c = 'a'; c <= 'z'; c++) PACKAGE_CHARS[c] = true;
+        for (char c = '0'; c <= '9'; c++) PACKAGE_CHARS[c] = true;
+        PACKAGE_CHARS['_'] = true;
+    }
+
     /** 包名形态：[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+。 */
     private static boolean isPackageLike(String s, int end) {
         if (end < 3) return false;
@@ -2586,8 +2594,7 @@ public final class Cleaner {
                 if (!seg) return false;
                 dot = true;
                 seg = false;
-            } else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
-                    || (c >= '0' && c <= '9') || c == '_') {
+            } else if (c < 128 && PACKAGE_CHARS[c]) {
                 seg = true;
             } else {
                 return false;
