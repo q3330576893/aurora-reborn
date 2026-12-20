@@ -1962,9 +1962,8 @@ public final class Cleaner {
         for (int i = 0; i <= len; i++) {
             if (i == len || s.charAt(i) == '/') {
                 int segLen = i - segStart;
-                if (segLen == 1 && s.charAt(segStart) == '.') return true;
-                if (segLen == 2 && s.charAt(segStart) == '.'
-                        && s.charAt(segStart + 1) == '.') return true;
+                if (segLen == 1 && s.startsWith(".", segStart)) return true;
+                if (segLen == 2 && s.startsWith("..", segStart)) return true;
                 segStart = i + 1;
             }
         }
