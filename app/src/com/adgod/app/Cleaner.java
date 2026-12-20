@@ -264,7 +264,7 @@ public final class Cleaner {
     }
 
     private static long timeoutFor(String id) {
-        if (id == null) return 90000L;
+        if (id == null || id.length() == 0) return 90000L;
         switch (id) {
             case "dex2": case "f2fs": case "sjk":
             case "dupscan": case "bigfiles": case "corpse": case "storage": case "oldfile":
