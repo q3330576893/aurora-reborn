@@ -55,6 +55,7 @@ public final class RootEnv {
 
     /** 配置目录（不存在则创建）。 */
     public static File dir(Context c) {
+        if (c == null) return new File(DIR_NAME);
         File d = new File(c.getFilesDir(), DIR_NAME);
         if (!d.isDirectory()) {
             try { d.mkdirs(); } catch (Throwable ignored) {}
