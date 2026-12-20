@@ -10116,3 +10116,214 @@
 - `tools/test_trash_legacy_warnings.py` 13 tests OK。
 - `tools/test_glass_render.py` ALL PASS。
 - `tools/test_module_installer.py` OK。
+## 第 273 轮（newsites round 206，2026-12-19）— 主题 A：回收站脚本去除未使用的索引消费逻辑
+
+### 调研
+
+- 阅读 Toybox `toys/posix/xargs.c`（`~/workspace/adgod-codex-loop/research-repo-wb/toybox`，commit `887dc65`，0BSD）：`xargs_main` 按参数/命令行预算组批，并为每批构造 argv 后执行命令。worker 的 `sh -c` 程序串会作为每批的参数传递并解析，故应避免注入该 worker 不会调用的索引恢复/删除函数；只借鉴最小 worker 负载原则，不复制上游代码。
+- 回看半成品提交 `37460af`：已拆出 `trashCoreFunctions()` 与 `trashConsumeFunction()`，但清理前奏、嵌套移动 worker 与回收站列表仍拼接完整 helper，拆分尚未产生脚本体积/解析成本收益。
+
+### 改动
+
+- `Cleaner.java`：清理前奏、回收站 `adgod_mv_list` 批 worker 和 `trashListScript()` 改用核心 helper；恢复、清空及勾选恢复/删除仍使用完整 helper，消费能力未移除。
+- `tools/test_cleanup_perf.py`：新增 round206 生成脚本与真实回收站移动回归，验证清理/列表脚本不包含 `adgod_consume_index()`、恢复/清空仍包含，并检查两项文件、索引记录与 `STAT`；更新 round241 断言，将清空专用计数检查放回清空脚本。
+
+### 验证
+
+- 清理回归 `test_cleanup_perf.py` 183 项通过；此前 `test_ui_details.py` 的 5 个失败均为已提交 UI 优化后的旧源码字符串预期（Hero modifier、FlowRow 宽度变量、Hero span style remember key），已同步断言，不改 UI 实现。
+- 串行执行全部 `tools/*.py` 通过：benchmark、cleanup 183、code quality 8、core logic 60、glass ALL PASS、installer 7、security 12、size/startup 3、trash legacy 13、UI 98；`test_common.py` 无独立测试入口。
+- 未做 Android/Kotlin 构建或真机验证；未改版本、不发包、不 push。
+- 未做 Android/Kotlin 构建或真机验证；未改版本、不发包、不 push。
+
+## 第 274 轮（newsites round 207，2026-12-19）— 主题 A/F：一键批处理脚本共享前奏
+
+### 调研
+
+- 承接半成品提交 `37460af`（拆出 `trashCoreFunctions()` / `trashConsumeFunction()`）与 round206，审视一键清理路径 `runAllOnce`：旧实现把每个任务的 `scriptFor(c,id,false,cfgCache)` 完整拼进批次脚本，而每个 `scriptFor` 都自带一份完整 `prelude()`（几十个 shell 函数定义 + 常量大段）。N 项开启任务即重复 N 份前奏，脚本体积与 `su` 一次性传给 shell 的解析成本随任务数线性膨胀，属纯浪费。
+- 参考 Toybox `xargs` 的组批思路（每批最小负载、避免注入 worker 不用的代码），结合此前 round273 的 helper 拆分：批处理只需在批次头部注入一份公共函数，任务体在各自子 shell 中执行即可（子 shell 继承父 shell 的函数定义与导出变量），任务间变量/退出码仍互相隔离。
+
+### 改动
+
+- `Cleaner.java`：
+  - 新增 `batchScriptFor(c, ids, safeIds, skippedIds)`：统一遍历 id，只收集 `scriptBody()`（不含前奏），返回 `runAllScript(..., sharedPrelude)`；`runAllOnce` 改为调用它。
+  - `preludeForBatch(trash)`：回收站模式下把前奏里的一次性锁探测 `adgod_lock_index || exit 1; adgod_unlock_index;` 改写为批次级标记 `adgod_batch_lock`，避免前奏重复注入时的整体 `exit` 中断整批。
+  - `BATCH_TASK_PREFIX`：每个任务子 shell 开头检查 `adgod_batch_lock`（锁不可用则仅该任务 exit 1）并复位 `ADGOD_EST/ADGOD_TAG`；`runAllScript` 新增 `sharedPrelude` 重载，前奏仅出现一次。
+  - `scriptFor` 抽出 `scriptBody()`，单项/预估路径行为不变。
+- `tools/test_common.py`：harness 新增 `batch` 导出模式。
+- `tools/test_cleanup_perf.py`：新增 round207，断言批次只含一份 `adgod_sumv/adgod_rm_list/adgod_rmdir_list`、每任务体一份状态前缀、体积 < 逐项总和的 1/5、跳过项提示正确、无 `adgod_consume_index`；并用 `flock` 退出 1 的包装器断言锁不可用时两个任务均退出 1、输出「任务失败」且不打印「全部完成」。
+- `tools/test_core_logic.py`：同步 `runAllOnce`/`batchScriptFor`/`scriptBody` 结构断言。
+
+### 验证
+
+- 串行全部 `tools/*.py` 通过：cleanup 184、code quality 8、core logic 60、battery 14、security 12、trash legacy 13、size/startup 3、module installer 通过、UI 98；`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验证；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 275 轮候选：`estimateScript` 同样为每项注入完整前奏，可复用批次共享前奏降低预估调用体积；或继续 `selectionFind` 整盘超时、`cacheTopScan` 批量 `du` 预算；也可回到玻璃 GPU/UI 主题轮换。
+
+## 第 275 轮（newsites round 208，2026-12-19）— 主题 A/F：预估批次共享 shell 前奏
+
+### 调研
+
+- 承接 round207 的一键清理共享前奏优化，检查 `estimateScript` 仍对每个有效 id 调用 `scriptFor(..., true, ...)`，导致任务数为 N 时重复注入 N 份相同 `prelude(false)`；这是批量预估脚本体积及 shell 解析成本的线性冗余。
+- 阅读 Toybox `toys/posix/xargs.c`（本地 `research-repo-wb/toybox`，commit `887dc65`，Toybox LICENSE 为 0BSD）：其 worker 按参数/字节预算分组执行；本轮仅借鉴“共享不变运行时、保留每项隔离负载”的结构，不复制上游代码。
+- 预估仍需每任务在子 shell 重置 `ADGOD_EST`/`ADGOD_TAG`；各任务体负责自己的临时目录，子 shell 保持变量及函数修改隔离。
+
+### 改动
+
+- `Cleaner.java`：`estimateScript` 改为复用已缓存配置生成 `scriptBody()`；首个有效任务前只拼接一份 `prelude(false)`，每个任务仍用独立子 shell 和原分析标记运行；未知 id 仍跳过，空 id 输入行为不变。
+- `tools/test_common.py`：预估 harness 支持一次导出多个任务。
+- `tools/test_cleanup_perf.py`：新增 round208，验证多任务脚本只有一份公共 helper、体积不足逐项拼接的一半，预估统计与逐项输出相同，且不删除候选文件。
+- `tools/test_core_logic.py`：同步预估脚本结构断言。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery 14、cleanup 185、code quality 8、core logic 60、security 12、size/startup 3、trash legacy 13、UI 98；module installer 通过，glass render ALL PASS；`test_common.py` 无独立测试入口。
+- `tools/bench_cleanup.py` 七项基准均通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+## 第 278 轮（newsites round 211，2026-12-20）— 主题 A：缓存排行消除 Android/data 全树 find
+
+### 调研
+
+- 阅读本地 SD Maid SE（HEAD `48f4871`，GPL-3.0，仅阅读）缓存扫描实现：`InaccessibleCacheProvider` 按应用生成理论缓存路径，`DefaultCachesPrivateFilter`/`CodeCacheFilter` 按已知 cache/code_cache 目录名匹配，而不是从 `Android/data` 深度递归猜测缓存目录。
+- 对照现有 `cachetop`：报告路径仍用 `find /data/data /storage/emulated/0/Android/data -mindepth 2 -maxdepth 2`，即使结果深度受限也会枚举整个一级应用树；每批 `du` 之前也没有统一的任务级预算守卫。
+- 本轮只借鉴“显式缓存根集合 + 有界批量统计”结构，不复制上游代码；保留当前仅报告大于 1MB、TOP30、`du -sk` 输出口径。
+
+### 改动
+
+- `Cleaner.java`：`cacheTopScan` 改为逐个枚举 `/data/data/*/{cache,code_cache}` 与 `Android/data/*/{cache,code_cache}` 已知目录，32 个根一批直接调用一次 `adgod_timeout 20 du -sk`，不再对 `Android/data` 调用 `find`；加入 70 秒任务预算，超时输出已有部分结果并清理临时目录。
+- `tools/test_cleanup_perf.py`：更新旧的 `cachetop` 调用断言；新增 round278，构造内部/外部 direct cache 与 `files/cache` 非目标目录，验证只报告已知根、一次批量 `du`、零次 `find`，并保留 1MB 过滤行为。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 188、code quality 8、core logic 60、security 12、size/startup 3、battery 14、trash legacy 13、UI 98；glass render ALL PASS；module installer `--check` 通过；`bench_cleanup.py` 七项基准通过；`make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 279 轮候选：继续审计 `corpseScan`/`appTopScan` 的一级目录批量 `du` 是否仍会在任务预算后启动新批次，并评估将应用缓存根枚举抽成共享 shell helper 以减少重复逻辑。
+
+### 后续
+
+- 第 276 轮候选：审计 `selectionFind`/缓存 top 分析等仍无有界扫描预算的引擎路径，优先处理整盘 find 超时与部分结果正确性。
+
+## 第 276 轮（newsites round 209，2026-12-20）— 主题 A/C：勾选扫描 find 分级超时与完整性失败关闭
+
+### 调研
+
+- 审计 `selectionFind`：APK、旧文件、日志、重复文件与失效链接的勾选候选 find 尚未加限时；`scanListScript` 最后才输出 `ADGOD_SCAN_DONE`，而 `finishScan` 只接收完整标记的结果，因此扫描中断可安全失败关闭，不能展示/删除不完整候选。
+- 对照 UI `RootShell.run(..., 240000L)` 上限与普通任务已有预算：局部 Download/截图根用较短限时，`dupscan` 全盘遍历留 120 秒，`brokenlink` 全盘遍历留 60 秒，避免 find 无限占用 root 执行队列。
+- 阅读 Toybox `toys/other/timeout.c`（本地 Toybox，0BSD）：timeout 会向命令进程组发信号，默认超时退出码为 124；仅借鉴系统工具提供的进程级限时，不复制上游实现。
+
+### 改动
+
+- `Cleaner.java`：`selectionFind` 默认用 `adgod_sel_timeout 30` 包装 find，并新增秒数重载；重复文件扫描使用 120 秒，失效链接扫描使用 60 秒。超时/扫描失败保留 `|| exit 1`，不输出 `ADGOD_SCAN_DONE`。
+- `tools/test_cleanup_perf.py`：新增 round209，检查局部/全盘超时参数；模拟 `dupscan` 与 `brokenlink` find 超时，验证命令失败、无候选记录、无完整标记。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery 14、cleanup 186、code quality 8、core logic 60、security 12、size/startup 3、trash legacy 13、UI 98；module installer 通过，glass render ALL PASS；`test_common.py` 无独立测试入口。
+- `tools/bench_cleanup.py` 七项基准均通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 277 轮候选：审计全盘勾选扫描的 `.adgod-trash` 排除是否只过滤结果而未 prune 目录，评估能否避免遍历回收站数据。
+
+## 第 277 轮（newsites round 210，2026-12-20）— 主题 A：勾选扫描跳过回收站子树
+
+### 调研
+
+- 克隆并阅读 GNU findutils 上游镜像（`bernhard-voelker/findutils`，HEAD `722c98e`）；`doc/find.texi` 明确 `-prune` 阻止向匹配目录继续遍历，`find/ftsfind.c` 将该状态映射为 `FTS_SKIP`。
+- 只借鉴 `-prune` 与 `-o` 的标准遍历结构和 `-D search` 调试观测方式，没有复制代码；上游许可证为 GPL-3.0，项目未引入其源码。
+
+### 改动
+
+- `Cleaner.java`：`selectionFind` 在两种输出能力分支中先 prune 名为 `.adgod-trash` 的目录，再执行原候选条件；保留路径排除条件，避免回收站目录本身或其文件成为结果。这样整盘勾选扫描不再遍历已排除的回收站树。
+- `tools/test_cleanup_perf.py`：新增 round210 回归，用 GNU find `-D search` 追踪原始表达式的实际遍历；确认回收站根被看到但其后代未访问，且回收站外失效链接仍作为唯一候选。追踪 wrapper 原样转发原 find 参数，不注入表达式谓词。
+
+### 验证
+
+- 定向 prune 回归通过；串行运行全部 `tools/test_*.py` 通过：battery 14、cleanup 187、code quality 8、core logic 60、security 12、size/startup 3、trash legacy 13、UI 98；module installer 通过，glass render ALL PASS；`test_common.py` 无独立测试入口。
+- 串行运行 `tools/bench_cleanup.py` 七项基准均通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+## 第 279 轮（newsites round 212，2026-12-20）— 主题 A：残留报告统计批处理接入任务预算
+
+### 调研
+
+- 阅读本地 ncdu（`~/workspace/adgod-codex-loop/research-repo-ncdu`，HEAD `a216bc2`，MIT）`src/dir_scan.c`：一次 `readdir` 枚举目录项、逐项 `lstat` 后立即累计 `st_blocks * S_BLKSIZE`（磁盘占用）与 `st_size`（表观大小），不在后续阶段重复遍历或重复测量；帮助文档也把两种口径分开。
+- 借鉴点：尺寸统计是整条报告最昂贵的阶段，必须在枚举后尽快完成且有界，不能先把整份目录列表攒起来再无上限地测量；不复制其 C 代码或遍历器。
+- 复核 GNU/Toybox `timeout`（本地 Toybox，0BSD；round209 已读 `toys/other/timeout.c`）：超时向命令进程组发信号、超时退出码 124，可用于把一整段 xargs 批处理限制在剩余预算内。
+- 审计 `appTopScan`：内部/外部两次 `timeout 30 du -sk` 各自有上限、没有 xargs 批循环，最坏 60 秒，已满足「预算后不再起新批次」，本轮不改。
+
+### 改动
+
+- `Cleaner.java` `corpseScan`：
+  - mtime（`stat -c %y`）与尺寸（`timeout 30 du -sk`）两段 xargs 批处理都改为 `timeout "$adgod_left" xargs ...`，其中 `adgod_left = ADGOD_DEADLINE - $(date +%s)`；预算不足（<=0）时直接跳过该段，不再启动新批。
+  - 保留 round207 的「xargs 直接执行 du、不再套 sh」快路径与 256 分批，不引入每批一个 sh 的额外开销。
+  - 尺寸批处理记录退出码；若外层 timeout 杀掉整个 xargs（124），跳过逐项 `du` 回退，避免预算耗尽后每个残留目录再各跑最多 10 秒；逐项回退本身也受剩余预算 timeout 约束。
+- `tools/test_cleanup_perf.py`：新增 round279 两项回归：
+  - 静态：两段批处理都带 `timeout "$adgod_left"`、保留直接 xargs、124 时跳过回退；
+  - 行为：递增时钟让 mtime 阶段跑完、尺寸阶段开始时预算刚好耗尽，断言 stat 批处理仍为 1 次、du 调用为 0、输出预算提示且不启动回退。
+
+### 验证
+
+- 串行运行 `tools/test_cleanup_perf.py`：**190 项通过**（新增 2 项）；corpse 相关 17 项全过。
+- 串行其余：code quality 8、core logic 60、security 12、size/startup 3、battery 14、trash legacy 13、module installer 7、glass render ALL PASS。
+- `bench_cleanup.py` 七项基准通过；`make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 280 轮候选：审计 `storageScan` 的 210 秒预算与逐项 `du` 交错是否把最慢分区留到最后、以及 `appTopScan` 超时后的部分结果提示；或继续把 `cacheTopScan`/`corpseScan` 的「已知缓存根/残留根枚举」抽成共享 shell helper 以减少重复逻辑。
+
+## 第 280 轮（newsites round 213，2026-12-20）— 主题 A：规则垃圾清理跳过重复遍历的应用缓存根
+
+### 调研
+
+- 复核本地 ncdu（`rofl0r/ncdu`，HEAD `a216bc2`，MIT）`src/dir_scan.c`：每个目录只 `readdir` 一次并逐项 `lstat`，同一子树不会被第二次遍历；这是磁盘分析器能保持可用的前提。
+- 对照既有 SD Maid SE 阅读笔记（round 1）：候选流先物化一次，避免多个 sleuth 重复遍历文件系统；共享区域只走一遍。
+- 审计 `trashScript`：默认 `blacklist.md` 列了 5 个 `Android/data/<pkg>/cache` 根，文件阶段先按显式根 `find` 一遍，随后又用 `Android/data/*/cache` 广扫同一子树；`sort -z -u` 只能去掉重复输出，重复的目录项读取/stat 仍然发生。
+- 空目录阶段只 `find` 非 glob 根，广扫 glob 不参与；因此显式根不能直接从 `roots` 删除，只应从文件收集的 `find` 参数中省略。
+
+### 改动
+
+- `Cleaner.java` `trashScript`：文件遍历根与空目录根分离。`isAndroidDataCacheRoot(d)` 为真的显式根不再进入文件 `find` 参数（其文件已由 `Android/data/*/cache`、`Android/data/*/files/cache` 广扫覆盖），但仍保留在 `roots` 中用于空目录清理与爬升边界；`sort -z -u` 去重兜底与 `needsDedupe` 判定保持不变。
+- `tools/test_cleanup_perf.py`：新增 round213 回归，断言生成脚本第一个文件 `find` 的参数前缀不含显式 cache 根、脚本仍保留该根供空目录阶段使用，并验证预估/实际清理的文件数与字节不变、根目录本身保留。
+
+### 验证
+
+- 串行运行 `tools/test_cleanup_perf.py`：**191 项通过**（新增 1 项）；trash 相关 35 项全过。
+- 串行其余：code quality 8、core logic 60、security 12、size/startup 3、battery 14、trash legacy 13、module installer 7、glass render ALL PASS。
+- `bench_cleanup.py` 七项基准通过；`make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 281 轮候选：显式 cache 根跳过文件遍历后，默认配置仍会因 `needsDedupe` 跑一次 `sort -z -u`；评估把去重判定改为基于跳过后的根集合（并对同时列出的父目录/Android/data glob 保守保留），从而省掉这次排序，同时保留 round88 的重复计数语义。
+
+## 第 281 轮（newsites round 214，2026-12-20）— 主题 A：按实际扫描根跳过缓存候选表排序
+
+### 调研
+
+- 按接续工单抓取 deepnote `main` 的 `e83b0b1`；当前分支已有 `82ab612`，两提交所改 6 个文件的结果内容相同，stdin 喂入 su 与参数长度回归均已存在，因此不重复 cherry-pick。
+- 阅读本地 Toybox（HEAD `887dc65`，0BSD）`toys/posix/sort.c`：`-z` 按 NUL 分隔读取候选，随后 `qsort` 并以 `-u` 压缩重复项；当扫描根已保证互斥时，整表排序是不必要的额外进程和候选表处理。
+- round213 后，显式 Android cache 根已从文件 find 移除，但原 `trashNeedsDedupe(junk)` 仍因这些根无条件打开 `$L` 和 `$L2` 排序；文件扫描根与空目录扫描根现在可能有不同的重叠关系，不能继续共用一个门控。
+
+### 改动
+
+- `Cleaner.java`：分别构造文件根和空目录根；文件列表只在有效根互相重叠、或剩余显式根可能覆盖自动 Android/data cache sweep 时执行 `sort -z -u`；空目录列表独立判断嵌套根，避免漏掉其去重。
+- `tools/test_cleanup_perf.py`：缓存专用根只由自动 sweep 收集时断言省去排序且估算/清理仍一致；新增 Android/data 包父根与自动 cache sweep 重叠回归，确认排序仍保留；新增嵌套 cache 空目录回归，确认只排序空目录列表。更新 round213 与缓存重叠回归以断言不再启用多余排序。
+
+### 验证
+
+- 串行运行全部 `tools/*.py`：全部通过；cleanup 193、code quality 8、core logic 60、UI 98、battery 14、security 12、size/startup 3、trash legacy 13、module installer 7；glass render ALL PASS，`test_common.py` 无独立测试入口。
+- `bench_cleanup.py` 七项基准通过；`make_icon.py` 五档图标生成通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 282 轮候选：继续审计规则垃圾扫描的根匹配门控和任务预算交互，优先找仍会重复读取大树或在预算耗尽后启动昂贵后处理的路径；也可轮转到 storage/appTop 的预算与部分结果提示。
