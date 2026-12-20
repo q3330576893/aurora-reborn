@@ -7874,3 +7874,29 @@
 ### 后续
 
 - 第 301 轮候选：继续做 Java 源近重复段收敛（如 `purgeSizeWorker`/`corpseSizeWorker`、`trashListPreAwkScript` 与消费侧 canon 段）；或回到性能主题——`storageScan` TOP30 格式化/转义的每项 awk 改为批量；或轮换主题 B/D/F/G。
+
+## 第 301 轮（2026-12-20）— 主题 A：storageScan TOP30 排名由每条一个 awk 改为单次 awk，转义体与失败列表共用
+
+### 调研
+
+- 工单优先项：`storageScan` 的 TOP30 排行循环对每条目都启动一个 `LC_ALL=C awk -v size -v max`（最多 30 个外进程，加上 `$T/shown`、`$T/fmt` 两个临时文件每条的写+读），而循环内的路径解码（`adgod_b64_dec`）已是纯 Shell 内建实现、无 fork。
+- 同一脚本里 `adgod_storage_show` 的失败原因转义 awk 与排行 awk 的逐字符转义逻辑逐字相同（反斜杠/TAB/CR/控制字符 → `?`，换行由记录分隔产生 `\n`），两处各自维护。
+- 成熟做法（批处理、减少每项 fork）：逐项只做无法批次的纯内建解码，把可以合并的输出计算（条形、MB、转义、标签）交给一次 awk；共享的转义规则只保留一份。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `storageAwkEscapeFn()`：`adgod_esc(s)` awk 函数（`\`→`\\`、TAB→`\t`、CR→`\r`、LF→`\n`、其他控制字符→`?`，其它字节原样）；`adgod_storage_show` 与排名 awk 共用。`adgod_storage_show` 改为 `NR>1{printf "\\n"} {printf "%s", adgod_esc($0)}`（输出与旧逐字符循环逐字节相同）。
+  - 新增 `storageRankAwkScript()`：单次 awk 读 `$T/top`（大小\t路径编码\t标签），按 `FNR` 读取 Shell 解码出的 `$T/p.<行号>`（`adgod_b64_dec` 带 `.` 标记，含换行路径可无损还原，读完 `close()`），首条成功项定 max，输出与旧格式完全一致 `%.1f MB %s [%s] %s`。
+  - 主循环就地计算条目分类标签（Android/媒体/下载文档/归属未知 + 符号链接覆盖）并写入 `$T/sizes` 第三列，排名阶段不再重建路径/重新分类。
+  - 排名阶段：Shell 循环逐条 `adgod_b64_dec "$adgod_encoded" "$T/p.$adgod_i" 1`（解码失败仍报 `排名路径解码失败：结果不完整` 并计数），随后一次 `LC_ALL=C awk -v dir="$T" '<rank>' "$T/top"`；删除 `$T/shown`、`$T/fmt` 与逐条 `awk -v size=`；移除 storage 前奏中不再使用的 `adgod_read_var` 定义。
+- 测试：
+  - `tools/test_core_logic.py` 新增 `test_round301_storage_rank_single_awk_and_shared_escape_fn`（源码/脚本契约：转义体单源、排名只 1 次 awk、无 `$T/fmt`/`$T/shown`/`adgod_read_var`、标签第三列）与 `test_round301_storage_rank_output_matches_expected`（动态跑 storage 脚本验证排行顺序、特殊路径转义、标签与 `STAT=0|0`）；适配第 232 轮源码断言中的解码目标改为 `$T/p.$adgod_i`。
+  - `tools/test_cleanup_perf.py`：`test_storage_scan_single_awk_per_ranked_item` 与 `test_storage_scan_escapes_special_paths_in_single_awk` 收紧为 `awk` 调用恰好 1 次；`test_storage_scan_encodes_paths_from_file_without_subshell` 改断言新解码目标与 `-v dir="$T"`、无 `$T/fmt`；`test_round235_storage_scan_reuses_append_fds_for_sizes_and_fail` 改为三列 `printf`。
+- 外进程：30 项排行由 30 次 awk + 约 30 次 `$T/shown` 写/`$T/fmt` 写读降为 1 次 awk；base64 编码仍为每项 1 次（`du` 与 `base64 -w 0` 属于测量/编码必需，未变）。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 201、core_logic 69、code_quality 8（含 SuArgLengthRegressionTest）、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 302 轮候选：主题 E —— `rmListBatchBody(estimate)` 与 `rmListDeleteBody` 的批量 stat 前奏（stat -c %s、内建数行、bok 判定）在 Java 源里仍两份；`adgod_trash_move_locked` 与 `adgod_trash_move_locked_b64` 两个函数只差索引写入行；`if [ -e "$T/stop" ]; then echo '已达单次时间预算…'` 在 6 处重复；`purgeSizeWorker`/`corpseSizeWorker` 可参数化共享 du 循环骨架。

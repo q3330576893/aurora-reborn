@@ -998,8 +998,8 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertTrue(any(str(d) in l for l in ranked), (str(d), ranked))
         self.assertRegex(ranked[0], r"^[0-9]+\.[0-9] MB ")
         awk_calls = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
-        # One combined format/bar/escape awk per ranked item.
-        self.assertLessEqual(len(awk_calls), 3, awk_calls)
+        # 第 301 轮：条形/转义/标签输出合并为一次 awk，不再每条一个。
+        self.assertEqual(len(awk_calls), 1, awk_calls)
 
     def test_storage_scan_escapes_special_paths_in_single_awk(self):
         normal = self.sd / "Normal"
@@ -1015,7 +1015,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(ranked), 2, result.stdout)
         self.assertTrue(any("A\\nB\\tC" in l for l in ranked), ranked)
         awk_calls = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
-        self.assertLessEqual(len(awk_calls), 2, awk_calls)
+        self.assertEqual(len(awk_calls), 1, awk_calls)
 
     def test_storage_scan_base64_wrap_fallback_still_works(self):
         import shlex
@@ -1074,9 +1074,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn('adgod_storage_enc "$T/dpath" "$T/enc"', script)
         self.assertNotIn("| base64 -d", script)
         self.assertNotIn("| awk -v size", script)
-        self.assertIn('adgod_b64_dec "$adgod_encoded" "$T/b64"', script)
+        self.assertIn('adgod_b64_dec "$adgod_encoded" "$T/p.$adgod_i" 1', script)
         self.assertNotIn('base64 -d < "$T/b64"', script)
-        self.assertIn('> "$T/fmt"', script)
+        self.assertNotIn('> "$T/fmt"', script)
+        self.assertIn('-v dir="$T"', script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         ranked = [l for l in result.stdout.splitlines() if " MB " in l]
@@ -3476,7 +3477,7 @@ class CleanupPerfTest(CleanerSandboxTest):
     def test_round235_storage_scan_reuses_append_fds_for_sizes_and_fail(self):
         script = self.export("script", "storage")
         self.assertIn('exec 6>> "$T/sizes"; exec 7>> "$T/fail"', script)
-        self.assertIn('printf \'%s\\t%s\\n\' "$sz" "$ADGOD_STORAGE_ENC" >&6; then', script)
+        self.assertIn('printf \'%s\\t%s\\t%s\\n\' "$sz" "$ADGOD_STORAGE_ENC" "$adgod_tag" >&6; then', script)
         self.assertIn("adgod_storage_show \"$T/failpath\" >&7", script)
         self.assertIn("done\nexec 6>&- 7>&-", script)
         self.assertEqual(script.count('>> "$T/sizes"'), 1, script)

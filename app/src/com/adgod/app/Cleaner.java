@@ -2472,6 +2472,35 @@ public final class Cleaner {
             + "echo '只报告未删除；需核实归属后再通过「处理」逐项勾选。'; echo \"STAT=$n|$b\"";
     }
 
+    /**
+     * 第 301 轮：storage 报告共用的 awk 转义体 —— 反斜杠、TAB、CR、LF 写成两字符转义，
+     * 其余控制字符写成 `?`，其它字节原样输出；失败原因列表与 TOP30 排名同口径。
+     */
+    private static String storageAwkEscapeFn() {
+        return "function adgod_esc(s,  i,c,e){ e=\"\"; for(i=1;i<=length(s);i++){ c=substr(s,i,1); "
+            + "if(c==\"\\\\\") e=e \"\\\\\\\\\"; "
+            + "else if(c==\"\\t\") e=e \"\\\\t\"; "
+            + "else if(c==\"\\r\") e=e \"\\\\r\"; "
+            + "else if(c==\"\\n\") e=e \"\\\\n\"; "
+            + "else if(c ~ /[[:cntrl:]]/) e=e \"?\"; "
+            + "else e=e c } return e } ";
+    }
+
+    /**
+     * 第 301 轮：TOP30 排名单次 awk。读 $T/top（大小\t路径编码\t标签），逐行读取 Shell 解好的
+     * $T/p.<行号>（adgod_b64_dec 写出的路径 + '.' 标记，含换行路径可无损还原），与旧逐项 awk 同输出。
+     */
+    private static String storageRankAwkScript() {
+        return storageAwkEscapeFn()
+            + "{ f=dir \"/p.\" FNR; path=\"\"; nl=0; "
+            + "while((getline line < f) > 0){ path=(nl?path \"\\n\" line:line); nl=1 } close(f); "
+            + "if(nl==0) next; "
+            + "if(substr(path,length(path),1)==\".\") path=substr(path,1,length(path)-1); "
+            + "if(max==0) max=$1; "
+            + "k=(max>0?int($1/max*20):0); bar=\"\"; for(i=0;i<k;i++) bar=bar \"█\"; "
+            + "printf \"%.1f MB %s [%s] %s\\n\", $1/1048576, bar, $3, adgod_esc(path) } ";
+    }
+
     /** 只读存储分析：可枚举一级项目覆盖率、失败原因和总时间预算，路径编码后排名。 */
     private static String storageScan() {
         return head("存储空间分析（只报告）")
@@ -2483,7 +2512,7 @@ public final class Cleaner {
             + "trap 'rm -rf \"$T\"' EXIT\n"
             + "trap 'exit 1' HUP INT TERM\n"
             + "adgod_storage_show() {\n"
-            + "    LC_ALL=C awk 'NR>1{printf \"\\\\n\"} {for(i=1;i<=length($0);i++){c=substr($0,i,1); if(c==\"\\\\\") printf \"\\\\\\\\\"; else if(c==\"\\t\") printf \"\\\\t\"; else if(c==\"\\r\") printf \"\\\\r\"; else if(c ~ /[[:cntrl:]]/) printf \"?\"; else printf \"%s\", c}}' \"$1\"\n"
+            + "    LC_ALL=C awk '" + storageAwkEscapeFn() + "NR>1{printf \"\\\\n\"} {printf \"%s\", adgod_esc($0)}' \"$1\"\n"
             + "}\n"
             + "adgod_storage_now() {\n"
             + "    IFS=' ' read -r adgod_up adgod_rest < /proc/uptime || return 1\n"
@@ -2495,7 +2524,6 @@ public final class Cleaner {
             + "done\n"
             + base64Probe() + "\n"
             + base64DecodeFunction() + "\n"
-            + "adgod_read_var() { adgod_rv=''; { if IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; then adgod_rv=$adgod_rl; while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do adgod_rv=\"$adgod_rv\n$adgod_rl\"; done; fi; } < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }\n"
             + "adgod_storage_enc() { if [ \"$ADGOD_B64W\" = 1 ]; then base64 -w 0 < \"$1\" > \"$2\" 2>/dev/null || return 1; else base64 < \"$1\" 2>/dev/null | tr -d '\\r\\n' > \"$2\" || return 1; fi; adgod_enc_v=''; IFS= read -r adgod_enc_v < \"$2\"; [ -n \"$adgod_enc_v\" ] || return 1; ADGOD_STORAGE_ENC=$adgod_enc_v; }\n"
             + "printf '范围：%s 的一级项目（含隐藏项，排除 .adgod-trash）；不跟随链接。\\n' \"$adgod_storage_root\"\n"
             + "echo '只报告占用，不判断是否可删除。单项最多10秒，扫描总预算210秒。'\n"
@@ -2534,8 +2562,17 @@ public final class Cleaner {
             + "            sz=''; read -r sz adgod_du_rest < \"$T/du\"\n"
             + "            case \"$sz\" in ''|*[!0-9]*) adgod_reason='无效大小：未取得有效字节数';;\n"
             + "            *)\n"
+            // 第 301 轮：条目标签/符号链接标注在主循环就地算好写入 sizes 第三列，
+            // 供排名 awk 一次输出，不再为每条重建路径解码/分类。
+            + "                adgod_tag='归属未知'\n"
+            + "                case \"$d\" in\n"
+            + "                    \"$adgod_storage_root\"/Android) adgod_tag='应用共享数据（按目录位置，未逐包核验）';;\n"
+            + "                    \"$adgod_storage_root\"/DCIM|\"$adgod_storage_root\"/Pictures|\"$adgod_storage_root\"/Movies|\"$adgod_storage_root\"/Music) adgod_tag='媒体（按标准目录位置）';;\n"
+            + "                    \"$adgod_storage_root\"/Download|\"$adgod_storage_root\"/Documents) adgod_tag='下载/文档（按标准目录位置）';;\n"
+            + "                esac\n"
+            + "                [ ! -L \"$d\" ] || adgod_tag='符号链接自身（未跟随目标）'\n"
             + "                if printf '%s' \"$d\" > \"$T/dpath\" && adgod_storage_enc \"$T/dpath\" \"$T/enc\"; then\n"
-            + "                    if printf '%s\\t%s\\n' \"$sz\" \"$ADGOD_STORAGE_ENC\" >&6; then\n"
+            + "                    if printf '%s\\t%s\\t%s\\n' \"$sz\" \"$ADGOD_STORAGE_ENC\" \"$adgod_tag\" >&6; then\n"
             + "                        adgod_done=$((adgod_done+1))\n"
             + "                        adgod_sum_bytes=$((adgod_sum_bytes+sz))\n"
             + "                    else adgod_reason='分析临时记录写入失败'; fi\n"
@@ -2554,25 +2591,18 @@ public final class Cleaner {
             + "exec 6>&- 7>&-\n"
             + "printf '== 已测量项目 TOP30（相对最大项条形，非全盘占比）==\\n'\n"
             + "sort -rn \"$T/sizes\" > \"$T/sorted\" && head -n 30 \"$T/sorted\" > \"$T/top\" || { echo '排名生成失败：扫描未完成'; exit 1; }\n"
-            + "adgod_max=0\n"
-            + "while IFS=\"$ADGOD_TAB\" read -r sz adgod_encoded; do\n"
+            // 第 301 轮：逐项解码仍走纯 Shell（无 fork），结果写 $T/p.<行号>（带 '.' 标记，
+            // 含换行路径可无损还原）；条形/转义/标签输出合并为最后一次 awk，
+            // 不再每条一个 awk 进程与 $T/shown、$T/fmt 临时文件。
+            + "adgod_i=0\n"
+            + "while IFS=\"$ADGOD_TAB\" read -r sz adgod_encoded adgod_tag; do\n"
+            + "    adgod_i=$((adgod_i+1))\n"
             + "    [ -n \"$sz\" ] || continue\n"
-            + "    adgod_b64_dec \"$adgod_encoded\" \"$T/b64\" 1 || { echo '排名路径解码失败：结果不完整'; adgod_failed=$((adgod_failed+1)); continue; }\n"
-            + "    adgod_read_var \"$T/b64\"; adgod_path=$ADGOD_READ_RESULT; adgod_path=${adgod_path%.}\n"
-            + "    [ \"$adgod_max\" != 0 ] || adgod_max=$sz\n"
-            + "    printf '%s\\n' \"$adgod_path\" > \"$T/shown\" || { echo '排名生成失败：结果不完整'; adgod_failed=$((adgod_failed+1)); continue; }\n"
-            + "    LC_ALL=C awk -v size=\"$sz\" -v max=\"$adgod_max\" 'BEGIN{k=(max>0?int(size/max*20):0); bar=\"\"; for(i=0;i<k;i++) bar=bar \"█\"; esc=\"\"} {if(NR>1) esc=esc \"\\\\n\"; for(i=1;i<=length($0);i++){c=substr($0,i,1); if(c==\"\\\\\") esc=esc \"\\\\\\\\\"; else if(c==\"\\t\") esc=esc \"\\\\t\"; else if(c==\"\\r\") esc=esc \"\\\\r\"; else if(c ~ /[[:cntrl:]]/) esc=esc \"?\"; else esc=esc c}} END{printf \"%.1f\\t%s\\t%s\", size/1048576, bar, esc}' \"$T/shown\" > \"$T/fmt\" || { echo '排名生成失败：结果不完整'; adgod_failed=$((adgod_failed+1)); continue; }\n"
-            + "    adgod_mb=''; adgod_bar=''; adgod_esc=''\n"
-            + "    IFS=\"$ADGOD_TAB\" read -r adgod_mb adgod_bar adgod_esc < \"$T/fmt\"\n"
-            + "    case \"$adgod_path\" in\n"
-            + "        \"$adgod_storage_root\"/Android) adgod_tag='应用共享数据（按目录位置，未逐包核验）';;\n"
-            + "        \"$adgod_storage_root\"/DCIM|\"$adgod_storage_root\"/Pictures|\"$adgod_storage_root\"/Movies|\"$adgod_storage_root\"/Music) adgod_tag='媒体（按标准目录位置）';;\n"
-            + "        \"$adgod_storage_root\"/Download|\"$adgod_storage_root\"/Documents) adgod_tag='下载/文档（按标准目录位置）';;\n"
-            + "        *) adgod_tag='归属未知';;\n"
-            + "    esac\n"
-            + "    [ ! -L \"$adgod_path\" ] || adgod_tag='符号链接自身（未跟随目标）'\n"
-            + "    printf '%s MB %s [%s] %s\\n' \"$adgod_mb\" \"$adgod_bar\" \"$adgod_tag\" \"$adgod_esc\"\n"
+            + "    adgod_b64_dec \"$adgod_encoded\" \"$T/p.$adgod_i\" 1 || { echo '排名路径解码失败：结果不完整'; adgod_failed=$((adgod_failed+1)); rm -f \"$T/p.$adgod_i\" 2>/dev/null; continue; }\n"
             + "done < \"$T/top\"\n"
+            + "if [ \"$adgod_i\" -gt 0 ]; then\n"
+            + "    if ! LC_ALL=C awk -v dir=\"$T\" '" + storageRankAwkScript() + "' \"$T/top\"; then echo '排名生成失败：结果不完整'; adgod_failed=$((adgod_failed+1)); fi\n"
+            + "fi\n"
             + "if [ \"$adgod_failed\" = 0 ] && [ \"$adgod_df_failed\" = 0 ]; then\n"
             + "    printf '扫描完成：一级项目 %s/%s；已测量总量 %s 字节。\\n' \"$adgod_done\" \"$adgod_total\" \"$adgod_sum_bytes\"\n"
             + "else\n"

@@ -2214,7 +2214,7 @@ class CoreLogicTest(unittest.TestCase):
         source = CLEANER.read_text()
         self.assertIn(r"if [ \"$3\" = 1 ]; then printf '%b.' \"$adgod_out\" > \"$adgod_bo\"", source)
         self.assertIn(r'adgod_b64_dec \"$1\" \"$adgod_dout\" 1', source)
-        self.assertIn(r'adgod_b64_dec \"$adgod_encoded\" \"$T/b64\" 1', source)
+        self.assertIn(r'adgod_b64_dec \"$adgod_encoded\" \"$T/p.$adgod_i\" 1', source)
         self.assertIn(r'adgod_b64_dec \"$1\" \"$adgod_sdout\" 1', source)
         self.assertNotIn(r"printf '.' >> \"$adgod_dout\"", source)
         self.assertNotIn(r"printf '.' >> \"$adgod_sdout\"", source)
@@ -3118,6 +3118,47 @@ class CoreLogicTest(unittest.TestCase):
             # worker 体经 q() 单引号转义后内嵌在 sh -c 参数里。
             self.assertIn(per_line.replace("'", "'\\''"), script)
             self.assertIn("adgod_b64_batch_close; rm -f \"$adgod_dup\" 2>/dev/null; ", script)
+
+    def test_round301_storage_rank_single_awk_and_shared_escape_fn(self):
+        # 第 301 轮：storage TOP30 的条形/转义/标签输出合并为一次 awk（原每条一个 awk 进程），
+        # 路径解码仍走无 fork 的 Shell 实现写入 $T/p.<行号>；失败列表与排名共用同一 awk 转义体。
+        src = CLEANER.read_text(encoding="utf-8")
+        self.assertEqual(src.count("storageAwkEscapeFn()"), 3, src.count("storageAwkEscapeFn()"))
+        script = self.java("script", "storage")
+        # 两份自包含 awk 程序（失败列表 + 排名）各带一份函数定义与一处调用。
+        self.assertEqual(script.count("adgod_esc("), 4, script.count("adgod_esc("))
+        self.assertIn("function adgod_esc(s,  i,c,e)", script)
+        # 失败列表仍用 adgod_storage_show + 共用转义体。
+        self.assertIn("NR>1{printf \"\\\\n\"} {printf \"%s\", adgod_esc($0)}", script)
+        # 排名只跑一次 awk，参数为 dir=$T，读 $T/top 与 $T/p.<FNR>，输出与旧格式一致。
+        self.assertEqual(script.count('LC_ALL=C awk -v dir="$T"'), 1, script)
+        self.assertNotIn("awk -v size=", script)
+        self.assertNotIn('> "$T/fmt"', script)
+        self.assertNotIn('> "$T/shown"', script)
+        self.assertNotIn("adgod_read_var", script)
+        self.assertIn('adgod_b64_dec "$adgod_encoded" "$T/p.$adgod_i" 1', script)
+        self.assertIn('if ! LC_ALL=C awk -v dir="$T"', script)
+        self.assertIn('printf "%.1f MB %s [%s] %s\\n", $1/1048576, bar, $3, adgod_esc(path)', script)
+        # 标签/符号链接标注在主循环算好写入 sizes 第三列。
+        self.assertIn('printf \'%s\\t%s\\t%s\\n\' "$sz" "$ADGOD_STORAGE_ENC" "$adgod_tag" >&6; then', script)
+        self.assertIn('[ ! -L "$d" ] || adgod_tag=\'符号链接自身（未跟随目标）\'', script)
+
+    def test_round301_storage_rank_output_matches_expected(self):
+        for name, size in (("Alpha", 10), ("Beta", 30), ("Gamma", 20)):
+            d = self.sd / name
+            d.mkdir()
+            (d / "f.bin").write_bytes(b"x" * size)
+        weird = self.sd / "A\nB\tC"
+        weird.mkdir()
+        (weird / "f.bin").write_bytes(b"y" * 25)
+        result = self.run_script(self.sandbox(self.java("script", "storage")))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ranked = [l for l in result.stdout.splitlines() if " MB " in l]
+        self.assertEqual(len(ranked), 4, result.stdout)
+        self.assertIn(str(self.sd / "Beta"), ranked[0])
+        self.assertTrue(any("A\\nB\\tC" in l for l in ranked), ranked)
+        self.assertIn("归属未知", ranked[0])
+        self.assertIn("STAT=0|0", result.stdout)
 
 
 if __name__ == "__main__":
