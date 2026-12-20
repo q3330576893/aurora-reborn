@@ -1896,7 +1896,7 @@ public final class Cleaner {
 
     private static List<String> readList(String text) {
         List<String> l = new ArrayList<String>();
-        if (text == null) return l;
+        if (text == null || text.length() == 0) return l;
         for (String raw : configLines(text)) {
             String s = trimSubstring(raw, 0, raw.length());
             if (s.length() == 0) continue;
@@ -1967,7 +1967,7 @@ public final class Cleaner {
 
     /** 已预计算小写白名单与带 "/" 前缀的版本，候选只需 lowercase 一次。 */
     private static boolean isWhitePrepared(String[] lower, String[] prefix, String path) {
-        if (lower == null || lower.length == 0 || path == null) return false;
+        if (lower == null || lower.length == 0 || path == null || path.length() == 0) return false;
         String p = path.toLowerCase(java.util.Locale.US);
         int plen = p.length();
         if (plen == 0) return false;

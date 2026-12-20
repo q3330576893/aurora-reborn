@@ -316,7 +316,7 @@ public final class RootShell {
 
     /** 单引号转义，供拼 shell 片段的调用方使用。 */
     public static String quote(String s) {
-        if (s == null) return "''";
+        if (s == null || s.length() == 0) return "''";
         int idx = s.indexOf('\'');
         if (idx < 0) return "'" + s + "'";
         StringBuilder sb = new StringBuilder(s.length() + 8);
