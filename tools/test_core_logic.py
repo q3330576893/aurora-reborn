@@ -3018,5 +3018,25 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn('    adgod_root_for_path "$adgod_orig"\n}; adgod_st=$1;', tl)
 
 
+    def test_round295_hash_shards_split_cand_once_and_read_own_shard(self):
+        # 第 295 轮：dupscan 的 4 个 hash worker 不再各读整份 cand 并逐行 i%4 过滤，
+        # 改为一次 awk 切成 cand.0..3 分片后各读自己的分片；分片归属与原 i%4 一致。
+        report = self.java("script", "dupscan")
+        scan = self.java("scanlist", "dupscan")
+        group = 'awk -v d="$T" -F\'\\t\' \'BEGIN{for(k=0;k<4;k++) printf "" > (d "/cand." k)}'
+        for script in (report, scan):
+            self.assertIn(group, script)
+            self.assertEqual(script.count(group), 1, script)
+            self.assertIn('print b > (d "/cand." (cn%4))', script)
+            self.assertIn('print > (d "/cand." (cn%4))', script)
+            self.assertIn("done < \"$T/cand.$k\"; exec 6>&-; exit 0 )", script)
+            self.assertIn('exec 6>> "$T/hashed.$k" || exit 1;', script)
+            self.assertNotIn('i=$((i+1)); [ $((i%4)) -eq "$k" ] || continue;', script)
+            self.assertNotIn('done < "$T/cand";', script)
+            self.assertNotIn('{print > (d "/cand." (NR%4))}', script)
+        # 空候选时不启动 4 个 hash worker，直接产出空 hashed/hsorted。
+        self.assertIn('if [ ! -s "$T/cand" ]; then : > "$T/hashed"', report)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

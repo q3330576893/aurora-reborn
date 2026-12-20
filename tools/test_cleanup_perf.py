@@ -3461,7 +3461,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         scan = self.export("scanlist", "dupscan")
         for script in (report, scan):
             self.assertIn('exec 6>> "$T/hashed.$k" || exit 1;', script)
-            self.assertIn("done < \"$T/cand\"; exec 6>&-; exit 0 )", script)
+            self.assertIn("done < \"$T/cand.$k\"; exec 6>&-; exit 0 )", script)
             self.assertIn(">&6 || exit 1;", script)
             self.assertEqual(script.count('>> "$T/hashed.$k"'), 1, script)
         expected = self.make_duplicate_tree(include_newline=False)

@@ -476,19 +476,31 @@ public final class Cleaner {
     }
 
     /**
+     * 第 295 轮：重复候选分组 awk —— 一次遍历同时写出 $T/cand 与 4 个分片文件 $T/cand.$k，
+     * 后续 4 个 hash worker 只读自己的分片，不再各自通读整份 cand 并逐行 i%4 过滤。
+     * 分片归属与旧 i%4（i 从 1 起）一致：候选序号 1/2/3/4 → cand.1/2/3/0。
+     */
+    private static String dupCandidateAwk() {
+        return "BEGIN{for(k=0;k<4;k++) printf \"\" > (d \"/cand.\" k)} "
+            + "{if($1==p){if(!s){print b; cn++; print b > (d \"/cand.\" (cn%4)); s=1} "
+            + "print; cn++; print > (d \"/cand.\" (cn%4))} else {p=$1;b=$0;s=0}}";
+    }
+
+    /**
      * 同大小候选的至多 4 路并行 SHA-256。
-     * 4 个后台 worker 各自读一遍候选表，只处理行号 % 4 == 分片号的行；wait 逐个回收
-     * 并检查退出码；合并后统一排序，输出与串行版一致。最多 4 个哈希同时运行，
+     * 4 个后台 worker 各读自己的分片（candFile + ".$k"，由 dupCandidateAwk 一次切好）；
+     * wait 逐个回收并检查退出码；合并后统一排序，输出与串行版一致。最多 4 个哈希同时运行，
      * 进程数不随候选数增长；候选表为空时直接生成空结果，不启动 worker。
      */
     private static String hashShards(String candFile, String readVars, String workerBody, String onFail) {
         return tabVar()
             + "if [ ! -s \"" + candFile + "\" ]; then : > \"$T/hashed\" || { " + onFail + "; }; : > \"$T/hsorted\" || { " + onFail + "; }; "
-            + "else for k in 0 1 2 3; do : > \"$T/hashed.$k\" || { " + onFail + "; }; done; adgod_pids=''; "
+            + "else for k in 0 1 2 3; do : > \"$T/hashed.$k\" || { " + onFail + "; }; done; "
+            + "adgod_pids=''; "
             + "trap 'kill $adgod_pids 2>/dev/null; wait; " + onFail + ";' HUP INT TERM; "
-            + "for k in 0 1 2 3; do ( trap 'exit 1' HUP INT TERM; exec 6>> \"$T/hashed.$k\" || exit 1; ADGOD_SEL_WORK=$k; export ADGOD_SEL_WORK; i=0; while IFS=\"$ADGOD_TAB\" read -r " + readVars
-            + "; do i=$((i+1)); [ $((i%4)) -eq \"$k\" ] || continue; " + workerBody
-            + "done < \"" + candFile + "\"; exec 6>&-; exit 0 ) & adgod_pids=\"$adgod_pids $!\"; done; "
+            + "for k in 0 1 2 3; do ( trap 'exit 1' HUP INT TERM; exec 6>> \"$T/hashed.$k\" || exit 1; ADGOD_SEL_WORK=$k; export ADGOD_SEL_WORK; while IFS=\"$ADGOD_TAB\" read -r " + readVars
+            + "; do " + workerBody
+            + "done < \"" + candFile + ".$k\"; exec 6>&-; exit 0 ) & adgod_pids=\"$adgod_pids $!\"; done; "
             + "adgod_hash_failed=0; for adgod_pid in $adgod_pids; do wait \"$adgod_pid\" || adgod_hash_failed=1; done; "
             + "trap 'exit 1' HUP INT TERM; [ \"$adgod_hash_failed\" = 0 ] || { " + onFail + "; }; "
             + ": > \"$T/hashed\" || { " + onFail + "; }; for k in 0 1 2 3; do cat \"$T/hashed.$k\" >> \"$T/hashed\" 2>/dev/null || { " + onFail + "; }; done; "
@@ -2339,7 +2351,7 @@ public final class Cleaner {
             + collectSizes(findArgs, "$T/sized")
             + "if [ \"${adgod_expired:-0}\" = 1 ]; then echo '已达单次时间预算，已返回部分结果，剩余项目下次继续'; fi; "
             + "sort -n \"$T/sized\" > \"$T/sized.n\" || { " + onFail + "; }; "
-            + "awk -F'\\t' '{if($1==p){if(!s){print b;s=1}print} else {p=$1;b=$0;s=0}}' \"$T/sized.n\" > \"$T/cand\" || { " + onFail + "; }; "
+            + "awk -v d=\"$T\" -F'\\t' '" + dupCandidateAwk() + "' \"$T/sized.n\" > \"$T/cand\" || { " + onFail + "; }; "
             + hashShards("$T/cand", "sz f",
                 "[ -f \"$f\" ] || continue; "
                 + "h=$(sha256sum < \"$f\" 2>/dev/null) || { [ -f \"$f\" ] && [ -r \"$f\" ] && exit 1; continue; }; "
@@ -3070,7 +3082,7 @@ public final class Cleaner {
                         + "printf '%s\\t%s\\n' \"$sz\" \"$e\" || exit 1; ")
                     + "} > \"$T/sized.raw\" || exit 1; "
                     + "sort -n \"$T/sized.raw\" > \"$T/sized\" || exit 1; "
-                    + "awk -F'\\t' '{if($1==p){if(!s){print b;s=1}print} else {p=$1;b=$0;s=0}}' \"$T/sized\" > \"$T/cand\" || exit 1; "
+                    + "awk -v d=\"$T\" -F'\\t' '" + dupCandidateAwk() + "' \"$T/sized\" > \"$T/cand\" || exit 1; "
                     + hashShards("$T/cand", "sz e",
                         "adgod_decode_item \"$e\" || exit 1; f=$ADGOD_DECODED; [ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
                         + "h=$(sha256sum < \"$f\" 2>/dev/null) || { [ -f \"$f\" ] && [ -r \"$f\" ] && exit 1; continue; }; "

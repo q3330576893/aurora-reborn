@@ -7739,3 +7739,29 @@
 ### 后续
 
 - 第 295 轮候选：轮换回 Cleaner/后台/启动主题——`AdgodScheduler.onAlarm` 仍创建新 Calendar 与重复扫描 config（可复用 `configValues` 与 `Calendar.getInstance()` 局部复用）；`MainActivity` 的 `openLogPaths`/`LogAnnotationCache` 可避免整段重建；或为 `storageScan` TOP30 的单次 awk 输出做安全批量化（保留路径编码/转义）。
+
+## 第 295 轮（2026-12-20）— 主题 A：dupscan 候选分片由一次 awk 切好，4 个 hash worker 各读自己的分片
+
+### 调研
+
+- 前一轮遗留的半成品（工作区未提交）：`dupscan`（报告版 `dupScan` 与勾选复验版 `scanListScript("dupscan")`）的 4 路 SHA-256 worker 原本各自 `while read` 整份 `$T/cand`，再靠 `i=$((i+1)); [ $((i%4)) -eq $k ]] || continue` 丢掉 3/4 的行，等于候选表被完整读 4 遍 + 每行 4 次算术判定 + 分支。
+- 成熟 OSS 的分区并行（GNU `parallel --pipepart`、`sort`/`split` 预分片 + 每 worker 独占一份输入、MapReduce 的静态分区）都是先做一次分区写盘，worker 只流式读自己那一片，避免重复读取与行过滤；分片归属按序号轮转，保证输出可预测合并。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `dupCandidateAwk()`：一次遍历 `sized`，同时写 stdout（`$T/cand`，与原分组口径完全一致）与 4 个分片文件 `$T/cand.0..3`（BEGIN 先截断）；分片归属与原 `i%4`（i 从 1 起）逐行一致：候选序号 1/2/3/4 → `cand.1/cand.2/cand.3/cand.0`。
+  - `dupScan` 与 `scanListScript("dupscan")` 的 awk 改为 `awk -v d="$T" -F'\t' '<dupCandidateAwk>' ... > "$T/cand"`。
+  - `hashShards(candFile, ...)`：worker 不再 `i%4` 过滤，直接 `done < "candFile.$k"`；同时整理了该方法与前一轮遗留 docstring（去掉重复/过时说明，合为一份准确注释）。
+  - 分片文件位于 `$T`，随 `rm -rf "$T"` / `adgod_cleanup_work` 一起清理，无新增残留。
+- 测试：
+  - `tools/test_core_logic.py` 新增 `test_round295_hash_shards_split_cand_once_and_read_own_shard`：源码断言分组 awk 只出现 1 处、两个 dupscan 入口都用它、worker 读 `$T/cand.$k`、旧的 `i%4` 过滤与整份 `done < "$T/cand"` 已移除、空候选仍不启动 worker。
+  - `tools/test_cleanup_perf.py` 适配第 295 轮分片读取断言（`done < "$T/cand.$k"; exec 6>&-; exit 0 )`）。
+- 体积：dupscan 报告/勾选脚本 awk 参数各 +8B，worker 每路少一次 `$((...))` 判定；候选表由 4 次全量读降为 1 次（每行只读 1 遍，另 3 份为 awk 写出的分片）。
+- 基准（`bench_cleanup.py --files 60 --repeat 2 --baseline-ref HEAD`）：dupscan 输出 hash 与基线一致（`9ca33134…`，scanlist `e75fc5b5…`）；本机 dupscan 报告版 best 194.5→203.9ms、median 242.3→206.1ms（小样本噪声内，主要收益在真机大候选表的 4 遍读取降为 1 遍）。
+- 验证：串行全部 `tools/test_*.py` 通过：cleanup_perf 200、core_logic 63（含本轮新增）、code_quality 8、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer 通过，`test_glass_render.py` ALL PASS，`bench_cleanup.py` 正常输出，`git diff --check` 通过。
+- 未构建/未真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 296 轮候选：`dupScan` 的最终分组 awk 与 `scanListScript("dupscan")` 的条目输出可共用同一 `hsorted` 列布局（前者 `h\tsz\tf`、后者 `h\tsz\te` 已同构，可抽取共享 "分组预扫描" 帮助方法对照）；或 `trashConsumeCore` 慢速回退循环与快路径仍未复用的 v2 行选择判定；或轮换主题 D/E/F/G（启动、后台、代码质量）。
