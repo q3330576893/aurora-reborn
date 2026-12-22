@@ -1710,9 +1710,13 @@ public final class Cleaner {
         return "echo \"== ${ADGOD_TAG}" + label + " ==\"; n=0; b=0; ";
     }
 
+    /** 第 367 轮：只需要临时目录与 $T/stop 的任务共用的最小初始化（不预建未使用 L/R 空文件）。 */
+    private static String tmpDirInit() {
+        return "T=/data/local/tmp/.adgod.$$; mkdir -p \"$T\" 2>/dev/null || T=/tmp/.adgod.$$; ";
+    }
+
     private static String tmpInit() {
-        return "T=/data/local/tmp/.adgod.$$; mkdir -p \"$T\" 2>/dev/null || T=/tmp/.adgod.$$; "
-             + "L=\"$T/lst\"; R=\"$T/res\"; L2=\"$T/lst2\"; : > \"$L\"; : > \"$R\"; ";
+        return tmpDirInit() + "L=\"$T/lst\"; R=\"$T/res\"; L2=\"$T/lst2\"; : > \"$L\"; : > \"$R\"; ";
     }
 
     private static String tailFiles() {
@@ -2557,7 +2561,7 @@ public final class Cleaner {
         int minMb = valInt(cfg(c, "scan.md", cfgCache), "重复最小MB", 1);
         String findArgs = "'" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*'";
         String onFail = "rm -rf \"$T\"; exit 1";
-        return head("重复文件扫描（SHA256，只报告）") + tmpInit() + deadlineInit(200)
+        return head("重复文件扫描（SHA256，只报告）") + tmpDirInit() + deadlineInit(200)
             + collectSizes(findArgs, "$T/sized")
             + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
             + dupCandidateGroupSh("$T/sized", "{ " + onFail + "; }")
@@ -2586,7 +2590,7 @@ public final class Cleaner {
             + "else if(p ~ /\\.(zip|rar|7z|tar|gz)$/) tag=\"压缩包\"; "
             + "printf \"%s%.1fMB [%s] %s\\n\", (mb>100?\"★\":\" \"), mb, tag, p; k++; b+=sz } "
             + "printf \"STAT=%d|%d\\n\", k, b }'";
-        return head("大文件分析 TOP100（只报告）") + tmpInit() + deadlineInit(200)
+        return head("大文件分析 TOP100（只报告）") + tmpDirInit() + deadlineInit(200)
             + collectSizesAnalyze(findArgs, awkCmd);
     }
 
@@ -2906,7 +2910,7 @@ public final class Cleaner {
         // 第 306 轮：数量/字节在 awk 内一次累计，不再为每个文件再写一行到 $R 并在 Shell 里循环求和。
         // 第 355 轮：扫描输出直接管道入该 awk，去掉 $T/sized/$T/psz 中转。
         String awkCmd = "awk -F'\\t' 'BEGIN{n=0; b=0} {printf \"%s 字节  %s\\n\", $1, $2; n++; b+=$1} END{printf \"旧文件 %s 个，共 %s 字节（只报告，点「处理」可勾选删除）\\nSTAT=%s|%s\\n\", n, b, n, b}'";
-        return head("旧文件报告（只报告）") + tmpInit() + deadlineInit(200)
+        return head("旧文件报告（只报告）") + tmpDirInit() + deadlineInit(200)
             + collectSizesAnalyze(mergedArgs, awkCmd);
     }
 
@@ -2922,7 +2926,7 @@ public final class Cleaner {
                 + "echo \"可优化数据库 $c 个（预估）\"; echo \"STAT=$c|0\"; fi";
         }
         return head("数据库瘦身")
-            + "T=/data/local/tmp/.adgod.$$; mkdir -p \"$T\" 2>/dev/null || T=/tmp/.adgod.$$; " + deadlineInit(200)
+            + tmpDirInit() + deadlineInit(200)
             + "if ! command -v sqlite3 >/dev/null 2>&1; then echo 'sqlite3 不存在，跳过数据库瘦身'; echo 'STAT=0|0'; rm -rf \"$T\"; else "
             + "n=0; b=0; for db in /data/data/*/databases/*.db; do [ -f \"$db\" ] || continue; "
             + "case \"$db\" in *com.adgod.app*) continue;; esac; "
@@ -2991,8 +2995,7 @@ public final class Cleaner {
         // 第 366 轮：emptyDir 只用 $L2（find 输出）与 $T/stop、$T/e.next，不用 $L/$R；
         // 改用最小临时初始化，不再预建两个未使用空文件。
         return head("空文件夹深度清理")
-            + "T=/data/local/tmp/.adgod.$$; mkdir -p \"$T\" 2>/dev/null || T=/tmp/.adgod.$$; L2=\"$T/lst2\"; "
-            + deadlineInit(180) + "d2=0; "
+            + tmpDirInit() + "L2=\"$T/lst2\"; " + deadlineInit(180) + "d2=0; "
             + "ADGOD_EMPTY_ROOT=" + q(SD) + "; export ADGOD_EMPTY_ROOT; "
             + "adgod_timeout 60 find '" + SD + "' -depth -mindepth 2 -type d -empty "
             + "! -path '*/.adgod-trash*' ! -path " + q(SD + "/Android") + " ! -path " + q(SD + "/Android/*") + " "
@@ -3074,8 +3077,7 @@ public final class Cleaner {
         // 每个 find -exec 批次少一次文件创建/读取/写入，跨批次仍保持前 50 条显示上限。
         // 第 353 轮：不用 tmpInit 预建未使用的 L/R；$T/state 也改为首次命中时由 worker 懒创建。
         return head("失效链接扫描")
-            + "T=/data/local/tmp/.adgod.$$; mkdir -p \"$T\" 2>/dev/null || T=/tmp/.adgod.$$; "
-            + deadlineInit(70)
+            + tmpDirInit() + deadlineInit(70)
             + "adgod_timeout 60 find '" + SD + "' -type l -exec sh -c " + q("ADGOD_LF='\n'; ADGOD_CR='\r'; "
                 + "state=$1; shift; total=0; shown=0; "
                 + "if [ -r \"$state\" ]; then read -r total shown < \"$state\" || { total=0; shown=0; }; fi; "

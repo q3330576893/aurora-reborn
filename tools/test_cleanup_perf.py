@@ -9048,6 +9048,25 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(r2.returncode, 0, r2.stderr)
         self.assertIn("STAT=0|0", r2.stdout)
 
+    def test_round367_reports_skip_unused_l_r_temp_files_via_tmpdir_helper(self):
+        # 第 367 轮：dupscan/bigfiles/oldfile 只用 $T 下的中间文件或直通流，不读写 L/R；
+        # 统一走最小 tmpDirInit，不再为三个报告任务各预建两个未使用空文件。
+        for task in ("dupscan", "bigfiles", "oldfile"):
+            script = self.export("script", task)
+            self.assertIn('T=/data/local/tmp/.adgod.$$; mkdir -p "$T" 2>/dev/null || T=/tmp/.adgod.$$; ', script)
+            self.assertNotIn('L="$T/lst"', script)
+            self.assertNotIn('R="$T/res"', script)
+            self.assertNotIn(': > "$L"', script)
+            self.assertNotIn(': > "$R"', script)
+        big = self.sd / "big367.bin"
+        big.write_bytes(b"B" * (2 * 1024 * 1024))
+        self.write_cfg("scan.md",
+                       "重复最小MB=1\n大文件阈值MB=1\n旧文件天数=90\n截图天数=180\n")
+        r = self.run_script(self.export("script", "bigfiles"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("big367.bin", r.stdout)
+        self.assertIn("STAT=1|2097152", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

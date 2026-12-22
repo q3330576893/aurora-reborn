@@ -11744,3 +11744,27 @@
 ### 后续
 
 - 第 367 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `thumbclean` 无静态目录时跳过 find；或轮换主题 B/D/F/G。
+
+## 第 367 轮（2026-12-20）— 主题 A：dupscan/bigfiles/oldfile 改用最小临时初始化，去掉未使用 L/R
+
+### 调研
+
+- `dupScan`、`bigFiles`、`oldFile` 都调用 `tmpInit()`，预建 `$L/$R` 两个空文件；实际三者的扫描输出要么直接流式进 awk（bigfiles/oldfile），要么写自己的 `$T/sized`/`$T/cand.*`/`$T/hashed.*`（dupscan），从未读写 L/R。
+- 抽取 `tmpDirInit()` 最小初始化（T 目录 + `/tmp` 回退，同 brokenlink/dbVacuum/emptyDir 口径）；三者改用它，仍保留 deadlineInit 与收尾 `rm -rf "$T"`。同时把 dbVacuum/emptyDir/brokenlink 已有的同款字面量收敛到 helper（生成脚本逐字节不变）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `tmpDirInit()`；`tmpInit()` 改为调用它再拼 `L/R/L2` 与 `: > L/R`。
+  - `dupScan`、`bigFiles`、`oldFile` 改用 `tmpDirInit()`；`dbVacuum(false)`、`emptyDirScript`、`brokenLinkScan` 复用同一 helper。
+- `tools/test_cleanup_perf.py`：新增 `test_round367_reports_skip_unused_l_r_temp_files_via_tmpdir_helper`：静态断言三报告脚本无 L/R 赋值/空文件创建且含最小 T 初始化；动态 bigfiles 2MB 文件输出与 STAT 正确。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 265、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 368 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `thumbclean` 无静态目录时跳过 find；或轮换主题 B/D/F/G。
