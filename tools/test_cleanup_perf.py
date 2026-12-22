@@ -7857,6 +7857,34 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=0|0", result.stdout)
         self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
 
+    def test_round497_pm_list_pipes_directly_into_pkg_lines(self):
+        # 第 497 轮：app/dex2 把 `pm list packages -3` 输出直接管道给 adgod_pkg_lines，
+        # 不再落 pkgs.raw / pmraw 中间文件；包名前缀与行尾 CR 清理行为不变。
+        for task in ("app", "dex2"):
+            script = self.export("script", task)
+            self.assertIn("adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines >", script)
+            self.assertNotIn("pkgs.raw", script)
+            self.assertNotIn("pmraw", script)
+            self.assertIn("adgod_pkg_lines() { while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do", script)
+        self.write_cfg("dex2oat.md",
+                       "编译模式=speed-profile\n编译应用=com.test.*\n强制重新编译=1\n加速编译=0\n")
+        bindir, log = self.wrappers("date")
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'package:com.test.app\\r\\npackage:com.skip.app\\r\\npackage:com.adgod.app\\r\\n'\n")
+        pm.chmod(0o755)
+        cmd = bindir / "cmd"
+        cmd.write_text("#!/bin/sh\nprintf 'cmd %s\\n' \"$*\" >> '" + str(log) + "'\nexit 0\n")
+        cmd.chmod(0o755)
+        result = self.run_script(self.export("script", "dex2"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+        calls = log.read_text().splitlines()
+        cmds = [l for l in calls if l.startswith("cmd ")]
+        self.assertEqual(len(cmds), 1, cmds)
+        self.assertIn("com.test.app", cmds[0])
+        self.assertNotIn("com.skip.app", cmds[0])
+        self.assertNotIn("com.adgod.app", cmds[0])
+
     def test_round496_selection_b64_nowrap_direct_without_in_out_temp(self):
         # 第 496 轮：勾选扫描单路径 Base64 编码在支持 -w 0 时直接命令替换取值，
         # 不再写/读 .b64.$sw.in/.out；特殊字符路径仍正确编码，老 base64 回退保持临时文件。

@@ -11109,3 +11109,20 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 243（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出与工具计数一致（单次观测，耗时有波动，不据此宣称提速）；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 497 轮（2026-12-22）— 主题 A：`pm list packages` 直接管道解析、去掉包名原始输出临时文件
+
+### 调研
+
+- `appCacheScript` 与 `dex2Script`（执行/预估两分支）先把 `pm list packages -3` 输出写到 `$T/pkgs.raw` 或 `$T/pmraw`，再让 `adgod_pkg_lines` 读文件解析到 `$T/pkgs`；每次任务多一次临时文件写盘与读取。
+- `adgod_pkg_lines` 只被这两个任务使用，解析只依赖逐行读入；把 `pm list packages` 直接管道给函数即可得到同样的去 `package:` 前缀与去 CR 结果。
+
+### 改动
+
+- `Cleaner.java` `packageLinesSh`：`adgod_pkg_lines` 改为从 stdin 读取；`appCacheScript`、`dex2Script` 两处调用改为 `adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines > ...`，去掉 `pkgs.raw`/`pmraw`。
+- `tools/test_cleanup_perf.py`：新增 round497 回归（静态断言无 `pkgs.raw`/`pmraw`、直管解析；dex2 实际过滤与自排除行为不变）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 244（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
