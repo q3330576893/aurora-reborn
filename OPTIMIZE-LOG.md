@@ -10968,3 +10968,29 @@
 ### 后续
 
 - 第 335 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `trashListScript` 快路径临时文件/外进程评估；或 `brokenlink` 批处理/显示评估；或轮换主题 B/D/F/G。
+
+## 第 335 轮（2026-12-20）— 主题 A：trashlist 有项计数并入 .tl.m 生成，去掉一次 wc -l 全量读
+
+### 调研
+
+- `trashListScript` 快路径先由 awk 读 `.tl.st` + `.tl.all` 生成 `.tl.m`（仅存在的项），随后通用段又 `adgod_line_count "$adgod_tl.m"`（`wc -l < 文件`）统计一次项数再与 du 行数对齐；慢速回退路径同样逐条写 `.tl.m` 后再 `wc -l` 读一遍。对 1000 项列表这是额外一次外进程 + 一次全量文件读。
+- 快路径生成 `.tl.m` 的同一次 awk 顺手统计输出行数并写入 `$T/.tl.n`；慢速回退循环在写入 `.tl.m` 时累计 `adgod_tl_n`，循环结束写同一计数文件。通用段优先 `IFS= read -r` 读 `.tl.n`，仅在文件缺失/非数字时回退 `adgod_line_count`，兼容异常环境；`.tl.n` 纳入 `cleanupWorkFn` 清理清单。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashListScript`：awk 增加 `-v nf="$adgod_tl.n"`、输出行 `c++` 并于 END 写 `print c+0 > nf`；回退循环累计并写 `.tl.n`；通用计数改读 `.tl.n` 并保留非数字回退 `adgod_line_count`。
+  - `cleanupWorkFn` 的 list 清单加入 `.work.$$.tl.n`。
+- `tools/test_cleanup_perf.py`：
+  - 更新第 241 轮静态断言（`.tl.n`、`-v nf`、`print c+0 > nf`、`IFS= read`）与动态 wc 次数 2→1。
+  - 新增 `test_round335_trashlist_counts_existing_items_without_wc_on_m`：70 条 V2 索引，分别测快路径与混入 legacy 行的慢速回退路径，均 70 项大小/顺序一致、`wc -l` 仅 1 次、无 `.work.*` 残留。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 233、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 336 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `trashListScript` 快路径临时文件/外进程评估；或 `brokenlink` 批处理/显示评估；或轮换主题 B/D/F/G。

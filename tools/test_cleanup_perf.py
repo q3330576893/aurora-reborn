@@ -3949,7 +3949,9 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn(old, trash_script)
         trash_list = self.export("trashlist")
         self.assertIn(helper, trash_list)
-        self.assertIn('adgod_line_count "$adgod_tl.m"; adgod_tn=$ADGOD_LINE_COUNT;', trash_list)
+        self.assertIn('-v nf="$adgod_tl.n"', trash_list)
+        self.assertIn('print c+0 > nf', trash_list)
+        self.assertIn('IFS= read -r adgod_tl_n < "$adgod_tl.n"', trash_list)
         self.assertIn('adgod_line_count "$adgod_tl.s"; adgod_tsn=$ADGOD_LINE_COUNT;', trash_list)
         for old in ('adgod_tn=$((adgod_tn+1))', 'adgod_tsn=$((adgod_tsn+1))'):
             self.assertNotIn(old, trash_list)
@@ -3976,7 +3978,8 @@ class CleanupPerfTest(CleanerSandboxTest):
                    for l in items]
         self.assertEqual(decoded, expected)
         wc_l = [l for l in log.read_text().splitlines() if l.startswith("wc -l")]
-        self.assertEqual(len(wc_l), 2, wc_l)
+        # 第 335 轮：.tl.m 行数由 awk/回退循环写入 .tl.n，wc -l 只剩 .tl.s 一次（2→1）。
+        self.assertEqual(len(wc_l), 1, wc_l)
 
         # 非回收站勾选删除：stat 行数用 wc -l，字节统计与删除结果不变
         self.write_cfg("config.md", "回收站=0\n")
@@ -7970,6 +7973,38 @@ class CleanupPerfTest(CleanerSandboxTest):
         items = self.parse_scan_items(s.stdout)
         self.assertEqual(len(items), 5, items)
         self.assertEqual([l for l in log.read_text().splitlines() if l.startswith("sort ")], [])
+
+
+    def test_round335_trashlist_counts_existing_items_without_wc_on_m(self):
+        # 第 335 轮：回收站列表把“存在项数”与 .tl.m 生成合并计数并落 .tl.n，
+        # 不再对 .tl.m 额外执行一次 wc -l 全量读；快路径与回退路径都只剩 .tl.s 的 1 次 wc。
+        import base64
+        from test_common import record
+        script = self.export("trashlist")
+        self.assertIn('.work.$$.tl.n', script)
+        self.assertIn('print c+0 > nf', script)
+        for label, extra in (("fast", ""), ("fallback", "legacy-335-row\n")):
+            import shutil
+            trash_dir = self.sd / ".adgod-trash"
+            if trash_dir.exists():
+                shutil.rmtree(trash_dir)
+            if self.index_dir.exists():
+                shutil.rmtree(self.index_dir)
+            expected = self._trash_list_fixture(70)
+            idx = self.index_dir / "index.tsv"
+            if extra:
+                idx.write_text(idx.read_text(encoding="utf-8") + extra, encoding="utf-8")
+            bindir, log = self.wrappers("wc")
+            log.write_text("")
+            result = self.run_script(script, bindir)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+            decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                       for l in items]
+            self.assertEqual(decoded, expected, label)
+            wc_l = [l for l in log.read_text().splitlines() if l.startswith("wc -l")]
+            self.assertEqual(len(wc_l), 1, (label, wc_l))
+            self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [], label)
 
 
 if __name__ == "__main__":

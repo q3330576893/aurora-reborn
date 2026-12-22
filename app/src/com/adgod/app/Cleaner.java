@@ -960,7 +960,8 @@ public final class Cleaner {
         if (list) {
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.bin\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.tl.all\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" ");
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.tl.all\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.n\" ");
         }
         return "adgod_cleanup_work() { rm -f " + names + "2>/dev/null; "
              + "[ -n \"${ADGOD_TRASH_WORKER:-}\" ] || { rm -f \"$ADGOD_TRASH_LIB\" 2>/dev/null; "
@@ -3845,24 +3846,27 @@ public final class Cleaner {
             + "case \"$adgod_c\" in ''|*[!0-9]*) adgod_fast_ok=0; break;; esac; adgod_fast_sum=$((adgod_fast_sum+adgod_c)); "
             + "done < \"$adgod_tl.cnt\"; [ \"$adgod_fast_sum\" = \"$((adgod_fast_n*2))\" ] || adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then "
-            + "awk -v nrec=\"$adgod_fast_n\" 'FILENAME==ARGV[1]{if($0!=\"0\" && $0!=\"1\") bad=1; s[++ns]=$0; next}{if(++na<=ns && s[na]==\"1\") print} END{if(bad||ns!=nrec||na!=nrec) exit 1}' \"$adgod_tl.st\" \"$adgod_tl.all\" > \"$adgod_tl.m\" || adgod_fast_ok=0; "
+            // 第 335 轮：建 .tl.m 的同一次 awk 把有效行数写入 .tl.n，替代事后 wc -l 全量再读；回退路径直接写同一计数文件。
+            + "awk -v nrec=\"$adgod_fast_n\" -v nf=\"$adgod_tl.n\" 'FILENAME==ARGV[1]{if($0!=\"0\" && $0!=\"1\") bad=1; s[++ns]=$0; next}{if(++na<=ns && s[na]==\"1\"){print; c++}} END{if(bad||ns!=nrec||na!=nrec) exit 1; print c+0 > nf}' \"$adgod_tl.st\" \"$adgod_tl.all\" > \"$adgod_tl.m\" || adgod_fast_ok=0; "
             + "fi; "
             + "else adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then :; else "
             + ": > \"$adgod_tl.d\" || { adgod_unlock_index; exit 1; }; "
             + ": > \"$adgod_tl.m\" || { adgod_unlock_index; exit 1; }; "
             + "exec 3>> \"$adgod_tl.d\" && exec 4>> \"$adgod_tl.m\" || { adgod_unlock_index; exit 1; }; "
-            + "while IFS= read -r adgod_raw || [ -n \"$adgod_raw\" ]; do "
+            + "adgod_tl_n=0; while IFS= read -r adgod_raw || [ -n \"$adgod_raw\" ]; do "
             + "adgod_parse_index_line \"$adgod_raw\" || continue; dest=$ADGOD_PARSED_DEST; orig=$ADGOD_PARSED_ORIG; "
             + "adgod_path_present \"$dest\" || continue; "
             + "adgod_d64=$ADGOD_PARSED_DEST_B64; if [ -z \"$adgod_d64\" ]; then if adgod_b64_fill \"$dest\"; then adgod_d64=$ADGOD_B64_RESULT; fi; fi; "
             + "adgod_o64=$ADGOD_PARSED_ORIG_B64; if [ -z \"$adgod_o64\" ]; then if adgod_b64_fill \"$orig\"; then adgod_o64=$ADGOD_B64_RESULT; fi; fi; "
             + "printf '%s\\000' \"$dest\" >&3 || { adgod_unlock_index; exit 1; }; "
             + "printf '%s\\t%s\\n' \"$adgod_d64\" \"$adgod_o64\" >&4 || { adgod_unlock_index; exit 1; }; "
-            + "done < \"$ADGOD_INDEX_FILE\"; exec 3>&- 4>&-; "
+            + "adgod_tl_n=$((adgod_tl_n+1)); "
+            + "done < \"$ADGOD_INDEX_FILE\"; exec 3>&- 4>&-; printf '%s\\n' \"$adgod_tl_n\" > \"$adgod_tl.n\" 2>/dev/null || :; "
             + "fi; "
             + "if [ -s \"$adgod_tl.m\" ]; then "
-            +   "adgod_line_count \"$adgod_tl.m\"; adgod_tn=$ADGOD_LINE_COUNT; "
+            +   "adgod_tl_n=''; IFS= read -r adgod_tl_n < \"$adgod_tl.n\" 2>/dev/null || adgod_tl_n=''; "
+            +   "case \"$adgod_tl_n\" in ''|*[!0-9]*) adgod_line_count \"$adgod_tl.m\"; adgod_tn=$ADGOD_LINE_COUNT;; *) adgod_tn=$adgod_tl_n;; esac; "
             +   "xargs -0 -n 256 du -sb < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; "
             +   "adgod_line_count \"$adgod_tl.s\"; adgod_tsn=$ADGOD_LINE_COUNT; "
             +   "if [ \"$adgod_tsn\" != \"$adgod_tn\" ]; then xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; fi; "
