@@ -590,7 +590,7 @@ public final class Cleaner {
      */
     private static String hashShards(String candFile, boolean encoded, String onFail) {
         return tabVar()
-            + "if [ ! -s \"" + candFile + "\" ]; then : > \"$T/hsorted\" || { " + onFail + "; }; "
+            + "if [ ! -s \"" + candFile + "\" ]; then :; "
             + "else for k in 0 1 2 3; do : > \"$T/hashed.$k\" || { " + onFail + "; }; done; "
             + "adgod_pids=''; "
             + "trap 'kill $adgod_pids 2>/dev/null; wait; " + onFail + ";' HUP INT TERM; "
@@ -600,7 +600,7 @@ public final class Cleaner {
             + "exec 6>&-; exit 0 ) & adgod_pids=\"$adgod_pids $!\"; done; "
             + "adgod_hash_failed=0; for adgod_pid in $adgod_pids; do wait \"$adgod_pid\" || adgod_hash_failed=1; done; "
             + "trap 'exit 1' HUP INT TERM; [ \"$adgod_hash_failed\" = 0 ] || { " + onFail + "; }; "
-            + "sort \"$T/hashed.0\" \"$T/hashed.1\" \"$T/hashed.2\" \"$T/hashed.3\" > \"$T/hsorted\" || { " + onFail + "; }; fi; ";
+            + "sort \"$T/hashed.0\" \"$T/hashed.1\" \"$T/hashed.2\" \"$T/hashed.3\" || { " + onFail + "; }; fi; ";
     }
 
     /**
@@ -2501,12 +2501,11 @@ public final class Cleaner {
             + collectSizes(findArgs, "$T/sized")
             + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
             + dupCandidateGroupSh("$T/sized", "{ " + onFail + "; }")
-            + hashShards("$T/cand", false, onFail)
-            + "awk -F'\\t' '$1 !~ /^[a-f0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^\\// {next} "
+            + "adgod_hashed=$( { " + hashShards("$T/cand", false, onFail) + " } ); adgod_hash_rc=$?; [ \"$adgod_hash_rc\" -eq 0 ] || { " + onFail + "; }; printf '%s' \"$adgod_hashed\" | awk -F'\\t' '$1 !~ /^[a-f0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^\\// {next} "
             + "{if($1==ph){if(!shown){print \"组 \"substr(ph,1,12)\"… 首份保留: \"pf; shown=1} "
             + "n++; b+=$2; print \"  重复: \"$3\" (\"$2\" 字节)\"} "
             + "else {ph=$1; pf=$3; shown=0}} "
-            + "END{printf \"STAT=%d|%d\\n\", n, b}' \"$T/hsorted\"; "
+            + "END{printf \"STAT=%d|%d\\n\", n, b}'; "
             + "echo '只报告未删除；保留每组首份，点「处理」可勾选删除其余'; rm -rf \"$T\"";
     }
 
@@ -3398,8 +3397,7 @@ public final class Cleaner {
                         + "printf '%s\\t%s\\n' \"$sz\" \"$e\" || exit 1; ")
                     + "} > \"$T/sized.raw\" || exit 1; "
                     + dupCandidateGroupSh("$T/sized.raw", "exit 1")
-                    + hashShards("$T/cand", true, "exit 1")
-                    + "awk -F'\\t' '{if($1==ph){printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $2, $3} else {ph=$1}}' \"$T/hsorted\"; ";
+                    + "adgod_hashed=$( { " + hashShards("$T/cand", true, "exit 1") + " } ); adgod_hash_rc=$?; [ \"$adgod_hash_rc\" -eq 0 ] || exit 1; printf '%s' \"$adgod_hashed\" | awk -F'\\t' '{if($1==ph){printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $2, $3} else {ph=$1}}'; ";
         } else if ("logfiles".equals(id)) {
             String predicate = "-maxdepth 6 -type f \\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7";
             // 第 490 轮：Download 作为初始根并入缓存批次 find，省掉单独的一次 find。
