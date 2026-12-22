@@ -3005,21 +3005,22 @@ public final class Cleaner {
     }
 
     private static String brokenLinkScan() {
+        // 第 346 轮：计数与已显示数合并进单个 $T/state（"total shown" 一行），
+        // 每个 find -exec 批次少一次文件创建/读取/写入，跨批次仍保持前 50 条显示上限。
         return head("失效链接扫描") + tmpInit() + deadlineInit(70)
-            + ": > \"$T/n\"; : > \"$T/shown\"; "
+            + ": > \"$T/state\"; "
             + "adgod_timeout 60 find '" + SD + "' -type l -exec sh -c " + q("ADGOD_LF='\n'; ADGOD_CR='\r'; "
-                + "out=$1; shownf=$2; shift 2; total=0; shown=0; "
-                + "if [ -r \"$out\" ]; then read -r total < \"$out\" || total=0; fi; "
+                + "state=$1; shift; total=0; shown=0; "
+                + "if [ -r \"$state\" ]; then read -r total shown < \"$state\" || { total=0; shown=0; }; fi; "
                 + "case \"$total\" in ''|*[!0-9]*) total=0;; esac; "
-                + "if [ -r \"$shownf\" ]; then read -r shown < \"$shownf\" || shown=0; fi; "
                 + "case \"$shown\" in ''|*[!0-9]*) shown=0;; esac; "
                 + "for f in \"$@\"; do [ -e \"$f\" ] && continue; total=$((total+1)); "
                 + "if [ \"$shown\" -lt 50 ]; then adgod_disp_v=$f; "
                 + "adgod_disp_v=${adgod_disp_v%%\"$ADGOD_LF\"*}; adgod_disp_v=${adgod_disp_v%%\"$ADGOD_CR\"*}; "
                 + "printf \"失效链接: %s\\n\" \"$adgod_disp_v\"; shown=$((shown+1)); fi; done; "
-                + "printf '%s\\n' \"$total\" > \"$out\"; printf '%s\\n' \"$shown\" > \"$shownf\"")
-            + " sh \"$T/n\" \"$T/shown\" {} + 2>/dev/null; adgod_bl_rc=$?; "
-            + "n=0; if [ -r \"$T/n\" ]; then read -r n < \"$T/n\" || n=0; fi; "
+                + "printf '%s %s\\n' \"$total\" \"$shown\" > \"$state\"")
+            + " sh \"$T/state\" {} + 2>/dev/null; adgod_bl_rc=$?; "
+            + "n=0; if [ -r \"$T/state\" ]; then read -r n adgod_bl_shown < \"$T/state\" || n=0; fi; "
             + "case \"$n\" in ''|*[!0-9]*) n=0;; esac; "
             + budgetNoticeSh("[ \"${adgod_bl_rc:-0}\" = 124 ]")
             + "rm -rf \"$T\"; echo \"共 $n 个失效链接（点「处理」勾选删除）\"; echo \"STAT=$n|0\"";

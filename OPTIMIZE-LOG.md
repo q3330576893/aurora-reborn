@@ -11229,7 +11229,7 @@
 
 - `app/src/com/adgod/app/Cleaner.java`：
   - `scanListScript("cachetop")` 去掉 `: > "$T/top"` 与 `>> "$T/top"`；改为 `{ xargs ... sh "$T" < "$T/dirs" || : > "$T/tfail"; } | awk ...`，awk 直接输出 `ADGOD_ITEM_B64`；结束后 `[ ! -e "$T/tfail" ] || exit 1`。
-- `tools/test_cleanup_perf.py`：新增 `test_round345_cachetop_scan_streams_worker_output_into_top_awk_without_top_temp`：静态断言无 `$T/top`、worker→awk 直通管道与 tfail 协议；动态 35 个 cache 目录验证 TOP30 输出、access/awк 次数 1；base64 probe 后全部失败 + du 假值触发 worker 失败，验证非 0 退出、无 `ADGOD_SCAN_DONE`、临时目录清理干净。
+- `tools/test_cleanup_perf.py`：新增 `test_round345_cachetop_scan_streams_worker_output_into_top_awk_without_top_temp`：静态断言无 `$T/top`、worker→awk 直通管道与 tfail 协议；动态 35 个 cache 目录验证 TOP30 输出、awk 次数 1；base64 probe 后全部失败 + du 假值触发 worker 失败，验证非 0 退出、无 `ADGOD_SCAN_DONE`、临时目录清理干净。
 
 ### 验证
 
@@ -11240,3 +11240,26 @@
 ### 后续
 
 - 第 346 轮候选：主题 A —— `brokenlink` 批处理/显示优化；或 `corpse` 勾选/报告优化；或 `cachetop` 报告/勾选剩余外进程评估；或轮换主题 B/D/F/G。
+
+## 第 346 轮（2026-12-20）— 主题 A：brokenlink 计数与显示上限合并为单状态文件
+
+### 调研
+
+- `brokenLinkScan` 每个 `find -exec sh -c worker {} +` 批次分别读写 `$T/n`（总数）与 `$T/shown`（已显示数）：启动两次 `: >` 建文件，每批次 2 次 read 重定向与 2 次 printf 写文件，结束时再多一次读取 `$T/n`。
+- 两个整数可存为 `$T/state` 单行 `"total shown"`：每批次少一次文件创建、一次读取与一次写入，结束 `read -r n adgod_bl_shown < "$T/state"` 一次取回；畸形/空状态仍按 0 兜底，跨批次 50 条显示上限与 total 计数语义不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `brokenLinkScan` 去掉 `$T/n` 与 `$T/shown`，改单一 `$T/state`；worker 一次 `read -r total shown`、一次 `printf '%s %s\n' ... > "$state"`；find -exec 只传 `"$T/state"`；收尾一次 read 取 `n`。
+- `tools/test_cleanup_perf.py`：更新 round213 静态断言为新单状态文件传参；新增 `test_round346_brokenlink_report_merges_counters_into_single_state_file`：静态断言单状态文件/无旧两文件；假 find 分两批调用 worker（含一个有效链接），验证跨批共 60 条失效、只显示 50 条、STAT=60|0。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 244、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 347 轮候选：主题 A —— `corpse` 批处理/报告优化；或 `storage` 整批编码/中转文件评估；或 `trashlist` 快路径继续压缩；或轮换主题 B/D/F/G。

@@ -3270,7 +3270,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "brokenlink")
         broken = script.split("失效链接扫描 ==", 1)[1]
         self.assertIn("-type l -exec sh -c ", broken)
-        self.assertIn(' sh "$T/n" "$T/shown" {} + 2>/dev/null;', broken)
+        self.assertIn(' sh "$T/state" {} + 2>/dev/null;', broken)
+        self.assertNotIn('$T/n', broken)
+        self.assertNotIn('$T/shown', broken)
         self.assertNotIn("xargs ", broken)
         links = self.sd / "links"
         links.mkdir()
@@ -8382,6 +8384,50 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotEqual(r2.returncode, 0, (r2.returncode, r2.stdout[-500:], r2.stderr[-500:]))
         self.assertNotIn("ADGOD_SCAN_DONE", r2.stdout)
         self.assertEqual(list(Path(self.restricted).glob(".adgod-selection.*")), [])
+
+    def test_round346_brokenlink_report_merges_counters_into_single_state_file(self):
+        # 第 346 轮：失效链接扫描把 total/shown 合并进单个 $T/state，少一个临时文件；
+        # 跨 find -exec 批次仍累计计数并只显示前 50 条，畸形状态按 0 兜底。
+        import shlex
+        script = self.export("script", "brokenlink")
+        self.assertNotIn("$T/n", script)
+        self.assertNotIn("$T/shown", script)
+        self.assertIn(': > "$T/state"; ', script)
+        self.assertIn('read -r total shown < "$state"', script)
+        unfolded = script.replace("'\\''", "'")
+        self.assertIn('printf \'%s %s\\n\' "$total" "$shown" > "$state"', unfolded)
+        self.assertIn('sh "$T/state" {} + 2>/dev/null;', script)
+        self.assertIn('read -r n adgod_bl_shown < "$T/state"', script)
+        links = self.sd / "links"
+        links.mkdir()
+        batch1, batch2 = [], []
+        for i in range(60):
+            p = links / f"broken{i}"
+            p.symlink_to(self.sd / f"missing{i}")
+            (batch1 if i < 30 else batch2).append(str(p))
+        (links / "real.txt").write_text("ok")
+        (links / "alive_ok").symlink_to(links / "real.txt")
+        batch1.append(str(links / "alive_ok"))
+        bindir = self.root / "bin346"
+        bindir.mkdir()
+        log = self.root / "calls346.log"
+        # 假 find 将 -exec 命令分两批调用，模拟 {} + 跨批次执行并验证状态文件衔接。
+        find = bindir / "find"
+        find.write_text(
+            "#!/bin/sh\n"
+            f"printf 'find %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "shift 4\n"  # args: SD -type l -exec sh -c worker sh STATE {} +
+            "script=$3; state=$5\n"
+            f"sh -c \"$script\" sh \"$state\" {' '.join(shlex.quote(x) for x in batch1)}\n"
+            f"sh -c \"$script\" sh \"$state\" {' '.join(shlex.quote(x) for x in batch2)}\n"
+            "exit 0\n")
+        find.chmod(0o755)
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        shown = [l for l in r.stdout.splitlines() if l.startswith("失效链接: ")]
+        self.assertEqual(len(shown), 50, len(shown))
+        self.assertIn("共 60 个失效链接", r.stdout)
+        self.assertIn("STAT=60|0", r.stdout)
 
 
 if __name__ == "__main__":
