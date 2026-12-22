@@ -3149,7 +3149,8 @@ public final class Cleaner {
             + "ADGOD_SEL_TMP=\"$T\"; export ADGOD_SEL_TMP; "
             + "adgod_bl='中'; if [ \"${#adgod_bl}\" = 3 ]; then ADGOD_BYTELEN=1; else ADGOD_BYTELEN=0; fi; export ADGOD_BYTELEN; "
             + "adgod_sel_timeout() { adgod_st=$1; shift; if command -v timeout >/dev/null 2>&1; then timeout \"$adgod_st\" \"$@\"; else \"$@\"; fi; }; "
-            + "trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; L=\"$T/lst\"; R=\"$T/res\"; : > \"$L\" || exit 1; : > \"$R\" || exit 1; ";
+            // 第 380 轮：scanlist 各入口只用 $L，不再定义/预建未使用的 $R 空文件。
+            + "trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; L=\"$T/lst\"; : > \"$L\" || exit 1; ";
     }
 
     /** 拆分一条候选记录：`S大小<TAB>路径`（find -printf）或裸路径（回退）：得到 $sz 与 $f。 */
@@ -3951,8 +3952,9 @@ public final class Cleaner {
             // 不再创建 .work.$$.tl.* 临时文件或跑预扫描/du 管线。
             + "if [ ! -s \"$ADGOD_INDEX_FILE\" ]; then adgod_unlock_index; echo 'STAT=0|0'; exit 0; fi; "
             + "adgod_tl=\"$ADGOD_INDEX_DIR/.work.$$.tl\"; "
+            // 第 380 轮：快路径状态过滤 awk 会以 > 重建 .tl.m，回退分支也重新截断，
+            // 起始不再多余预建一次空 .tl.m（只保留快路径 worker 需要的 .tl.d 截断）。
             + ": > \"$adgod_tl.d\" || { adgod_unlock_index; exit 1; }; "
-            + ": > \"$adgod_tl.m\" || { adgod_unlock_index; exit 1; }; "
             + "adgod_fast_ok=1; adgod_fast_n=0; "
             // 第 325 轮：直接用 /proc/$$/exe 作为 xargs 批处理的 shell 路径，去掉一次 readlink 外进程。
             + "adgod_self=/proc/$$/exe; "

@@ -9440,5 +9440,28 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("ADGOD_SCAN_DONE", fail.stdout)
 
 
+    def test_round380_scanlist_skips_unused_r_and_trashlist_skips_initial_tl_m(self):
+        # 第 380 轮：scanlist 各入口只用 $L，不再预建未使用的 $R 空文件；
+        # trashlist 不再在起始多预建一次 .tl.m（快路径 awk 与回退分支都会重新创建/截断）。
+        for task in ("apkclean", "oldfile", "corpse", "dupscan", "cachetop", "logfiles", "brokenlink"):
+            scan = self.export("scanlist", task)
+            self.assertIn('L="$T/lst"; : > "$L" || exit 1; ', scan, task)
+            self.assertNotIn('R="$T/res"', scan, task)
+            self.assertNotIn(': > "$R"', scan, task)
+        tl = self.export("trashlist")
+        self.assertEqual(tl.count(': > "$adgod_tl.m" || { adgod_unlock_index; exit 1; }; '), 1, tl)
+        self.assertEqual(tl.count(': > "$adgod_tl.d" || { adgod_unlock_index; exit 1; }; '), 2, tl)
+        self.assertIn('adgod_tl="$ADGOD_INDEX_DIR/.work.$$.tl"; : > "$adgod_tl.d" || { adgod_unlock_index; exit 1; }; adgod_fast_ok=1;', tl)
+        # 小索引回退路径仍正常构建 .tl.m 并输出列表。
+        import base64
+        expected = self._trash_list_fixture(2)
+        r = self.run_script(tl)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in r.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(decoded, expected)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -12050,3 +12050,27 @@
 ### 后续
 
 - 第 380 轮候选：主题 A —— `trashList` 小索引/格式 awk 压缩；或 `empty` 空目录阶段 find 范围/存在性；或轮换主题 B/D/F/G。
+
+## 第 380 轮（2026-12-20）— 主题 A：scanlist 去掉未使用的 $R 空文件，trashlist 去掉多余初始 .tl.m
+
+### 调研
+
+- `selectionTmpInit`（所有 scanlist 入口共用）预建 `L="$T/lst"` 与 `R="$T/res"` 两个空文件，但 scanlist 的任务体/worker 只使用 `$L`，`$R` 从未读写，纯属每次扫描多一次建空文件。
+- `trashListScript` 起始无条件 `: > "$adgod_tl.m"`，但快路径状态过滤 awk 用 `> .tl.m` 重建、回退分支也会再次截断 `.tl.m`，起始这次创建是多余的（`.tl.d` 仍需为快路径 worker 追加前截断）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `selectionTmpInit` 去掉 `R="$T/res"` 定义与 `: > "$R"`，只保留 `$L` 创建。
+  - `trashListScript` 去掉 lock 后初始的 `: > "$adgod_tl.m"` 截断，保留 `.tl.d` 截断与回退分支的 `.tl.m` 重建。
+- `tools/test_cleanup_perf.py`：新增 `test_round380_scanlist_skips_unused_r_and_trashlist_skips_initial_tl_m`：静态断言 7 个 scanlist 任务均无 `R="$T/res"`/`: > "$R"` 且有 `$L` 初始化；trashlist `.tl.m` 截断仅剩回退 1 处、`.tl.d` 保留 2 处且起始序列无多余 `.tl.m`；动态小索引回退列表输出/清理正常。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 278、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 381 轮候选：主题 A —— `trashList` 小索引免预扫描评估；或 `empty` 空目录阶段 find 存在性/范围；或轮换主题 B/D/F/G。
