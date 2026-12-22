@@ -499,9 +499,11 @@ public final class Cleaner {
      * 分片归属与旧 i%4（i 从 1 起）一致：候选序号 1/2/3/4 → cand.1/2/3/0。
      */
     private static String dupCandidateAwk() {
+        // 第 486 轮：$T/cand 仅用于非空判断，不再重复写入全部候选；只在 END 写一行计数标记，
+        // 候选内容全部分流写入 $T/cand.0..3，减少重复扫描的中间文件写入量。
         return "BEGIN{for(k=0;k<4;k++) printf \"\" > (d \"/cand.\" k)} "
-            + "{if($1==p){if(!s){print b; cn++; print b > (d \"/cand.\" (cn%4)); s=1} "
-            + "print; cn++; print > (d \"/cand.\" (cn%4))} else {p=$1;b=$0;s=0}}";
+            + "{if($1==p){if(!s){cn++; print b > (d \"/cand.\" (cn%4)); s=1} "
+            + "cn++; print > (d \"/cand.\" (cn%4))} else {p=$1;b=$0;s=0}} END{if(cn) print cn}";
     }
 
     /**

@@ -727,6 +727,25 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertEqual(fast.stdout, fallback.stdout)
 
+    def test_round486_dupscan_cand_marker_not_full_candidate_copy(self):
+        # 第 486 轮：$T/cand 只作非空标记，不再重复写全部候选；内容只在分片里。
+        script = self.export("scanlist", "dupscan")
+        self.assertIn("END{if(cn) print cn}", script)
+        self.assertNotIn("print b; cn++;", script)
+        self.assertIn('print b > (d "/cand." (cn%4))', script)
+        self.assertIn('print > (d "/cand." (cn%4))', script)
+        pair_a = self.sd / "pair486a.bin"
+        pair_b = self.sd / "pair486b.bin"
+        payload = b"r" * 1200000
+        pair_a.write_bytes(payload)
+        pair_b.write_bytes(payload)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        items = self.parse_scan_items(result.stdout)
+        self.assertEqual(len(items), 1, items)
+        self.assertTrue(items.issubset({str(pair_a), str(pair_b)}), items)
+
     def test_round485_storage_rank_reads_sorted_without_head(self):
         # 第 485 轮：存储分析直接读排序后的 $T/sorted，TOP30 由解码循环与排名 awk 截断，
         # 去掉中间 $T/top 与 head 进程。

@@ -10910,3 +10910,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 232（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 486 轮（2026-12-22）— 主题 A：重复候选标记文件不再复制全部候选
+
+### 调研
+
+- `dupCandidateAwk` 同时把每个重复候选写入分片 `$T/cand.0..3` 与标准输出 `$T/cand`；但 `$T/cand` 只在 `hashShards` 开头做一次 `[ ! -s "$T/cand" ]` 非空判断，后续只读各分片。
+- 候选多时 `$T/cand` 与分片等量重复写盘；改为只在 awk `END` 写一行计数标记，`$T/cand` 仍有内容表示存在候选，分片内容与顺序完全不变。
+
+### 改动
+
+- `Cleaner.java` `dupCandidateAwk`：去掉标准输出的 `print b`/`print`，保留分片写入与 `cn` 计数，新增 `END{if(cn) print cn}`；分片归属（`cn%4`）不变。
+- `tools/test_cleanup_perf.py`：新增 round486 回归（静态检查标记输出与无 `print b; cn++;`；一对重复文件扫描仍只输出 1 个候选并正常完成 `ADGOD_SCAN_DONE`）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 233（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
