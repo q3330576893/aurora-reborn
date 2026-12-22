@@ -1631,9 +1631,9 @@ public final class Cleaner {
 
     /**
      * 第 311 轮：规则垃圾空目录删除 worker —— 与第 309 轮 emptydir 同构，一轮只做一次
-     * `xargs -0 -n 256 rmdir --` 批处理：第一趟把通过保护判定且仍存在的候选写 NUL 清单整批删除，
-     * 第二趟按「已不存在」累计本轮删除数，并把刚删除目录的父目录（同样通过保护判定）写入
-     * 下一轮候选表 $ADGOD_EB_NEXT；逐级上爬改由外层轮次完成，不再为每个空目录各起一个 rmdir 进程。
+     * `xargs -0 -n 256 rmdir --` 批处理；第 387 轮同 emptydir 改为第一趟过滤后直接管道
+     * `xargs -r -0 -n 256 rmdir --`，不再创建/写入/回读 `.eb.$$` 临时清单；第二趟按「已不存在」
+     * 累计本轮删除数并把父目录写入下一轮候选表 $ADGOD_EB_NEXT；逐级上爬改由外层轮次完成。
      * 保护判定 adgod_tok：必须严格位于某个清理根之下（用 "$1/" 配合 ROOT/?* 一次排除根自身与根外路径），
      * 且不命中 RMDIR_SKIP_CASE（adgod_skipdir）/白名单与核心跳过规则（adgod_skipf）。
      */
@@ -1668,15 +1668,12 @@ public final class Cleaner {
         return skipDefs
             + "adgod_tok() { " + nestedCase + "case \"$1/\" in " + rootUnder + ") ;; *) return 1;; esac; "
             + "d=$1; f=$1; " + skipCall + " || return 0; return 1; }; "
-            + "adgod_tdn=0; adgod_eb=\"$ADGOD_RM_TMP/.eb.$$\"; "
-            + "if : > \"$adgod_eb\" 2>/dev/null && exec 6>> \"$adgod_eb\"; then "
-            +   "for adgod_td in \"$@\"; do adgod_tok \"$adgod_td\" || continue; [ -d \"$adgod_td\" ] || continue; "
-            +   "printf '%s\\000' \"$adgod_td\" >&6 2>/dev/null || break; done; exec 6>&-; "
-            +   "if [ -s \"$adgod_eb\" ]; then xargs -0 -n 256 rmdir -- < \"$adgod_eb\" 2>/dev/null; fi; "
-            +   "for adgod_td in \"$@\"; do adgod_tok \"$adgod_td\" || continue; [ ! -e \"$adgod_td\" ] || continue; "
-            +   "adgod_tdn=$((adgod_tdn+1)); adgod_tp=${adgod_td%/*}; adgod_tok \"$adgod_tp\" || continue; "
-            +   "printf '%s\\000' \"$adgod_tp\" >> \"${ADGOD_EB_NEXT:-/dev/null}\" 2>/dev/null; done; "
-            +   "rm -f \"$adgod_eb\" 2>/dev/null; fi; "
+            + "adgod_tdn=0; "
+            + "{ for adgod_td in \"$@\"; do adgod_tok \"$adgod_td\" || continue; [ -d \"$adgod_td\" ] || continue; "
+            + "printf '%s\\000' \"$adgod_td\"; done; } | xargs -r -0 -n 256 rmdir -- 2>/dev/null; "
+            + "for adgod_td in \"$@\"; do adgod_tok \"$adgod_td\" || continue; [ ! -e \"$adgod_td\" ] || continue; "
+            + "adgod_tdn=$((adgod_tdn+1)); adgod_tp=${adgod_td%/*}; adgod_tok \"$adgod_tp\" || continue; "
+            + "printf '%s\\000' \"$adgod_tp\" >> \"${ADGOD_EB_NEXT:-/dev/null}\" 2>/dev/null; done; "
             + "if [ \"$adgod_tdn\" -gt 0 ]; then printf \"%s\\n\" \"$adgod_tdn\"; fi";
     }
 

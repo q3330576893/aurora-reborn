@@ -6639,7 +6639,8 @@ class CleanupPerfTest(CleanerSandboxTest):
             # 第 311 轮：目录爬升 worker 的保护判定改为 adgod_tok 内调用 skipdir/skipf，
             # 白名单与核心规则仍取并集。
             self.assertIn("adgod_skipdir || adgod_skipf || return 0;", batch)
-            self.assertIn('xargs -0 -n 256 rmdir -- < "$adgod_eb"', batch)
+            self.assertIn('| xargs -r -0 -n 256 rmdir -- 2>/dev/null; ', batch)
+            self.assertNotIn('$adgod_eb', batch)
             plain = self.export("batch", "scan", "empty")
             self.assertNotIn("ADGOD_WL_LIB=/data/local/tmp", plain, trash)
         # 体积：批量含 trash1 时白名单守卫只一份库（回收站=0：21.5KB，回收站=1：42.0KB）。
@@ -6695,7 +6696,8 @@ class CleanupPerfTest(CleanerSandboxTest):
             # 第 311 轮：目录爬升 worker 的保护判定改为 adgod_tok 内调用 skipdir/skipf，
             # 白名单保护与批处理 rmdir 均在脚本中。
             self.assertIn("adgod_skipdir || adgod_skipf || return 0;", t1)
-            self.assertIn('xargs -0 -n 256 rmdir -- < "$adgod_eb"', t1)
+            self.assertIn('| xargs -r -0 -n 256 rmdir -- 2>/dev/null; ', t1)
+            self.assertNotIn('$adgod_eb', t1)
             # 预估：rm_list + rmdir 预估 worker 都从库文件 source。
             est = self.export("estimate", "trash1")
             self.assertIn("ADGOD_WL_LIB=/data/local/tmp/.adgod-wl.$$;", est)
@@ -7128,7 +7130,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         (root2 / "mix" / "s").mkdir(parents=True)
         (root2 / "mix" / "f.txt").write_text("x")
         script = self.export("script", "trash1")
-        self.assertIn('xargs -0 -n 256 rmdir -- < "$adgod_eb"', script)
+        self.assertIn('| xargs -r -0 -n 256 rmdir -- 2>/dev/null; ', script)
+        self.assertNotIn('$adgod_eb', script)
         self.assertIn('ADGOD_EB_NEXT="$T/e.next"', script)
         self.assertIn('sort -zu "$T/e.next"', script)
         # 嵌套根 custom/sub 进精确拒绝分支（脚本里单引号被 sh -c 包装转义，按上下文断言）。
@@ -9627,6 +9630,24 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse((self.sd / "a386" / "b").exists())
         self.assertTrue((self.sd / "a386").exists())
         self.assertTrue(protected.exists())
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
+
+
+    def test_387_trash1_climb_worker_streams_candidates_without_eb_temp(self):
+        # 第 387 轮：规则垃圾目录上爬 worker 也改为过滤后直接管道 xargs -r rmdir，
+        # 不再创建/写入/回读 .eb.$$ 临时清单；嵌套空目录仍逐轮上爬删除。
+        script = self.export("script", "trash1")
+        self.assertNotIn("$adgod_eb", script)
+        self.assertNotIn(".eb.$$", script)
+        self.assertIn('{ for adgod_td in "$@"; do adgod_tok "$adgod_td" || continue; [ -d "$adgod_td" ] || continue; ', script)
+        self.assertIn('} | xargs -r -0 -n 256 rmdir -- 2>/dev/null; ', script)
+        nested = self.sd / ".thumbnails" / "a387" / "b"
+        nested.mkdir(parents=True)
+        r = self.run_script(script)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((self.sd / ".thumbnails" / "a387").exists())
+        self.assertTrue((self.sd / ".thumbnails").exists())
+        self.assertIn("STAT=2|0", r.stdout)
         self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
 
 

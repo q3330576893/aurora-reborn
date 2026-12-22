@@ -12216,3 +12216,25 @@
 ### 后续
 
 - 第 387 轮候选：主题 A —— 把同一 `.eb` 流式化用于 trash1 的 `trashDirClimbWorker`（复用 xargs -r rmdir）；或轮换主题 B/D/F/G。
+
+## 第 387 轮（2026-12-20）— 主题 A：trash1 目录上爬 worker 去 .eb 临时清单，直接管道 xargs -r rmdir
+
+### 调研
+
+- 第 386 轮只改了 `emptyDirWorkerSh`；规则垃圾（trash1）的 `trashDirClimbWorker` 仍保留同构的 `.eb.$$` 建文件、FD 6 写入、`xargs < .eb` 回读与删除流程，大目录批次同样产生可观的临时文件 IO。
+- 改为第一趟 `adgod_tok`/存在性过滤后直接输出 NUL 到 `xargs -r -0 -n 256 rmdir --`；去掉 `.eb.$$` 创建/写入/回读与 rm；第二趟计删除数并写父目录到 `$ADGOD_EB_NEXT` 的逻辑不变，保护边界、嵌套根与白名单语义不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`trashDirClimbWorker` 去掉 `adgod_eb` 临时清单，改为过滤循环组管道到 `xargs -r -0 -n 256 rmdir -- 2>/dev/null;`。
+- `tools/test_cleanup_perf.py`：新增 `test_387_trash1_climb_worker_streams_candidates_without_eb_temp`（静态无 `$adgod_eb`/`.eb.$$`、含管道与 `xargs -r`；动态 `.thumbnails` 下嵌套空目录逐级删除且计数正确、临时目录无残留）；同步 round311 与 round288 batch/estimate 断言。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 285、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 388 轮候选：主题 A —— trashList 小索引免预扫描评估或 `adgod_rmdir_list`/`adgod_rm_list` 临时文件进一步压缩；或轮换主题 B/D/F/G。
