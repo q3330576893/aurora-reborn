@@ -10563,3 +10563,27 @@
 ### 后续
 
 - 第 318 轮候选：主题 A —— `videoScript` 首轮复用 deadlineInit 已取时间省一次 date；或 `bigfiles` TOP100 单 awk 选择评估（避免 sort 全量排序）；或 `logcatScript` 缓冲区清空批量评估；或轮换主题 B/D/F/G。
+
+## 第 318 轮（2026-12-20）— 主题 A：bigfiles TOP100 选择改单次 awk 100 槽插入排序
+
+### 调研
+
+- `bigFiles` 当前是 `sort -rn "$T/sized" | awk -F'\t' 'NR>100{exit} {分类/格式化/累计} END{STAT}'`：`$T/sized` 含全盘所有超大文件，外部 sort 必须对全部条目完整排序，随后 awk 才截断 TOP100。
+- 第 316/317 轮已把 cachetop/apptop/storage 的 TOP-N 统一为 `topInsertAwkFn(N)` 单次 awk；bigfiles 是剩余唯一仍用外部 sort 做 TOP 截断的报告链路。改为单 awk 100 槽插入排序（同尺寸先到先得），只保留 TOP100，输出格式/分类/高亮/STAT 口径不变，同时去掉 sort 外进程与全量排序。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `bigFiles`：`sort -rn "$T/sized" | awk … NR>100{exit} …` 改为 `awk -F'\t' '<topInsertAwkFn(100)> $1 ~ /^[0-9]+$/ { adgod_put($1+0, $0) } END { 遍历 l[i]，split 取路径/大小，分类与 printf 同旧，累计 k/b，print STAT }' "$T/sized"`。
+- `tools/test_cleanup_perf.py`：
+  - 更新 round210 静态断言：bigfiles 无 `sort -rn`/`NR>100{exit}`，含 `adgod_put($1+0, $0)`。
+  - 新增 `test_round318_bigfiles_top100_single_awk_no_sort`：假 find 输出 105 个大文件，断言只输出 100 行、首行 big105、末行 big6、排除 big5，`STAT=100|5550000000`；sort=0、awk=1。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 217、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入）、core_logic 74、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 319 轮候选：主题 A —— `videoScript` 首轮复用 deadlineInit 已取时间省一次 date；或 `dupscan` 的 `sort -n "$T/sized" > "$T/sized.n"` 与候选分组 awk 合并去中转文件；或 `logcatScript` 清空缓冲区评估；或轮换主题 B/D/F/G。

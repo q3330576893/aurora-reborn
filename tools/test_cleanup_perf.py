@@ -3171,7 +3171,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         big = self.export("script", "bigfiles")
         self.assertNotIn("head -n 100", big)
         self.assertNotIn("$T/top", big)
-        self.assertIn("NR>100{exit}", big)
+        # 第 318 轮：TOP100 改单次 awk 100 槽插入排序，去掉 sort -rn 与 NR>100 截断。
+        self.assertNotIn("sort -rn", big)
+        self.assertNotIn("NR>100{exit}", big)
+        self.assertIn("adgod_put($1+0, $0)", big)
         top = self.export("script", "apptop")
         self.assertNotIn("head -20", top)
         # 第 317 轮：apptop TOP20 改单次 awk 插入排序，去掉 sort -rn 与 NR>20 截断。
@@ -7367,6 +7370,35 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([l for l in calls if l.startswith("sort ")], [], calls)
         self.assertEqual([l for l in calls if l.startswith("head ")], [], calls)
         self.assertEqual(len([l for l in calls if l.startswith("awk ")]), 2, calls)
+
+
+    def test_round318_bigfiles_top100_single_awk_no_sort(self):
+        # 第 318 轮：bigFiles TOP100 从 `sort -rn | awk` 改为单次 awk 100 槽插入排序，
+        # 105 个大文件只保留最大 100 个，排序降序且去掉 sort 外进程。
+        import shlex
+        script = self.export("script", "bigfiles")
+        self.assertNotIn("sort -rn", script)
+        self.assertNotIn("NR>100{exit}", script)
+        self.assertIn("BEGIN{nmax=100; n=0}", script)
+        bindir, log = self.wrappers("find", "sort", "awk")
+        finder = bindir / "find"
+        finder.write_text(
+            "#!/bin/sh\n"
+            f"printf 'find %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \"$*\" in *-printf*) i=1; while [ $i -le 105 ]; do printf '%s\\t/tmp/big%s\\n' \"$((i*1000000))\" \"$i\"; i=$((i+1)); done;; esac\n"
+            "exit 0\n")
+        finder.chmod(0o755)
+        result = self.run_script("ADGOD_PF=1; " + script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = [l for l in result.stdout.splitlines() if "MB [" in l]
+        self.assertEqual(len(lines), 100, lines[:3] + lines[-3:])
+        self.assertIn("/tmp/big105", lines[0])
+        self.assertIn("/tmp/big6", lines[-1])
+        self.assertFalse([l for l in lines if l.endswith("/tmp/big5")], lines[-3:])
+        self.assertIn("STAT=100|5550000000", result.stdout)
+        calls = log.read_text().splitlines()
+        self.assertEqual([l for l in calls if l.startswith("sort ")], [], calls)
+        self.assertEqual(len([l for l in calls if l.startswith("awk ")]), 1, calls)
 
 
 if __name__ == "__main__":
