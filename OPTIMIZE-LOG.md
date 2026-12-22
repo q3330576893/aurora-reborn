@@ -11931,3 +11931,25 @@
 ### 后续
 
 - 第 375 轮候选：主题 A —— `scan`/`empty` 公共目录 find 全缺失时跳过；或 `trashList` 小索引路径继续评估（避免给大索引加外进程）；或轮换主题 B/D/F/G（玻璃/UI/体积/电池）。
+
+## 第 375 轮（2026-12-20）— 主题 A：dex2 与 guilei/mover 执行版去掉未使用的 L/R 临时空文件
+
+### 调研
+
+- `dex2Script` 执行版只需要 `$T` 与 `$T/pkgs` 文件；`sortScript`（guilei/mover）执行版只用 `$T/stop` 与 `$L2`（find 列表/mv_list 输入）；两者却仍调用 `tmpInit()` 预建未读写的 `$L`/`$R` 两个空文件。
+- 按第 366/367 轮同口径改用 `tmpDirInit()` 最小临时初始化：dex2 不再预建任何清单文件；guilei/mover 仅保留 `L2="$T/lst2"` 变量定义。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`dex2Script`、`sortScript` 执行分支由 `tmpInit()` 改为 `tmpDirInit()`（sortScript 补 `L2="$T/lst2"; `）。
+- `tools/test_cleanup_perf.py`：新增 `test_round375_dex2_and_guilei_mover_skip_unused_l_r_temp_files`：静态断言 dex2/guilei/mover 脚本均无 L/R 赋值或空文件创建且含最小 T 初始化，dex2 无 L2、guilei 保留 L2 变量；动态归档 2 文件 STAT=2|0 且目标正确。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 273、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 376 轮候选：主题 A —— `scan`/`empty` 公共目录空目录阶段 find 前置存在性判断；或 brokenlink 勾选扫描去临时清单直通 xargs；或轮换主题 B/D/F/G。

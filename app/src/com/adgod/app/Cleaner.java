@@ -2244,7 +2244,8 @@ public final class Cleaner {
                 + "echo \"预估可编译应用 $c 个\"; echo \"STAT=$c|0\"; fi";
         }
         StringBuilder sb = new StringBuilder();
-        sb.append(head("Dex2oat 编译 (" + mode + ")")).append(tmpInit()).append(deadlineInit(200)).append(packageLinesSh());
+        // 第 375 轮：dex2 只用 $T 与 $T/pkgs，不读写 L/R；改为最小临时初始化，不再预建两个空文件。
+        sb.append(head("Dex2oat 编译 (" + mode + ")")).append(tmpDirInit()).append(deadlineInit(200)).append(packageLinesSh());
         sb.append("if ! command -v cmd >/dev/null 2>&1; then echo 'cmd 不存在，跳过'; echo 'STAT=0|0'; rm -rf \"$T\"; else ");
         sb.append("adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines > \"$T/pkgs\"; n=0; ");
         sb.append(pmListLoop).append(selfSkip).append(patternCase);
@@ -2306,7 +2307,8 @@ public final class Cleaner {
             sb.append(head(label));
             sb.append("adgod_fcnt() { adgod_fc=$(adgod_timeout 15 find \"$@\" -maxdepth 1 -type f -print0 2>/dev/null | tr -cd '\\000' | wc -c); adgod_fc=${adgod_fc##* }; case \"$adgod_fc\" in ''|*[!0-9]*) adgod_fc=0;; esac; }; moved=0; ");
         } else {
-            sb.append(head(label)).append(tmpInit()).append(deadlineInit(150)).append("moved=0; ");
+            // 第 375 轮：执行版只用 $T 与 $L2（find 输出/移动清单），不读写 L/R；改为最小临时初始化。
+            sb.append(head(label)).append(tmpDirInit()).append("L2=\"$T/lst2\"; ").append(deadlineInit(150)).append("moved=0; ");
         }
         for (String raw : configLines(rules)) {
             String line = raw.trim();

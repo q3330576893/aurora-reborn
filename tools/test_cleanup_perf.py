@@ -9285,5 +9285,31 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn(str(self.user_de), finds[0])
 
 
+    def test_round375_dex2_and_guilei_mover_skip_unused_l_r_temp_files(self):
+        # 第 375 轮：dex2 只用 $T/pkgs、guilei/mover 只用 $L2，不读写 L/R；
+        # 三者执行版改为最小 tmpDirInit，不再预建两个未使用空文件。
+        for task in ("dex2", "guilei", "mover"):
+            script = self.export("script", task)
+            self.assertNotIn('L="$T/lst"', script, task)
+            self.assertNotIn('R="$T/res"', script, task)
+            self.assertNotIn(': > "$L"', script, task)
+            self.assertNotIn(': > "$R"', script, task)
+            self.assertIn('T=/data/local/tmp/.adgod.$$; mkdir -p "$T" 2>/dev/null || T=/tmp/.adgod.$$; ', script, task)
+        self.assertIn('T=/data/local/tmp/.adgod.$$; mkdir -p "$T" 2>/dev/null || T=/tmp/.adgod.$$; L2="$T/lst2"; ', self.export("script", "guilei"))
+        self.assertNotIn('L2=', self.export("script", "dex2"))
+        src = self.sd / "Download" / "src375"
+        dst = self.sd / "Download" / "dst375"
+        src.mkdir(parents=True)
+        dst.mkdir(parents=True)
+        (src / "a.txt").write_text("a")
+        (src / "b.txt").write_text("b")
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/src375|/storage/emulated/0/Download/dst375\n")
+        r = self.run_script(self.export("script", "guilei"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=2|0", r.stdout)
+        self.assertEqual(sorted(p.name for p in dst.iterdir()), ["a.txt", "b.txt"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
