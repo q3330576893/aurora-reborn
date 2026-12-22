@@ -3512,15 +3512,15 @@ public final class Cleaner {
                     + " } | " + selectionWorkerPiped(regular) + "[ ! -e \"$T/ff\" ]||exit 1; ";
         } else if ("cachetop".equals(id)) {
             // 第 345 轮：候选 worker 输出直接管道给 TOP30 awk，去掉 $T/top 全量中转文件；
-            // xargs 任一 worker 失败时只在 $T/tfail 落空标记，管道结束后仍以 exit 1 终止扫描。
-            body = "adgod_sel_timeout 20 find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "
-                    + "\\( -name cache -o -name code_cache \\) -print0 2>/dev/null > \"$T/dirs\"; "
-                    + "if [ -s \"$T/dirs\" ]; then "
-                    + "{ xargs -0 -n 256 sh -c " + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + cacheTopBatchBody()) + " sh \"$T\" < \"$T/dirs\" || : > \"$T/tfail\"; } | "
+            // 第 384 轮：find 目录枚举直接流式管道入 xargs worker，去掉 $T/dirs 临时清单与二次读取；
+            // xargs 任一 worker 失败时在 $T/tfail 落空标记，管道结束后仍以 exit 1 终止扫描。
+            body = "{ adgod_sel_timeout 20 find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "
+                    + "\\( -name cache -o -name code_cache \\) -print0 2>/dev/null; } | "
+                    + "{ xargs -0 -n 256 sh -c " + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + cacheTopBatchBody()) + " sh \"$T\" || : > \"$T/tfail\"; } | "
                     + "awk -F'\\t' '" + topInsertAwkFn(30)
                     + "NF >= 2 { adgod_put($1+0, $0) } "
-                    + "END { for(i=1;i<=n;i++){ split(l[i], a, \"\\t\"); printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", v[i], a[2] } }'; "
-                    + "[ ! -e \"$T/tfail\" ] || exit 1; fi; ";
+                    + "END { for(i=1;i<=n;i++){ split(l[i], a, \"\\t\"); printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", v[i], a[2] } }' "
+                    + "|| exit 1; [ ! -e \"$T/tfail\" ] || exit 1; ";
         } else {
             // 第 356 轮：失效链接勾选扫描固定输出大小 0，直接用裸路径 find，免 adgod_pf 探测 find。
             body = "ADGOD_REC_NOSZ=1; export ADGOD_REC_NOSZ; "

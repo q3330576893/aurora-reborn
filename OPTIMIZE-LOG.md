@@ -12150,3 +12150,25 @@
 ### 后续
 
 - 第 384 轮候选：主题 A —— cachetop/corpse 的 `$T/dirs` 清单流式化（边枚举边喂 xargs）；或 `empty` 空目录 worker 临时文件；或轮换主题 B/D/F/G。
+
+## 第 384 轮（2026-12-20）— 主题 A：cachetop 勾选扫描 find→xargs→awk 三级流式，去掉 $T/dirs
+
+### 调研
+
+- cachetop 勾选扫描此前先用 `find ... -print0 > "$T/dirs"` 把全部 cache/code_cache 目录写盘，再 `if [ -s "$T/dirs" ]` 后 `xargs ... < "$T/dirs" | awk` 二次读取；目录枚举与 du/base64 worker 串行且多一份临时清单 IO。
+- 改为 `{ find 目录枚举; } | { xargs worker || : > "$T/tfail"; } | top30 awk || exit 1;`，find 发现目录即流式交给 worker，再接 TOP30 插入排序 awk；worker 失败仍经 `$T/tfail` 标记在管道后退出，不完整结果不输出完成标记。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`scanListScript` 的 cachetop 分支去掉 `$T/dirs` 重定向与 `if [ -s ]` 包装，改为三级流式管道；保留 `$T/tfail` 失败标记并在管道后校验。
+- `tools/test_cleanup_perf.py`：新增 `test_384_cachetop_selection_streams_find_dirs_into_worker`（静态无 `$T/dirs`/含三级管道与 <10000 字节；动态 1.5MB cache 目录正确输出）；同步 round345 断言。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 282、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 385 轮候选：主题 A —— corpse 的 `$T/dirs` 枚举流式入 xargs；或 `empty` 空目录 worker 临时文件；或轮换主题 B/D/F/G。

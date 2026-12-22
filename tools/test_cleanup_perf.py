@@ -8363,9 +8363,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("scanlist", "cachetop")
         self.assertNotIn("$T/top", script)
         self.assertNotIn("> \"$T/top\"", script)
+        self.assertNotIn("$T/dirs", script)
+        self.assertIn("{ adgod_sel_timeout 20 find /data/data", script)
         self.assertIn("{ xargs -0 -n 256 sh -c ", script)
-        self.assertIn("sh \"$T\" < \"$T/dirs\" || : > \"$T/tfail\"; } | awk -F'\\t' ", script)
-        self.assertIn('[ ! -e "$T/tfail" ] || exit 1; fi;', script)
+        self.assertIn("sh \"$T\" || : > \"$T/tfail\"; } | awk -F'\\t' ", script)
+        self.assertIn('|| exit 1; [ ! -e "$T/tfail" ] || exit 1; ', script)
         bindir, log = self.wrappers("du", "awk")
         du = bindir / "du"
         du.write_text(
@@ -9560,6 +9562,24 @@ class CleanupPerfTest(CleanerSandboxTest):
         fail = self.run_script(script, bindir)
         self.assertNotEqual(fail.returncode, 0, fail.stdout)
         self.assertNotIn("ADGOD_SCAN_DONE", fail.stdout)
+
+
+    def test_384_cachetop_selection_streams_find_dirs_into_worker(self):
+        # 第 384 轮：cachetop 勾选扫描的 find 目录枚举直接流式管道入 xargs worker，
+        # 不再写 $T/dirs 清单再二次读取；worker 失败仍由 $T/tfail 标记让扫描非零退出。
+        script = self.export("scanlist", "cachetop")
+        self.assertNotIn("$T/dirs", script)
+        self.assertIn("{ adgod_sel_timeout 20 find /data/data '", script)
+        self.assertIn("-type d \\( -name cache -o -name code_cache \\) -print0 2>/dev/null; } | { xargs -0 -n 256 sh -c ", script)
+        self.assertIn('sh "$T" || : > "$T/tfail"; } | awk -F', script)
+        self.assertLess(len(script), 10000)
+        cache = self.data / "data" / "com.r384.app" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "blob.bin").write_bytes(b"x" * (1500 * 1024))
+        r = self.run_script(script)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", r.stdout)
+        self.assertEqual(self.parse_scan_items(r.stdout), {str(cache)})
 
 
 if __name__ == "__main__":
