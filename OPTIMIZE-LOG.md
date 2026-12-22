@@ -10532,3 +10532,34 @@
 ### 后续
 
 - 第 317 轮候选：主题 A —— `appTopScan` 两段 `du -sk | sort -rn | awk`（20 槽插入排序合并单 awk，去掉 2 次 sort）；或 `storageScan` `sort -rn | head -30` 同样改单 awk 选择并去 `$T/sorted`；或 `videoScript` 首轮复用初始时间省一次 date；或轮换主题 B/D/F/G。
+
+## 第 317 轮（2026-12-20）— 主题 A：apptop/storage 排行 TOP 选择统一改单次 awk
+
+### 调研
+
+- `appTopScan`：内部/外部两段各自 `timeout 30 du -sk … | sort -rn | awk 'NR>20{exit} {格式化}'`，每段完整排序一次，共 2 个 sort 外进程。
+- `storageScan`：TOP30 仍是 `sort -rn "$T/sizes" > "$T/sorted" && head -n 30 "$T/sorted" > "$T/top"`，既启动 sort+head 又落盘中转文件 `$T/sorted`；而第 316 轮 cachetop 已有单次 awk 的 N 槽插入排序模板。
+- 复用 `topInsertAwkFn(N)`（同尺寸先到先得，降序）即可：
+  - apptop：每段 du 输出直接单 awk 选 TOP20 并按原 `%8.1f MB  %s` 格式输出，去掉 2 次 sort；
+  - storage：单 awk 从 `$T/sizes` 选 TOP30 写 `$T/top`，去掉 sort+head 与 `$T/sorted`，脚本文具检查同步去掉不再调用的 sort/head。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `topCacheInsertAwkFn` 更名通用的 `topInsertAwkFn`。
+  - `appTopScan`：两段改为 `timeout 30 du -sk … | awk '<topInsertAwkFn(20)+adgod_put(kb,line)+END 格式化>'`，无 `sort -rn`，原 `NR>20{exit}` 截断移除（awk 内部只保留 20 槽）。
+  - `storageScan`：`sort -rn "$T/sizes" > "$T/sorted" && head -n 30 … > "$T/top"` 改为 `LC_ALL=C awk -F'\t' '<topInsertAwkFn(30)+adgod_put($1+0,$0)+END print l[i]>' "$T/sizes" > "$T/top"`；工具检查列表去掉 `sort head`（`timeout du base64 awk`）。
+- `tools/test_cleanup_perf.py`：
+  - 新增 `test_round317_apptop_and_storage_top_selection_single_awk`：静态断言 apptop 无 `sort -rn`/`NR>20{exit}` 且有 `adgod_put(kb, line)`；storage 无 `sort -rn "$T/sizes"`/`head -n 30`/`$T/sorted`，工具检查更新；行为夹具 35 个一级项假 du 递增字节，断言 TOP30 恰好 30 行且 item35 首、item6 尾、item5 被截掉，sort/head 调用 0、awk=2（TOP 选择 + 排名）。
+  - 更新 round210 静态断言到 `adgod_put(kb, line)`；更新 storage round301 两个旧校验为「排名 awk 仅 1 次（带 -v dir），总 awk=2」（含 TOP 选择）；
+  - 更新 round313 断言失败批仍仅 1 次带 `-v dir` 失败 awk，总 awk=3（TOP 选择+排名+失败批）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 216、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入）、core_logic 74、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 318 轮候选：主题 A —— `videoScript` 首轮复用 deadlineInit 已取时间省一次 date；或 `bigfiles` TOP100 单 awk 选择评估（避免 sort 全量排序）；或 `logcatScript` 缓冲区清空批量评估；或轮换主题 B/D/F/G。

@@ -2610,7 +2610,7 @@ public final class Cleaner {
             + "    ADGOD_STORAGE_NOW=${adgod_up%%.*}\n"
             + "    case \"$ADGOD_STORAGE_NOW\" in ''|*[!0-9]*) return 1;; esac\n"
             + "}\n"
-            + "for adgod_tool in timeout du base64 sort head awk; do\n"
+            + "for adgod_tool in timeout du base64 awk; do\n"
             + "    command -v \"$adgod_tool\" >/dev/null 2>&1 || { printf '分析工具不可用：%s；未完成扫描\\n' \"$adgod_tool\"; echo 'STAT=0|0'; exit 1; }\n"
             + "done\n"
             + base64Probe() + "\n"
@@ -2708,7 +2708,9 @@ public final class Cleaner {
             + "    if [ \"$adgod_jok\" = 1 ] && mv -f \"$T/sizes.joined\" \"$T/sizes\" 2>/dev/null; then :; else echo '路径编码失败：扫描未完成'; echo 'STAT=0|0'; exit 1; fi\n"
             + "fi\n"
             + "printf '== 已测量项目 TOP30（相对最大项条形，非全盘占比）==\\n'\n"
-            + "sort -rn \"$T/sizes\" > \"$T/sorted\" && head -n 30 \"$T/sorted\" > \"$T/top\" || { echo '排名生成失败：扫描未完成'; exit 1; }\n"
+            // 第 317 轮：TOP30 选择改单次 awk 内插入排序，去掉 sort -rn、head 与 $T/sorted 中转文件。
+            + "LC_ALL=C awk -F'\\t' '" + topInsertAwkFn(30)
+            + "$1 ~ /^[0-9]+$/ { adgod_put($1+0, $0) } END { for(i=1;i<=n;i++) print l[i] }' \"$T/sizes\" > \"$T/top\" || { echo '排名生成失败：扫描未完成'; exit 1; }\n"
             // 第 301 轮：逐项解码仍走纯 Shell（无 fork），结果写 $T/p.<行号>（带 '.' 标记，
             // 含换行路径可无损还原）；条形/转义/标签输出合并为最后一次 awk，
             // 不再每条一个 awk 进程与 $T/shown、$T/fmt 临时文件。
@@ -2891,10 +2893,10 @@ public final class Cleaner {
     // ------------------------------------------------- 新增分析：缓存排行 / 应用占用 / 失效链接
 
     /**
-     * 第 316 轮：TOP-N 选择在单次 awk 内做 N 槽插入排序（同尺寸先到先得），
+     * 第 316/317 轮：TOP-N 选择在单次 awk 内做 N 槽插入排序（同尺寸先到先得），
      * 去掉外部 sort/head，也不再对全部条目做完整排序。
      */
-    private static String topCacheInsertAwkFn(int max) {
+    private static String topInsertAwkFn(int max) {
         return "BEGIN{nmax=" + max + "; n=0} "
             + "function adgod_put(sz, line,  j){ if(n<nmax){ n++; j=n } else { if(sz<=v[nmax]) return; j=nmax } "
             + "while(j>1 && v[j-1]<sz){ v[j]=v[j-1]; l[j]=l[j-1]; j-- } v[j]=sz; l[j]=line } ";
@@ -2905,19 +2907,22 @@ public final class Cleaner {
             + "echo '缓存占用 TOP30（点「处理」可勾选清理）：'; "
             + "adgod_timeout 20 find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d \\( -name cache -o -name code_cache \\) -print0 2>/dev/null "
             + "| xargs -0 -n 256 timeout 20 du -sk 2>/dev/null "
-            + "| awk -F'\\t' '" + topCacheInsertAwkFn(30)
+            + "| awk -F'\\t' '" + topInsertAwkFn(30)
             + "$1 ~ /^[0-9]+$/ && $1+0 > 1024 { adgod_put($1+0, $0) } "
             + "END { for(i=1;i<=n;i++){ split(l[i], a, \"\\t\"); printf \"%8.1f MB  %s\\n\", v[i]/1024, a[2] } }'; "
             + "echo 'STAT=0|0'";
     }
 
     private static String appTopScan() {
-        String format = "| awk 'NR>20{exit} {kb=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, \"\"); printf \"%8.1f MB  %s\\n\", kb/1024, $0}'; ";
+        // 第 317 轮：两段 du 输出各自用单次 awk 选 TOP20（去掉 sort -rn），保持原输出格式。
+        String format = "| awk '" + topInsertAwkFn(20)
+            + "$1 ~ /^[0-9]+$/ { kb=$1+0; line=$0; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, \"\", line); adgod_put(kb, line) } "
+            + "END { for(i=1;i<=n;i++) printf \"%8.1f MB  %s\\n\", v[i]/1024, l[i] }'; ";
         return head("应用占用排行")
             + "echo '== 内部数据 /data/data TOP20 =='; "
-            + "timeout 30 du -sk /data/data/* 2>/dev/null | sort -rn " + format
+            + "timeout 30 du -sk /data/data/* 2>/dev/null " + format
             + "echo '== 外部数据 " + SD + "/Android/data TOP20 =='; "
-            + "timeout 30 du -sk '" + SD + "/Android/data'/* 2>/dev/null | sort -rn " + format
+            + "timeout 30 du -sk '" + SD + "/Android/data'/* 2>/dev/null " + format
             + "echo 'STAT=0|0'";
     }
 
@@ -3311,7 +3316,7 @@ public final class Cleaner {
                     + "\\( -name cache -o -name code_cache \\) -print0 2>/dev/null > \"$T/dirs\"; "
                     + "if [ -s \"$T/dirs\" ]; then : > \"$T/top\" || exit 1; "
                     + "xargs -0 -n 256 sh -c " + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + cacheTopBatchBody()) + " sh \"$T\" < \"$T/dirs\" >> \"$T/top\" || exit 1; "
-                    + "awk -F'\\t' '" + topCacheInsertAwkFn(30)
+                    + "awk -F'\\t' '" + topInsertAwkFn(30)
                     + "NF >= 2 { adgod_put($1+0, $0) } "
                     + "END { for(i=1;i<=n;i++){ split(l[i], a, \"\\t\"); printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", v[i], a[2] } }' \"$T/top\"; fi; ";
         } else {

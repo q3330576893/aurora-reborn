@@ -1072,8 +1072,10 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertTrue(any(str(d) in l for l in ranked), (str(d), ranked))
         self.assertRegex(ranked[0], r"^[0-9]+\.[0-9] MB ")
         awk_calls = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
-        # 第 301 轮：条形/转义/标签输出合并为一次 awk，不再每条一个。
-        self.assertEqual(len(awk_calls), 1, awk_calls)
+        # 第 301 轮：条形/转义/标签输出合并为一次 awk，不再每条一个；
+        # 第 317 轮 TOP30 选择也为一次 awk（无 -v dir），排名展示仍只一次。
+        self.assertEqual(len([l for l in awk_calls if "-v dir=" in l]), 1, awk_calls)
+        self.assertEqual(len(awk_calls), 2, awk_calls)
 
     def test_storage_scan_escapes_special_paths_in_single_awk(self):
         normal = self.sd / "Normal"
@@ -1089,7 +1091,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(ranked), 2, result.stdout)
         self.assertTrue(any("A\\nB\\tC" in l for l in ranked), ranked)
         awk_calls = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
-        self.assertEqual(len(awk_calls), 1, awk_calls)
+        self.assertEqual(len([l for l in awk_calls if "-v dir=" in l]), 1, awk_calls)
+        self.assertEqual(len(awk_calls), 2, awk_calls)
 
     def test_storage_scan_base64_wrap_fallback_still_works(self):
         import shlex
@@ -3171,7 +3174,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("NR>100{exit}", big)
         top = self.export("script", "apptop")
         self.assertNotIn("head -20", top)
-        self.assertIn("NR>20{exit}", top)
+        # 第 317 轮：apptop TOP20 改单次 awk 插入排序，去掉 sort -rn 与 NR>20 截断。
+        self.assertNotIn("sort -rn", top)
+        self.assertNotIn("NR>20{exit}", top)
+        self.assertIn("adgod_put(kb, line)", top)
 
         bindir, log = self.wrappers("sort")
         du = bindir / "du"
@@ -7179,9 +7185,10 @@ class CleanupPerfTest(CleanerSandboxTest):
                         "Fail\\\\反斜杠", "Fail\\r回车", "Fail?ctrl"):
             self.assertIn(escaped, result.stdout)
         awk_calls = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
-        # 旧实现 6 个失败各一次 + 排名一次 = 7；现为失败批一次 + 排名一次 = 2。
-        self.assertEqual(len(awk_calls), 2, awk_calls)
-        self.assertTrue(all("-v dir=" in l for l in awk_calls), awk_calls)
+        # 旧实现 6 个失败各一次 + 排名一次 = 7；第 313 轮失败批一次 + 排名一次 = 2；
+        # 第 317 轮 TOP30 选择并入一次 awk（不再用 sort/head），共 3 次；失败批仍只有 1 次。
+        self.assertEqual(len(awk_calls), 3, awk_calls)
+        self.assertEqual(len([l for l in awk_calls if "-v dir=" in l]), 2, awk_calls)
 
 
     def test_round314_dbvacuum_trims_integrity_output_without_head_pipeline(self):
@@ -7319,6 +7326,47 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([l for l in calls if l.startswith("sort ")], [], calls)
         self.assertEqual([l for l in calls if l.startswith("head ")], [], calls)
         self.assertEqual(len([l for l in calls if l.startswith("awk ")]), 1, calls)
+
+
+    def test_round317_apptop_and_storage_top_selection_single_awk(self):
+        # 第 317 轮：appTopScan 两段 TOP20 与 storageScan TOP30 都改为单次 awk 插入排序：
+        # 去掉 apptop 的 2 次 sort -rn，去掉 storage 的 sort -rn + head + $T/sorted 中转文件。
+        import shlex
+        top = self.export("script", "apptop")
+        self.assertNotIn("sort -rn", top)
+        self.assertNotIn("NR>20{exit}", top)
+        self.assertIn("adgod_put(kb, line)", top)
+        storage = self.export("script", "storage")
+        self.assertNotIn('sort -rn "$T/sizes"', storage)
+        self.assertNotIn("head -n 30", storage)
+        self.assertNotIn("$T/sorted", storage)
+        self.assertIn('for adgod_tool in timeout du base64 awk; do', storage)
+        self.assertIn("adgod_put($1+0, $0)", storage)
+
+        # storage TOP30：35 个一级项，假 du 返回递增字节数，按降序取最大 30 项。
+        for i in range(1, 36):
+            (self.sd / f"item{i}").mkdir()
+        bindir, log = self.wrappers("du", "sort", "head", "awk")
+        du = bindir / "du"
+        du.write_text(
+            "#!/bin/sh\n"
+            f"printf 'du %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "p=''; for a do case \"$a\" in -*) ;; *) p=$a;; esac; done; "
+            "i=${p##*/item}; case \"$i\" in ''|*[!0-9]*) i=1;; esac; "
+            "printf '%s\\t%s\\n' \"$((1000 + i*100))\" \"$p\"\n")
+        du.chmod(0o755)
+        r = self.run_script(storage, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=0|0", r.stdout)
+        top_lines = [l for l in r.stdout.splitlines() if " MB " in l]
+        self.assertEqual(len(top_lines), 30, top_lines)
+        self.assertIn("/item35", top_lines[0])
+        self.assertIn("/item6", top_lines[-1])
+        self.assertNotIn("/item5", "\n".join(top_lines))
+        calls = log.read_text().splitlines()
+        self.assertEqual([l for l in calls if l.startswith("sort ")], [], calls)
+        self.assertEqual([l for l in calls if l.startswith("head ")], [], calls)
+        self.assertEqual(len([l for l in calls if l.startswith("awk ")]), 2, calls)
 
 
 if __name__ == "__main__":
