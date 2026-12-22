@@ -11036,3 +11036,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 239（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出与工具计数一致；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 493 轮（2026-12-22）— 主题 A：回收站列表解码直入管线、去掉 tl.bin 临时文件
+
+### 调研
+
+- `trashListScript` 大索引快路径先把 `base64 -d` 结果写到 `$adgod_tl.bin`，再 `tr -s ... < tl.bin | xargs` 交给校验 worker；中间多一次临时文件写盘与读取。
+- 改为 `base64 -d < tl.b64 | tr -s ... | xargs ...` 直接管线；base64 失败写 `tl.b64fail` 标记，管线结束后检查并回退旧逐条循环，失败语义不变。
+
+### 改动
+
+- `Cleaner.java` `trashListScript`：去掉 `$adgod_tl.bin` 的创建与重定向，base64 输出直接管道进 `tr -s | xargs` 并加 `tl.b64fail` 失败标记；`cleanupWorkFn` 工作文件清单把 `tl.bin` 换成 `tl.b64fail`。
+- `tools/test_cleanup_perf.py`：新增 round493 回归（无 `tl.bin`、base64 失败回退仍列出全部条目、工作目录无残留）；同步 round245 静态断言。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 240（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出与工具计数一致；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

@@ -4606,11 +4606,12 @@ class CleanupPerfTest(CleanerSandboxTest):
             'if adgod_fast_n=$(awk -F"$ADGOD_TAB" -v b64="$adgod_tl.b64" -v all="$adgod_tl.all"',
             'printf "%s\\t%s\\n", d, o > all',
             '[ "$adgod_fast_n" -ge 64 ]',
-            'base64 -d < "$adgod_tl.b64" > "$adgod_tl.bin"',
-            "tr -s '\\000' '\\000' < \"$adgod_tl.bin\" | xargs -0 -n 256 \"$adgod_self\" -c",
+            '{ base64 -d < "$adgod_tl.b64" 2>/dev/null || : > "$adgod_tl.b64fail"; }',
+            "tr -s '\\000' '\\000' | xargs -0 -n 256 \"$adgod_self\" -c",
+            '[ ! -e "$adgod_tl.b64fail" ] || adgod_fast_ok=0;',
             'adgod_pair_safe \"$adgod_pd\" \"$adgod_po\" && adgod_path_present \"$adgod_pd\"',
             '.work.$$.tl.b64',
-            '.work.$$.tl.bin',
+            '.work.$$.tl.b64fail',
             '.work.$$.tl.st',
             '.work.$$.tl.cnt',
         ):
@@ -7853,6 +7854,49 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("MB -> ", result.stdout)
         self.assertIn("STAT=0|0", result.stdout)
         self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
+
+    def test_round493_trash_list_pipes_base64_decode_without_bin_temp(self):
+        # 第 493 轮：trashlist 大索引快路径 base64 -d 直接管道进 tr/xargs，去掉 tl.bin 临时文件；
+        # base64 失败用 b64fail 标记回退，列表结果与工作目录清理不变。
+        import base64 as _b64
+        from test_common import record as _record
+        script = self.export("trashlist")
+        self.assertNotIn("$adgod_tl.bin", script)
+        self.assertIn('{ base64 -d < "$adgod_tl.b64" 2>/dev/null || : > "$adgod_tl.b64fail"; }', script)
+        self.assertIn('.work.$$.tl.b64fail', script)
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        records, expected = [], []
+        for i in range(70):
+            dest = trash / f"o{i}"
+            orig = self.sd / f"orig {i}.txt"
+            records.append(_record(dest, orig))
+            if i != 0:
+                dest.write_bytes(b"x" * (i + 1))
+                expected.append((str(dest), i + 1))
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        bindir, log = self.wrappers("base64", "tr")
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in items]
+        self.assertEqual(decoded, expected)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+        # base64 -d 失败：回退逐条路径仍能列出全部条目。
+        real_b64 = __import__("shutil").which("base64")
+        wrapper = bindir / "base64"
+        wrapper.write_text("#!/bin/sh\ncase \"$1\" in -d) exit 1;; esac\nexec '" + real_b64 + "' \"$@\"\n")
+        wrapper.chmod(0o755)
+        failed = self.run_script(script, bindir)
+        self.assertEqual(failed.returncode, 0, failed.stderr)
+        items2 = [l for l in failed.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        decoded2 = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                    for l in items2]
+        self.assertEqual(decoded2, expected)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
     def test_round492_dupscan_sorts_into_group_awk_without_temp(self):
         # 第 492 轮：dupscan 报告/勾选都把 sort 直接管道进分组 awk，不落中间排序文件；
