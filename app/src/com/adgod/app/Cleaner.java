@@ -3414,9 +3414,8 @@ public final class Cleaner {
                     + "for adgod_cd in /data/data/*/cache /data/data/*/code_cache '" + SD + "/Android/data'/*/cache '" + SD + "/Android/data'/*/code_cache; do "
                     + "[ -d \"$adgod_cd\" ] && [ ! -L \"$adgod_cd\" ] || continue; "
                     + "printf '%s\\0' \"$adgod_cd\" >&6 || exit 1; done; exec 6>&-; "
-                    + "if [ -s \"$T/dirs\" ]; then : > \"$T/top\" || exit 1; "
-                    + "xargs -0 -n 256 sh -c " + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + cacheTopBatchBody()) + " sh \"$T\" < \"$T/dirs\" >> \"$T/top\" || exit 1; "
-                    + "sort -rn \"$T/top\" | awk -F'\\t' 'NR>30{exit} {printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $1, $2}'; fi; ";
+                    + "if [ -s \"$T/dirs\" ]; then xargs -0 -n 256 sh -c " + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + cacheTopBatchBody()) + " sh \"$T\" < \"$T/dirs\" "
+                    + "| sort -rn | awk -F'\\t' 'NR>30{exit} {printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $1, $2}'; fi; ";
         } else {
             body = selectionFind(SD, "-type l", false)
                     + selectionWorker("[ -L \"$f\" ] && [ ! -e \"$f\" ] || continue; adgod_emit_item 0 \"$f\" || exit 1; ");
