@@ -3520,7 +3520,7 @@ class CleanupPerfTest(CleanerSandboxTest):
     def test_round472_apptop_reports_timeout_instead_of_silent_partial_rank(self):
         # 第 472 轮：apptop 改用 adgod_timeout 并把 du 输出写盘，gemit 124 时给出预算提示。
         top = self.export("script", "apptop")
-        self.assertIn("adgod_timeout 30 du -sk /data/data/* 2>/dev/null > \"$T/in\"; adgod_rc=$?; "
+        self.assertIn("adgod_in=$(adgod_timeout 30 du -sk /data/data/* 2>/dev/null); adgod_rc=$?; "
                       "[ \"$adgod_rc\" != 124 ] || adgod_expired=1", top)
         self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", top)
         self.assertNotIn("2>/dev/null | sort -rn", top)
