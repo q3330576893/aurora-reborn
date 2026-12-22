@@ -3094,22 +3094,22 @@ class CoreLogicTest(unittest.TestCase):
             self.assertNotIn('i=$((i+1)); [ $((i%4)) -eq "$k" ] || continue;', script)
             self.assertNotIn('done < "$T/cand";', script)
             self.assertNotIn('{print > (d "/cand." (NR%4))}', script)
-        # 空候选时不启动 4 个 hash worker，直接产出空 hsorted。
-        self.assertIn('if [ ! -s "$T/cand" ]; then : > "$T/hsorted"', report)
+        # 空候选时不启动 4 个 hash worker，直接建好 4 个空 hashed 分片。
+        self.assertIn('if [ ! -s "$T/cand" ]; then for k in 0 1 2 3; do : > "$T/hashed.$k"', report)
 
     def test_round296_hash_shards_sort_four_shards_directly_without_hashed_concat(self):
-        # 第 296 轮：去掉 $T/hashed 中转文件与 cat 拼接，4 份 hashed 分片直接一次 sort 成 hsorted。
+        # 第 296 轮去 cat 中转；第 334 轮进一步去掉外部 sort 与 hsorted，4 份 hashed 分片直读。
         report = self.java("script", "dupscan")
         scan = self.java("scanlist", "dupscan")
-        sorter = 'sort "$T/hashed.0" "$T/hashed.1" "$T/hashed.2" "$T/hashed.3" > "$T/hsorted"'
         for script in (report, scan):
-            self.assertIn(sorter, script)
+            self.assertNotIn('sort "$T/hashed', script)
+            self.assertNotIn('$T/hsorted', script)
             self.assertNotIn('cat "$T/hashed.$k" >> "$T/hashed"', script)
             self.assertNotIn('$T/hashed"', script)
             self.assertNotIn(': > "$T/hashed"', script)
-            # worker 输出分片仍经 FD 6，分片文件本身保留为 sort 输入。
+            # worker 输出分片仍经 FD 6，分片文件直接作为最终 awk 输入。
             self.assertIn('exec 6>> "$T/hashed.$k" || exit 1;', script)
-            self.assertNotIn('sort "$T/hashed"', script)
+            self.assertIn('dir "/hashed." k', script)
 
     def test_round297_android_data_deadline_checked_per_batch_and_every_64_dirs(self):
         # 第 297 轮：Android/data 缓存枚举循环不再每个目录取一次 date。

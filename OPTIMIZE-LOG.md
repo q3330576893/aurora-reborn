@@ -10943,3 +10943,28 @@
 ### 后续
 
 - 第 334 轮候选：主题 A —— `dupscan` 最终 sort/分组评估；或 `cachetop` 并行 du 评估；或 `trashListScript` 索引扫描外进程评估；或轮换主题 B/D/F/G。
+
+## 第 334 轮（2026-12-20）— 主题 A：dupscan 最终分组去掉外部 sort 与 hsorted 中转
+
+### 调研
+
+- dupscan 报告与勾选扫描在 4 个 hash worker 写完后，一直执行外部 `sort "$T/hashed.0..3" > "$T/hsorted"`，再让最终 awk 读取 `$T/hsorted`：多 1 个 sort 外进程、1 份全量临时文件写入与 1 次额外全量读。
+- 最终 awk 改为直接两遍读 4 个 hashed 分片：报告第一遍统计哈希次数、第二遍只为重复哈希收集 `sz/路径` 与首次出现顺序，END 按组成组输出（仍保持组头+重复行结构）；勾选扫描第一遍计数、第二遍按分片顺序跳过每组首条并输出其余 `ADGOD_ITEM_B64`，内存只保留哈希计数集合。空候选分支改为建好 4 个空 hashed 分片，语义一致。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `hashShards`：删除 `sort ... > "$T/hsorted"`；空候选直接 `: > "$T/hashed.$k"`（0..3）。`dupScan` 与 `scanListScript("dupscan")`：最终 awk 以 `dir` 指向 `$T`，用 `getline` 两遍直读 4 个分片完成分组/输出。
+- `tools/test_cleanup_perf.py`：
+  - 更新第 320 轮动态断言：sort 调用 1→0，并断言两入口脚本不再含 `$T/hsorted`。
+  - 新增 `test_round334_dupscan_final_grouping_reads_shards_without_sort`：两组重复文件（3 份 1.1MB、4 份 1.2MB 跨分片），报告输出 2 个组头、5 条重复、`STAT=5|5900000`；勾选扫描输出 5 项 + `ADGOD_SCAN_DONE`；sort 包装器记录 0 次。
+- `tools/test_core_logic.py`：更新第 295/296 轮静态断言（空候选建 4 个空 hashed；无 hsorted、无 sort，最终 awk 直读 `dir "/hashed." k`）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 232、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 335 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `trashListScript` 快路径临时文件/外进程评估；或 `brokenlink` 批处理/显示评估；或轮换主题 B/D/F/G。

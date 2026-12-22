@@ -7465,6 +7465,7 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertIn("if(cnt[$1] > 1)", script)
             self.assertNotIn("sort -n", script)
             self.assertNotIn("sized.n", script)
+            self.assertNotIn("$T/hsorted", script)
         bindir, log = self.wrappers("find", "sort", "awk")
         finder = bindir / "find"
         order = (("1100000", "a1.bin"), ("1200000", "b1.bin"),
@@ -7490,10 +7491,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn(paths["b2.bin"], r.stdout)
         self.assertNotIn(paths["u.bin"], r.stdout)
         calls = log.read_text().splitlines()
-        sorts = [l for l in calls if l.startswith("sort ")]
-        self.assertEqual(len(sorts), 1, sorts)
-        self.assertIn("hashed.0", sorts[0])
-        self.assertFalse(any("sized" in l for l in sorts), sorts)
+        # 第 334 轮：最终分组改为 awk 直读 4 分片，sort 调用 1→0。
+        self.assertEqual([l for l in calls if l.startswith("sort ")], [], calls)
+        self.assertFalse(any("sized" in l for l in calls if l.startswith("sort ")), calls)
 
         log.write_text("")
         s = self.run_script(scan, bindir)
@@ -7504,9 +7504,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(items.issubset({paths["a1.bin"], paths["a2.bin"],
                                         paths["b1.bin"], paths["b2.bin"]}), items)
         calls = log.read_text().splitlines()
-        sorts = [l for l in calls if l.startswith("sort ")]
-        self.assertEqual(len(sorts), 1, sorts)
-        self.assertIn("hashed.0", sorts[0])
+        self.assertEqual([l for l in calls if l.startswith("sort ")], [], calls)
 
 
     def test_round321_memtrim_and_f2fs_fixed_reads_use_shell_builtins(self):
@@ -7939,6 +7937,39 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=2|30", result.stdout)
         dates = [l for l in log.read_text().splitlines() if l.startswith("date +%s")]
         self.assertEqual(len(dates), 4, dates)
+
+
+    def test_round334_dupscan_final_grouping_reads_shards_without_sort(self):
+        # 第 334 轮：dupscan 报告与勾选扫描最终分组去掉外部 sort 与 hsorted 中转，
+        # awk 两遍直读 4 个 hashed 分片；重复组跨分片仍正确成组，sort 调用 0。
+        content_a = b"A" * 1100000
+        content_b = b"B" * 1200000
+        for name in ("a1.bin", "a2.bin", "a3.bin"):
+            (self.sd / name).write_bytes(content_a)
+        for name in ("b1.bin", "b2.bin", "b3.bin", "b4.bin"):
+            (self.sd / name).write_bytes(content_b)
+        report = self.export("script", "dupscan")
+        scan = self.export("scanlist", "dupscan")
+        for script in (report, scan):
+            self.assertNotIn("$T/hsorted", script)
+            self.assertNotIn('sort "$T/hashed', script)
+            self.assertIn('dir "/hashed." k', script)
+        expected_total = 2 * 1100000 + 3 * 1200000
+        bindir, log = self.wrappers("sort")
+        log.write_text("")
+        r = self.run_script(report, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=5|" + str(expected_total), r.stdout)
+        self.assertEqual(r.stdout.count("组 "), 2, r.stdout)
+        self.assertEqual(r.stdout.count("  重复: "), 5, r.stdout)
+        self.assertEqual([l for l in log.read_text().splitlines() if l.startswith("sort ")], [])
+        log.write_text("")
+        s = self.run_script(scan, bindir)
+        self.assertEqual(s.returncode, 0, s.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", s.stdout)
+        items = self.parse_scan_items(s.stdout)
+        self.assertEqual(len(items), 5, items)
+        self.assertEqual([l for l in log.read_text().splitlines() if l.startswith("sort ")], [])
 
 
 if __name__ == "__main__":

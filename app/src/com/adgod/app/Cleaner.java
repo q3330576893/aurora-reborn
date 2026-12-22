@@ -473,7 +473,7 @@ public final class Cleaner {
     /**
      * 第 320 轮：候选分组 awk 自己两遍读文件（第一遍只统计同大小数量，第二遍输出 count>1 的组），
      * 不再要求上游先 `sort -n` 排序，去掉 sort 外进程与 $T/sized.n 中转文件；
-     * 输出顺序虽改为原输入顺序，但后续哈希结果统一 sort 成 hsorted，最终报告顺序不变。
+     * 输出顺序虽改为原输入顺序，但最终报告/勾选由第 334 轮的 awk 直读 4 个 hashed 分片分组。
      */
     private static String dupCandidateAwk() {
         return "BEGIN{for(k=0;k<4;k++) printf \"\" > (d \"/cand.\" k); f=ARGV[1]; "
@@ -559,7 +559,7 @@ public final class Cleaner {
      */
     private static String hashShards(String candFile, boolean encoded, String onFail) {
         return tabVar()
-            + "if [ ! -s \"" + candFile + "\" ]; then : > \"$T/hsorted\" || { " + onFail + "; }; "
+            + "if [ ! -s \"" + candFile + "\" ]; then for k in 0 1 2 3; do : > \"$T/hashed.$k\" || { " + onFail + "; }; done; "
             + "else for k in 0 1 2 3; do : > \"$T/hashed.$k\" || { " + onFail + "; }; done; "
             + "adgod_pids=''; "
             + "trap 'kill $adgod_pids 2>/dev/null; wait; " + onFail + ";' HUP INT TERM; "
@@ -569,8 +569,7 @@ public final class Cleaner {
             + dupHashWorkerSh(candFile, encoded)
             + "exec 6>&-; exit 0 ) & adgod_pids=\"$adgod_pids $!\"; fi; done; "
             + "adgod_hash_failed=0; for adgod_pid in $adgod_pids; do wait \"$adgod_pid\" || adgod_hash_failed=1; done; "
-            + "trap 'exit 1' HUP INT TERM; [ \"$adgod_hash_failed\" = 0 ] || { " + onFail + "; }; "
-            + "sort \"$T/hashed.0\" \"$T/hashed.1\" \"$T/hashed.2\" \"$T/hashed.3\" > \"$T/hsorted\" || { " + onFail + "; }; fi; ";
+            + "trap 'exit 1' HUP INT TERM; [ \"$adgod_hash_failed\" = 0 ] || { " + onFail + "; }; fi; ";
     }
 
     /**
@@ -2486,11 +2485,14 @@ public final class Cleaner {
             + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
             + dupCandidateGroupSh("$T/sized", "{ " + onFail + "; }")
             + hashShards("$T/cand", false, onFail)
-            + "awk -F'\\t' '{if($1==ph){if(!shown){print \"组 \"substr(ph,1,12)\"… 首份保留: \"pf; shown=1} "
-            + "n++; b+=$2; print \"  重复: \"$3\" (\"$2\" 字节)\"} "
-            + "else {ph=$1; pf=$3; shown=0}} "
-            + "END{printf \"STAT=%d|%d\\n\", n, b}' \"$T/hsorted\"; "
-            + "echo '只报告未删除；保留每组首份，点「处理」可勾选删除其余'; rm -rf \"$T\"";
+            // 第 334 轮：去掉外部 sort 与 hsorted 中转，awk 两遍直读 4 个 hashed 分片：
+            // 第一遍统计每个哈希出现次数，第二遍只为重复哈希收集路径，END 按首次出现顺序成组输出。
+            + "awk -v dir=\"$T\" 'BEGIN{ for(p=1;p<=2;p++){ for(k=0;k<4;k++){ f=dir \"/hashed.\" k; while((getline line < f)>0){ split(line,a,\"\\t\"); h=a[1]; "
+            + "if(p==1){ cnt[h]++ } else if(cnt[h]>1){ c=++dn[h]; dsz[h,c]=a[2]; dpath[h,c]=a[3]; if(c==1) dorder[++nd]=h } } close(f) } } } "
+            + "END{ n=0; b=0; for(i=1;i<=nd;i++){ h=dorder[i]; printf \"组 %s… 首份保留: %s\\n\", substr(h,1,12), dpath[h,1]; "
+            + "for(j=2;j<=dn[h];j++){ n++; b+=dsz[h,j]; printf \"  重复: %s (%s 字节)\\n\", dpath[h,j], dsz[h,j] } } "
+            + "printf \"STAT=%d|%d\\n\", n, b }' "
+            + "; echo '只报告未删除；保留每组首份，点「处理」可勾选删除其余'; rm -rf \"$T\"";
     }
 
     /** 大文件 TOP100：全盘 find 不截断，带内联大小排序，分类标注，>100MB 高亮标记。 */
@@ -3372,7 +3374,9 @@ public final class Cleaner {
                     + "} > \"$T/sized\" || exit 1; "
                     + dupCandidateGroupSh("$T/sized", "exit 1")
                     + hashShards("$T/cand", true, "exit 1")
-                    + "awk -F'\\t' '{if($1==ph){printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $2, $3} else {ph=$1}}' \"$T/hsorted\"; ";
+                    // 第 334 轮：直读 4 个 hashed 分片两遍分组（第一遍计数、第二遍跳过每组首个），去掉外部 sort。
+                    + "awk -v dir=\"$T\" 'BEGIN{ for(p=1;p<=2;p++){ for(k=0;k<4;k++){ f=dir \"/hashed.\" k; while((getline line < f)>0){ split(line,a,\"\\t\"); h=a[1]; "
+                    + "if(p==1){ cnt[h]++ } else if(cnt[h]>1){ if(h in seen){ printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", a[2], a[3] } else { seen[h]=1 } } } close(f) } } }'; ";
         } else if ("logfiles".equals(id)) {
             String predicate = "-maxdepth 6 -type f \\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7";
             body = selectionFind(SD + "/Download", predicate, false)
