@@ -6907,6 +6907,45 @@ class CleanupPerfTest(CleanerSandboxTest):
         if self.restricted.exists():
             self.assertEqual([q.name for q in self.restricted.glob(".adgod-tl.*")], [])
 
+    def test_round458_selection_find_prunes_trash_subtree(self):
+        # 第 458 轮：勾选扫描的 find 在候选条件前 prune 回收站目录，
+        # 不再进入已排除的回收站子树遍历（预估/删选中被墙掉的大文件不再被 find 读取）。
+        script = self.export("scanlist", "apkclean")
+        self.assertIn("\\( -path '*/.adgod-trash' -prune \\) -o -type f", script)
+        self.assertNotIn("! -path '*/.adgod-trash*'", script)
+        old = self.export("scanlist", "oldfile")
+        self.assertIn("\\( -path '*/.adgod-trash' -prune \\)", old)
+        logfiles = self.export("scanlist", "logfiles")
+        self.assertIn("-maxdepth 6 \\( -path '*/.adgod-trash' -prune \\) -o -type f", logfiles)
+        self.assertIn("\\( -path '*/.adgod-trash' -prune \\) -o -type l",
+                      self.export("scanlist", "brokenlink"))
+
+        import shlex
+        import shutil
+        download = self.sd / "Download"
+        download.mkdir(parents=True)
+        keep = download / "keep.apk"
+        keep.write_bytes(b"k")
+        trash = download / ".adgod-trash"
+        deep = trash / "obj" / "deep.apk"
+        deep.parent.mkdir(parents=True)
+        deep.write_bytes(b"x")
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        searchlog = self.root / "search.log"
+        real_find = shutil.which("find")
+        wrapper = bindir / "find"
+        wrapper.write_text("#!/bin/sh\nexec " + shlex.quote(real_find)
+                           + " -D search \"$@\" 2>>" + shlex.quote(str(searchlog)) + "\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(keep)})
+        visited = searchlog.read_text(encoding="utf-8", errors="replace")
+        self.assertIn(str(trash), visited)
+        self.assertNotIn(str(deep), visited)
+        self.assertNotIn(str(trash / "obj"), visited)
+
     def test_round298_corpse_report_throttles_deadline_checks(self):
         # 第 298 轮：批量 stat/du 可用时报告循环每 32 条才取一次时间，不再每条 date 外进程。
         data = self.sd / "Android" / "data"

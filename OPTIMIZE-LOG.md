@@ -10387,3 +10387,21 @@
 ### 验证
 
 - 串行运行全部 `tools/*.py`、`bench_cleanup.py`、`make_icon.py` 通过；`git diff --check` 通过。
+
+## 第 458 轮（2026-12-22）— 主题 A：勾选扫描在候选条件前跳过回收站子树
+
+### 调研
+
+- 复核本地 GNU findutils 4.9.0：`-path '*/.adgod-trash' -prune -o <条件> -printf ...` 在目录首次访问时剪枝，后代目录与文件不再 `stat`/输出；`-maxdepth` 属于全局选项，放在根目录后、prune 分支前可同时兼容 findutils 与 toybox。
+- 对照既有 ncdu/SD Maid 阅读笔记：已排除的子树不应再消耗一次目录遍历；第 280/281 轮已在规则垃圾清理中做过同类去重，但勾选扫描（apkclean/oldfile/dupscan/logfiles/brokenlink）仍只把 `! -path '*/.adgod-trash*'` 放在条件末尾，find 仍会深入回收站目录并逐项遍历。
+
+### 改动
+
+- `Cleaner.java` `selectionFind`：把 `-type`/`-iname` 等候选条件包进 `-o` 分支，前面加 `\( -path '*/.adgod-trash' -prune \)`；`-maxdepth N` 前缀从 predicate 提到根目录之后，保证全局选项位置合法；`-printf`/`-print0` 仍只作用于候选分支，输出协议与 `ADGOD_SCAN_DONE` 语义不变。
+- `tools/test_cleanup_perf.py`：新增 round458 回归，断言 apkclean/oldfile/logfiles/brokenlink 生成脚本包含 prune 表达式且 logfiles 保留前置 `-maxdepth 6`；用 GNU find `-D search` 包装器确认扫描进入回收站目录自身后不再访问其子目录/文件，同时回收站外候选仍被正确枚举。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 208（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、UI 98、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。

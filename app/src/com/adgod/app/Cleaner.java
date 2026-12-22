@@ -3083,11 +3083,24 @@ public final class Cleaner {
     /** 勾选扫描候选：支持 -printf 时每条记录自带大小（`S大小<TAB>路径\0`），省掉逐文件 stat。 */
     private static String selectionFind(String root, String predicate, boolean append) {
         String redirect = (append ? ">>" : ">") + " \"$L\"";
+        // 回收站在候选条件之前 prune：既排除其条目，也不再遍历回收站整棵子树。
+        // find 的 -maxdepth 是全局选项，留在根目录后、prune 分支前，兼容 toybox/findutils。
+        String leading = "";
+        String rest = predicate;
+        if (rest.startsWith("-maxdepth ")) {
+            int sp = rest.indexOf(' ', "-maxdepth ".length());
+            if (sp > 0 && sp + 1 < rest.length()) {
+                leading = rest.substring(0, sp + 1);
+                rest = rest.substring(sp + 1);
+            }
+        }
+        String findHead = "find " + q(root) + " " + leading
+                + "\\( -path '*/.adgod-trash' -prune \\) -o " + rest + " ";
         return "if [ -d " + q(root) + " ]; then "
-                + "if adgod_pf; then find " + q(root) + " " + predicate
-                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null " + redirect + " || exit 1; "
-                + "else find " + q(root) + " " + predicate
-                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null " + redirect + " || exit 1; fi; fi; ";
+                + "if adgod_pf; then " + findHead
+                + "-printf 'S%s\\t%p\\0' 2>/dev/null " + redirect + " || exit 1; "
+                + "else " + findHead
+                + "-print0 2>/dev/null " + redirect + " || exit 1; fi; fi; ";
     }
 
     /**
