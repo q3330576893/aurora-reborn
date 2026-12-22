@@ -2890,13 +2890,24 @@ public final class Cleaner {
 
     // ------------------------------------------------- 新增分析：缓存排行 / 应用占用 / 失效链接
 
+    /**
+     * 第 316 轮：TOP-N 选择在单次 awk 内做 N 槽插入排序（同尺寸先到先得），
+     * 去掉外部 sort/head，也不再对全部条目做完整排序。
+     */
+    private static String topCacheInsertAwkFn(int max) {
+        return "BEGIN{nmax=" + max + "; n=0} "
+            + "function adgod_put(sz, line,  j){ if(n<nmax){ n++; j=n } else { if(sz<=v[nmax]) return; j=nmax } "
+            + "while(j>1 && v[j-1]<sz){ v[j]=v[j-1]; l[j]=l[j-1]; j-- } v[j]=sz; l[j]=line } ";
+    }
+
     private static String cacheTopScan() {
         return head("应用缓存排行")
             + "echo '缓存占用 TOP30（点「处理」可勾选清理）：'; "
             + "adgod_timeout 20 find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d \\( -name cache -o -name code_cache \\) -print0 2>/dev/null "
             + "| xargs -0 -n 256 timeout 20 du -sk 2>/dev/null "
-            + "| sort -rn "
-            + "| awk -F'\\t' '$1 ~ /^[0-9]+$/ && $1+0 > 1024 {n++; if (n <= 30) printf \"%8.1f MB  %s\\n\", $1/1024, $2; if (n >= 30) exit}'; "
+            + "| awk -F'\\t' '" + topCacheInsertAwkFn(30)
+            + "$1 ~ /^[0-9]+$/ && $1+0 > 1024 { adgod_put($1+0, $0) } "
+            + "END { for(i=1;i<=n;i++){ split(l[i], a, \"\\t\"); printf \"%8.1f MB  %s\\n\", v[i]/1024, a[2] } }'; "
             + "echo 'STAT=0|0'";
     }
 
@@ -3300,7 +3311,9 @@ public final class Cleaner {
                     + "\\( -name cache -o -name code_cache \\) -print0 2>/dev/null > \"$T/dirs\"; "
                     + "if [ -s \"$T/dirs\" ]; then : > \"$T/top\" || exit 1; "
                     + "xargs -0 -n 256 sh -c " + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + cacheTopBatchBody()) + " sh \"$T\" < \"$T/dirs\" >> \"$T/top\" || exit 1; "
-                    + "sort -rn \"$T/top\" | head -30 | awk -F'\\t' '{printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $1, $2}'; fi; ";
+                    + "awk -F'\\t' '" + topCacheInsertAwkFn(30)
+                    + "NF >= 2 { adgod_put($1+0, $0) } "
+                    + "END { for(i=1;i<=n;i++){ split(l[i], a, \"\\t\"); printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", v[i], a[2] } }' \"$T/top\"; fi; ";
         } else {
             body = selectionFind(SD, "-type l", false)
                     + selectionWorker("[ -L \"$f\" ] && [ ! -e \"$f\" ] || continue; adgod_emit_item 0 \"$f\" || exit 1; ");

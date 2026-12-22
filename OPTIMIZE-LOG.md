@@ -10506,3 +10506,29 @@
 ### 后续
 
 - 第 316 轮候选：主题 A —— `videoScript` 首轮可复用 deadlineInit 的已取时间省一次 date 外进程；或 `storageScan` 主循环/`cachetop` 热路径；或 `logcatScript` 缓冲区清空批量合并评估；或轮换主题 B/D/F/G。
+
+## 第 316 轮（2026-12-20）— 主题 A：cachetop TOP30 选择改为单次 awk 内插入排序
+
+### 调研
+
+- `cacheTopScan` 报告链路为 `find … | xargs timeout du -sk | sort -rn | awk '… NR/30'`：对全部 cache 目录做完整外部 sort，再由 awk 截断 TOP30。
+- `scanListScript("cachetop")` 勾选链路为 `awk …` 之后 `sort -rn "$T/top" | head -30 | awk -F'\t' '{printf "ADGOD_ITEM_B64…"}'`：每条 cache 目录先批量 du/base64 写 `$T/top`，再外部 sort + head + awk 截断 TOP30。审计 `cachetop` 热路径只有这两处仍按目录数做全量排序与多余外进程。
+- 单次 awk 内维护 30 槽降序插入排序（`adgod_put(sz,line)`，同尺寸先到先得；新条目 ≤ 第 30 名直接丢弃）即可在 O(N×30) 内完成 TOP30，去掉 sort/head 外进程与全量排序；报告与勾选共用 `topCacheInsertAwkFn(30)` 插入函数定义。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `topCacheInsertAwkFn(int max)`（`BEGIN{nmax=30;n=0}` + `adgod_put` 30 槽插入排序）。
+  - `cacheTopScan`：`| sort -rn | awk …` 改为 `| awk -F'\t' '<topCacheInsertAwkFn(30) + 过滤>1024 + 格式化 TOP30>'`。
+  - `scanListScript("cachetop")`：`sort -rn "$T/top" | head -30 | awk …` 改为单 `awk -F'\t' '<topCacheInsertAwkFn(30)>' "$T/top"`，输出 `ADGOD_ITEM_B64\t<size>\t<b64path>` 顺序与旧版一致（降序，仅 TOP30）。
+- `tools/test_cleanup_perf.py`：新增 `test_round316_cachetop_top30_single_awk_no_sort_head`：40 个 cache 目录（假 du 返回 2000+10*i KB），断言报告只输出 TOP30（com.app40 首、com.app11 尾、不含 com.app10），勾选扫描只输出后 30 项且 size 降序、`2400*1024..2110*1024`；报告/扫描均断言 sort=0、head=0、awk=1（旧实现报告 sort+awk=2，扫描 sort+head+awk=3）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 215、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入）、core_logic 74、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 317 轮候选：主题 A —— `appTopScan` 两段 `du -sk | sort -rn | awk`（20 槽插入排序合并单 awk，去掉 2 次 sort）；或 `storageScan` `sort -rn | head -30` 同样改单 awk 选择并去 `$T/sorted`；或 `videoScript` 首轮复用初始时间省一次 date；或轮换主题 B/D/F/G。

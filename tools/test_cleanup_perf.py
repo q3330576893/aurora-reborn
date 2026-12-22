@@ -7263,5 +7263,63 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len([l for l in calls if l.startswith("sqlite3 ")]), 3, calls)
 
 
+    def test_round316_cachetop_top30_single_awk_no_sort_head(self):
+        # 第 316 轮：cachetop 报告与勾选扫描的 TOP30 改在单次 awk 内做 30 槽插入排序，
+        # 去掉 sort -rn（+ head -30）外进程与全量排序。
+        import shlex
+        data = self.data / "data"
+        dirs = {}
+        for i in range(1, 41):
+            d = data / f"com.app{i}" / "cache"
+            d.mkdir(parents=True)
+            dirs[i] = d
+        bindir, log = self.wrappers("du", "sort", "head", "awk")
+        du = bindir / "du"
+        du.write_text(
+            "#!/bin/sh\n"
+            f"printf 'du %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "for a do case \"$a\" in -*) continue;; esac; "
+            "case \"$a\" in */com.app*) idx=${a#*/com.app}; idx=${idx%%/*}; sz=$((2000 + idx*10));; *) sz=500;; esac; "
+            "printf '%s\\t%s\\n' \"$sz\" \"$a\"; done\n")
+        du.chmod(0o755)
+        report = self.export("script", "cachetop")
+        self.assertIn("function adgod_put(sz, line", report)
+        self.assertNotIn("sort -rn", report)
+        self.assertNotIn("head -30", report)
+        r = self.run_script(report, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=0|0", r.stdout)
+        out_dirs = [l for l in r.stdout.splitlines() if " MB  " in l]
+        self.assertEqual(len(out_dirs), 30, out_dirs)
+        self.assertIn("com.app40", out_dirs[0])
+        self.assertIn("com.app11", out_dirs[-1])
+        self.assertNotIn("com.app10", r.stdout)
+        calls = log.read_text().splitlines()
+        self.assertEqual([l for l in calls if l.startswith("sort ")], [], calls)
+        self.assertEqual([l for l in calls if l.startswith("head ")], [], calls)
+        self.assertEqual(len([l for l in calls if l.startswith("awk ")]), 1, calls)
+
+        log.write_text("")
+        scan = self.export("scanlist", "cachetop")
+        self.assertIn("adgod_put($1+0, $0)", scan)
+        self.assertNotIn("sort -rn", scan)
+        self.assertNotIn("head -30", scan)
+        r2 = self.run_script(scan, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", r2.stdout)
+        items = self.parse_scan_items(r2.stdout)
+        self.assertEqual(items, {str(dirs[i]) for i in range(11, 41)})
+        sizes = [int(l.split("\t")[1]) for l in r2.stdout.splitlines()
+                 if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(sizes), 30)
+        self.assertEqual(sizes, sorted(sizes, reverse=True))
+        self.assertEqual(sizes[0], 2400 * 1024)
+        self.assertEqual(sizes[-1], 2110 * 1024)
+        calls = log.read_text().splitlines()
+        self.assertEqual([l for l in calls if l.startswith("sort ")], [], calls)
+        self.assertEqual([l for l in calls if l.startswith("head ")], [], calls)
+        self.assertEqual(len([l for l in calls if l.startswith("awk ")]), 1, calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
