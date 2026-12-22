@@ -2846,13 +2846,16 @@ public final class Cleaner {
     /** 一次性内存整理：drop_caches + am kill-all，报告前后可用内存，不常驻不压制。 */
     private static String memTrimScript(boolean est) {
         if (est) return head("内存整理") + "echo '预估：内存整理不删文件'; echo 'STAT=0|0'";
+        // 第 478 轮：/proc/meminfo 的 MemAvailable 用 shell 内建 read 读取，去掉前后各一次 awk 子进程。
         return head("内存整理")
-            + "before=$(awk '/MemAvailable/{print $2}' /proc/meminfo 2>/dev/null); "
-            + "case \"$before\" in ''|*[!0-9]*) before=0;; esac; "
+            + "adgod_mem() { adgod_ma=''; while read -r adgod_mk adgod_mv adgod_mr; do "
+            + "[ \"$adgod_mk\" = 'MemAvailable:' ] && { adgod_ma=$adgod_mv; break; }; "
+            + "done < /proc/meminfo 2>/dev/null; "
+            + "case \"$adgod_ma\" in ''|*[!0-9]*) adgod_ma=0;; esac; }; "
+            + "adgod_mem; before=$adgod_ma; "
             + "sync 2>/dev/null; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; "
             + "am kill-all >/dev/null 2>&1; sleep 1; "
-            + "after=$(awk '/MemAvailable/{print $2}' /proc/meminfo 2>/dev/null); "
-            + "case \"$after\" in ''|*[!0-9]*) after=0;; esac; "
+            + "adgod_mem; after=$adgod_ma; "
             + "echo \"可用内存 $((before/1024))MB -> $((after/1024))MB\"; "
             + "echo 'STAT=0|0'";
     }

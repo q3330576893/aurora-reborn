@@ -7563,6 +7563,21 @@ class CleanupPerfTest(CleanerSandboxTest):
             (dropbox / "fresh.bin").write_bytes(b"d" * 17)
             os.utime(dropbox / "fresh.bin", (now, now))
 
+    def test_round478_memtrim_reads_meminfo_without_awk(self):
+        # 第 478 轮：MemAvailable 用 shell 内建 read 读取，去掉前后两次 awk 子进程。
+        script = self.export("script", "memtrim")
+        self.assertNotIn("awk '/MemAvailable/", script)
+        self.assertIn("adgod_mem() { adgod_ma=''; while read -r adgod_mk adgod_mv adgod_mr; do", script)
+        self.assertEqual(script.count("adgod_mem; "), 2, script)
+        self.assertIn("done < /proc/meminfo 2>/dev/null", script)
+        bindir, log = self.wrappers("awk")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("可用内存 ", result.stdout)
+        self.assertIn("MB -> ", result.stdout)
+        self.assertIn("STAT=0|0", result.stdout)
+        self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
+
     def test_round298_corpse_report_throttles_deadline_checks(self):
         # 第 298 轮：批量 stat/du 可用时报告循环每 32 条才取一次时间，不再每条 date 外进程。
         data = self.sd / "Android" / "data"

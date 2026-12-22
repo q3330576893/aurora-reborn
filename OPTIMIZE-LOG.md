@@ -10766,3 +10766,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 224（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`tools/make_icon.py` 通过；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 478 轮（2026-12-22）— 主题 A：内存整理用 shell 内建 read 读取 /proc/meminfo
+
+### 调研
+
+- `memTrimScript`（一次性内存整理）在整理前后各启动一次 `awk '/MemAvailable/{print $2}' /proc/meminfo` 取可用内存，每次任务多 2 个 awk 进程。
+- `/proc/meminfo` 是定格式的纯文本，可用 shell 内建 `while read` 在同一个函数里读 `MemAvailable:` 行，再用参数展开校验数字，结果与 awk 口径一致（读不到或非数字按 0 处理）。
+
+### 改动
+
+- `Cleaner.java` `memTrimScript`：新增 `adgod_mem()` 用 `while read` 逐行匹配 `MemAvailable:`，`case` 校验纯数字，前后各调用一次并赋值 `before`/`after`，删除两次 `awk` 调用；整理动作、提示文本与 `STAT=0|0` 不变。
+- `tools/test_cleanup_perf.py`：新增 round478 回归（静态检查无 `awk '/MemAvailable/'`、函数与两次调用存在；运行时无 awk 包装器调用、输出内存前后值与 STAT）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 225（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
