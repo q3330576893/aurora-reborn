@@ -10639,3 +10639,28 @@
 ### 后续
 
 - 第 321 轮候选：主题 A —— `scan/empty/logfiles` 首轮预算检查复用起始时间；或 `logcatScript` 清空缓冲区命令评估；或 `src` 预扫描/回收站列表路径其他重复 sort；或轮换主题 B/D/F/G。
+
+## 第 321 轮（2026-12-20）— 主题 A：memtrim/f2fs 固定文件读取改 shell 内建 read
+
+### 调研
+
+- `memTrimScript` 用两次 `awk '/MemAvailable/{print $2}' /proc/meminfo` 读取可用内存，每次执行 2 个 awk 外进程（共 2 次），随后仅做整数判断；`/proc/meminfo` 是简单的 `Key: value` 行格式，可用 shell 内建 `while read` 解析。
+- `fstrimScript` 枚举 `/sys/fs/f2fs/*/dirty_segments` 时用 `dirty=$(cat "$f" 2>/dev/null)` 读一个数字，每个可读节点多一个 cat 外进程；同样可 `IFS= read -r dirty < "$f" 2>/dev/null` 重定向读取（内建）。
+- 两者都只读取单个固定文件，不改任何阈值/命令/输出格式，可测地消掉每轮固定外进程。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `memTrimScript`：新增 `adgod_memkb()` 内建函数（`while read -r adgod_k adgod_v adgod_r; do [ "$adgod_k" = MemAvailable: ] && { adgod_mk=$adgod_v; break; }; done < /proc/meminfo` + 数字归零 case），两处 `awk` 命令替换改为 `adgod_memkb; before/after=$adgod_mk`。
+  - `fstrimScript`：`dirty=''; for f in ...; do [ -r "$f" ] || continue; IFS= read -r dirty < "$f" 2>/dev/null || :; break; done;`，去掉 `cat` 命令替换；保持首个可读节点即停止语义。
+- `tools/test_cleanup_perf.py`：新增 `test_round321_memtrim_and_f2fs_fixed_reads_use_shell_builtins`：静态断言 memtrim 无 meminfo awk、含 `adgod_memkb`/`/proc/meminfo` 内建读取、before/after 调用；f2fs 无 `$(cat "$f"`、含 `IFS= read -r dirty < "$f"`；动态跑 memtrim（wrapper awk/cat），输出匹配 `可用内存 \d+MB -> \d+MB`、`STAT=0|0`，awk/cat 调用均为 0（旧 memtrim awk=2）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 220、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入）、core_logic 74、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 322 轮候选：主题 A —— `storageScan` `df` 两分区命令评估合并；或 `corpseScan` / `oldfiles` 根合并；或 `logcatScript` 清空缓冲区；或轮换主题 B/D/F/G。

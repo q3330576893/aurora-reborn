@@ -1996,7 +1996,8 @@ public final class Cleaner {
         StringBuilder sb = new StringBuilder();
         sb.append(head("脏块整理"));
         // 脏段低于阈值时跳过 GC，避免无意义的写放大；读不到 sysfs 则照常执行
-        sb.append("dirty=''; for f in /sys/fs/f2fs/*/dirty_segments; do [ -r \"$f\" ] && dirty=$(cat \"$f\" 2>/dev/null) && break; done; ");
+        // 第 321 轮：固定文件读取改 shell 内建 read，去掉每次 cat 外进程。
+        sb.append("dirty=''; for f in /sys/fs/f2fs/*/dirty_segments; do [ -r \"$f\" ] || continue; IFS= read -r dirty < \"$f\" 2>/dev/null || :; break; done; ");
         sb.append("case \"$dirty\" in ''|*[!0-9]*) dirty='';; esac; ");
         sb.append("if [ -n \"$dirty\" ] && [ \"$dirty\" -lt ").append(dirtyLimit)
           .append(" ]; then echo \"脏段 $dirty 低于阈值 ").append(dirtyLimit)
@@ -2835,13 +2836,13 @@ public final class Cleaner {
     /** 一次性内存整理：drop_caches + am kill-all，报告前后可用内存，不常驻不压制。 */
     private static String memTrimScript(boolean est) {
         if (est) return head("内存整理") + "echo '预估：内存整理不删文件'; echo 'STAT=0|0'";
+        // 第 321 轮：/proc/meminfo 两次 awk 改为 shell 内建 read 函数，去掉 2 个 awk 外进程。
         return head("内存整理")
-            + "before=$(awk '/MemAvailable/{print $2}' /proc/meminfo 2>/dev/null); "
-            + "case \"$before\" in ''|*[!0-9]*) before=0;; esac; "
+            + "adgod_memkb() { adgod_mk=0; while read -r adgod_k adgod_v adgod_r; do [ \"$adgod_k\" = MemAvailable: ] && { adgod_mk=$adgod_v; break; }; done < /proc/meminfo 2>/dev/null; case \"$adgod_mk\" in ''|*[!0-9]*) adgod_mk=0;; esac; }; "
+            + "adgod_memkb; before=$adgod_mk; "
             + "sync 2>/dev/null; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; "
             + "am kill-all >/dev/null 2>&1; sleep 1; "
-            + "after=$(awk '/MemAvailable/{print $2}' /proc/meminfo 2>/dev/null); "
-            + "case \"$after\" in ''|*[!0-9]*) after=0;; esac; "
+            + "adgod_memkb; after=$adgod_mk; "
             + "echo \"可用内存 $((before/1024))MB -> $((after/1024))MB\"; "
             + "echo 'STAT=0|0'";
     }

@@ -7491,5 +7491,28 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("hashed.0", sorts[0])
 
 
+    def test_round321_memtrim_and_f2fs_fixed_reads_use_shell_builtins(self):
+        # 第 321 轮：memTrim 的 /proc/meminfo 两次 awk 改为 shell 内建 read 函数（awk 2→0）；
+        # f2fs 读 dirty_segments 的 $(cat "$f") 改为 IFS= read -r 重定向（cat 外进程去掉）。
+        mem = self.export("script", "memtrim")
+        self.assertNotIn("awk '/MemAvailable", mem)
+        self.assertIn("adgod_memkb() { adgod_mk=0; while read -r adgod_k adgod_v adgod_r", mem)
+        self.assertIn("done < /proc/meminfo 2>/dev/null", mem)
+        self.assertIn("adgod_memkb; before=$adgod_mk;", mem)
+        self.assertIn("adgod_memkb; after=$adgod_mk;", mem)
+        f2 = self.export("script", "f2fs")
+        self.assertNotIn('dirty=$(cat "$f"', f2)
+        self.assertNotIn("$(cat \"$f\" 2>/dev/null)", f2)
+        self.assertIn('IFS= read -r dirty < "$f" 2>/dev/null || :; break;', f2)
+        bindir, log = self.wrappers("awk", "cat")
+        result = self.run_script(mem, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"可用内存 \d+MB -> \d+MB")
+        self.assertIn("STAT=0|0", result.stdout)
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertEqual([l for l in calls if l.startswith("awk ")], [], calls)
+        self.assertEqual([l for l in calls if l.startswith("cat ")], [], calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
