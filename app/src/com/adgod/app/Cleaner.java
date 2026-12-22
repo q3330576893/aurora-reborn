@@ -2108,6 +2108,8 @@ public final class Cleaner {
         sb.append("case \"$p\" in *[!A-Za-z0-9_.]*) continue;; esac; ");
         sb.append("adgod_dirs=\"$adgod_dirs $base/$p/cache $base/$p/code_cache\"; ");
         sb.append("done < \"$PK\"; ");
+        // 第 374 轮：先过滤为实际存在的 cache/code_cache 目录；一个都没有时不再启动 find。
+        sb.append("adgod_existing=''; for adgod_d in $adgod_dirs; do [ -d \"$adgod_d\" ] || continue; adgod_existing=\"$adgod_existing $adgod_d\"; done; adgod_dirs=$adgod_existing; ");
         sb.append("[ -n \"$adgod_dirs\" ] && adgod_timeout 45 find $adgod_dirs -mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
         // 两个 base 的候选合并到同一清单，一次性进入 adgod_rm_list：回收站模式只需
         // 一次索引锁/时间戳与较少 xargs worker，删除计数口径不变。

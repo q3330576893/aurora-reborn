@@ -11909,3 +11909,25 @@
 ### 后续
 
 - 第 374 轮候选：主题 A —— `app` 应用缓存 find 同样过滤只保留存在的 cache/code_cache 目录；或 `empty` 空目录阶段静态根全缺失时跳过 find；或轮换主题 B/D/F/G。
+
+## 第 374 轮（2026-12-20）— 主题 A：app 缓存清理过滤不存在的候选目录，空 base 跳过 find
+
+### 调研
+
+- `appCacheScript` 对每个 base 用 pm 包名拼出所有包的 `cache`/`code_cache` 路径后无条件 `find $adgod_dirs`；同 base 下大量应用只有其中一个缓存目录存在，甚至全部不存在，缺失路径仍进入 find 参数由 find 逐个报错丢弃。
+- 改为每个 base 在 find 前用 shell 内建 `[ -d ]` 过滤 `adgod_dirs` 只保留真实存在目录；一个都不存在时 `[ -n "$adgod_dirs" ] && find ...` 直接跳过 find，删除与 STAT 口径不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`appCacheScript` 在构建 `adgod_dirs` 后插入存在目录过滤，并把 find 改为 `[ -n "$adgod_dirs" ] && adgod_timeout 45 find $adgod_dirs ...`。
+- `tools/test_cleanup_perf.py`：新增 `test_round374_app_cache_filters_missing_dirs_and_skips_empty_find`：静态断言过滤片段；动态 pm 列两包但无缓存目录时 find 0 次且 STAT=0|0，只在 user0/com.a.app/cache 放文件后 find 1 次、参数只含该存在路径（不含缺失包/ code_cache / user_de）且 STAT=1|5。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 272、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 375 轮候选：主题 A —— `scan`/`empty` 公共目录 find 全缺失时跳过；或 `trashList` 小索引路径继续评估（避免给大索引加外进程）；或轮换主题 B/D/F/G（玻璃/UI/体积/电池）。

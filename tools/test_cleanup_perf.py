@@ -9256,5 +9256,34 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn(str(self.sd / "Android" / "data" / "com.tencent.mm" / "files" / "cache"), finds[0])
 
 
+    def test_round374_app_cache_filters_missing_dirs_and_skips_empty_find(self):
+        # 第 374 轮：app 缓存清理先把每 base 的候选 cache/code_cache 过滤为真实存在的目录，
+        # 缺失包不再进入 find 参数；该 base 一个都不存在时不启动 find。
+        script = self.export("script", "app")
+        self.assertIn("adgod_existing=''; for adgod_d in $adgod_dirs; do [ -d \"$adgod_d\" ] || continue; adgod_existing=\"$adgod_existing $adgod_d\"; done; adgod_dirs=$adgod_existing; ", script)
+        self.assertIn('[ -n "$adgod_dirs" ] && adgod_timeout 45 find $adgod_dirs -mindepth 1 -type f -print0 >> "$L" 2>/dev/null; ', script)
+        bindir, log = self.wrappers("find")
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'package:com.a.app\\r\\npackage:com.b.app\\r\\n'\n")
+        pm.chmod(0o755)
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=0|0", r.stdout)
+        self.assertFalse(log.exists() and self.find_calls(log))
+        cache = self.user0 / "com.a.app" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "f1").write_bytes(b"abcde")
+        log.write_text("")
+        r2 = self.run_script(script, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("STAT=1|5", r2.stdout)
+        finds = self.find_calls(log)
+        self.assertEqual(len(finds), 1, finds)
+        self.assertIn(str(cache), finds[0])
+        self.assertNotIn(str(self.user0 / "com.b.app" / "cache"), finds[0])
+        self.assertNotIn(str(self.user0 / "com.a.app" / "code_cache"), finds[0])
+        self.assertNotIn(str(self.user_de), finds[0])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
