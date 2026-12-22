@@ -10982,3 +10982,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 236（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出与工具计数一致；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 490 轮（2026-12-22）— 主题 A：日志勾选扫描 Download 并入缓存批次 find
+
+### 调研
+
+- `scanListScript` 的 `logfiles` 分支先用 `selectionFind` 单独扫 `Download`，再调用 `selectionAndroidDataCacheScan` 扫 `Android/data` 缓存根，两者谓词相同，共启动两次 find。
+- 给 `selectionAndroidDataCacheScan` 增加初始根支持并统一拆出前置 `-maxdepth`、在候选条件前 `-prune` 回收站，可把 `Download` 与缓存根合并到同一批有界 find（预算/批边界不变）。
+
+### 改动
+
+- `Cleaner.java`：`selectionAndroidDataCacheScan` 新增带 `String[] initial` 的重载，先收集存在的初始根再收集缓存 glob 根；find 头改为 `leading + \( -path '*/.adgod-trash' -prune \) -o predicate`，删除旧 `! -path` 尾部过滤；`logfiles` 勾选分支传入 `Download` 并删除独立 `selectionFind`。
+- `tools/test_cleanup_perf.py`：新增 round490 回归（静态检查初始根并入 `set --` 与合并 prune 谓词；运行时 Download/缓存候选一次 find、回收站内旧文件不入选、缺失 Android/data 时仍扫 Download）；同步 round268 的 find 次数断言（2→1）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 237（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出与工具计数一致；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

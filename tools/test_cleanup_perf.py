@@ -5707,9 +5707,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         items = self.parse_scan_items(result.stdout)
         self.assertEqual(items, {str(old_dl), str(old_cache)})
         calls = [c for c in self.find_calls(log) if "-maxdepth 0 -printf" not in c]
-        self.assertEqual(len(calls), 2, calls)
+        self.assertEqual(len(calls), 1, calls)  # 第 490 轮：Download 并入缓存批次 find
         self.assertTrue(all("-maxdepth" in c for c in calls), calls)
         self.assertTrue(any("Android/data/com.app/cache" in c for c in calls), calls)
+        self.assertIn(str(self.sd / "Download"), calls[0])
         self.assertFalse(any(c.startswith(f"find {self.sd}/Android/data ") for c in calls), calls)
 
 
@@ -7852,6 +7853,44 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("MB -> ", result.stdout)
         self.assertIn("STAT=0|0", result.stdout)
         self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
+
+    def test_round490_logfiles_selection_merges_download_into_cache_batch(self):
+        # 第 490 轮：logfiles 勾选扫描的 Download 作为初始根并入 Android/data 缓存批次 find，
+        # 两个根共用一次带 prune 的有界 find；缺 Download 或 Android/data 时仍返回其余根候选。
+        script = self.export("scanlist", "logfiles")
+        self.assertIn('if [ -d \'/storage/emulated/0/Download\' ]; then set -- "$@"', script)
+        self.assertNotIn("find '/storage/emulated/0/Download'", script)
+        self.assertIn("-maxdepth 6 \\( -path '*/.adgod-trash' -prune \\) -o -type f", script)
+        download = self.sd / "Download"
+        download.mkdir()
+        old_dl = download / "old490.log"
+        old_dl.write_bytes(b"d" * 10)
+        self.age_file(old_dl, 9)
+        fresh_dl = download / "fresh490.log"
+        fresh_dl.write_bytes(b"f" * 5)
+        trashed = download / ".adgod-trash" / "deep" / "old490.tmp"
+        trashed.parent.mkdir(parents=True)
+        trashed.write_bytes(b"t" * 7)
+        self.age_file(trashed, 9)
+        cache = self.sd / "Android" / "data" / "com.app490" / "cache"
+        cache.mkdir(parents=True)
+        old_cache = cache / "old490.tmp"
+        old_cache.write_bytes(b"c" * 20)
+        self.age_file(old_cache, 9)
+        bindir, log = self.wrappers("find")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(old_dl), str(old_cache)})
+        calls = [c for c in self.find_calls(log) if "-maxdepth 0 -printf" not in c]
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn(str(download), calls[0])
+        self.assertIn("com.app490/cache", calls[0])
+        # Android/data 不存在时仍单独扫描 Download。
+        (self.sd / "Android").rename(self.sd / "Android_off")
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(old_dl)})
 
     def test_round489_storage_df_writes_directly_without_temp_or_cat(self):
         # 第 489 轮：storage 的 df 直接写 stdout，不再落 $T/df / $T/dferr 或调用 cat；

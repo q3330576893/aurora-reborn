@@ -3196,14 +3196,36 @@ public final class Cleaner {
      * 每 16 根一批带超时 find，输出格式与 selectionFind 一致（支持 -printf 时自带大小）。
      * 避免整棵 Android/data 的 -path 全树遍历在大存储/FUSE 上卡死。
      */
-    private static String selectionAndroidDataCacheScan(String predicate) {
-        String pfTail = " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null >> \"$L\" || exit 1; ";
-        String bareTail = " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null >> \"$L\" || exit 1; ";
-        String tail = " find \"$@\" " + predicate;
+    /**
+     * 第 490 轮：允许传入固定的初始扫描根（如 logfiles 的 Download），与 Android/data 缓存根
+     * 共用同一批有界 find，省掉单独的一次 find。与 selectionFind 一致先拆出前置 -maxdepth，
+     * 并在候选条件前 prune 回收站子树（不再靠逐路径 ! -path 过滤）。
+     */
+    private static String selectionAndroidDataCacheScan(String[] initial, String predicate) {
+        String leading = "";
+        String rest = predicate;
+        if (rest.startsWith("-maxdepth ")) {
+            int sp = rest.indexOf(' ', "-maxdepth ".length());
+            if (sp > 0 && sp + 1 < rest.length()) {
+                leading = rest.substring(0, sp + 1);
+                rest = rest.substring(sp + 1);
+            }
+        }
+        String findHead = " find \"$@\" " + leading
+                + "\\( -path '*/.adgod-trash' -prune \\) -o " + rest;
+        String pfTail = " -printf 'S%s\\t%p\\0' 2>/dev/null >> \"$L\" || exit 1; ";
+        String bareTail = " -print0 2>/dev/null >> \"$L\" || exit 1; ";
+        String tail = findHead;
+        StringBuilder setup = new StringBuilder("adgod_pf_ok=0; if adgod_pf; then adgod_pf_ok=1; fi; set --; ");
+        if (initial != null) {
+            for (String root : initial) {
+                setup.append("if [ -d ").append(q(root)).append(" ]; then set -- \"$@\" ").append(q(root)).append("; fi; ");
+            }
+        }
         // 第 470 轮：缓存根用 3 条 glob 直接枚举（与第 469 轮缩略图同一思路），
         // 不再对每个一级应用目录做 1+3 次 [ -d ] 探测；同名普通文件仍由 [ -d ] 过滤。
-        return "if [ -d " + q(SD + "/Android/data") + " ]; then adgod_pf_ok=0; if adgod_pf; then adgod_pf_ok=1; fi; "
-            + "set --; for adgod_ac in " + q(SD + "/Android/data") + "/*/cache "
+        return setup.toString()
+            + "for adgod_ac in " + q(SD + "/Android/data") + "/*/cache "
             + q(SD + "/Android/data") + "/*/code_cache "
             + q(SD + "/Android/data") + "/*/files/cache; do "
             + "[ -d \"$adgod_ac\" ] && [ ! -L \"$adgod_ac\" ] || continue; "
@@ -3212,7 +3234,7 @@ public final class Cleaner {
             + "else adgod_sel_timeout 10" + tail + bareTail + "fi; set --; fi; "
             + "done; "
             + "if [ \"$#\" -gt 0 ]; then if [ \"$adgod_pf_ok\" = 1 ]; then adgod_sel_timeout 10" + tail + pfTail
-            + "else adgod_sel_timeout 10" + tail + bareTail + "fi; fi; fi; ";
+            + "else adgod_sel_timeout 10" + tail + bareTail + "fi; fi; ";
     }
 
     /**
@@ -3373,8 +3395,9 @@ public final class Cleaner {
                     + "awk -F'\\t' '{if($1==ph){printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $2, $3} else {ph=$1}}' \"$T/hsorted\"; ";
         } else if ("logfiles".equals(id)) {
             String predicate = "-maxdepth 6 -type f \\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7";
-            body = selectionFind(SD + "/Download", predicate, false)
-                    + selectionAndroidDataCacheScan(predicate) + selectionWorker(regular);
+            // 第 490 轮：Download 作为初始根并入缓存批次 find，省掉单独的一次 find。
+            body = selectionAndroidDataCacheScan(new String[]{SD + "/Download"}, predicate)
+                    + selectionWorker(regular);
         } else if ("cachetop".equals(id)) {
             // 第 466 轮：与报告版一致，用 glob 直接枚举已知 cache/code_cache 根，不再 find 整棵
             // 应用树；结果写 NUL 分隔的 $T/dirs，保留含换行目录名的批量 du 回退行为。
