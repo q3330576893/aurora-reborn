@@ -7902,7 +7902,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 不再落 pkgs.raw / pmraw 中间文件；包名前缀与行尾 CR 清理行为不变。
         for task in ("app", "dex2"):
             script = self.export("script", task)
-            self.assertIn("adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines >", script)
+            self.assertIn("adgod_pkgs=$(adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines);", script)
             self.assertNotIn("pkgs.raw", script)
             self.assertNotIn("pmraw", script)
             self.assertIn("adgod_pkg_lines() { while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do", script)

@@ -2041,12 +2041,12 @@ public final class Cleaner {
     private static String appCacheScript() {
         StringBuilder sb = new StringBuilder();
         sb.append(head("应用缓存清理")).append(tmpInit()).append(deadlineInit(150)).append(packageLinesSh());
-        sb.append("PK=\"$T/pkgs\"; adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines > \"$PK\"; ");
+        sb.append("adgod_pkgs=$(adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines); ");
         sb.append(APP_DATA_BASES);
         sb.append(": > \"$L\"; ");
         sb.append("adgod_dirs=''; ");
         sb.append("for base in $bases; do [ -e \"$T/stop\" ] && break; [ -d \"$base\" ] || continue; ");
-        sb.append("if [ ! -s \"$PK\" ]; then ls -1 \"$base\" 2>/dev/null > \"$PK\"; fi; ");
+        sb.append("if [ -z \"$adgod_pkgs\" ]; then adgod_pkgs=$(ls -1 \"$base\" 2>/dev/null); fi; ");
         sb.append("while IFS= read -r p; do [ -n \"$p\" ] || continue; ");
         sb.append("case \"$p\" in com.adgod.app) continue;; esac; ");
         // 包名只含 [A-Za-z0-9_.]，不含 IFS 字符；非此字符集的行跳过，保证下面
@@ -2054,7 +2054,7 @@ public final class Cleaner {
         // 合并为一次 find；缺失路径只报 stderr 并继续其余路径）。
         sb.append("case \"$p\" in *[!A-Za-z0-9_.]*) continue;; esac; ");
         sb.append("adgod_dirs=\"$adgod_dirs $base/$p/cache $base/$p/code_cache\"; ");
-        sb.append("done < \"$PK\"; ");
+        sb.append("done <<ADGOD_PKG_EOF\n$adgod_pkgs\nADGOD_PKG_EOF\n");
         sb.append("done; ");
         // 第 474 轮：两个数据基目录的缓存根合并为一次 find 的多个根（同第 473 轮数据库任务），
         // 候选仍合并到同一清单，一次性进入 adgod_rm_list：回收站模式只需一次索引锁/时间戳
@@ -2179,12 +2179,12 @@ public final class Cleaner {
         sb.append(head("Dex2oat 编译 (" + mode + ")")).append(tmpInit()).append(deadlineInit(200)).append(packageLinesSh());
         sb.append("if ! command -v cmd >/dev/null 2>&1; then echo 'cmd 不存在，跳过'; echo 'STAT=0|0'; rm -rf \"$T\"; else ");
         if (est) {
-            sb.append("adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines > \"$T/pkgs\"; c=0; ");
+            sb.append("adgod_pkgs=$(adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines); c=0; ");
             sb.append(pmListLoop).append(selfSkip).append(patternCase);
-            sb.append("c=$((c+1)); done < \"$T/pkgs\"; echo \"预估可编译应用 $c 个\"; echo \"STAT=$c|0\"; rm -rf \"$T\"; fi");
+            sb.append("c=$((c+1)); done <<ADGOD_PKG_EOF\n$adgod_pkgs\nADGOD_PKG_EOF\necho \"预估可编译应用 $c 个\"; echo \"STAT=$c|0\"; rm -rf \"$T\"; fi");
             return sb.toString();
         }
-        sb.append("adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines > \"$T/pkgs\"; n=0; ");
+        sb.append("adgod_pkgs=$(adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines); n=0; ");
         sb.append(pmListLoop).append(selfSkip).append(patternCase);
         sb.append("if adgod_deadline_hit; then break; fi; ");
         sb.append("ok=0; ");
@@ -2193,7 +2193,7 @@ public final class Cleaner {
         }
         sb.append("[ \"$ok\" = 0 ] && cmd package compile -m ").append(mode).append(force).append(" \"$p\" >/dev/null 2>&1 && ok=1; ");
         sb.append("if [ \"$ok\" = 1 ]; then n=$((n+1)); echo \"  编译 $p\"; fi; ");
-        sb.append("done < \"$T/pkgs\"; " + budgetNoticeSh("[ -e \"$T/stop\" ]") + "echo \"已编译应用 $n 个\"; echo \"STAT=$n|0\"; rm -rf \"$T\"; fi");
+        sb.append("done <<ADGOD_PKG_EOF\n$adgod_pkgs\nADGOD_PKG_EOF\n" + budgetNoticeSh("[ -e \"$T/stop\" ]") + "echo \"已编译应用 $n 个\"; echo \"STAT=$n|0\"; rm -rf \"$T\"; fi");
         return sb.toString();
     }
 
