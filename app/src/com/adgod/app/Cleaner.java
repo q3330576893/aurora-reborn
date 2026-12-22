@@ -1906,10 +1906,22 @@ public final class Cleaner {
      * （至多 1/16）；两批之间若超时，剩余目录只会停在未扫描状态，输出与旧实现一致。
      */
     private static String androidDataCacheBatches(String findTail, String redirect, String afterFind) {
+        return androidDataCacheBatches(null, findTail, redirect, afterFind);
+    }
+
+    /**
+     * 第 487 轮：允许传入固定的初始扫描根（如 empty 的公共目录、logfiles 的 Download），
+     * 与 Android/data 缓存根共用同一批有界 find，省掉单独的一次 find 进程。
+     */
+    private static String androidDataCacheBatches(String[] initial, String findTail, String redirect, String afterFind) {
         String expiredSh = "if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_ad_stop=1; break; fi; ";
         // 第 471 轮：三个固定缓存位置用 3 条 glob 直接枚举（同第 469/470 轮），
         // 不再对每个一级应用目录做 1+3 次 [ -d ] 探测；同名普通文件仍由 [ -d ] 过滤。
-        return "set --; adgod_ad_stop=0; for adgod_ac in " + q(SD + "/Android/data") + "/*/cache "
+        String setup = "set --";
+        if (initial != null) {
+            for (String d : initial) setup += " " + q(d);
+        }
+        return setup + "; adgod_ad_stop=0; for adgod_ac in " + q(SD + "/Android/data") + "/*/cache "
             + q(SD + "/Android/data") + "/*/code_cache "
             + q(SD + "/Android/data") + "/*/files/cache; do "
             + "[ -d \"$adgod_ac\" ] && [ ! -L \"$adgod_ac\" ] || continue; "
@@ -1943,15 +1955,12 @@ public final class Cleaner {
     private static String emptyScript() {
         StringBuilder sb = new StringBuilder();
         sb.append(head("空文件清理")).append(tmpInit()).append(deadlineInit(70)).append("d2=0; ");
-        // 文件阶段：公共目录合并为一次 find（缺失目录报 stderr 后继续其余路径），
+        // 文件阶段：公共目录作为初始根并入缓存批次 find（缺失目录报 stderr 后继续其余路径），
         // -mindepth 1 排除同名普通文件根，等价于旧 [ -d ] 过滤。
-        sb.append("adgod_timeout 10 find ");
-        for (String d : COMMON_SCAN_DIRS) sb.append(q(d)).append(" ");
         // 第 474 轮：本应用 .adgod* 临时目录在文件扫描里直接 prune（不再下降后按路径过滤），
         // 空目录扫描同样排除其路径，避免把正在使用的临时子目录当作候选；脚本体积仍 < 9700。
-        sb.append("-mindepth 1 -maxdepth 4 ").append(SELF_PRUNE)
-          .append("-type f -empty ! -name '.nomedia' -print0 >> \"$L\" 2>/dev/null; ");
-        sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 4 " + SELF_PRUNE
+        // 第 487 轮：公共目录不再单独起 find，与 Android/data 缓存根共用批次 find。
+        sb.append(androidDataCacheBatches(COMMON_SCAN_DIRS, "-mindepth 1 -maxdepth 4 " + SELF_PRUNE
                 + "-type f -empty ! -name '.nomedia' -print0",
                 ">> \"$L\" 2>/dev/null", ""));
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
@@ -2909,10 +2918,10 @@ public final class Cleaner {
     /** 7 天前的日志/临时/备份文件（Download + Android/data 缓存子树），通用入口只预估，删除必须走单项勾选。 */
     private static String logFilesScript() {
         String expr = "\\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7 ! -path '*/.adgod-trash/*' -print0";
+        // 第 487 轮：Download 作为初始根并入 Android/data 缓存批次 find，省掉单独的一次 find。
         return head("日志/临时文件清理") + tmpInit() + deadlineInit(180)
-            + "adgod_timeout 10 find '" + SD + "/Download' -mindepth 1 -maxdepth 6 -type f " + expr
-            + " 2>/dev/null >> \"$L\"; adgod_scan_flush; "
-            + androidDataCacheBatches("-mindepth 1 -maxdepth 6 -type f " + expr, ">> \"$L\" 2>/dev/null", "adgod_scan_flush; ")
+            + androidDataCacheBatches(new String[]{SD + "/Download"},
+                "-mindepth 1 -maxdepth 6 -type f " + expr, ">> \"$L\" 2>/dev/null", "adgod_scan_flush; ")
             + budgetNoticeSh("[ \"$adgod_expired\" = 1 ]")
             + tailFilesAccum();
     }

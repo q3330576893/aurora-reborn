@@ -10928,3 +10928,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 233（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 487 轮（2026-12-22）— 主题 A：日志/空文件任务把固定初始根并入缓存批次 find
+
+### 调研
+
+- `emptyScript` 文件阶段先对 `COMMON_SCAN_DIRS` 单独跑一次 find，再交给 `androidDataCacheBatches` 按 16 个缓存根一批 find；两者 find 谓词完全相同。
+- `logFilesScript` 也对 `Download` 单独跑一次 find，谓词与后续 `Android/data` 缓存批次完全一致。给批次函数支持固定初始根后，可把这两次额外 find 合并进同一批有界 find（预算检查与批边界不变）。
+
+### 改动
+
+- `Cleaner.java`：`androidDataCacheBatches` 新增带 `String[] initial` 的重载，先 `set -- <初始根>` 再收集缓存根；`emptyScript` 文件阶段传入 `COMMON_SCAN_DIRS`，`logFilesScript` 传入 `Download`，删除各自的独立 find；空目录阶段（maxdepth 4/6 不同）与 `scan` 保持原样。
+- `tools/test_cleanup_perf.py`：新增 round487 回归（静态检查初始根并入 `set --`；运行时 logfiles find 调用 1 次、empty 3 次且结果正确）；同步 round263 logfiles 的 find 次数断言（2→1）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 234（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

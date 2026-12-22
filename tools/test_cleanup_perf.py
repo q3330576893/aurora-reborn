@@ -727,6 +727,38 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertEqual(fast.stdout, fallback.stdout)
 
+    def test_round487_logfiles_and_empty_merge_initial_roots_into_cache_batches(self):
+        # 第 487 轮：logfiles 的 Download 与 empty 的公共目录作为初始根并入缓存批次 find。
+        log_script = self.export("script", "logfiles")
+        self.assertIn("set -- '/storage/emulated/0/Download'; adgod_ad_stop=0;", log_script)
+        empty_script = self.export("script", "empty")
+        self.assertIn("set -- '/data/local/tmp' '/cache' '/data/cache' '/storage/emulated/0/.cache'", empty_script)
+        download = self.sd / "Download"
+        download.mkdir()
+        old_dl = download / "old487.log"
+        old_dl.write_bytes(b"d" * 11)
+        self.age_file(old_dl, 9)
+        cache = self.sd / "Android" / "data" / "com.app487" / "cache"
+        cache.mkdir(parents=True)
+        old_cache = cache / "old487.tmp"
+        old_cache.write_bytes(b"c" * 9)
+        self.age_file(old_cache, 9)
+        bindir, log = self.wrappers("find")
+        log_result = self.run_script(log_script, bindir)
+        self.assertEqual(log_result.returncode, 0, log_result.stderr)
+        self.assertIn("STAT=2|20", log_result.stdout)
+        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
+        # empty：公共目录空文件/空目录 + Android/data 空文件/空目录共 3 次 find（文件侧合并一次）。
+        common = self.sd / ".cache"
+        common.mkdir()
+        (common / "e487.tmp").write_bytes(b"")
+        (cache / "ce487.tmp").write_bytes(b"")
+        log.write_text("")
+        empty_result = self.run_script(empty_script, bindir)
+        self.assertEqual(empty_result.returncode, 0, empty_result.stderr)
+        self.assertIn("STAT=2|0", empty_result.stdout)
+        self.assertEqual(len(self.find_calls(log)), 3, self.find_calls(log))
+
     def test_round486_dupscan_cand_marker_not_full_candidate_copy(self):
         # 第 486 轮：$T/cand 只作非空标记，不再重复写全部候选；内容只在分片里。
         script = self.export("scanlist", "dupscan")
@@ -5572,7 +5604,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(old_cache.exists())
         self.assertTrue(outside.exists())
         calls = self.find_calls(log)
-        self.assertEqual(len(calls), 2, calls)
+        self.assertEqual(len(calls), 1, calls)  # 第 487 轮：Download 并入缓存批次 find
         self.assertTrue(all("-maxdepth" in c for c in calls), calls)
         self.assertTrue(any("Android/data/com.app/cache" in c for c in calls), calls)
         self.assertFalse(any(c.startswith(f"find {self.sd}/Download {self.sd}/Android/data ") for c in calls), calls)
