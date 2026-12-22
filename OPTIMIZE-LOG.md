@@ -10405,3 +10405,22 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 208（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、UI 98、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+## 第 459 轮（2026-12-22）— 主题 B：镜头采样透明像素提前返回
+
+### 调研
+
+- 复核第 2 轮 mochi-compose/Haze/Cloudy 阅读笔记（记录录制复用、采样范围与降采样边界），以及既有 `DockM3LabelSpectrum` 中 `sampleLabelSrgb` 的透明样本快路径（第 2 轮后加入，捕获大多数像素为透明）。
+- 审计 `DockLens.kt`：镜头目标层带 `padding`（约 0.065h）且只裁剪到形状，基础玻璃捕获在胶囊轮廓外为透明像素；共享 `sampleSrgb` 无条件执行 `toLinearSrgb` + `encodeSrgb`（各含 3 个 `pow`），与标签捕获的已有优化不一致。数学上原式最终乘以 `c.a`，当 `c.a == 0` 时结果恒为 `float4(0)`，提前返回完全等价。
+
+### 改动
+
+- `DockLens.kt` `DockM3Coordinates.sampleSrgb`：在颜色空间转换前加入 `if (c.a == 0.0) return float4(0.0);`，透明样本跳过 6 个 `pow` 与矩阵运算；不改变任何非透明像素结果。
+- `tools/test_glass_render.py`：新增 `test_transparent_sample_early_out`，断言两处捕获（base/label）都保留透明快路径，并数值验证 `c.a == 0` 时旧路径输出恒为 0。
+
+### 验证
+
+- `PYTHONDONTWRITEBYTECODE=1 python3 tools/test_glass_render.py`：ALL PASS（新增 1 项）。
+- 串行运行全部 `tools/*.py` 通过：cleanup 208、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、UI 98、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Kotlin/Android 构建或真机验收，GPU 帧耗时未实测；未改版本、不发包、不 push。

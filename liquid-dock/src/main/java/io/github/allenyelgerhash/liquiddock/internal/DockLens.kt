@@ -339,6 +339,10 @@ $DockSrgbTransfer
 
 float4 sampleSrgb(float2 p) {
     float4 c = float4(content.eval(p + origin));
+    // The lens target layer includes transparent padding outside the base capsule.
+    // A zero-alpha sample always returns zero (the final multiply is by c.a), so skip
+    // the three decode/encode pow chains before paying for color-space transfers.
+    if (c.a == 0.0) return float4(0.0);
     return float4(encodeSrgb(toLinearSrgb(c.rgb / max(c.a, 0.00001))) * c.a, c.a);
 }
 

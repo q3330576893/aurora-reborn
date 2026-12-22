@@ -13,6 +13,8 @@ Checks:
    preserves the previous maxByOrNull stage order and tie-breaking (fuzzed model check).
 6. LiquidButton shares one ButtonTransform per frame between the layer block and the
    ground-shadow draw instead of computing tanh/atan2 twice.
+7. Transparent samples in the lens content captures return zero before paying for the
+   sRGB decode/encode pow chains.
 """
 
 from __future__ import annotations
@@ -681,6 +683,22 @@ def test_button_transform_memo():
     assert tf((2.0, 2.0, 4.0), lambda: "D") == "D" and len(calls) == 3
 
 
+def test_transparent_sample_early_out():
+    lens = DOCK_LENS.read_text()
+    sample = extract_kotlin_block(lens, "float4 sampleSrgb(float2 p) {")
+    assert "if (c.a == 0.0) return float4(0.0);" in sample
+    # Both shader captures keep the transparent-sample shortcut before color transfers.
+    assert lens.count("if (c.a == 0.0) return float4(0.0);") == 2
+    # The old path multiplied the encoded linear rgb by c.a and returned c.a; for
+    # c.a == 0 the returned rgb/a are zero no matter the stored rgb value.
+    a = 0.0
+    for linear in (0.0, 0.5, 1.0):
+        encoded = 1.055 * (max(linear, 0.0) ** (1.0 / 2.4)) - 0.055
+        assert encoded * a == 0.0
+    # Padding means a large part of the lens target layer is outside the capsule.
+    assert "The lens target layer includes transparent padding" in lens
+
+
 def test_selection_recomposition_scoping():
     main = MAIN.read_text()
     selection = extract_fun_body(main, "SelectionDialog")
@@ -773,6 +791,8 @@ def main():
     results.append("button transform memo: ok")
     test_recomposition_modifier_factories_remembered()
     results.append("recomposition modifier factories remembered: ok")
+    test_transparent_sample_early_out()
+    results.append("transparent sample early-out: ok")
     for line in results:
         print(line)
     print("ALL PASS")
