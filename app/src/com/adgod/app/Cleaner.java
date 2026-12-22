@@ -960,7 +960,7 @@ public final class Cleaner {
         if (list) {
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.bin\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.tl.all\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.n\" ");
         }
         return "adgod_cleanup_work() { rm -f " + names + "2>/dev/null; "
@@ -3795,14 +3795,13 @@ public final class Cleaner {
             + "END { print fi \"|\" nr }\n";
     }
 
-    /** 回收站列表预扫描：单次 awk 校验全部规范 V2 行并写出解码流与元数据行。 */
+    /** 回收站列表预扫描：单次 awk 校验全部规范 V2 行并写出解码流（第 337 轮起不再写元数据中转）。 */
     private static String trashListPreAwkScript() {
         return awkCanonFunction()
             + "{\n"
             + "  if (" + awkV2LineBadCond() + ") { bad=1; exit 1 }\n"
             + "  d=$2; o=$3\n"
             + "  if (" + awkV2CanonBadCond() + ") { bad=1; exit 1 }\n"
-            + "  printf \"%s\\t%s\\n\", d, o > all\n"
             + awkPadFixPair()
             + "  " + awkV2EmitB64("b64") + "\n"
             + "  n++\n"
@@ -3843,8 +3842,8 @@ public final class Cleaner {
             + "adgod_fast_ok=1; adgod_fast_n=0; "
             // 第 325 轮：直接用 /proc/$$/exe 作为 xargs 批处理的 shell 路径，去掉一次 readlink 外进程。
             + "adgod_self=/proc/$$/exe; "
-            + "if [ -x \"$adgod_self\" ] && [ -r \"$ADGOD_INDEX_FILE\" ] && : > \"$adgod_tl.b64\" 2>/dev/null && : > \"$adgod_tl.all\" 2>/dev/null; then "
-            + "if adgod_fast_n=$(awk -F\"$ADGOD_TAB\" -v b64=\"$adgod_tl.b64\" -v all=\"$adgod_tl.all\" " + q(trashListPreAwkScript()) + " \"$ADGOD_INDEX_FILE\"); then case \"$adgod_fast_n\" in ''|*[!0-9]*) adgod_fast_ok=0;; esac; else adgod_fast_ok=0; fi; "
+            + "if [ -x \"$adgod_self\" ] && [ -r \"$ADGOD_INDEX_FILE\" ] && : > \"$adgod_tl.b64\" 2>/dev/null; then "
+            + "if adgod_fast_n=$(awk -F\"$ADGOD_TAB\" -v b64=\"$adgod_tl.b64\" " + q(trashListPreAwkScript()) + " \"$ADGOD_INDEX_FILE\"); then case \"$adgod_fast_n\" in ''|*[!0-9]*) adgod_fast_ok=0;; esac; else adgod_fast_ok=0; fi; "
             + "else adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ] && [ \"$adgod_fast_n\" -ge 64 ]; then "
             + ": > \"$adgod_tl.bin\" && : > \"$adgod_tl.st\" && : > \"$adgod_tl.cnt\" || adgod_fast_ok=0; "
@@ -3856,7 +3855,8 @@ public final class Cleaner {
             + "done < \"$adgod_tl.cnt\"; [ \"$adgod_fast_sum\" = \"$((adgod_fast_n*2))\" ] || adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then "
             // 第 335 轮：建 .tl.m 的同一次 awk 把有效行数写入 .tl.n，替代事后 wc -l 全量再读；回退路径直接写同一计数文件。
-            + "awk -v nrec=\"$adgod_fast_n\" -v nf=\"$adgod_tl.n\" 'FILENAME==ARGV[1]{if($0!=\"0\" && $0!=\"1\") bad=1; s[++ns]=$0; next}{if(++na<=ns && s[na]==\"1\"){print; c++}} END{if(bad||ns!=nrec||na!=nrec) exit 1; print c+0 > nf}' \"$adgod_tl.st\" \"$adgod_tl.all\" > \"$adgod_tl.m\" || adgod_fast_ok=0; "
+            // 第 337 轮：不再写 .tl.all 中转文件；状态过滤 awk 直接按行锁步读已校验索引，取原始规范字段输出 .tl.m。
+            + "awk -F\"$ADGOD_TAB\" -v nrec=\"$adgod_fast_n\" -v nf=\"$adgod_tl.n\" 'FILENAME==ARGV[1]{if($0!=\"0\" && $0!=\"1\") bad=1; s[++ns]=$0; next}{if(++na<=ns && s[na]==\"1\"){ if(NF!=3 || $1!=\"ADGOD_TRASH_V2\"){bad=1} else { print $2 \"\\t\" $3; c++ } }} END{if(bad||ns!=nrec||na!=nrec) exit 1; print c+0 > nf}' \"$adgod_tl.st\" \"$ADGOD_INDEX_FILE\" > \"$adgod_tl.m\" || adgod_fast_ok=0; "
             + "fi; "
             + "else adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then :; else "

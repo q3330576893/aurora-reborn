@@ -4245,8 +4245,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         from test_common import record as _record
         script = self.export("trashlist")
         for needle in (
-            'if adgod_fast_n=$(awk -F"$ADGOD_TAB" -v b64="$adgod_tl.b64" -v all="$adgod_tl.all"',
-            'printf "%s\\t%s\\n", d, o > all',
+            'if adgod_fast_n=$(awk -F"$ADGOD_TAB" -v b64="$adgod_tl.b64" ',
+            '"$ADGOD_INDEX_FILE" > "$adgod_tl.m"',
             '[ "$adgod_fast_n" -ge 64 ]',
             'base64 -d < "$adgod_tl.b64" > "$adgod_tl.bin"',
             "tr -s '\\000' '\\000' < \"$adgod_tl.bin\" | xargs -0 -n 256 \"$adgod_self\" -c",
@@ -4430,9 +4430,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         import shlex
         import shutil
         script = self.export("trashlist")
-        self.assertIn('.work.$$.tl.all', script)
-        self.assertIn('printf "%s\\t%s\\n", d, o > all', script)
-        self.assertIn('awk -v nrec="$adgod_fast_n"', script)
+        self.assertNotIn('.work.$$.tl.all', script)
+        self.assertNotIn('printf "%s\\t%s\\n", d, o > all', script)
+        self.assertIn('awk -F"$ADGOD_TAB" -v nrec="$adgod_fast_n"', script)
+        self.assertIn('"$ADGOD_INDEX_FILE" > "$adgod_tl.m"', script)
         self.assertIn('s[na]=="1"', script)
         self.assertNotIn('adgod_fast_seen', script)
 
@@ -4632,8 +4633,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         from test_common import record as _record
         script = self.export("trashlist")
         for needle in (
-            'if adgod_fast_n=$(awk -F"$ADGOD_TAB" -v b64="$adgod_tl.b64" -v all="$adgod_tl.all"',
-            'printf "%s\\t%s\\n", d, o > all',
+            'if adgod_fast_n=$(awk -F"$ADGOD_TAB" -v b64="$adgod_tl.b64" ',
             'printf "%sAAAA%sAAAA", d, o > b64',
             'END { if (bad) exit 1; print n }',
         ):
@@ -8059,6 +8059,29 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(r2.returncode, 0, r2.stderr)
         self.assertIn("STAT=1|11", r2.stdout)
         self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
+
+
+    def test_round337_trashlist_reads_validated_index_without_tl_all(self):
+        # 第 337 轮：列表快路径不再写 .tl.all 元数据中转文件；状态过滤 awk 直接读已校验索引，
+        # 仍按状态 1 输出原规范 d/o 字段，70 条列表与特殊字符顺序/大小一致。
+        import base64
+        script = self.export("trashlist")
+        self.assertNotIn(".work.$$.tl.all", script)
+        self.assertNotIn("> all", script)
+        self.assertIn('"$ADGOD_INDEX_FILE" > "$adgod_tl.m"', script)
+        expected = self._trash_list_fixture(70)
+        bindir, log = self.wrappers("awk")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in items]
+        self.assertEqual(decoded, expected)
+        self.assertEqual(result.stdout.count("ADGOD_ITEM_B64"), 70)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+        calls = log.read_text().splitlines()
+        self.assertFalse(any(".tl.all" in l for l in calls), calls)
+        self.assertTrue(any(str(self.index_dir / "index.tsv") in l for l in calls), calls)
 
 
 if __name__ == "__main__":

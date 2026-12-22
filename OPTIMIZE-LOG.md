@@ -11020,3 +11020,30 @@
 ### 后续
 
 - 第 337 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `trashListScript` 快路径临时文件/外进程继续压缩；或 `brokenlink` 批处理/显示评估；或轮换主题 B/D/F/G。
+
+## 第 337 轮（2026-12-20）— 主题 A：trashlist 快路径去掉 .tl.all 元数据中转文件
+
+### 调研
+
+- `trashListScript` 快路径预扫描 awk 除生成 `.tl.b64` 解码流外，还把每条原始规范 `d\to` 另写一份 `.tl.all`；随后状态过滤 awk 再读 `.tl.all` 生成 `.tl.m`。快路径进入前已校验索引全部为规范 V2 且持锁不变，过滤 awk 可直接按行锁步读索引文件取 `$2/$3`，省掉每条记录一次额外文件写入、一份临时文件与额外打开/清理。
+- 回退路径本来就直接写 `.tl.m`，不受影响；预扫描仍保留全部 V2/规范校验与 `.tl.b64` 输出，失败回退语义不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashListPreAwkScript` 删除 `printf ... > all`，只输出解码流。
+  - `trashListScript` 启动条件与 `adgod_fast_n` awk 去掉 `-v all`；状态过滤 awk 增加 `-F"$ADGOD_TAB"`，直接读 `"$ADGOD_tl.st" "$ADGOD_INDEX_FILE"`，对状态 1 且行结构 `ADGOD_TRASH_V2`/NF=3 的行输出 `$2\t$3` 到 `.tl.m`（并保留计数写 `.tl.n`）。
+  - `cleanupWorkFn` 的 list 清单移除未再产生的 `.work.$$.tl.all`。
+- `tools/test_cleanup_perf.py`：
+  - 更新第 245/250/255 轮静态断言：不再含 `> all`/`.tl.all`，含直读 `$ADGOD_INDEX_FILE > "$adgod_tl.m"`。
+  - 新增 `test_round337_trashlist_reads_validated_index_without_tl_all`：70 条 V2 索引输出顺序/大小一致、awk 调用参数含索引路径且无 `.tl.all`、无 `.work.*` 残留。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 235、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 338 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `brokenlink` 批处理/显示评估；或 `trashListScript` 快路径临时文件继续压缩；或轮换主题 B/D/F/G。
