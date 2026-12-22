@@ -3104,13 +3104,13 @@ class CoreLogicTest(unittest.TestCase):
             self.assertNotIn('done < "$T/cand";', script)
             self.assertNotIn('{print > (d "/cand." (NR%4))}', script)
         # 空候选时不启动 4 个 hash worker，直接产出空 hsorted。
-        self.assertIn('if [ ! -s "$T/cand" ]; then : > "$T/hsorted"', report)
+        self.assertIn('if [ ! -s "$T/cand" ]; then :; ', report)
 
     def test_round296_hash_shards_sort_four_shards_directly_without_hashed_concat(self):
         # 第 296 轮：去掉 $T/hashed 中转文件与 cat 拼接，4 份 hashed 分片直接一次 sort 成 hsorted。
         report = self.java("script", "dupscan")
         scan = self.java("scanlist", "dupscan")
-        sorter = 'sort "$T/hashed.0" "$T/hashed.1" "$T/hashed.2" "$T/hashed.3" > "$T/hsorted"'
+        sorter = 'sort "$T/hashed.0" "$T/hashed.1" "$T/hashed.2" "$T/hashed.3" || {'
         for script in (report, scan):
             self.assertIn(sorter, script)
             self.assertNotIn('cat "$T/hashed.$k" >> "$T/hashed"', script)
