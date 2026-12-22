@@ -3479,19 +3479,21 @@ public final class Cleaner {
                             SD + "/Pictures/Screenshots"}, oldPred)
                     + " } | " + selectionWorkerPiped(regular) + "[ ! -e \"$T/ff\" ]||exit 1; ";
         } else if ("corpse".equals(id)) {
+            // 第 385 轮：残留目录枚举直接流式管道入 xargs worker，不再写 $T/dirs 清单；
+            // pm/枚举失败写 $T/ff 标记，管道后校验退出。
             body = packageIndexSh()
-                    + "adgod_praw=$(pm list packages --user 0 2>/dev/null); adgod_pmrc=$?; [ \"$adgod_pmrc\" = 0 ] || exit 1; "
-                    + "adgod_pkg_out=$(printf '%s\\n' \"$adgod_praw\" | adgod_pkg_index); adgod_pkg_set; [ \"${ADGOD_PKG_COUNT:-0}\" -ge 1 ] || exit 1; installed=$ADGOD_PKGS; "
-                    + ": > \"$T/dirs\" || exit 1; exec 6>> \"$T/dirs\"; "
+                    + "{ adgod_praw=$(pm list packages --user 0 2>/dev/null); adgod_pmrc=$?; [ \"$adgod_pmrc\" = 0 ] || { : > \"$T/ff\"; exit 1; }; "
+                    + "adgod_pkg_out=$(printf '%s\\n' \"$adgod_praw\" | adgod_pkg_index); adgod_pkg_set; [ \"${ADGOD_PKG_COUNT:-0}\" -ge 1 ] || { : > \"$T/ff\"; exit 1; }; installed=$ADGOD_PKGS; "
                     + "for base in '" + SD + "/Android/data' '" + SD + "/Android/obb' /data/data; do "
                     + "[ -d \"$base\" ] || continue; for f in \"$base\"/*; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "
                     + "pkg=${f##*/}; case \"$pkg\" in *[!A-Za-z0-9_.]*|.*|*.|*..*) continue;; esac; "
                     + "case \"$pkg\" in *.*) ;; *) continue;; esac; "
                     + "case \"$pkg\" in android|com.android.*|com.google.android.*) continue;; esac; "
                     + "case \"$installed\" in *\"|$pkg|\"*) continue;; esac; "
-                    + "printf '%s\\n' \"$f\" >&6 || exit 1; done; done; exec 6>&-; "
-                    + "if [ -s \"$T/dirs\" ]; then xargs -n 256 sh -c "
-                    + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + corpseBatchBody()) + " sh \"$T\" < \"$T/dirs\" || exit 1; fi; ";
+                    + "printf '%s\\n' \"$f\" || { : > \"$T/ff\"; exit 1; }; done; done; } | "
+                    + "xargs -n 256 sh -c "
+                    + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + corpseBatchBody()) + " sh \"$T\" || exit 1; "
+                    + "[ ! -e \"$T/ff\" ]||exit 1; ";
         } else if ("dupscan".equals(id)) {
             int minMb = valInt(cfg(c, "scan.md", cfgCache), "重复最小MB", 1);
             // 第 379 轮：勾选版也把 worker 输出直接管道入流式分组 awk，去掉 $T/sized 临时文件；

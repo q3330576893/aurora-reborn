@@ -12172,3 +12172,25 @@
 ### 后续
 
 - 第 385 轮候选：主题 A —— corpse 的 `$T/dirs` 枚举流式入 xargs；或 `empty` 空目录 worker 临时文件；或轮换主题 B/D/F/G。
+
+## 第 385 轮（2026-12-20）— 主题 A：corpse 枚举目录流式入 xargs，去掉最后一个 $T/dirs 清单
+
+### 调研
+
+- corpse 勾选扫描先 `: > "$T/dirs"` + FD 6 把残留目录逐行写入临时清单，再 `if [ -s "$T/dirs" ]` 后 `xargs ... < "$T/dirs"`；枚举与 du/base64 worker 串行，且多一次临时文件写入/读取。
+- 改为把 `pm` 查询、包名索引、残留目录枚举整体放入上游组 `{ ...; } | xargs -n 256 sh -c ...`，枚举输出直接作为 xargs 输入流；pm 失败/无包/枚举写失败写 `$T/ff` 标记并退出上游子壳，管道结束后统一校验 `[ ! -e "$T/ff" ]||exit 1;`；worker 失败仍由 xargs 退出码 `|| exit 1` 捕获。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`scanListScript` 的 corpse 分支去掉 `$T/dirs`/FD 6 写入与 `< "$T/dirs"` 读取，改为上游组管道；保留包名校验与 `$T/ff` 失败标记。
+- `tools/test_cleanup_perf.py`：新增 `test_385_corpse_selection_streams_enumerated_dirs_into_xargs`（静态无 `$T/dirs`/含管道与 `$T/ff`；动态正常候选输出；注入 pm 失败时非零退出且无 `ADGOD_SCAN_DONE`）；同步 round229 断言。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 283、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 386 轮候选：主题 A —— `empty` 空目录 worker 临时文件或 `trashList` 小索引；或轮换主题 B/D/F/G。

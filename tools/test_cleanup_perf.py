@@ -3604,9 +3604,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn('exec 6>> "$T/found";', script)
         self.assertIn('printf \'%s\\n\' "$d" >&6 || exit 1; adgod_nf=$((adgod_nf+1)); done; done; exec 6>&-;', script)
         self.assertNotIn('>> "$T/found" ||', script)
-        self.assertIn('exec 6>> "$T/dirs";', scanlist)
-        self.assertIn('printf \'%s\\n\' "$f" >&6 || exit 1; done; done; exec 6>&-;', scanlist)
-        self.assertNotIn('>> "$T/dirs" ||', scanlist)
+        self.assertNotIn('$T/dirs', scanlist)
+        self.assertIn('printf \'%s\\n\' "$f" || { : > "$T/ff"; exit 1; }; done; done; } | ', scanlist)
+        self.assertIn('[ ! -e "$T/ff" ]||exit 1; ', scanlist)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("疑似残留 3 处", result.stdout)
@@ -9580,6 +9580,32 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("ADGOD_SCAN_DONE", r.stdout)
         self.assertEqual(self.parse_scan_items(r.stdout), {str(cache)})
+
+
+    def test_385_corpse_selection_streams_enumerated_dirs_into_xargs(self):
+        # 第 385 轮：corpse 勾选扫描把枚举出的残留目录直接流式管道入 xargs worker，
+        # 不再写 $T/dirs 清单；pm/枚举失败写 $T/ff 标记，管道后非零退出。
+        bindir, log = self._corpse_fixture()
+        script = self.export("scanlist", "corpse")
+        self.assertNotIn("$T/dirs", script)
+        self.assertIn('} | xargs -n 256 sh -c ', script)
+        self.assertIn("|| { : > \"$T/ff\"; exit 1; }; ", script)
+        self.assertIn('[ ! -e "$T/ff" ]||exit 1; ', script)
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", r.stdout)
+        expected = {str(self.sd / "Android" / "data" / n)
+                    for n in ("com.stale.one", "com.stale.two", "a.b")}
+        self.assertEqual(self.parse_scan_items(r.stdout), expected)
+        # pm 失败：上游组写 ff 标记退出，main 管道后校验非零且不输出 ADGOD_SCAN_DONE。
+        bad = self.root / "bin385"
+        bad.mkdir()
+        pm = bad / "pm"
+        pm.write_text("#!/bin/sh\nexit 1\n")
+        pm.chmod(0o755)
+        fail = self.run_script(script, bad)
+        self.assertNotEqual(fail.returncode, 0, fail.stdout)
+        self.assertNotIn("ADGOD_SCAN_DONE", fail.stdout)
 
 
 if __name__ == "__main__":
