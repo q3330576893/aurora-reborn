@@ -960,7 +960,7 @@ public final class Cleaner {
         if (list) {
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.brc\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.n\" ");
         }
         return "adgod_cleanup_work() { rm -f " + names + "2>/dev/null; "
@@ -3900,16 +3900,18 @@ public final class Cleaner {
             +   "xargs -0 -n 256 du -sb < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; "
             // 第 341 轮：去掉 .tl.s 的 wc -l 全量再读；最终 awk 读大小文件时顺便比对行数（nrec>0），
             // 行数不一致 exit 3 才回退逐项 du worker 并重试格式；其它 awk 失败仍走旧 shell 格式化回退。
+            // 第 342 轮：格式 awk 直接写 stdout，去掉 .tl.out 全量中转文件与 cat；
+            // BEGIN 行数检查在输出前完成，失败时不会输出任何 ADGOD_ITEM 行，回退结果不重复。
             +   "adgod_tl_fmt() { awk -F\"$ADGOD_TAB\" -v sfile=\"$adgod_tl.s\" -v nrec=\"$1\" '"
             +     "BEGIN { while ((getline line < sfile) > 0) sz[++ns]=line; close(sfile); if (nrec > 0 && ns != nrec) exit 3 } "
             +     "{ s=sz[FNR]; if (s == \"\") s=0; else { sub(/[^0-9].*/, \"\", s); if (s == \"\") s=0 } "
             +     "d=$0; i=index(d, FS); "
             +     "if (i == 0) printf \"ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n\", s, d, d; "
             +     "else printf \"ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n\", s, substr(d,1,i-1), substr(d,i+1) }' "
-            +     "\"$adgod_tl.m\" > \"$adgod_tl.out\" 2>/dev/null; }; "
+            +     "\"$adgod_tl.m\" 2>/dev/null; }; "
             +   "adgod_tl_fmt \"$adgod_tn\"; adgod_frc=$?; "
             +   "if [ \"$adgod_frc\" = 3 ]; then xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; adgod_tl_fmt 0; adgod_frc=$?; fi; "
-            +   "if [ \"$adgod_frc\" = 0 ]; then cat \"$adgod_tl.out\"; else "
+            +   "if [ \"$adgod_frc\" != 0 ]; then "
             +   "exec 4< \"$adgod_tl.s\"; "
             +   "while IFS= read -r adgod_meta || [ -n \"$adgod_meta\" ]; do "
             +     "adgod_sz=''; IFS= read -r adgod_sz <&4 || adgod_sz=0; adgod_sz=${adgod_sz%%[!0-9]*}; case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "

@@ -11144,3 +11144,27 @@
 ### 后续
 
 - 第 342 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `brokenlink` 批处理/显示评估；或 `trashListScript` 快路径 `.tl.out`/`cat` 中转继续压缩；或轮换主题 B/D/F/G。
+
+## 第 342 轮（2026-12-20）— 主题 A：trashlist 格式 awk 直写 stdout，去掉 .tl.out 与 cat
+
+### 调研
+
+- 第 341 轮的 `adgod_tl_fmt` 仍把全部 `ADGOD_ITEM_B64` 输出写入 `.tl.out`，成功后由 `cat` 再读一遍写到 stdout；列表 70+ 条时整份输出多一次落盘写与读，且多一个 cat 外进程。
+- 行数校验已在 awk BEGIN 输出前完成（exit 3），awk 失败前不产生输出；直接写 stdout 时 shell 回退结果不会重复。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `adgod_tl_fmt` 去掉 `> "$adgod_tl.out"`，awk 直接写 stdout；成功路径不再 `cat`；仅 `adgod_frc != 0` 时进入旧 shell 格式化回退。
+  - `cleanupWorkFn(list)` 清理名单移除 `.work.$$.tl.out`。
+- `tools/test_cleanup_perf.py`：更新 round257/round341 静态断言（无 `.tl.out`/无 cat、格式 awk 直写）；新增 `test_round342_trashlist_format_awk_streams_stdout_without_tl_out_or_cat`，用 `-v sfile=` 失败的 awk wrapper 验证回退到 shell 拼装仍只输出 70 条正确结果且工作文件清理干净。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 240、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 343 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `brokenlink` 批处理/显示评估；或 `corpse` 勾选/报告优化；或轮换主题 B/D/F/G。

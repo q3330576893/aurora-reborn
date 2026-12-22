@@ -4740,9 +4740,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("trashlist")
         self.assertIn('adgod_tl_fmt() { awk -F"$ADGOD_TAB" -v sfile="$adgod_tl.s" -v nrec="$1"', script)
         self.assertIn('BEGIN { while ((getline line < sfile) > 0) sz[++ns]=line; close(sfile); if (nrec > 0 && ns != nrec) exit 3 }', script)
-        self.assertIn('> "$adgod_tl.out" 2>/dev/null; }; ', script)
-        self.assertIn('if [ "$adgod_frc" = 0 ]; then cat "$adgod_tl.out"; else ', script)
-        self.assertIn('$ADGOD_INDEX_DIR/.work.$$.tl.out', script)
+        self.assertIn('"$adgod_tl.m" 2>/dev/null; }; ', script)
+        self.assertIn('if [ "$adgod_frc" != 0 ]; then ', script)
+        self.assertNotIn('$ADGOD_INDEX_DIR/.work.$$.tl.out', script)
 
         trash = self.sd / ".adgod-trash"
         trash.mkdir(parents=True)
@@ -8205,7 +8205,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn('adgod_tl_fmt "$adgod_tn"; adgod_frc=$?;', script)
         self.assertIn("if [ \"$adgod_frc\" = 3 ]; then xargs -0 -n 256 sh -c ", script)
         self.assertIn("adgod_tl_fmt 0; adgod_frc=$?; fi;", script)
-        self.assertIn('if [ "$adgod_frc" = 0 ]; then cat "$adgod_tl.out"; else ', script)
+        self.assertIn('if [ "$adgod_frc" != 0 ]; then ', script)
         expected = self._trash_list_fixture(70)
         bindir, log = self.wrappers("wc", "awk")
         log.write_text("")
@@ -8218,6 +8218,28 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines()
         self.assertEqual([l for l in calls if l.startswith("wc -l")], [])
         self.assertTrue(any("-v nrec=" in l for l in calls if l.startswith("awk ")), calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+    def test_round342_trashlist_format_awk_streams_stdout_without_tl_out_or_cat(self):
+        # 第 342 轮：trashlist 最终格式 awk 直接写 stdout，去掉 .tl.out 全量中转与 cat；
+        # awk 失败（如 sfile 参数失败）时回退 shell 拼装仍只输出一份正确结果。
+        import base64
+        script = self.export("trashlist")
+        self.assertNotIn("$adgod_tl.out", script)
+        self.assertNotIn(".work.$$.tl.out", script)
+        self.assertNotIn('cat "$adgod_tl.out"', script)
+        self.assertIn('"$adgod_tl.m" 2>/dev/null; }; ', script)
+        expected = self._trash_list_fixture(70)
+        bindir, log = self._awk_wrapper_conditional("-v sfile=")
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(items), 70, result.stdout[-400:])
+        decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in items]
+        self.assertEqual(decoded, expected)
+        self.assertTrue(any("-v sfile=" in l for l in log.read_text().splitlines() if l.startswith("awk ")))
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
