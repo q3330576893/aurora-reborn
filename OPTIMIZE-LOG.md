@@ -10612,3 +10612,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 216（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 470 轮（2026-12-22）— 主题 A：日志文件勾选扫描用 glob 枚举缓存根
+
+### 调研
+
+- `selectionAndroidDataCacheScan`（logfiles 勾选扫描）仍逐个一级应用目录探测 `cache` / `code_cache` / `files/cache`：每个应用 1 次目录判断 + 3 次 `[ -d ]`，200 个应用约 800 次 stat，全部只为了得到候选根。
+- 与第 469 轮缩略图同一结论：三个位置都是固定后缀，3 条 glob 就能直接展开；同名普通文件仍由 `[ -d ]` 过滤。每 16 根一批 `adgod_sel_timeout 10 find` 的批处理结构、输出格式与预算检查都不变。
+
+### 改动
+
+- `Cleaner.java` `selectionAndroidDataCacheScan`：枚举改为 `for adgod_ac in 'SD/Android/data'/*/cache '…'/*/code_cache '…'/*/files/cache`，只保留 1 次 `[ -d ] && [ ! -L ]` 过滤；去掉应用目录循环。
+- `tools/test_cleanup_perf.py`：新增 round470 回归（40 个应用 × 3 个缓存目录全部命中，候选集合与预期一致；同名普通文件不成根；静态断言 glob 形态、无应用目录循环）；同步 round268 断言为 glob 形态。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 217（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

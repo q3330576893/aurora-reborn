@@ -5298,7 +5298,10 @@ class CleanupPerfTest(CleanerSandboxTest):
     def test_round268_logfiles_selection_scan_avoids_whole_android_data(self):
         script = self.export("scanlist", "logfiles")
         self.assertNotIn("find '/storage/emulated/0/Android/data'", script)
-        self.assertIn('for adgod_ac in "$adgod_ad/cache" "$adgod_ad/code_cache" "$adgod_ad/files/cache"', script)
+        # 第 470 轮起改用 3 条 glob 直接枚举 cache/code_cache/files/cache 根。
+        self.assertIn("for adgod_ac in '/storage/emulated/0/Android/data'/*/cache", script)
+        self.assertIn("'/storage/emulated/0/Android/data'/*/code_cache", script)
+        self.assertIn("'/storage/emulated/0/Android/data'/*/files/cache; do", script)
         self.assertIn("adgod_sel_timeout 10 find", script)
         self.assertIn("ADGOD_SCAN_DONE", script)
         self.assertNotIn("selectionFind", script)
@@ -5335,6 +5338,35 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(any("Android/data/com.app/cache" in c for c in calls), calls)
         self.assertFalse(any(c.startswith(f"find {self.sd}/Android/data ") for c in calls), calls)
 
+
+    def test_round470_logfiles_selection_enumerates_cache_roots_by_glob(self):
+        # 第 470 轮：logfiles 勾选扫描的 Android/data 缓存根用 3 条 glob 枚举，
+        # 不再逐应用目录探测；同名普通文件仍被跳过，候选集合与旧实现一致。
+        script = self.export("scanlist", "logfiles")
+        self.assertIn("for adgod_ac in '/storage/emulated/0/Android/data'/*/cache", script)
+        self.assertNotIn("for adgod_ad in", script)
+
+        expected = set()
+        data = self.sd / "Android" / "data"
+        for i in range(40):
+            app = data / f"com.t{i:02d}"
+            for sub in ("cache", "code_cache", "files/cache"):
+                d = app / sub
+                d.mkdir(parents=True, exist_ok=True)
+                f = d / "old.log"
+                f.write_bytes(b"x" * (i + 1))
+                self.age_file(f, 9)
+                expected.add(str(f))
+            fresh = app / "cache" / "new.log"
+            fresh.write_bytes(b"n")
+        # 同名普通文件（不是目录）不得成为扫描根。
+        (data / "com.plain" / "cache").parent.mkdir(parents=True, exist_ok=True)
+        (data / "com.plain" / "cache").write_bytes(b"not a dir")
+
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        self.assertEqual(self.parse_scan_items(result.stdout), expected)
 
     def test_round264_trash1_bounds_finds_and_deadline_returns_partial(self):
         script = self.export("script", "trash1")

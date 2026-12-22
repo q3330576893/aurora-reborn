@@ -3147,15 +3147,17 @@ public final class Cleaner {
         String pfTail = " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null >> \"$L\" || exit 1; ";
         String bareTail = " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null >> \"$L\" || exit 1; ";
         String tail = " find \"$@\" " + predicate;
+        // 第 470 轮：缓存根用 3 条 glob 直接枚举（与第 469 轮缩略图同一思路），
+        // 不再对每个一级应用目录做 1+3 次 [ -d ] 探测；同名普通文件仍由 [ -d ] 过滤。
         return "if [ -d " + q(SD + "/Android/data") + " ]; then adgod_pf_ok=0; if adgod_pf; then adgod_pf_ok=1; fi; "
-            + "set --; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
-            + "[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; "
-            + "for adgod_ac in \"$adgod_ad/cache\" \"$adgod_ad/code_cache\" \"$adgod_ad/files/cache\"; do "
+            + "set --; for adgod_ac in " + q(SD + "/Android/data") + "/*/cache "
+            + q(SD + "/Android/data") + "/*/code_cache "
+            + q(SD + "/Android/data") + "/*/files/cache; do "
             + "[ -d \"$adgod_ac\" ] && [ ! -L \"$adgod_ac\" ] || continue; "
             + "set -- \"$@\" \"$adgod_ac\"; "
             + "if [ \"$#\" -ge 16 ]; then if [ \"$adgod_pf_ok\" = 1 ]; then adgod_sel_timeout 10" + tail + pfTail
             + "else adgod_sel_timeout 10" + tail + bareTail + "fi; set --; fi; "
-            + "done; done; "
+            + "done; "
             + "if [ \"$#\" -gt 0 ]; then if [ \"$adgod_pf_ok\" = 1 ]; then adgod_sel_timeout 10" + tail + pfTail
             + "else adgod_sel_timeout 10" + tail + bareTail + "fi; fi; fi; ";
     }
