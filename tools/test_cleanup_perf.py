@@ -7195,6 +7195,49 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn(name, visited, name)
         self.assertIn(str(normal), visited)
 
+    def test_round468_shared_scans_prune_own_work_dirs(self):
+        # 第 468 轮：本应用 `.adgod*` 临时目录在共享扫描里 prune，不再深入遍历、也不进入候选；
+        # 同级普通文件仍按原规则处理。
+        script = self.export("script", "scan")
+        self.assertIn("\\( -path '*/.adgod.*' -prune \\) -o -type f ", script)
+        self.assertNotIn("! -path '*/.adgod.*'", script)
+        system = self.export("script", "system")
+        self.assertIn("\\( -path '*/.adgod.*' -prune \\) -o -type f ", system)
+        self.assertNotIn("! -path '*/.adgod.*'", system)
+
+        work = self.restricted / ".adgod.468"
+        work.mkdir(parents=True)
+        (work / "left.tmp").write_bytes(b"x")
+        plain = self.restricted / "keep.log"
+        plain.write_bytes(b"y")
+        nested = self.sd / "Download" / ".tmp" / ".adgod.7"
+        nested.mkdir(parents=True)
+        (nested / "inner.log").write_bytes(b"z")
+        sibling = self.sd / "Download" / ".tmp" / "sibling.log"
+        sibling.write_bytes(b"w")
+
+        import shlex
+        import shutil
+        bindir = self.root / "bin_prune468"
+        bindir.mkdir(exist_ok=True)
+        searchlog = self.root / "search468.log"
+        real_find = shutil.which("find")
+        wrapper = bindir / "find"
+        wrapper.write_text("#!/bin/sh\nexec " + shlex.quote(real_find)
+                           + " -D search \"$@\" 2>>" + shlex.quote(str(searchlog)) + "\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|2", result.stdout)
+        self.assertTrue((work / "left.tmp").exists())
+        self.assertTrue((nested / "inner.log").exists())
+        self.assertFalse(plain.exists())
+        self.assertFalse(sibling.exists())
+        visited = searchlog.read_text(encoding="utf-8", errors="replace")
+        self.assertNotIn(str(work / "left.tmp"), visited)
+        self.assertNotIn(str(nested / "inner.log"), visited)
+        self.assertIn(str(plain), visited)
+
     def test_round298_corpse_report_throttles_deadline_checks(self):
         # 第 298 轮：批量 stat/du 可用时报告循环每 32 条才取一次时间，不再每条 date 外进程。
         data = self.sd / "Android" / "data"

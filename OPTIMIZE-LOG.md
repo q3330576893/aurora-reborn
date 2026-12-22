@@ -10574,3 +10574,22 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 214、code quality 11（含 SuArgLengthRegressionTest）、core logic 75（新增 1 项）、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收（宿主无 Android SDK）；未改版本号、未发包、未 push。
+
+## 第 468 轮（2026-12-22）— 主题 A：共享扫描在 `.adgod*` 临时目录处直接剪枝
+
+### 调研
+
+- 碎片清理与系统缓存清理的共享 find 仍把本应用自己的临时工作目录（`/data/local/tmp/.adgod.*`、`SD/*/.adgod.*`）当成普通子树：先下降 2~4 层、逐项 stat，再用 `! -path '*/.adgod.*'` 过滤掉结果。扫描期间这些目录正在被写（脚本、NUL 清单、计数文件），这些 stat 全是白跑。
+- 与第 462~464 轮回收站剪枝同结论：find 在目录首次访问时剪枝，后代不再被 stat；`-mindepth 1` 不会抑制首层剪枝（只有 `-mindepth 2` 会）。
+- 空文件清理保持在 `! -path` 过滤：该任务脚本有第 286 轮体积上限回归（9700 字节），加两处 prune 会超限，收益又最小。
+
+### 改动
+
+- `Cleaner.java`：新增 `SELF_PRUNE = "\\( -path '*/.adgod.*' -prune \\) -o "`；`SCAN_EXPR` 去掉尾部 `! -path '*/.adgod.*'`（改由调用方前置 prune）；`scanScript` 的公共目录 find 与 `androidDataCacheBatches` 的碎片扫描改为 `-mindepth 1 -maxdepth 4 SELF_PRUNE -type f SCAN_EXPR -print0`；`TMP_LOG_FIND` 同样改为 `-maxdepth 2 SELF_PRUNE -type f \( -name '*.log' ... \)`。
+- `tools/test_cleanup_perf.py`：新增 round468 回归，静态检查 scan/system 两个脚本含 prune 且不再有旧 `! -path`；fixture 在 `/data/local/tmp/.adgod.468` 与 `Download/.tmp/.adgod.7` 内放匹配文件，用 GNU find `-D search` 确认其内容未被访问、文件留存，同时同级普通日志仍被删除并计入 STAT。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 215（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

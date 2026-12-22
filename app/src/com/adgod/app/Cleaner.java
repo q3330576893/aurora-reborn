@@ -64,6 +64,14 @@ public final class Cleaner {
     private static final String APP_DATA_BASES =
             "if [ -d /data/user/0 ]; then bases='/data/user/0 /data/user_de/0'; else bases='/data/data'; fi; ";
 
+    /**
+     * 第 468 轮：本应用自己的临时工作目录（`$T`，均为 `.adgod*` 名）在共享扫描里直接 prune，
+     * 不再深入其子树后才用 `! -path` 过滤：扫描期间这些目录正在被写（脚本、清单、计数文件），
+     * 既白跑 stat，也可能把正在写的清单当成候选。
+     */
+    private static final String SELF_PRUNE =
+            "\\( -path '*/.adgod.*' -prune \\) -o ";
+
     private static final String[] COMMON_SCAN_DIRS = {
             "/data/local/tmp", "/cache", "/data/cache",
             SD + "/.cache", SD + "/cache", SD + "/tmp", SD + "/Download/.tmp"
@@ -73,8 +81,9 @@ public final class Cleaner {
             "[ -d /data/log ] && adgod_timeout 15 find /data/log -type f -mtime +0 -print0 >> \"$L\" 2>/dev/null; ";
 
     private static final String TMP_LOG_FIND =
-            "[ -d /data/local/tmp ] && adgod_timeout 15 find /data/local/tmp -maxdepth 2 -type f "
-          + "\\( -name '*.log' -o -name '*.tmp' -o -name 'logcat*' \\) ! -path '*/.adgod.*' -print0 >> \"$L\" 2>/dev/null; ";
+            "[ -d /data/local/tmp ] && adgod_timeout 15 find /data/local/tmp -maxdepth 2 "
+          + SELF_PRUNE + "-type f "
+          + "\\( -name '*.log' -o -name '*.tmp' -o -name 'logcat*' \\) -print0 >> \"$L\" 2>/dev/null; ";
 
     // ------------------------------------------------------------- public API
 
@@ -1873,10 +1882,11 @@ public final class Cleaner {
 
     // ------------------------------------------------------------- 2) scan
 
+    // 调用方需在 -type f 之前加上 SELF_PRUNE：本应用临时目录条目已在 prune 分支排除。
     private static final String SCAN_EXPR =
             "\\( -name '*.tmp' -o -name '*.temp' -o -name '*.swp' -o -name '*.swo' "
           + "-o -name '*.log' -o -name '*~' -o -name '.DS_Store' -o -name '*.part' "
-          + "-o -name '*.crdownload' -o \\( -size -4096c -mtime +1 \\) \\) ! -path '*/.adgod.*' ";
+          + "-o -name '*.crdownload' -o \\( -size -4096c -mtime +1 \\) \\) ";
 
     /**
      * 只枚举 Android/data 一级应用目录下的 cache / code_cache / files/cache，每 16 个根一批有界 find，
@@ -1907,10 +1917,12 @@ public final class Cleaner {
         // 公共目录：有界深度合并为一次 find（带超时），缺失目录只报 stderr，-mindepth 1 排除同名文件根。
         sb.append("if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; else adgod_timeout 10 find ");
         for (String d : COMMON_SCAN_DIRS) sb.append(q(d)).append(" ");
-        sb.append("-mindepth 1 -maxdepth 4 -type f ").append(SCAN_EXPR).append("-print0 >> \"$L\" 2>/dev/null; adgod_scan_flush; fi; ");
+        sb.append("-mindepth 1 -maxdepth 4 ").append(SELF_PRUNE).append("-type f ")
+          .append(SCAN_EXPR).append("-print0 >> \"$L\" 2>/dev/null; adgod_scan_flush; fi; ");
         // Android/data 不再全树遍历：只枚举一级应用目录下的 cache/code_cache/files/cache，
         // 每 16 个 cache 根一批 find 并立即处理/输出进度，避免全盘 find 卡死。
-        sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 4 -type f " + SCAN_EXPR + "-print0",
+        sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 4 " + SELF_PRUNE + "-type f "
+                + SCAN_EXPR + "-print0",
                 ">> \"$L\" 2>/dev/null", "adgod_scan_flush; "));
         sb.append(budgetNoticeSh("[ \"$adgod_expired\" = 1 ]"));
         sb.append(tailFilesAccum());
@@ -1926,12 +1938,16 @@ public final class Cleaner {
         // -mindepth 1 排除同名普通文件根，等价于旧 [ -d ] 过滤。
         sb.append("adgod_timeout 10 find ");
         for (String d : COMMON_SCAN_DIRS) sb.append(q(d)).append(" ");
+        // 空文件阶段不 prune 本应用临时目录：本任务脚本体积有上限回归（第 286 轮），
+        // 这里保持 `! -path` 过滤（结果相同），只承受一次尾部过滤。
         sb.append("-mindepth 1 -maxdepth 4 -type f -empty ! -name '.nomedia' ! -path '*/.adgod.*' -print0 >> \"$L\" 2>/dev/null; ");
         sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 4 -type f -empty ! -name '.nomedia' ! -path '*/.adgod.*' -print0",
                 ">> \"$L\" 2>/dev/null", ""));
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
 
         // 空目录阶段：公共目录合并为一次 find + 一次 rmdir_list（原为每目录各一次）。
+        // 阶段内带 -depth（保证先子后父），-depth 会让 -prune 失效，所以不在此阶段 prune；
+        // 本应用临时目录里的空子目录被删除无副作用。
         sb.append(": > \"$L2\"; adgod_timeout 10 find ");
         for (String d : COMMON_SCAN_DIRS) sb.append(q(d)).append(" ");
         sb.append("-depth -mindepth 1 -maxdepth 4 -type d -empty -print0 >> \"$L2\" 2>/dev/null; ");
