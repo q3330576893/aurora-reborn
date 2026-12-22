@@ -7645,5 +7645,31 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("ADGOD_SCAN_DONE", s2.stdout)
 
 
+    def test_round325_trashlist_uses_proc_self_exe_without_readlink(self):
+        # 第 325 轮：回收站列表批处理 worker 路径直接用 /proc/$$/exe，
+        # 去掉启动时一次 readlink 外进程，大索引快路径仍完整输出 64 条。
+        from test_common import record as _record
+        script = self.export("trashlist")
+        self.assertIn("adgod_self=/proc/$$/exe;", script)
+        self.assertNotIn('readlink -f "/proc/$$/exe"', script)
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        records = []
+        for i in range(64):
+            dest = trash / f"obj{i}"
+            orig = self.sd / f"orig{i}.txt"
+            dest.write_bytes(b"x")
+            records.append(_record(dest, orig))
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        bindir, log = self.wrappers("readlink", "xargs", "tr")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=0|0", result.stdout)
+        self.assertEqual(result.stdout.count("ADGOD_ITEM_B64"), 64, result.stdout[:300])
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertEqual([l for l in calls if l.startswith("readlink ")], [], calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

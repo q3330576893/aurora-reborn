@@ -10732,3 +10732,25 @@
 ### 后续
 
 - 第 325 轮候选：主题 A —— `trashListScript` 大索引批处理 worker 路径改用 `/proc/$$/exe` 去掉启动 `readlink`；或 `storageScan` df 两分区合并评估；或轮换主题 B/D/F/G。
+
+## 第 325 轮（2026-12-20）— 主题 A：回收站列表批处理 worker 直接用 /proc/$$/exe 省 readlink
+
+### 调研
+
+- `trashListScript` 启动时执行 `adgod_self=$(readlink -f "/proc/$$/exe" 2>/dev/null)`，再用解析出的 shell 路径作为大索引（>=64 条）批处理 `xargs -0 -n 256 "$adgod_self" -c ...` 的可执行程序；每次回收站列表多 1 个 `readlink` 外进程。
+- Linux `/proc/$$/exe` 可直接被 exec 跟随到当前 shell 二进制；父 shell 在整个 xargs 等待期间存活，路径稳定。改为直接赋值 `adgod_self=/proc/$$/exe`，保留 `[ -x "$adgod_self" ]` 可用性检查，不可读/不可执行时仍走旧逐条回退路径。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `trashListScript`：去掉 `readlink -f` 命令替换，`adgod_self=/proc/$$/exe`，条件去掉必然非空的 `-n` 检查。
+- `tools/test_cleanup_perf.py`：新增 `test_round325_trashlist_uses_proc_self_exe_without_readlink`（静态断言 `/proc/$$/exe` 与无 readlink 替换；64 条 V2 回收记录大索引快路径仍完整输出 64 条 `ADGOD_ITEM_B64`、`STAT=0|0`，readlink 调用 0 次）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 224、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入）、core_logic 74、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。（全量在合并最终树状态下运行通过；随后仅拆分提交，未再改源码。）
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 326 轮候选：主题 A —— `storageScan` df 两分区合并评估；或 `trashSelectedScript` 非快路径勾选检查去外部 grep；或 `dupscan` 哈希合并统计 evaluate；或轮换主题 B/D/F/G。

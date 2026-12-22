@@ -3798,8 +3798,9 @@ public final class Cleaner {
             + ": > \"$adgod_tl.d\" || { adgod_unlock_index; exit 1; }; "
             + ": > \"$adgod_tl.m\" || { adgod_unlock_index; exit 1; }; "
             + "adgod_fast_ok=1; adgod_fast_n=0; "
-            + "adgod_self=$(readlink -f \"/proc/$$/exe\" 2>/dev/null); "
-            + "if [ -n \"$adgod_self\" ] && [ -x \"$adgod_self\" ] && [ -r \"$ADGOD_INDEX_FILE\" ] && : > \"$adgod_tl.b64\" 2>/dev/null && : > \"$adgod_tl.all\" 2>/dev/null; then "
+            // 第 325 轮：直接用 /proc/$$/exe 作为 xargs 批处理的 shell 路径，去掉一次 readlink 外进程。
+            + "adgod_self=/proc/$$/exe; "
+            + "if [ -x \"$adgod_self\" ] && [ -r \"$ADGOD_INDEX_FILE\" ] && : > \"$adgod_tl.b64\" 2>/dev/null && : > \"$adgod_tl.all\" 2>/dev/null; then "
             + "if adgod_fast_n=$(awk -F\"$ADGOD_TAB\" -v b64=\"$adgod_tl.b64\" -v all=\"$adgod_tl.all\" " + q(trashListPreAwkScript()) + " \"$ADGOD_INDEX_FILE\"); then case \"$adgod_fast_n\" in ''|*[!0-9]*) adgod_fast_ok=0;; esac; else adgod_fast_ok=0; fi; "
             + "else adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ] && [ \"$adgod_fast_n\" -ge 64 ]; then "
