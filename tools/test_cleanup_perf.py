@@ -9095,5 +9095,43 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
 
 
+    def test_round369_emptydir_prunes_protected_subtrees_instead_of_postfilter(self):
+        # 第 369 轮：emptydir 的 find 从 -depth + 事后 ! -path 改为 -prune，直接跳过
+        # Android/.adgod-trash/相册等排除子树，不再深入遍历后再过滤；深度约束改为等价的
+        # -path 'SD/*/*'（仅深度 >=2），输出集合与计数不变。
+        script = self.export("script", "emptydir")
+        est = self.export("estimate", "emptydir")
+        for s in (script, est):
+            self.assertIn("\\( -path '*/.adgod-trash*' -o -path ", s)
+            self.assertIn(" -prune -o -path ", s)
+            self.assertIn(" -type d -empty -print0", s)
+            self.assertNotIn(" -depth -mindepth 2", s)
+            self.assertNotIn("! -path '*/.adgod-trash*'", s)
+        # 受保护子树内的深层空目录不进入候选，普通嵌套空目录仍完整清理。
+        deep = self.sd / "Android" / "data" / "com.x" / "files" / "emptydeep"
+        deep.mkdir(parents=True)
+        dcim = self.sd / "DCIM" / "Camera" / "emptyshot"
+        dcim.mkdir(parents=True)
+        trash = self.sd / ".adgod-trash" / "old" / "emptysub"
+        trash.mkdir(parents=True)
+        (self.sd / "TopEmpty").mkdir()
+        work = self.sd / "Download" / "p" / "q"
+        work.mkdir(parents=True)
+        bindir, log = self.wrappers("find")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=2|0", r.stdout)
+        self.assertFalse((self.sd / "Download" / "p").exists())
+        for p in (deep, dcim, trash, self.sd / "TopEmpty"):
+            self.assertTrue(p.exists(), str(p))
+        finds = self.find_calls(log)
+        self.assertEqual(len(finds), 1, finds)
+        self.assertIn("-prune", finds[0])
+        self.assertNotIn("-depth", finds[0])
+        r2 = self.run_script(est)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("STAT=0|0", r2.stdout)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

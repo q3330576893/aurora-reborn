@@ -3001,10 +3001,9 @@ public final class Cleaner {
         return head("空文件夹深度清理")
             + tmpDirInit() + "L2=\"$T/lst2\"; " + deadlineInit(180) + "d2=0; "
             + "ADGOD_EMPTY_ROOT=" + q(SD) + "; export ADGOD_EMPTY_ROOT; "
-            + "adgod_timeout 60 find '" + SD + "' -depth -mindepth 2 -type d -empty "
-            + "! -path '*/.adgod-trash*' ! -path " + q(SD + "/Android") + " ! -path " + q(SD + "/Android/*") + " "
-            + "! -path '*/DCIM*' ! -path '*/Pictures*' "
-            + "! -path '*/Movies*' ! -path '*/Music*' -print0 2>/dev/null > \"$L2\"; "
+            + "adgod_timeout 60 find '" + SD + "' \\( -path '*/.adgod-trash*' -o -path " + q(SD + "/Android")
+            + " -o -path '*/DCIM*' -o -path '*/Pictures*' -o -path '*/Movies*' -o -path '*/Music*' \\) -prune "
+            + "-o -path " + q(SD + "/*/*") + " -type d -empty -print0 2>/dev/null > \"$L2\"; "
             + (est
                 ? "adgod_rmdir_list \"$L2\"; c=$ADGOD_LIST_COUNT; "
                 // 第 359 轮：同 trash1，批次计数用命令替换直接累加，去掉 $T/cnt.$$ 中转文件。

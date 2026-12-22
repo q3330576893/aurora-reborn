@@ -11790,3 +11790,25 @@
 ### 后续
 
 - 第 369 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `emptydir` 静态根缺失时跳过 find 类同款；或轮换主题 B/D/F/G。
+
+## 第 369 轮（2026-12-20）— 主题 A：emptydir find 改为 -prune 跳过受保护子树
+
+### 调研
+
+- `emptyDirScript` 的初始 find 用 `-depth -mindepth 2 ... ! -path` 事后过滤，仍会完整深入遍历 `Android/data`、`.adgod-trash`、`DCIM/Pictures/Movies/Music` 等大树后再丢弃结果，移动端共享存储上这些子树往往占绝大多数条目。
+- 改为 find 表达式在匹配排除路径时直接 `-prune`（不再下降），深度 >=2 约束从 `-mindepth 2` 改为等价 `-path 'SD/*/*'`；去掉 `-depth`（扫描期间不删除，空前状态快照相同；执行版多轮爬升不依赖输出顺序）。输出集合与计数口径不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`emptyDirScript` 的 find 改为 `\( -path '*/.adgod-trash*' -o -path SD/Android -o -path '*/DCIM*' -o -path '*/Pictures*' -o -path '*/Movies*' -o -path '*/Music*' \) -prune -o -path 'SD/*/*' -type d -empty -print0`。
+- `tools/test_cleanup_perf.py`：新增 `test_round369_emptydir_prunes_protected_subtrees_instead_of_postfilter`：静态断言脚本/预估均含 prune 且无 `-depth -mindepth 2` / 旧 `! -path`；动态构造受保护子树深层空目录与顶层空目录不进入候选/不被删，普通嵌套空目录照常清理，find 参数含 `-prune` 无 `-depth`，STAT 与预估一致。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 267、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD` emptydir 输出哈希不变（d1891c247ebe）、find=1；宿主中位耗时 14.1ms→13.0ms。`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 370 轮候选：主题 A —— `trashList` 小索引路径跳过无用的预扫描/编码写入；或 crash 根（logcat/system）全缺失时跳过 find；或 `apptop`/`cachetop` 等主题轮换。
