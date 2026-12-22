@@ -7227,5 +7227,41 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(sum("wal_checkpoint" in l for l in sq), 2, sq)
 
 
+    def test_round315_sjk_merges_existing_bases_into_single_find(self):
+        # 第 315 轮：dbScript (sjk) 扫描两个数据 base 时，存在的 base 收集后一次 find+timeout，
+        # 不再每个 base 各起一次 find/timeout。
+        import shlex
+        for base, names in ((self.user0, ("a.db", "b.sqlite")),
+                            (self.user_de, ("c.db",))):
+            d = base / "com.example.dbapp" / "files" / "databases"
+            d.mkdir(parents=True)
+            for name in names:
+                (d / name).write_bytes(b"SQLite format 3\x00")
+        script = self.export("script", "sjk")
+        self.assertIn("adgod_bases=''; for base in $bases; do", script)
+        self.assertIn("adgod_timeout 30 find $adgod_bases -maxdepth 4 -type f", script)
+        self.assertNotIn('adgod_timeout 30 find "$base" -maxdepth 4', script)
+        self.assertIn("adgod_timeout 30 find $adgod_bases", self.export("estimate", "sjk"))
+        bindir, log = self.wrappers("find", "timeout")
+        sqlite = bindir / "sqlite3"
+        sqlite.write_text(
+            "#!/bin/sh\n"
+            f"printf 'sqlite3 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "exit 0\n")
+        sqlite.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("扫描 3 个库, 优化成功 3 个", result.stdout)
+        self.assertIn("STAT=3|0", result.stdout)
+        calls = log.read_text().splitlines()
+        finds = [l for l in calls if l.startswith("find ")]
+        self.assertEqual(len(finds), 1, finds)
+        self.assertIn("/user/0", finds[0])
+        self.assertIn("/user_de/0", finds[0])
+        timeouts = [l for l in calls if l.startswith("timeout ")]
+        self.assertEqual(len(timeouts), 1, timeouts)
+        self.assertEqual(len([l for l in calls if l.startswith("sqlite3 ")]), 3, calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

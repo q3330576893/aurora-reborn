@@ -2178,7 +2178,9 @@ public final class Cleaner {
         sb.append("if [ -z \"$SQLITE\" ]; then echo 'sqlite3 不存在，跳过'; echo 'STAT=0|0'; else ");
         sb.append("T=/data/local/tmp/.adgod.$$; mkdir -p \"$T\" 2>/dev/null || T=/tmp/.adgod.$$; L=\"$T/db\"; : > \"$L\"; ");
         sb.append(APP_DATA_BASES);
-        sb.append("for base in $bases; do [ -d \"$base\" ] || continue; adgod_timeout 30 find \"$base\" -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 >> \"$L\" 2>/dev/null; done; ");
+        // 第 315 轮：存在的 base 合并为一次 find + 一次 timeout（原每个 base 各一次 find/timeout）。
+        sb.append("adgod_bases=''; for base in $bases; do [ -d \"$base\" ] && adgod_bases=\"$adgod_bases $base\"; done; ");
+        sb.append("[ -n \"$adgod_bases\" ] && adgod_timeout 30 find $adgod_bases -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 >> \"$L\" 2>/dev/null; ");
         sb.append("adgod_countv \"$L\"; total=$ADGOD_COUNT; ");
         if (est) {
             sb.append("rm -rf \"$T\"; echo \"预估可优化数据库 $total 个\"; echo \"STAT=$total|0\"; fi");

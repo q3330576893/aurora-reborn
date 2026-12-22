@@ -10484,3 +10484,25 @@
 ### 后续
 
 - 第 315 轮候选：主题 A —— `videoScript` 每缓存根一次 `date +%s` 预算检查（可改按批或用内置时钟）；或 `sjk` 的 `dbWorker` 逐库 sqlite3 前预算 date 检查；或 `storageScan` 主循环每项 `adgod_storage_now` 读 /proc/uptime（已纯内置，无外进程）；或轮换主题 B/D/F/G。
+
+## 第 315 轮（2026-12-20）— 主题 A：sjk 数据库扫描合并两个数据 base 为单次 find
+
+### 调研
+
+- `dbScript`（sjk）在 `APP_DATA_BASES` 下逐 base 扫描 `*.db`/`*.sqlite`：`for base in $bases; do [ -d "$base" ] || continue; adgod_timeout 30 find "$base" ... ; done`。Android /data/user/0 与 /data/user_de/0 通常同时存在，固定产生 2 次 find + 2 次 timeout 外进程；预估分支同样。
+- 两 base 扫描条件完全相同且输出同追加到 `$L`，存在性在 Shell 内预先筛选后合并为一次 `find $adgod_bases ...` 语义等价（缺失 base 不传入，避免 find 报错）；扫描总量与每库处理逻辑不变，只是合并一次遍历启动开销。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `dbScript`：扫描段改为 `adgod_bases=''; for base in $bases; do [ -d "$base" ] && adgod_bases="$adgod_bases $base"; done; [ -n "$adgod_bases" ] && adgod_timeout 30 find $adgod_bases -maxdepth 4 -type f \( -name '*.db' -o -name '*.sqlite' \) -print0 >> "$L" 2>/dev/null;`。
+- `tools/test_cleanup_perf.py`：新增 `test_round315_sjk_merges_existing_bases_into_single_find`：静态断言合并写法与预估脚本同用；行为夹具在 user0 放 2 个库、user_de 放 1 个库，断言 `扫描 3 个库, 优化成功 3 个`、`STAT=3|0`、find=1、timeout=1（旧实现 find=2/timeout=2），sqlite3 仍 3 次。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 214、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入）、core_logic 74、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 316 轮候选：主题 A —— `videoScript` 首轮可复用 deadlineInit 的已取时间省一次 date 外进程；或 `storageScan` 主循环/`cachetop` 热路径；或 `logcatScript` 缓冲区清空批量合并评估；或轮换主题 B/D/F/G。
