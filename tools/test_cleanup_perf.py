@@ -5266,9 +5266,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(old_cache.exists())
         self.assertTrue(outside.exists())
         calls = self.find_calls(log)
-        self.assertEqual(len(calls), 2, calls)
+        # 第 336 轮：Download 与 cache 目录合并为同一次 find（2→1）。
+        self.assertEqual(len(calls), 1, calls)
         self.assertTrue(all("-maxdepth" in c for c in calls), calls)
         self.assertTrue(any("Android/data/com.app/cache" in c for c in calls), calls)
+        self.assertIn(str(download), calls[0])
         self.assertFalse(any(c.startswith(f"find {self.sd}/Download {self.sd}/Android/data ") for c in calls), calls)
 
     def test_round263_thumbclean_targets_known_cache_dirs_only(self):
@@ -5337,9 +5339,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         items = self.parse_scan_items(result.stdout)
         self.assertEqual(items, {str(old_dl), str(old_cache)})
         calls = [c for c in self.find_calls(log) if "-maxdepth 0 -printf" not in c]
-        self.assertEqual(len(calls), 2, calls)
+        # 第 336 轮：Download 与 cache 目录合并为同一次 find（2→1）。
+        self.assertEqual(len(calls), 1, calls)
         self.assertTrue(all("-maxdepth" in c for c in calls), calls)
         self.assertTrue(any("Android/data/com.app/cache" in c for c in calls), calls)
+        self.assertIn(str(download), calls[0])
         self.assertFalse(any(c.startswith(f"find {self.sd}/Android/data ") for c in calls), calls)
 
 
@@ -8005,6 +8009,56 @@ class CleanupPerfTest(CleanerSandboxTest):
             wc_l = [l for l in log.read_text().splitlines() if l.startswith("wc -l")]
             self.assertEqual(len(wc_l), 1, (label, wc_l))
             self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [], label)
+
+
+    def test_round336_logfiles_merges_download_with_cache_batches(self):
+        # 第 336 轮：logfiles 报告与勾选扫描把 Download 静态根加入 Android/data 缓存批次，
+        # 缓存根不超过批次上限时合并为一次 find；只有 Download 存在时也照常检出。
+        import shutil
+        download = self.sd / "Download"
+        download.mkdir()
+        dl_old = download / "old336.log"
+        dl_old.write_bytes(b"a" * 11)
+        self.age_file(dl_old, 9)
+        caches = []
+        for i in range(3):
+            d = self.sd / "Android" / "data" / f"com.r336{i}" / "cache"
+            d.mkdir(parents=True)
+            f = d / f"old{i}.tmp"
+            f.write_bytes(b"b" * (12 + i))
+            self.age_file(f, 9)
+            caches.append(str(f))
+        report = self.export("script", "logfiles")
+        scan = self.export("scanlist", "logfiles")
+        bindir, log = self.wrappers("find")
+        log.write_text("")
+        r = self.run_script(report, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=4|50", r.stdout)
+        finds = self.find_calls(log)
+        self.assertEqual(len(finds), 1, finds)
+        self.assertIn(str(download), finds[0])
+        for c in caches:
+            self.assertIn(c.rsplit("/", 1)[0], finds[0])
+        log.write_text("")
+        s = self.run_script(scan, bindir)
+        self.assertEqual(s.returncode, 0, s.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", s.stdout)
+        items = self.parse_scan_items(s.stdout)
+        self.assertEqual(items, {str(dl_old), *caches})
+        finds2 = [c for c in self.find_calls(log) if "-maxdepth 0 -printf" not in c]
+        self.assertEqual(len(finds2), 1, finds2)
+        self.assertIn(str(download), finds2[0])
+        # 删除全部缓存目录后只剩 Download，仍一次 find 命中并正确输出。
+        for i in range(3):
+            shutil.rmtree(self.sd / "Android" / "data" / f"com.r336{i}")
+        dl_old.write_bytes(b"a" * 11)
+        self.age_file(dl_old, 9)
+        log.write_text("")
+        r2 = self.run_script(report, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("STAT=1|11", r2.stdout)
+        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
 
 
 if __name__ == "__main__":

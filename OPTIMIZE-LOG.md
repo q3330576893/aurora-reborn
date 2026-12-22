@@ -10994,3 +10994,29 @@
 ### 后续
 
 - 第 336 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `trashListScript` 快路径临时文件/外进程评估；或 `brokenlink` 批处理/显示评估；或轮换主题 B/D/F/G。
+
+## 第 336 轮（2026-12-20）— 主题 A：logfiles 报告与勾选扫描把 Download 并入缓存批次单次 find
+
+### 调研
+
+- `logFilesScript` 报告先单独 `adgod_timeout 10 find Download ...`，再走 `androidDataCacheBatches` 每 16 根一批扫描 Android/data 缓存目录；`scanListScript("logfiles")` 同样先 `selectionFind(Download)` 再 `selectionAndroidDataCacheScan`。两处谓词/深度/输出格式完全一致，只是静态根与动态缓存根分两次 find（典型 <=15 个缓存目录时固定 2 次 find+timeout）。
+- 给 `androidDataCacheBatches` 与 `selectionAndroidDataCacheScan` 增加可选 `preRoot`：先把存在的 Download 加入位置参数 `$@`，再追加动态缓存目录；批次上限仍为 16，Download 参与同一批 find 与 scan_flush；只有 Download 或无缓存目录时仍正常扫描。正常路径 find 2→1。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `androidDataCacheBatches` / `selectionAndroidDataCacheScan` 增加带 `preRoot` 的重载（旧 3/1 参调用委托 null，scan/empty 行为不变）；selection 版去掉 Android/data 外层 if、改为始终遍历（缺失时 `[ -d ]` 自动跳过），保证只有 Download 时也能扫描。
+  - `logFilesScript` 删除 Download 单独 find，调用 `androidDataCacheBatches(..., SD + "/Download")`；`scanListScript("logfiles")` 改调 `selectionAndroidDataCacheScan(predicate, SD + "/Download")`。
+- `tools/test_cleanup_perf.py`：
+  - 更新第 263/268 轮动态断言：logfiles 报告 find 2→1、勾选扫描（除探测外）find 2→1，且合并 find 含 Download 与 cache 根。
+  - 新增 `test_round336_logfiles_merges_download_with_cache_batches`：Download+3 个 cache 目录，报告/勾选各 1 次 find、命中 4 项（`STAT=4|50`/items 一致）；删除全部 cache 后只剩 Download 仍 1 次 find 命中 `STAT=1|11`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 234、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 337 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `trashListScript` 快路径临时文件/外进程继续压缩；或 `brokenlink` 批处理/显示评估；或轮换主题 B/D/F/G。

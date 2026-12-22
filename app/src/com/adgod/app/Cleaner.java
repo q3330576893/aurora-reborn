@@ -1914,8 +1914,14 @@ public final class Cleaner {
      * （至多 1/16）；两批之间若超时，剩余目录只会停在未扫描状态，输出与旧实现一致。
      */
     private static String androidDataCacheBatches(String findTail, String redirect, String afterFind) {
+        return androidDataCacheBatches(findTail, redirect, afterFind, null);
+    }
+
+    /** 第 336 轮：可先把一个同谓词静态根（如 logfiles 的 Download）加入同一批位置参数，合并为一次 find。 */
+    private static String androidDataCacheBatches(String findTail, String redirect, String afterFind, String preRoot) {
+        String pre = preRoot == null ? "" : "[ -d " + q(preRoot) + " ] && set -- \"$@\" " + q(preRoot) + "; ";
         String expiredSh = "if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_ad_stop=1; break; fi; ";
-        return "set --; adgod_ad_stop=0; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
+        return "set --; " + pre + "adgod_ad_stop=0; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
             + "[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; "
             + "for adgod_ac in \"$adgod_ad/cache\" \"$adgod_ad/code_cache\" \"$adgod_ad/files/cache\"; do "
             + "[ -d \"$adgod_ac\" ] && [ ! -L \"$adgod_ac\" ] || continue; "
@@ -2922,9 +2928,7 @@ public final class Cleaner {
     private static String logFilesScript() {
         String expr = "\\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7 ! -path '*/.adgod-trash/*' -print0";
         return head("日志/临时文件清理") + tmpInit() + deadlineInit(180)
-            + "adgod_timeout 10 find '" + SD + "/Download' -mindepth 1 -maxdepth 6 -type f " + expr
-            + " 2>/dev/null >> \"$L\"; adgod_scan_flush; "
-            + androidDataCacheBatches("-mindepth 1 -maxdepth 6 -type f " + expr, ">> \"$L\" 2>/dev/null", "adgod_scan_flush; ")
+            + androidDataCacheBatches("-mindepth 1 -maxdepth 6 -type f " + expr, ">> \"$L\" 2>/dev/null", "adgod_scan_flush; ", SD + "/Download")
             + budgetNoticeSh("[ \"$adgod_expired\" = 1 ]")
             + tailFilesAccum();
     }
@@ -3204,11 +3208,17 @@ public final class Cleaner {
      * 避免整棵 Android/data 的 -path 全树遍历在大存储/FUSE 上卡死。
      */
     private static String selectionAndroidDataCacheScan(String predicate) {
+        return selectionAndroidDataCacheScan(predicate, null);
+    }
+
+    /** 第 336 轮：可先把同谓词静态根（logfiles 的 Download）放入同一批根，与缓存目录合并为一次 find。 */
+    private static String selectionAndroidDataCacheScan(String predicate, String preRoot) {
         String pfTail = " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null >> \"$L\" || exit 1; ";
         String bareTail = " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null >> \"$L\" || exit 1; ";
         String tail = " find \"$@\" " + predicate;
-        return "if [ -d " + q(SD + "/Android/data") + " ]; then adgod_pf_ok=0; if adgod_pf; then adgod_pf_ok=1; fi; "
-            + "set --; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
+        String pre = preRoot == null ? "" : "[ -d " + q(preRoot) + " ] && set -- \"$@\" " + q(preRoot) + "; ";
+        return "adgod_pf_ok=0; if adgod_pf; then adgod_pf_ok=1; fi; set --; " + pre
+            + "for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
             + "[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; "
             + "for adgod_ac in \"$adgod_ad/cache\" \"$adgod_ad/code_cache\" \"$adgod_ad/files/cache\"; do "
             + "[ -d \"$adgod_ac\" ] && [ ! -L \"$adgod_ac\" ] || continue; "
@@ -3217,7 +3227,7 @@ public final class Cleaner {
             + "else adgod_sel_timeout 10" + tail + bareTail + "fi; set --; fi; "
             + "done; done; "
             + "if [ \"$#\" -gt 0 ]; then if [ \"$adgod_pf_ok\" = 1 ]; then adgod_sel_timeout 10" + tail + pfTail
-            + "else adgod_sel_timeout 10" + tail + bareTail + "fi; fi; fi; ";
+            + "else adgod_sel_timeout 10" + tail + bareTail + "fi; fi; ";
     }
 
     /**
@@ -3380,8 +3390,7 @@ public final class Cleaner {
                     + "if(p==1){ cnt[h]++ } else if(cnt[h]>1){ if(h in seen){ printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", a[2], a[3] } else { seen[h]=1 } } } close(f) } } }'; ";
         } else if ("logfiles".equals(id)) {
             String predicate = "-maxdepth 6 -type f \\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7";
-            body = selectionFind(SD + "/Download", predicate, false)
-                    + selectionAndroidDataCacheScan(predicate) + selectionWorker(regular);
+            body = selectionAndroidDataCacheScan(predicate, SD + "/Download") + selectionWorker(regular);
         } else if ("cachetop".equals(id)) {
             body = "adgod_sel_timeout 20 find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "
                     + "\\( -name cache -o -name code_cache \\) -print0 2>/dev/null > \"$T/dirs\"; "
