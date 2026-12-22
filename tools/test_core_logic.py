@@ -3083,17 +3083,12 @@ class CoreLogicTest(unittest.TestCase):
         # 改为一次 awk 切成 cand.0..3 分片后各读自己的分片；分片归属与原 i%4 一致。
         report = self.java("script", "dupscan")
         scan = self.java("scanlist", "dupscan")
-        # 第 320 轮：分组 awk 改为两遍读文件（先统计同大小数量），仍一次切成 4 个分片；
-        # 第 378 轮：报告版改为管道流式单遍缓存后写出同样 4 个分片。
-        group = 'awk -v d="$T" -F\'\\t\' \'BEGIN{for(k=0;k<4;k++) printf "" > (d "/cand." k); f=ARGV[1];'
-        report_group = 'adgod_cand_awk() { awk -v d="$T" \'BEGIN{for(k=0;k<4;k++) printf "" > (d "/cand." k); n=0}'
-        self.assertIn(group, scan)
-        self.assertEqual(scan.count(group), 1, scan)
-        self.assertIn(report_group, report)
-        self.assertEqual(report.count(report_group), 1, report)
-        self.assertIn('{ if(cnt[$1] > 1){ cn++; print > (d "/cand." (cn%4)) } }', scan)
-        self.assertIn('if(cnt[a[1]] > 1){ cn++; print lines[i] > (d "/cand." (cn%4)) }', report)
+        # 第 378/379 轮：报告版与勾选版都改为管道流式单遍缓存后写出 4 个分片。
+        group = 'awk -v d="$T" \'BEGIN{for(k=0;k<4;k++) printf "" > (d "/cand." k); n=0}'
         for script in (report, scan):
+            self.assertIn(group, script)
+            self.assertEqual(script.count(group), 1, script)
+            self.assertIn('if(cnt[a[1]]>1){cn++; print lines[i] > (d "/cand." (cn%4))}', script)
             self.assertIn("done < \"$T/cand.$k\"; exec 6>&-; exit 0 )", script)
             self.assertIn('exec 6>> "$T/hashed.$k" || exit 1;', script)
             self.assertNotIn('i=$((i+1)); [ $((i%4)) -eq "$k" ] || continue;', script)
@@ -3171,24 +3166,21 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(src.count("sha256sum <"), 1, src.count("sha256sum <"))
         # 第 308 轮：dupHashEmitSh 只被哈希 worker 模板的逐文件回退段调用一次（2 = 1 定义 + 1 调用）。
         self.assertEqual(src.count("dupHashEmitSh("), 2, src.count("dupHashEmitSh("))
-        # 第 378 轮：报告版改用管道流式分组 awk，dupCandidateGroupSh 仅剩定义与勾选版调用。
-        self.assertEqual(src.count("dupCandidateGroupSh("), 2, src.count("dupCandidateGroupSh("))
-        self.assertEqual(src.count("dupCandidateStreamAwk()"), 2, src.count("dupCandidateStreamAwk()"))
-        self.assertEqual(src.count("dupCandidateAwk()"), 2, src.count("dupCandidateAwk()"))
+        # 第 379 轮：报告版与勾选版共用同一流式分组 awk；旧文件版分组函数已删除。
+        self.assertEqual(src.count("dupCandidateGroupSh("), 0, src.count("dupCandidateGroupSh("))
+        self.assertEqual(src.count("dupCandidateAwk()"), 0, src.count("dupCandidateAwk()"))
+        self.assertEqual(src.count("dupCandidateStreamAwk()"), 3, src.count("dupCandidateStreamAwk()"))
         report = self.java("script", "dupscan")
         scan = self.java("scanlist", "dupscan")
         for script, third in ((report, "$f"), (scan, "$e")):
             self.assertIn("h=$(sha256sum < \"$f\" 2>/dev/null) || { [ -f \"$f\" ] && [ -r \"$f\" ] && exit 1; continue; }; ", script)
             self.assertIn("h=${h%% *}; [ \"${#h}\" -eq 64 ] || continue; ", script)
             self.assertIn("printf \"%s\\t%s\\t%s\\n\" \"$h\" \"$sz\" \"" + third + "\" >&6 || exit 1; ", script)
-        # 第 320 轮：候选分组自行统计同大小；第 378 轮报告版直接流式，无 $T/sized 临时文件。
-        self.assertNotIn("$T/sized", report)
-        self.assertIn('"$T/sized" || exit 1; ', scan)
-        self.assertNotIn("sort -n \"$T/sized\"", report)
-        self.assertNotIn("sort -n \"$T/sized.raw\"", scan)
-        self.assertNotIn("while((getline line < f) > 0)", report)
-        self.assertIn("lines[++n]=$0", report)
-        self.assertIn("while((getline line < f) > 0)", scan)
+        # 第 378/379 轮：报告版与勾选版都直接流式分组，无 $T/sized 临时文件。
+        for script in (report, scan):
+            self.assertNotIn("$T/sized", script)
+            self.assertNotIn("while((getline line < f) > 0)", script)
+            self.assertIn("lines[++n]=$0", script)
 
     def test_round300_cachetop_and_corpse_du_batch_bodies_single_source(self):
         # 第 300 轮：勾选候选的 du 批处理骨架（一次 du -sk 批、行数对齐判定、回退循环、

@@ -12024,3 +12024,29 @@
 ### 后续
 
 - 第 379 轮候选：主题 A —— 勾选版 dupscan 也流式分组（避免 $T/sized 写入）；或 `trashList` 小索引/格式 awk 压缩；或轮换主题 B/D/F/G。
+
+## 第 379 轮（2026-12-20）— 主题 A：dupscan 勾选扫描也流式分组，统一双入口分组实现
+
+### 调研
+
+- 第 378 轮报告版已流式分组，但 dupscan 勾选扫描仍把 selectionWorker 输出重定向到 `$T/sized` 再交由文件版 `dupCandidateGroupSh`/`dupCandidateAwk` 分组；两个入口保留两套分组实现且勾选版多一份临时文件 IO。
+- 改为勾选版同样把 selectionWorker 输出直接管道入 `dupCandidateStreamAwk`：worker 失败在管道子壳写 `$T/cf` 标记（默认 selectionWorker 行为保持不变），管道 awk 结束后检查标记并 `exit 1`，不把不完整扫描当成功；随后删除不再使用的 `dupCandidateAwk`/`dupCandidateGroupSh`，报告/勾选共用同一流式分组函数，并压缩流式 awk 文本避免脚本体积回归。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 删除 `dupCandidateAwk()`、`dupCandidateGroupSh()`。
+  - `selectionWorker` 增加带 failCmd 的重载（默认分支仍生成 `|| exit 1; ` 不变）；dupscan 勾选 body 改为 `{ selectionWorker(...) } | awk -v d="$T" '<stream awk>' || exit 1; [ ! -e "$T/cf" ]||exit 1;`。
+  - `dupCandidateStreamAwk()` 文本压缩（去多余空白），数量/分片/输出顺序语义不变。
+- `tools/test_cleanup_perf.py`：新增 `test_round379_dupscan_selection_streams_grouping_and_fails_on_worker_error`：静态断言勾选脚本无 `$T/sized`、含流式 awk 与 `$T/cf` 失败标记校验；动态验证 3 个同大小文件产出 2 个候选；注入失败 xargs 时脚本非零退出且不输出 `ADGOD_SCAN_DONE`。同步 round320/358 断言。
+- `tools/test_core_logic.py`：同步 round295/299 单源断言（分组函数仅剩一份流式 awk、双入口共用；报告/勾选均无 `$T/sized`）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 277、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 380 轮候选：主题 A —— `trashList` 小索引/格式 awk 压缩；或 `empty` 空目录阶段 find 范围/存在性；或轮换主题 B/D/F/G。

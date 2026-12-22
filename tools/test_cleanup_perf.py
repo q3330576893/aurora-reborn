@@ -7494,12 +7494,11 @@ class CleanupPerfTest(CleanerSandboxTest):
             paths[name] = str(p)
         report = self.export("script", "dupscan")
         scan = self.export("scanlist", "dupscan")
-        self.assertIn("cnt[a[1]]++", report)
-        self.assertIn("if(cnt[a[1]] > 1)", report)
-        self.assertNotIn("$T/sized", report)
-        self.assertIn("while((getline line < f) > 0)", scan)
-        self.assertIn("if(cnt[$1] > 1)", scan)
         for script in (report, scan):
+            self.assertIn("cnt[a[1]]++", script)
+            self.assertIn("if(cnt[a[1]]>1){cn++; print lines[i] > (d \"/cand.\" (cn%4))}", script)
+            self.assertNotIn("$T/sized", script)
+            self.assertNotIn("while((getline line < f) > 0)", script)
             self.assertNotIn("sort -n", script)
             self.assertNotIn("sized.n", script)
             self.assertNotIn("$T/hsorted", script)
@@ -8842,8 +8841,7 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn('print; cn++;', script)
             self.assertIn('if [ ! -s "$T/cand.0" ] && [ ! -s "$T/cand.1" ] && [ ! -s "$T/cand.2" ] && [ ! -s "$T/cand.3" ]; then for k in 0 1 2 3; do : > "$T/hashed.$k"', script)
             self.assertNotIn('> "$T/cand"', script)
-        self.assertIn('{ if(cnt[$1] > 1){ cn++; print > (d "/cand." (cn%4)) } }', scan)
-        self.assertIn('END{ for(i=1;i<=n;i++){ split(lines[i], a, "\\t"); if(cnt[a[1]] > 1){ cn++; print lines[i] > (d "/cand." (cn%4)) } } }', report)
+            self.assertIn('END{for(i=1;i<=n;i++){split(lines[i],a,"\\t"); if(cnt[a[1]]>1){cn++; print lines[i] > (d "/cand." (cn%4))}}}', script)
         (self.sd / "dup1.bin").write_bytes(b"Z" * 1200000)
         (self.sd / "dup2.bin").write_bytes(b"Z" * 1200000)
         (self.sd / "uniq.bin").write_bytes(b"U" * 1200000)
@@ -9382,8 +9380,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("$T/sized", script)
         self.assertNotIn("$T/psz", script)
         self.assertIn("rm -f \"$T/fexp\"; adgod_cand_awk() { awk -v d=\"$T\" '", script)
-        self.assertIn("lines[++n]=$0; split($0, a, \"\\t\"); cnt[a[1]]++", script)
-        self.assertIn("if(cnt[a[1]] > 1){ cn++; print lines[i] > (d \"/cand.\" (cn%4)) }", script)
+        self.assertIn("lines[++n]=$0;split($0,a,\"\\t\");cnt[a[1]]++", script)
+        self.assertIn("if(cnt[a[1]]>1){cn++; print lines[i] > (d \"/cand.\" (cn%4))}", script)
         self.assertIn("| adgod_cand_awk || { rm -rf \"$T\"; exit 1; }; fi; ", script)
         self.assertIn('if [ -e "$T/fexp" ]', script)
         payload = b"D" * 1200000
@@ -9407,6 +9405,39 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(fb.returncode, 0, fb.stderr)
         self.assertIn("STAT=2|2400000", fb.stdout)
         self.assertTrue(any(l.startswith("stat ") for l in log.read_text().splitlines()))
+
+
+    def test_round379_dupscan_selection_streams_grouping_and_fails_on_worker_error(self):
+        # 第 379 轮：dupscan 勾选扫描也把 selectionWorker 输出直接管道入流式分组 awk，
+        # 去掉 $T/sized 临时文件；worker 失败经管道子壳写 $T/cf，管道后校验退出，
+        # 不把不完整候选当完整扫描完成。
+        script = self.export("scanlist", "dupscan")
+        self.assertNotIn("$T/sized", script)
+        self.assertIn("} | awk -v d=\"$T\" '", script)
+        self.assertIn("lines[++n]=$0;split($0,a,\"\\t\");cnt[a[1]]++", script)
+        self.assertIn("sh < \"$L\" 2>/dev/null || { : > \"$T/cf\"; exit 1; };", script)
+        self.assertIn("} | awk -v d=\"$T\" '", script)
+        self.assertIn("' || exit 1; [ ! -e \"$T/cf\" ]||exit 1; ", script)
+        payload = b"S" * 1200000
+        paths = []
+        for name in ("s1.bin", "s2.bin", "s3.bin"):
+            p = self.sd / name
+            p.write_bytes(payload)
+            paths.append(str(p))
+        r = self.run_script(script)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", r.stdout)
+        items = self.parse_scan_items(r.stdout)
+        self.assertEqual(len(items), 2, items)
+        self.assertTrue(items.issubset(set(paths)), items)
+        # worker（xargs）失败时：管道 awk 虽读到空/部分流并返回 0，cf 仍让脚本失败退出。
+        bindir, _log = self.wrappers("find")
+        x = bindir / "xargs"
+        x.write_text("#!/bin/sh\nexit 1\n")
+        x.chmod(0o755)
+        fail = self.run_script(script, bindir)
+        self.assertNotEqual(fail.returncode, 0, fail.stdout)
+        self.assertNotIn("ADGOD_SCAN_DONE", fail.stdout)
 
 
 if __name__ == "__main__":

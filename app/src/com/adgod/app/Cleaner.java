@@ -471,27 +471,14 @@ public final class Cleaner {
     }
 
     /**
-     * 第 295 轮：重复候选分组 awk —— 一次遍历同时写出 $T/cand 与 4 个分片文件 $T/cand.$k，
-     * 后续 4 个 hash worker 只读自己的分片，不再各自通读整份 cand 并逐行 i%4 过滤。
-     * 分片归属与旧 i%4（i 从 1 起）一致：候选序号 1/2/3/4 → cand.1/2/3/0。
+     * 第 295/320/358 轮：候选分组只写 4 个分片（不另写 $T/cand），空候选由四分片全空判断；
+     * 第 378 轮报告版、第 379 轮勾选版均改为直接从管道流式读大小输出，
+     * 内存缓存原行后 END 按原顺序写出 count>1 的行到分片，免除 $T/sized 临时文件。
      */
-    /**
-     * 第 320 轮：候选分组 awk 自己两遍读文件（第一遍只统计同大小数量，第二遍输出 count>1 的组），
-     * 不再要求上游先 `sort -n` 排序，去掉 sort 外进程与 $T/sized.n 中转文件；
-     * 输出顺序虽改为原输入顺序，但最终报告/勾选由第 334 轮的 awk 直读 4 个 hashed 分片分组。
-     */
-    private static String dupCandidateAwk() {
-        // 第 358 轮：不再把全部候选另写一份 $T/cand，只写 4 个分片；空候选由四分片全空判断。
-        return "BEGIN{for(k=0;k<4;k++) printf \"\" > (d \"/cand.\" k); f=ARGV[1]; "
-            + "while((getline line < f) > 0){ split(line, a, \"\\t\"); cnt[a[1]]++ } close(f)} "
-            + "{ if(cnt[$1] > 1){ cn++; print > (d \"/cand.\" (cn%4)) } }";
-    }
-
-    /** 第 378 轮：报告版直接从管道流式读大小输出，内存缓存原行后 END 写分片，免除 $T/sized 临时文件。 */
     private static String dupCandidateStreamAwk() {
-        return "BEGIN{for(k=0;k<4;k++) printf \"\" > (d \"/cand.\" k); n=0} "
-            + "{ lines[++n]=$0; split($0, a, \"\\t\"); cnt[a[1]]++ } "
-            + "END{ for(i=1;i<=n;i++){ split(lines[i], a, \"\\t\"); if(cnt[a[1]] > 1){ cn++; print lines[i] > (d \"/cand.\" (cn%4)) } } }";
+        return "BEGIN{for(k=0;k<4;k++) printf \"\" > (d \"/cand.\" k); n=0}"
+            + "{lines[++n]=$0;split($0,a,\"\\t\");cnt[a[1]]++}"
+            + "END{for(i=1;i<=n;i++){split(lines[i],a,\"\\t\"); if(cnt[a[1]]>1){cn++; print lines[i] > (d \"/cand.\" (cn%4))}}}";
     }
 
     /**
@@ -556,16 +543,8 @@ public final class Cleaner {
     }
 
     /**
-     * 第 299 轮：dupscan 候选分组调用 —— 一次 awk 同时写 $T/cand 与 4 个分片；
-     * failClause 为失败分支（报告版整段失败清理，勾选版直接 exit 1）。
-     */
-    private static String dupCandidateGroupSh(String sizedFile, String failClause) {
-        return "awk -v d=\"$T\" -F'\\t' '" + dupCandidateAwk() + "' \"" + sizedFile + "\" || " + failClause + "; ";
-    }
-
-    /**
      * 同大小候选的至多 4 路并行 SHA-256。
-     * 4 个后台 worker 各读自己的分片（candFile + ".$k"，由 dupCandidateAwk 一次切好）；
+     * 4 个后台 worker 各读自己的分片（candFile + ".$k"，由 dupCandidateStreamAwk 一次切好）；
      * wait 逐个回收并检查退出码；随后第 296 轮起直接把 4 份 hashed 分片交给
      * 一次 sort（不再经 cat 拼接到 $T/hashed 中转），输出与串行版一致。最多 4 个哈希同时运行，
      * 进程数不随候选数增长；候选表为空时直接生成空结果，不启动 worker。
@@ -3362,6 +3341,11 @@ public final class Cleaner {
 
     /** 逐记录处理候选（NUL 分隔，路径中的 TAB/换行不拆记录）；body 里可用 $f 与 $sz。 */
     private static String selectionWorker(String body) {
+        return selectionWorker(body, null);
+    }
+
+    /** failCmd 非空时 worker 失败改为执行该分支（用于管道中写失败标记，避免丢退出码）。 */
+    private static String selectionWorker(String body, String failCmd) {
         // 不支持 find -printf 的设备走裸路径兜底：先对整批裸记录做一次 xargs stat -c %s --，
         // 行数与裸记录数对齐时按顺序消费，否则回退逐记录 stat（与原口径一致）。
         return "xargs -0 -n 256 sh -c " + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + selectionRecordSplit()
@@ -3406,7 +3390,8 @@ public final class Cleaner {
                 + "if [ \"$adgod_rec_open\" = 1 ]; then exec 3<&-; fi; "
                 + "if [ \"$adgod_enc_fd\" = 1 ]; then exec 4<&-; fi; "
                 + "rm -f \"$adgod_rec_szf\" \"$adgod_rec_szf.bare\" \"$adgod_enc_in\" \"$adgod_enc_raw\" 2>/dev/null; ")
-                + " sh < \"$L\" 2>/dev/null || exit 1; ";
+                + " sh < \"$L\" 2>/dev/null "
+                + (failCmd == null ? "|| exit 1; " : "|| { " + failCmd + "; }; ");
     }
 
     /** cachetop 勾选候选：每批 32 个 cache 目录一次 du -sk，行数与参数数一致才按位置消费，否则逐目录回退。 */
@@ -3496,12 +3481,14 @@ public final class Cleaner {
                     + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + corpseBatchBody()) + " sh \"$T\" < \"$T/dirs\" || exit 1; fi; ";
         } else if ("dupscan".equals(id)) {
             int minMb = valInt(cfg(c, "scan.md", cfgCache), "重复最小MB", 1);
+            // 第 379 轮：勾选版也把 worker 输出直接管道入流式分组 awk，去掉 $T/sized 临时文件；
+            // worker 失败在管道子壳写 $T/candfail 标记，管道后再校验避免丢失失败状态。
             body = selectionFind(SD, "-type f -size +" + minMb + "M", false)
                     + "{ " + selectionWorker("[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
                         + "adgod_path_b64 \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
-                        + "printf '%s\\t%s\\n' \"$sz\" \"$e\" || exit 1; ")
-                    + "} > \"$T/sized\" || exit 1; "
-                    + dupCandidateGroupSh("$T/sized", "exit 1")
+                        + "printf '%s\\t%s\\n' \"$sz\" \"$e\" || exit 1; ", ": > \"$T/cf\"; exit 1")
+                    + " } | awk -v d=\"$T\" '" + dupCandidateStreamAwk() + "' || exit 1; "
+                    + "[ ! -e \"$T/cf\" ]||exit 1; "
                     + hashShards("$T/cand", true, "exit 1")
                     // 第 334 轮：直读 4 个 hashed 分片两遍分组（第一遍计数、第二遍跳过每组首个），去掉外部 sort。
                     + "awk -v dir=\"$T\" 'BEGIN{ for(p=1;p<=2;p++){ for(k=0;k<4;k++){ f=dir \"/hashed.\" k; while((getline line < f)>0){ split(line,a,\"\\t\"); h=a[1]; "
