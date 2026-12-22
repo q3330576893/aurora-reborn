@@ -7041,6 +7041,38 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn("hidden.apk", visited, name)
         self.assertNotIn("deep-big.bin", self.run_script(scripts["bigfiles"]).stdout)
 
+    def test_round464_brokenlink_scan_prunes_trash(self):
+        # 第 464 轮：失效链接报告扫描与勾选扫描一致，在 .adgod-trash 处 prune，
+        # 回收站内的符号链接既不计入也不被展示。
+        script = self.export("script", "brokenlink")
+        self.assertIn("\\( -path '*/.adgod-trash*' -prune \\) -o -type l -exec sh -c ", script)
+        links = self.sd / "links"
+        links.mkdir()
+        (links / "live").symlink_to(self.sd / "links")
+        (links / "broken").symlink_to(self.sd / "missing")
+        trash = self.sd / ".adgod-trash" / "obj"
+        trash.mkdir(parents=True)
+        (trash / "broken").symlink_to(self.sd / "missing_trash")
+
+        import shlex
+        import shutil
+        bindir = self.root / "bin_prune464"
+        bindir.mkdir(exist_ok=True)
+        searchlog = self.root / "search464.log"
+        real_find = shutil.which("find")
+        wrapper = bindir / "find"
+        wrapper.write_text("#!/bin/sh\nexec " + shlex.quote(real_find)
+                           + " -D search \"$@\" 2>>" + shlex.quote(str(searchlog)) + "\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+        self.assertIn("共 1 个失效链接", result.stdout)
+        self.assertNotIn("missing_trash", result.stdout)
+        visited = searchlog.read_text(encoding="utf-8", errors="replace")
+        self.assertNotIn(".adgod-trash/obj", visited)
+        self.assertIn(str(links / "broken"), visited)
+
     def test_round463_emptydir_prunes_protected_subtrees(self):
         # 第 463 轮：emptydir 的全存储 find 在受保护目录（回收站/Android/DCIM/Pictures/
         # Movies/Music）处 prune，不再遍历相册/视频/应用数据子树，同时保留深度 >=2 语义。

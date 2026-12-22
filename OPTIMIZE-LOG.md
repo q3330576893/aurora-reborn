@@ -10502,3 +10502,20 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 211（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+## 第 464 轮（2026-12-22）— 主题 A：失效链接扫描剪枝回收站
+
+### 调研
+
+- `brokenLinkScan` 仍用 `find SD -type l -exec sh ...` 扫描整个存储，未排除 `.adgod-trash`。勾选扫描路径 `selectionFind` 已在第 458 轮剪枝回收站，报告扫描与勾选扫描不一致，且会深入回收站内部并报告其中的符号链接。
+
+### 改动
+
+- `Cleaner.java` `brokenLinkScan`：`find` 根后加 `\( -path '*/.adgod-trash*' -prune \) -o -type l`；回收站子树不再被遍历，`-exec ... {} +` 批处理结构保持不变。
+- `tools/test_cleanup_perf.py`：新增 round464 回归，静态检查 prune 表达式；fixture 在回收站内外各放一个失效链接，用 GNU find `-D search` 确认回收站内目录未访问、只报告并计数回收站外链接；既有 brokenlink 回归保留。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 212（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py` 与 `tools/make_icon.py` 退出码 0；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。

@@ -2896,7 +2896,7 @@ public final class Cleaner {
     private static String brokenLinkScan() {
         return head("失效链接扫描") + tmpInit() + deadlineInit(70)
             + ": > \"$T/n\"; : > \"$T/shown\"; "
-            + "adgod_timeout 60 find '" + SD + "' -type l -exec sh -c " + q("ADGOD_LF='\n'; ADGOD_CR='\r'; "
+            + "adgod_timeout 60 find '" + SD + "' \\( -path '*/.adgod-trash*' -prune \\) -o -type l -exec sh -c " + q("ADGOD_LF='\n'; ADGOD_CR='\r'; "
                 + "out=$1; shownf=$2; shift 2; total=0; shown=0; "
                 + "if [ -r \"$out\" ]; then read -r total < \"$out\" || total=0; fi; "
                 + "case \"$total\" in ''|*[!0-9]*) total=0;; esac; "
