@@ -959,7 +959,7 @@ public final class Cleaner {
         }
         if (list) {
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.bin\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.brc\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.n\" ");
         }
@@ -3866,9 +3866,10 @@ public final class Cleaner {
             + "if adgod_fast_n=$(awk -F\"$ADGOD_TAB\" -v b64=\"$adgod_tl.b64\" " + q(trashListPreAwkScript()) + " \"$ADGOD_INDEX_FILE\"); then case \"$adgod_fast_n\" in ''|*[!0-9]*) adgod_fast_ok=0;; esac; else adgod_fast_ok=0; fi; "
             + "else adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ] && [ \"$adgod_fast_n\" -ge 64 ]; then "
-            + ": > \"$adgod_tl.bin\" && : > \"$adgod_tl.st\" && : > \"$adgod_tl.cnt\" || adgod_fast_ok=0; "
-            + "if [ \"$adgod_fast_ok\" = 1 ]; then base64 -d < \"$adgod_tl.b64\" > \"$adgod_tl.bin\" 2>/dev/null || adgod_fast_ok=0; fi; "
-            + "if [ \"$adgod_fast_ok\" = 1 ]; then tr -s '\\000' '\\000' < \"$adgod_tl.bin\" | xargs -0 -n 256 \"$adgod_self\" -c " + q(trashListWorkerSh()) + " adgod \"$adgod_tl.st\" \"$adgod_tl.d\" \"$adgod_tl.cnt\" 2>/dev/null || adgod_fast_ok=0; fi; "
+            // 第 340 轮：去掉 .tl.bin 全量中转文件；base64 -d 直接经管道喂 tr/xargs，
+            // 退出码写入 FD 9 的 .tl.brc（与解码流分离），成功才继续，失败仍回退旧路径。
+            + ": > \"$adgod_tl.st\" && : > \"$adgod_tl.cnt\" && exec 9>> \"$adgod_tl.brc\" || adgod_fast_ok=0; "
+            + "if [ \"$adgod_fast_ok\" = 1 ]; then { base64 -d < \"$adgod_tl.b64\"; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 256 \"$adgod_self\" -c " + q(trashListWorkerSh()) + " adgod \"$adgod_tl.st\" \"$adgod_tl.d\" \"$adgod_tl.cnt\" 2>/dev/null || adgod_fast_ok=0; exec 9>&-; adgod_brc=''; IFS= read -r adgod_brc < \"$adgod_tl.brc\" 2>/dev/null || adgod_brc=''; [ \"$adgod_brc\" = 0 ] || adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then "
             + "adgod_fast_sum=0; while IFS= read -r adgod_c || [ -n \"$adgod_c\" ]; do "
             + "case \"$adgod_c\" in ''|*[!0-9]*) adgod_fast_ok=0; break;; esac; adgod_fast_sum=$((adgod_fast_sum+adgod_c)); "

@@ -4251,11 +4251,12 @@ class CleanupPerfTest(CleanerSandboxTest):
             'if adgod_fast_n=$(awk -F"$ADGOD_TAB" -v b64="$adgod_tl.b64" ',
             '"$ADGOD_INDEX_FILE" > "$adgod_tl.m"',
             '[ "$adgod_fast_n" -ge 64 ]',
-            'base64 -d < "$adgod_tl.b64" > "$adgod_tl.bin"',
-            "tr -s '\\000' '\\000' < \"$adgod_tl.bin\" | xargs -0 -n 256 \"$adgod_self\" -c",
+            ': > "$adgod_tl.st" && : > "$adgod_tl.cnt" && exec 9>> "$adgod_tl.brc"',
+            '{ base64 -d < "$adgod_tl.b64"; printf \'%s\\n\' "$?" >&9; } 2>/dev/null | tr -s \'\\000\' \'\\000\' | xargs -0 -n 256 "$adgod_self" -c',
+            'exec 9>&-; adgod_brc=\'\'; IFS= read -r adgod_brc < "$adgod_tl.brc"',
             'adgod_pair_safe \"$adgod_pd\" \"$adgod_po\" && adgod_path_present \"$adgod_pd\"',
             '.work.$$.tl.b64',
-            '.work.$$.tl.bin',
+            '.work.$$.tl.brc',
             '.work.$$.tl.st',
             '.work.$$.tl.cnt',
         ):
@@ -8143,6 +8144,46 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn(str(common), file_finds[0])
         self.assertIn(str(cache), file_finds[0])
         self.assertEqual(len(finds), 3, finds)
+
+    def test_round340_trashlist_streams_base64_without_tl_bin_and_falls_back_on_failure(self):
+        # 第 340 轮：trashlist 快路径去掉 .tl.bin 全量中转文件，base64 -d 经管道直供
+        # tr/xargs，退出码走 FD 9 的 .tl.brc；失败时仍回退旧逐条路径并清理工作文件。
+        import shlex
+        import shutil
+        from test_common import record as _record
+        script = self.export("trashlist")
+        self.assertNotIn("$adgod_tl.bin", script)
+        self.assertNotIn(".work.$$.tl.bin", script)
+        self.assertIn("exec 9>> \"$adgod_tl.brc\"", script)
+        self.assertIn("exec 9>&-; adgod_brc=''; IFS= read -r adgod_brc < \"$adgod_tl.brc\"", script)
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        records = []
+        expected = []
+        for i in range(65):
+            dest = trash / f"obj{i}"
+            orig = self.sd / f"orig-{i}.txt"
+            dest.write_bytes(b"x" * (i + 1))
+            records.append(_record(dest, orig))
+            expected.append((str(dest), i + 1))
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        bindir, log = self.wrappers("base64")
+        real = shutil.which("base64")
+        wrapper = bindir / "base64"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'base64 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \" $* \" in *\" -d \"*) exit 1;; esac\n"
+            f"exec {shlex.quote(real)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(decoded, expected)
+        self.assertEqual(sum(1 for l in log.read_text().splitlines() if l.startswith("base64 -d")), 1)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
 if __name__ == "__main__":

@@ -11096,3 +11096,27 @@
 ### 后续
 
 - 第 340 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `brokenlink` 批处理/显示评估；或 `trashListScript` 快路径临时文件继续压缩；或轮换主题 B/D/F/G。
+
+## 第 340 轮（2026-12-20）— 主题 A：trashlist 快路径去掉 .tl.bin 全量中转并管道流式解码
+
+### 调研
+
+- `trashListScript` 的 >=64 条快路径原本先把全部 base64 解码写入 `.tl.bin`，确认成功后再次读 `.tl.bin` 经 `tr` + `xargs` 执行 worker；整个索引体积要落盘再读，且 base64 解码与 worker 校验完全串行。
+- 退出码可用独立 FD 9 写入小状态文件 `.tl.brc`，不污染 stdout 管道，从而保留“base64 失败则回退旧路径”的语义。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashListScript` 快路径删除 `.tl.bin` 创建与两次重定向；改为 `exec 9>> "$adgod_tl.brc"`，管道为 `{ base64 -d < "$adgod_tl.b64"; printf '%s\n' "$?" >&9; } 2>/dev/null | tr -s '\000' '\000' | xargs ...`，管道结束后关闭 FD9、读 `.tl.brc`，非 0 则 `adgod_fast_ok=0` 走旧回退；worker/du/计数/列出流程不变。
+  - `cleanupWorkFn(list)` 清理名单移除 `.tl.bin`、新增 `.tl.brc`。
+- `tools/test_cleanup_perf.py`：更新第 245 轮静态断言（断言不再生成/清理 `.tl.bin`，检查 FD9 状态与管道）；新增 `test_round340_trashlist_streams_base64_without_tl_bin_and_falls_back_on_failure`（65 条 V2 索引 + 假 base64 -d 失败：仍回退成功列出全部记录、只调用一次 base64 -d、工作文件清理干净）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 238、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 341 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `brokenlink` 批处理/显示评估；或 `trashListScript` 快路径 `.tl.out`/`cat` 中转继续压缩；或轮换主题 B/D/F/G。
