@@ -6469,7 +6469,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.write_cfg("config.md", "回收站=0\n")
         self.assertLess(len(self.export("script", "memtrim")), 800)
         self.assertLess(len(self.export("script", "f2fs")), 1400)
-        self.assertLess(len(self.export("script", "emptydir")), 2700)
+        # 第 309 轮：emptydir 执行版改成按轮批处理 rmdir（+约 0.6KB，换掉每目录一个 rmdir 进程）。
+        self.assertLess(len(self.export("script", "emptydir")), 3300)
         self.assertLess(len(self.export("script", "guilei")), 900)
         self.assertLess(len(self.export("script", "scan")), 7600)
         self.assertLess(len(self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")), 24000)
@@ -6866,7 +6867,7 @@ class CleanupPerfTest(CleanerSandboxTest):
                 self.assertNotIn(miss, s, f"{task}:{miss}")
         self.assertLess(len(self.export("script", "memtrim")), 16000)
         self.assertLess(len(self.export("script", "dex2")), 17000)
-        self.assertLess(len(self.export("script", "emptydir")), 17700)
+        self.assertLess(len(self.export("script", "emptydir")), 18300)
         restore = self.export("trashrestore")
         empty = self.export("trashempty")
         for s, name in ((restore, "trashrestore"), (empty, "trashempty")):
@@ -6927,6 +6928,58 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 预算起始 1 次 + 循环第 1/33 条各 1 次（共 2 次），40 条远少于逐条一次。
         self.assertLessEqual(len(dates), 4, dates)
         self.assertGreaterEqual(len(dates), 3, dates)
+
+    def test_round309_emptydir_rmdir_batched_per_round(self):
+        # 第 309 轮：emptydir 执行版每轮把候选整批交给一次 xargs rmdir，父目录写入下一轮候选表，
+        # 不再为每个空目录各起一个 rmdir 进程；保护边界、嵌套上爬与计数口径不变。
+        script = self.export("script", "emptydir")
+        self.assertIn('xargs -0 -n 256 rmdir -- < "$adgod_eb"', script)
+        self.assertIn("ADGOD_EB_NEXT", script)
+        self.assertIn('sort -zu "$T/e.next"', script)
+        self.assertNotIn('rmdir "$adgod_cur"', script)
+        for i in range(60):
+            (self.sd / f"w{i}" / "leaf").mkdir(parents=True)
+        for i in range(40):
+            (self.sd / f"c{i}" / "x" / "y").mkdir(parents=True)
+        (self.sd / "Download" / "a" / "b" / "c" / "d" / "e").mkdir(parents=True)
+        odd = self.sd / "odd name 换行\n目录" / "空 子"
+        odd.mkdir(parents=True)
+        (self.sd / "mix" / "sub").mkdir(parents=True)
+        (self.sd / "mix" / "f.txt").write_text("x")
+        protected = [
+            self.sd / "Movies" / "empty",
+            self.sd / "DCIM" / "Camera",
+            self.sd / "Pictures" / "x",
+            self.sd / "Android" / "data" / "com.x" / "empty",
+            self.sd / "Documents" / ".stfolder",
+            self.sd / "Sync" / ".trash-storage" / "inner",
+            self.sd / ".adgod-trash" / "old",
+            self.sd / "TopEmpty",
+        ]
+        for p in protected:
+            p.mkdir(parents=True)
+        bindir, log = self.wrappers("rmdir")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # 60 个叶子 + 40*(y,x) + e..a 5 个 + 特殊名 1 个 + mix/sub 1 个 = 147。
+        self.assertIn("STAT=147|0", result.stdout)
+        self.assertFalse((self.sd / "w0" / "leaf").exists())
+        self.assertFalse((self.sd / "c0" / "x").exists())
+        self.assertFalse((self.sd / "Download" / "a").exists())
+        self.assertTrue((self.sd / "Download").exists())
+        self.assertFalse(odd.exists())
+        self.assertTrue((self.sd / "mix" / "f.txt").exists())
+        self.assertTrue((self.sd / "mix").exists())
+        for p in protected:
+            self.assertTrue(p.exists(), str(p))
+        # 旧实现每删一个目录就 fork 一次 rmdir（147 次）；批处理后每轮至多一批：
+        # 首轮 103 个候选一次 rmdir，后几轮只剩链式父目录。路径含换行会拆行，
+        # 所以按调用标记 "rmdir --" 计数而不是按 log 行。
+        text = log.read_text()
+        invocations = text.count("rmdir --")
+        self.assertLessEqual(invocations, 8, invocations)
+        self.assertGreaterEqual(invocations, 2, invocations)
+        self.assertLessEqual(text.count(str(self.sd)), 160)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

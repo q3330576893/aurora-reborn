@@ -10327,3 +10327,31 @@
 ### 后续
 
 - 第 282 轮候选：继续审计规则垃圾扫描的根匹配门控和任务预算交互，优先找仍会重复读取大树或在预算耗尽后启动昂贵后处理的路径；也可轮转到 storage/appTop 的预算与部分结果提示。
+
+## 第 309 轮（2026-12-20）— 主题 A：空文件夹深度清理改按轮批处理 rmdir（去掉每目录一个 rmdir 进程）
+
+### 调研
+
+- 自建并发剖析（复用 `tools/bench_cleanup.py` 的 `Bench` 包装器，把 24 文件夹具扩成 300 小文件 / 120 空文件 / 87 空目录 / 60 旧日志 / 40 失效链接 / 6 图片缓存树）跑全部任务脚本统计外进程：`emptydir:script` 87 个待删空目录产生 **rmdir=87**（一目录一进程），是剩余按目录线性增长的唯一大头；`scan/empty/logfiles/trash1/thumbclean/brokenlink` 均已批处理（find/xargs/base64 常数级）。
+- 对照既有批处理惯例（`xargs -0 -n 256 rmdir --`、`sort -zu` 处理 NUL 记录、NUL 补位/清单）与 toybox/GNU rmdir 逐参数顺序处理、失败继续的语义：先删子目录再删父目录可以在**单次** `xargs rmdir` 内完成；但 `find -empty` 只列出扫描瞬间的空目录，父目录要等子目录删完才变空，因此需要「轮次」把父目录作为下一轮候选喂回。
+- 计数口径：不能靠 rmdir 退出码（批处理只给整体退出码），改为每轮先记录「通过保护判定且存在的候选」，批删后按「已不存在」计数，天然只数实际删掉的目录；保护边界（根深度 `root/*/*`、回收站/Android/相册/同步标记）抽成一个 shell 判定函数，候选与上爬父目录共用。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `emptyDirWorkerSh()`：`adgod_ep()` 保护判定（深度 + `.adgod-trash*`/`.stfolder`/`.trash-storage`/`Android`/`DCIM`/`Pictures`/`Movies`/`Music`）；第一趟过滤存在候选写 NUL 清单，整批一次 `xargs -0 -n 256 rmdir --`；第二趟按 `[ ! -e ]` 累计本轮删除数，并把通过保护的父目录（NUL 分隔）追加到 `$ADGOD_EB_NEXT`。
+  - `emptyDirScript(boolean est)` 执行版改为外层轮次循环：每轮 `: > "$T/e.next"` → `xargs -0 -n 256 sh -c worker sh < "$L2" >> "$T/cnt.$$"` → `sort -zu` 去重父目录并 `mv -f` 回 `$L2`，直到无父目录 / 命中 `$T/stop` / 64 轮上限；`adgod_sum_count` 收尾一次汇总。预估版（`adgod_rmdir_list "$L2"`）不变。
+  - 保留 `ADGOD_RM_TMP="$T" xargs -0 -n 256 sh -c` 前缀与 `rmDeadlineGuardSh`：每轮仍检查预算，命中后写 `$T/stop`，外层循环立刻停，已累计计数作为部分结果输出。
+- `tools/test_cleanup_perf.py`：
+  - 新增 `test_round309_emptydir_rmdir_batched_per_round`：静态断言 `xargs -0 -n 256 rmdir -- < "$adgod_eb"`、`ADGOD_EB_NEXT`、`sort -zu "$T/e.next"`、不再含 `rmdir "$adgod_cur"`；行为夹具 60 个深度 3 叶子 + 40 条 3 层空链 + 5 层嵌套链 + 含空格/换行的目录名 + 非空父目录 `mix` + 8 个保护目录，断言 `STAT=147|0`、目录与保护结果正确、rmdir 调用标记 `rmdir --` ≤ 8 次（旧实现 147 次）。
+  - 体积上限按新增 worker 调整（带备注）：round283 `script emptydir` 2700 → 3300、round290 17700 → 18300；实测 `script emptydir`（回收站=0）3087 字节、预估 2825 字节（不变）。
+- 实测（宿主机，87 个空目录夹具）：`rmdir` 87 → 3，`sh` 2 → 3、`xargs` 3 → 6、`sort` 0 → 2，外进程总数 90 → 15，脚本墙钟 143ms → 105ms；输出 `STAT` 一致。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 208、core_logic 74、code_quality 11（含 SuArgLengthRegressionTest）、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS；`tools/bench_cleanup.py` 七项基准通过且输出哈希一致；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 310 轮候选：主题 A —— `thumbClean` 仍为每图片缓存根 `timeout 8 find`（外加外层 `find -maxdepth 0 -exec sh` 包装，每批 1 sh + 1 外 find）；或 `storageScan` 失败项逐条 awk 转义合并为一次；或 `videoScript` 每缓存目录一次 `date` 预算检查；或轮换主题 B/D/F/G。

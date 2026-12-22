@@ -2793,23 +2793,35 @@ public final class Cleaner {
             + "echo 'STAT=0|0'";
     }
 
+    /**
+     * 第 309 轮：空文件夹深度清理 worker —— 一轮只做一次 `xargs -0 -n 256 rmdir --` 批处理。
+     * 第一趟把通过保护判定且仍存在的候选写入 NUL 清单，整批删除；第二趟按「清单内已不存在」
+     * 累计本轮删除数，并把刚删除目录的父目录（同样通过保护判定）写入下一轮候选表
+     * （$ADGOD_EB_NEXT，NUL 分隔，外层按轮次喂回）。逐级上爬改由外层轮次完成，
+     * 每个目录不再各起一个 rmdir 进程；保护边界（回收站/Android/相册/同步标记/根深度）不变。
+     */
+    private static String emptyDirWorkerSh() {
+        return rmDeadlineGuardSh()
+            + "adgod_edn=0; adgod_ep() { case \"$1\" in \"$ADGOD_EMPTY_ROOT\"/*/*) ;; *) return 1;; esac; "
+            + "case \"$1\" in */.adgod-trash*|*/.stfolder|*/.stfolder/*|*/.trash-storage|*/.trash-storage/*"
+            + "|\"$ADGOD_EMPTY_ROOT\"/Android|\"$ADGOD_EMPTY_ROOT\"/Android/*|*/DCIM*|*/Pictures*|*/Movies*|*/Music*) return 1;; esac; return 0; }; "
+            + "adgod_eb=\"$ADGOD_RM_TMP/.eb.$$\"; "
+            + "if : > \"$adgod_eb\" 2>/dev/null && exec 6>> \"$adgod_eb\"; then "
+            +   "for adgod_ed in \"$@\"; do adgod_ep \"$adgod_ed\" || continue; [ -d \"$adgod_ed\" ] || continue; "
+            +   "printf '%s\\000' \"$adgod_ed\" >&6 2>/dev/null || break; done; exec 6>&-; "
+            +   "if [ -s \"$adgod_eb\" ]; then xargs -0 -n 256 rmdir -- < \"$adgod_eb\" 2>/dev/null; fi; "
+            +   "for adgod_ed in \"$@\"; do adgod_ep \"$adgod_ed\" || continue; [ ! -e \"$adgod_ed\" ] || continue; "
+            +   "adgod_edn=$((adgod_edn+1)); adgod_ec=${adgod_ed%/*}; adgod_ep \"$adgod_ec\" || continue; "
+            +   "printf '%s\\000' \"$adgod_ec\" >> \"${ADGOD_EB_NEXT:-/dev/null}\" 2>/dev/null; done; "
+            +   "rm -f \"$adgod_eb\" 2>/dev/null; fi; "
+            + "if [ \"$adgod_edn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_edn\"; fi";
+    }
+
     /** 全存储空文件夹深度清理：多轮 rmdir 处理嵌套空目录，保护相册类目录、Android 子树与回收站。 */
     private static String emptyDirScript(boolean est) {
-        // 一次 find 收集初始空目录，删除时在子壳里逐级 rmdir 父目录：
-        // 同级兄弟删除完后最后一个成功上爬，等价于旧多轮 rmdir，但不再重扫全存储。
-        String worker = est ? "" : rmDeadlineGuardSh() + "adgod_edn=0; for adgod_ed in \"$@\"; do adgod_cur=$adgod_ed; "
-            + "while :; do "
-            + "case \"$adgod_cur\" in \"$ADGOD_EMPTY_ROOT\"/*/*) ;; *) break;; esac; "
-            + "adgod_protected=1; "
-            + "for adgod_once in 1; do "
-            + "case \"$adgod_cur\" in */.adgod-trash*|\"$ADGOD_EMPTY_ROOT\"/Android|\"$ADGOD_EMPTY_ROOT\"/Android/*|*/DCIM*|*/Pictures*|*/Movies*|*/Music*) continue;; esac; "
-            + "d=$adgod_cur; f=$adgod_cur; "
-            + RMDIR_SKIP_CASE
-            + "adgod_protected=0; "
-            + "done; "
-            + "[ \"$adgod_protected\" = 0 ] || break; "
-            + "rmdir \"$adgod_cur\" 2>/dev/null || break; adgod_edn=$((adgod_edn+1)); adgod_cur=${adgod_cur%/*}; "
-            + "done; done; if [ \"$adgod_edn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_edn\"; fi";
+        // 一次 find 收集初始空目录；执行版每轮把候选整批交给 xargs rmdir（见 emptyDirWorkerSh），
+        // 父目录作为下一轮候选（sort -zu 去重保持 NUL 记录），轮数受树高与 64 轮上限约束。
+        String worker = est ? "" : emptyDirWorkerSh();
         return head("空文件夹深度清理") + tmpInit() + deadlineInit(180) + "d2=0; "
             + "ADGOD_EMPTY_ROOT=" + q(SD) + "; export ADGOD_EMPTY_ROOT; "
             + "adgod_timeout 60 find '" + SD + "' -depth -mindepth 2 -type d -empty "
@@ -2818,7 +2830,11 @@ public final class Cleaner {
             + "! -path '*/Movies*' ! -path '*/Music*' -print0 2>/dev/null > \"$L2\"; "
             + (est
                 ? "adgod_rmdir_list \"$L2\"; c=$ADGOD_LIST_COUNT; "
-                : "ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$L2\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; ")
+                : ": > \"$T/cnt.$$\"; adgod_er=0; ADGOD_EB_NEXT=\"$T/e.next\"; export ADGOD_EB_NEXT; "
+                  + "while [ -s \"$L2\" ] && [ \"$adgod_er\" -lt 64 ] && [ ! -e \"$T/stop\" ]; do adgod_er=$((adgod_er+1)); : > \"$T/e.next\"; "
+                  + "ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$L2\" >> \"$T/cnt.$$\" 2>/dev/null; "
+                  + "if [ -s \"$T/e.next\" ]; then LC_ALL=C sort -zu \"$T/e.next\" > \"$L2.n\" 2>/dev/null && mv -f \"$L2.n\" \"$L2\" || break; else break; fi; done; "
+                  + "adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; ")
             + "d2=$((d2+c)); "
             + budgetNoticeSh("[ -e \"$T/stop\" ]")
             + "rm -rf \"$T\"; echo \"删除空文件夹 $d2 个\"; echo \"STAT=$d2|0\"";
