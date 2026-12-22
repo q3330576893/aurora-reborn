@@ -2814,20 +2814,27 @@ public final class Cleaner {
 
     /** 缩略图/图片磁盘缓存：已知安全目录内文件，ADGOD_EST 只统计。 */
     private static String thumbClean() {
-        return head("缩略图清理") + tmpInit() + deadlineInit(70)
+        // 第 347 轮：起始时钟存入 adgod_deadline_now，首个预算检查直接复用，之后每轮检查再取时；
+        // 首次检查（64 个应用目录或末轮）不再 fork date，常见 <64 目录场景省 1 次末轮 date。
+        return head("缩略图清理") + tmpInit() + deadlineInitWithClock(70)
             + "adgod_timeout 10 find '" + SD + "/.thumbnails' '" + SD + "/DCIM/.thumbnails' "
             + "'" + SD + "/Pictures/.thumbnails' -mindepth 1 -maxdepth 8 -type f -print0 2>/dev/null >> \"$L\"; "
             // 不再遍历整棵 Android/data：逐个一级应用目录检查已知 image_manager_disk_cache 位置。
             // 第 297 轮：枚举循环每 64 个应用目录才取一次时间（原每目录一次 date 外进程），
             // 循环内只有内建测试；实际耗时在随后的 find（已由 adgod_timeout 15 限时）。
-            + "set --; adgod_img_stop=0; adgod_img_n=0; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
+            + "set --; adgod_img_stop=0; adgod_img_n=0; adgod_img_first=1; adgod_img_now=${adgod_deadline_now:-$(date +%s)}; "
+            + "for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
             + "[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; "
-            + "adgod_img_n=$((adgod_img_n+1)); if [ $((adgod_img_n % 64)) -eq 0 ] && [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_img_stop=1; break; fi; "
+            + "adgod_img_n=$((adgod_img_n+1)); if [ $((adgod_img_n % 64)) -eq 0 ]; then "
+            + "if [ \"$adgod_img_first\" = 1 ]; then adgod_img_first=0; else adgod_img_now=$(date +%s); fi; "
+            + "if [ \"$adgod_img_now\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_img_stop=1; break; fi; fi; "
             + "for adgod_ic in \"$adgod_ad/image_manager_disk_cache\" \"$adgod_ad/cache/image_manager_disk_cache\" \"$adgod_ad/code_cache/image_manager_disk_cache\" \"$adgod_ad/files/cache/image_manager_disk_cache\" \"$adgod_ad/files/image_manager_disk_cache\"; do "
             + "[ -d \"$adgod_ic\" ] && [ ! -L \"$adgod_ic\" ] || continue; set -- \"$@\" \"$adgod_ic\"; done; done; "
             // 第 312 轮：已知缓存目录已在位置参数里，直接一次 find "$@"（-mindepth 1 防止根位置普通文件被命中），
             // 不再经 find -maxdepth 0 -exec sh -c 中转（旧实现每批多 1 外 find + 1 sh + 1 timeout）。
-            + "if [ \"$adgod_img_stop\" != 1 ] && [ \"$#\" -gt 0 ] && [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; elif [ \"$adgod_img_stop\" != 1 ] && [ \"$#\" -gt 0 ]; then adgod_timeout 15 find \"$@\" -mindepth 1 -type f -print0 2>/dev/null >> \"$L\"; fi; "
+            + "if [ \"$adgod_img_stop\" != 1 ] && [ \"$#\" -gt 0 ]; then "
+            + "if [ \"$adgod_img_first\" = 1 ]; then adgod_img_first=0; else adgod_img_now=$(date +%s); fi; "
+            + "if [ \"$adgod_img_now\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; else adgod_timeout 15 find \"$@\" -mindepth 1 -type f -print0 2>/dev/null >> \"$L\"; fi; fi; "
             + "adgod_rm_list \"$L\" \"$R\"; " + tailFiles();
     }
 

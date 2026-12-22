@@ -8429,6 +8429,34 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("共 60 个失效链接", r.stdout)
         self.assertIn("STAT=60|0", r.stdout)
 
+    def test_round347_thumbclean_reuses_initial_clock_for_first_budget_check(self):
+        # 第 347 轮：thumbclean 起始时间存入 adgod_deadline_now，首个 64 目录/末轮预算检查
+        # 直接复用，不再 fork date；后续检查再取时。1 目录与 64 目录场景各少 1 次 date。
+        script = self.export("script", "thumbclean")
+        self.assertIn("adgod_deadline_now=$(date +%s); ADGOD_DEADLINE=${ADGOD_DEADLINE:-$((adgod_deadline_now+70))}", script)
+        self.assertIn("adgod_img_now=${adgod_deadline_now:-$(date +%s)}; ", script)
+        self.assertIn("if [ \"$adgod_img_first\" = 1 ]; then adgod_img_first=0; else adgod_img_now=$(date +%s); fi;", script)
+        app = self.sd / "Android" / "data" / "com.t347a" / "image_manager_disk_cache"
+        app.mkdir(parents=True)
+        (app / "a").write_bytes(b"a" * 5)
+        bindir, log = self.wrappers("date", "find")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=1|5", r.stdout)
+        dates = [l for l in log.read_text().splitlines() if l.startswith("date +%s")]
+        # 1 次起始 + 1 次 xargs worker 预算守卫；末轮预算检查复用 adgod_img_now（旧实现共 3 次）。
+        self.assertEqual(len(dates), 2, dates)
+        # 再补 63 个应用目录（无新增文件，rm_list 为空不启动 worker）：第 64 个触发循环检查复用起始，
+        # 末轮取时一次，共 2 次 date（旧实现起始+循环+末轮共 3 次）。
+        for i in range(63):
+            d = self.sd / "Android" / "data" / f"com.t347b{i:02d}" / "cache"
+            d.mkdir(parents=True)
+        log.write_text("")
+        r2 = self.run_script(script, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        dates2 = [l for l in log.read_text().splitlines() if l.startswith("date +%s")]
+        self.assertEqual(len(dates2), 2, dates2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

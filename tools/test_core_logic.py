@@ -3144,9 +3144,11 @@ class CoreLogicTest(unittest.TestCase):
                                   'then adgod_expired=1; else adgod_timeout 10 find'), 1, scan)
         self.assertNotIn('continue; if [ "$(date +%s)"', scan)
         thumb = self.java("script", "thumbclean")
-        self.assertIn('adgod_img_n=$((adgod_img_n+1)); if [ $((adgod_img_n % 64)) -eq 0 ]', thumb)
+        self.assertIn('adgod_img_n=$((adgod_img_n+1)); if [ $((adgod_img_n % 64)) -eq 0 ]; then ', thumb)
         self.assertNotIn('|| continue; if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; adgod_img_stop=1; break; fi; ', thumb)
-        self.assertIn('if [ "$adgod_img_stop" != 1 ] && [ "$#" -gt 0 ] && [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; elif', thumb)
+        self.assertIn('adgod_img_now=${adgod_deadline_now:-$(date +%s)}; ', thumb)
+        self.assertIn('if [ "$adgod_img_first" = 1 ]; then adgod_img_first=0; else adgod_img_now=$(date +%s); fi; if [ "$adgod_img_now" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; adgod_img_stop=1; break; fi; fi; ', thumb)
+        self.assertIn('if [ "$adgod_img_stop" != 1 ] && [ "$#" -gt 0 ]; then if [ "$adgod_img_first" = 1 ]; then adgod_img_first=0; else adgod_img_now=$(date +%s); fi; if [ "$adgod_img_now" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else adgod_timeout 15 find', thumb)
         # 动态：预算已用完时 scan 不跑任何 find，直接返回部分结果提示。
         result = self.run_script(self.sandbox("ADGOD_DEADLINE=1; export ADGOD_DEADLINE; " + scan))
         self.assertEqual(result.returncode, 0, result.stderr)

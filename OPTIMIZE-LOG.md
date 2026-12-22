@@ -11263,3 +11263,27 @@
 ### 后续
 
 - 第 347 轮候选：主题 A —— `corpse` 批处理/报告优化；或 `storage` 整批编码/中转文件评估；或 `trashlist` 快路径继续压缩；或轮换主题 B/D/F/G。
+
+## 第 347 轮（2026-12-20）— 主题 A：thumbclean 首轮预算检查复用起始时钟
+
+### 调研
+
+- `thumbClean` 用 `deadlineInit(70)` 起始时钟只算 deadline 未留存；枚举 Android/data 应用目录时每 64 个检查一次 `$(date +%s)`，循环后末轮再检查一次。少于 64 个应用目录（常见）时起始 date + 末轮 date 共 2 次；>=64 时再加循环检查。
+- 与第 333/339/344 轮模式一致：改用 `deadlineInitWithClock(70)` 把起始时钟存入 `adgod_deadline_now`，`adgod_img_first` 标记首个预算检查复用 `adgod_img_now=${adgod_deadline_now:-$(date +%s)}`，之后每次检查再 `date +%s` 刷新，预算语义与检查频率不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `thumbClean` 改用 `deadlineInitWithClock(70)`，初始化 `adgod_img_first=1; adgod_img_now=${adgod_deadline_now:-$(date +%s)};`；64 目录循环检查与末轮检查首个复用、后续刷新 `adgod_img_now`；find 仍 `adgod_timeout 15`。
+- `tools/test_cleanup_perf.py`：新增 `test_round347_thumbclean_reuses_initial_clock_for_first_budget_check`：静态断言起始时钟/复用/刷新；动态 1 目录与 64 目录场景断言 date 次数 2/2（含 rm worker 守卫；旧实现 3/3）。
+- `tools/test_core_logic.py`：更新 round297 thumbclean 静态断言为新首轮复用与末轮刷新结构。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 245、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 348 轮候选：主题 A —— `corpse` 批处理/报告优化；或 `storage` 整批编码/中转文件评估；或 `trashlist` 快路径继续压缩；或轮换主题 B/D/F/G。
