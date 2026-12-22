@@ -820,8 +820,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("a.b", result.stdout)
         self.assertNotIn("com.keep.app", result.stdout)
         self.assertNotIn("com..bad", result.stdout)
-        greps = [l for l in log.read_text().splitlines() if l.startswith("grep ")]
-        self.assertEqual(len(greps), 1, greps)
+        calls = log.read_text().splitlines() if log.exists() else []
+        greps = [l for l in calls if l.startswith("grep ")]
+        self.assertEqual(len(greps), 0, greps)
 
     def test_batch_line_counts_use_shell_read_not_awk(self):
         bindir, log = self._corpse_fixture()
@@ -858,8 +859,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         expected = {str(self.sd / "Android" / "data" / n)
                     for n in ("com.stale.one", "com.stale.two", "a.b")}
         self.assertEqual(self.parse_scan_items(result.stdout), expected)
-        greps = [l for l in log.read_text().splitlines() if l.startswith("grep ")]
-        self.assertEqual(len(greps), 1, greps)
+        calls = log.read_text().splitlines() if log.exists() else []
+        greps = [l for l in calls if l.startswith("grep ")]
+        self.assertEqual(len(greps), 0, greps)
 
     # ------------------------------------------------ round 102 corpse report batched stat
 
@@ -1329,7 +1331,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         expected = {str(self.sd / "Android" / "data" / n)
                     for n in ("com.stale.one", "com.stale.two", "a.b")}
         self.assertEqual(self.parse_scan_items(result.stdout), expected)
-        calls = log.read_text().splitlines()
+        calls = log.read_text().splitlines() if log.exists() else []
         self.assertFalse([l for l in calls if l.startswith(("sed ", "tr "))], calls)
 
     def test_app_package_list_parsing_uses_shell_without_sed_tr(self):
@@ -7593,6 +7595,54 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(lc_calls), 9, lc_calls)
         tm_lc = [l for l in calls if l.startswith("timeout 10 logcat ")]
         self.assertEqual(len(tm_lc), 9, calls)
+
+
+    def test_round324_corpse_package_list_guard_without_grep(self):
+        # 第 324 轮：corpse 报告/勾选包名索引在 shell 内统计 package: 行数替代外部 grep -q 守卫，
+        # 无 package: 行时仍按旧口径失败并拒绝生成结论/候选。
+        import shlex
+        os_dir = self.sd / "Android" / "data"
+        (os_dir / "com.keep.app").mkdir(parents=True)
+        stale = os_dir / "com.stale.one"
+        stale.mkdir()
+        (self.sd / "Android" / "obb").mkdir(parents=True)
+        (self.data / "data").mkdir(parents=True)
+        report = self.export("script", "corpse")
+        scan = self.export("scanlist", "corpse")
+        for script in (report, scan):
+            self.assertIn("adgod_pgn=0", script)
+            self.assertIn("case \"$adgod_pl\" in package:*)", script)
+            self.assertNotIn("grep -q '^package:'", script)
+        bindir, log = self.wrappers("grep")
+        pm = bindir / "pm"
+        pm.write_text(
+            "#!/bin/sh\n"
+            "printf 'WARNING: noise\\r\\npackage:com.keep.app\\r\\npackage:com.other\\r\\n'\n")
+        pm.chmod(0o755)
+        r = self.run_script(report, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("疑似残留 1 处", r.stdout)
+        self.assertIn("com.stale.one", r.stdout)
+        s = self.run_script(scan, bindir)
+        self.assertEqual(s.returncode, 0, s.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", s.stdout)
+        self.assertEqual(self.parse_scan_items(s.stdout), {str(stale)})
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertEqual([l for l in calls if l.startswith("grep ")], [], calls)
+
+        # 无任何 package: 行：旧 grep 守卫失败 → 新 package 计数为 0，同样失败且不出结论/候选。
+        log.write_text("")
+        pm.write_text("#!/bin/sh\nprintf 'notapackage line\\n'\n")
+        pm.chmod(0o755)
+        r2 = self.run_script(report, bindir)
+        self.assertNotEqual(r2.returncode, 0)
+        self.assertNotIn("疑似残留 0 处", r2.stdout)
+        self.assertIn("未生成残留结论", r2.stdout)
+        self.assertIn("STAT=0|0", r2.stdout)
+        self.assertIn("包名查询失败或结果为空", r2.stdout)
+        s2 = self.run_script(scan, bindir)
+        self.assertNotEqual(s2.returncode, 0)
+        self.assertNotIn("ADGOD_SCAN_DONE", s2.stdout)
 
 
 if __name__ == "__main__":

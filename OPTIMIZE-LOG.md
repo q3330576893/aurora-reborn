@@ -10710,3 +10710,25 @@
 ### 后续
 
 - 第 324 轮候选：主题 A —— `corpse` 包列表校验去掉外部 grep（并入 packageIndexSh 内建计数）；或 `storageScan` df 两分区合并评估；或 `trashListScript` 大索引 `tr` 外部进程评估；或轮换主题 B/D/F/G。
+
+## 第 324 轮（2026-12-20）— 主题 A：corpse 包名索引内建计数替代外部 grep 守卫
+
+### 调研
+
+- corpse 报告与 corpse 勾选扫描在读取 `pm list packages --user 0` 输出后，先外部 `grep -q '^package:' "$T/packages"` 守卫，再调用纯 shell 的 `adgod_pkg_index` 去前缀/CR 建立 `|pkg|pkg|` 索引；每次运行多 1 个 grep 外进程。
+- 将合法 `package:` 行数统计并入 `adgod_pkg_index` 的行循环（`case "$adgod_pl" in package:*)` 自增），调用方用 `ADGOD_PKG_COUNT` 判断结果是否为空；保留原有「每行仍按旧口径去前缀加入索引」行为，仅去掉外部 grep。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`packageIndexSh()` 新增 `adgod_pgn=0` 与 `case` 统计并导出 `ADGOD_PKG_COUNT`；`corpseScan()` 改为 pm 成功后调用索引（失败时 `ADGOD_PKG_COUNT=0`），`< 1` 时输出原失败提示与 `STAT=0|0`；`scanListScript("corpse")` 去掉 `grep -q '^package:'`，改 `[ "${ADGOD_PKG_COUNT:-0}" -ge 1 ] || exit 1`。
+- `tools/test_cleanup_perf.py`：新增 `test_round324_corpse_package_list_guard_without_grep`（含警告行的 pm 输出仍匹配、grep 调用 0；只有非 package 行时报告/勾选均失败且不生成结论或候选）；同步更新 3 个旧 corpse 断言（grep 计数 1→0，且无调用时日志文件缺失安全读取）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 223、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入）、core_logic 74、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 325 轮候选：主题 A —— `trashListScript` 大索引批处理 worker 路径改用 `/proc/$$/exe` 去掉启动 `readlink`；或 `storageScan` df 两分区合并评估；或轮换主题 B/D/F/G。

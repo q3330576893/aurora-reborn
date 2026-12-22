@@ -425,9 +425,11 @@ public final class Cleaner {
     }
 
     private static String packageIndexSh() {
+        // 第 324 轮：索引解析顺带统计以 package: 开头的有效行数，替代外部 grep -q '^package:' 守卫。
         return "adgod_pcr=$(printf '\\r'); "
-            + "adgod_pkg_index() { adgod_pi='|'; while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do "
-            + "adgod_pl=${adgod_pl#package:}; adgod_pl=${adgod_pl%\"$adgod_pcr\"}; adgod_pi=\"$adgod_pi$adgod_pl|\"; done < \"$1\"; ADGOD_PKGS=$adgod_pi; }; ";
+            + "adgod_pkg_index() { adgod_pi='|'; adgod_pgn=0; while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do "
+            + "case \"$adgod_pl\" in package:*) adgod_pgn=$((adgod_pgn+1));; esac; "
+            + "adgod_pl=${adgod_pl#package:}; adgod_pl=${adgod_pl%\"$adgod_pcr\"}; adgod_pi=\"$adgod_pi$adgod_pl|\"; done < \"$1\"; ADGOD_PKGS=$adgod_pi; ADGOD_PKG_COUNT=$adgod_pgn; }; ";
     }
 
     /**
@@ -2534,9 +2536,10 @@ public final class Cleaner {
             + lineCountSh()
             + "T=$(mktemp -d /data/local/tmp/.adgod-corpse.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-corpse.XXXXXX) || exit 1; "
             + "trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; "
-            + "if ! pm list packages --user 0 > \"$T/packages\" 2>/dev/null || ! grep -q '^package:' \"$T/packages\"; then "
+            + "if pm list packages --user 0 > \"$T/packages\" 2>/dev/null; then adgod_pkg_index \"$T/packages\"; else ADGOD_PKG_COUNT=0; fi; "
+            + "if [ \"${ADGOD_PKG_COUNT:-0}\" -lt 1 ]; then "
             + "echo '包名查询失败或结果为空，无法判断归属；未生成残留结论，未删除文件。'; echo 'STAT=0|0'; exit 1; fi; "
-            + "adgod_pkg_index \"$T/packages\"; installed=$ADGOD_PKGS; "
+            + "installed=$ADGOD_PKGS; "
             + "echo '范围：主用户（user 0）的 Android/data、Android/obb 和 /data/data 一级包名目录；不跟随符号链接。'; "
             + "echo '依据：目录名与 user 0 已安装包名精确比对；未匹配不代表可安全删除，可能是保留数据、其他用户数据或自定义目录。'; "
             + "echo '体积口径：du -sk 已分配空间估算；测量失败显示未知，不计入已知体积。'; "
@@ -3320,8 +3323,7 @@ public final class Cleaner {
         } else if ("corpse".equals(id)) {
             body = packageIndexSh()
                     + "pm list packages --user 0 > \"$T/packages\" 2>/dev/null || exit 1; "
-                    + "grep -q '^package:' \"$T/packages\" || exit 1; "
-                    + "adgod_pkg_index \"$T/packages\"; installed=$ADGOD_PKGS; "
+                    + "adgod_pkg_index \"$T/packages\"; [ \"${ADGOD_PKG_COUNT:-0}\" -ge 1 ] || exit 1; installed=$ADGOD_PKGS; "
                     + ": > \"$T/dirs\" || exit 1; exec 6>> \"$T/dirs\"; "
                     + "for base in '" + SD + "/Android/data' '" + SD + "/Android/obb' /data/data; do "
                     + "[ -d \"$base\" ] || continue; for f in \"$base\"/*; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "
