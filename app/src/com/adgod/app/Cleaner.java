@@ -2222,16 +2222,18 @@ public final class Cleaner {
         String patternCase = pattern == null ? "" : "case \"$p\" in " + pattern + ") ;; *) continue;; esac; ";
         String pmListLoop = "while IFS= read -r p; do ";
         String selfSkip = "case \"$p\" in com.adgod.app) continue;; esac; ";
+        if (est) {
+            // 第 363 轮：预估版不建 $T/不写 pkgs 文件，pm 输出经 adgod_pkg_lines 直接管道给
+            // 计数子壳；无 deadline 检查也不需要 tmpInit/deadlineInit/rm，date/mkdir/rm 全为 0。
+            return head("Dex2oat 编译 (" + mode + ")") + packageLinesSh()
+                + "if ! command -v cmd >/dev/null 2>&1; then echo 'cmd 不存在，跳过'; echo 'STAT=0|0'; else "
+                + "c=$(adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines | { c=0; "
+                + "while IFS= read -r p; do " + selfSkip + patternCase + "c=$((c+1)); done; printf '%s\\n' \"$c\"; }); "
+                + "echo \"预估可编译应用 $c 个\"; echo \"STAT=$c|0\"; fi";
+        }
         StringBuilder sb = new StringBuilder();
         sb.append(head("Dex2oat 编译 (" + mode + ")")).append(tmpInit()).append(deadlineInit(200)).append(packageLinesSh());
         sb.append("if ! command -v cmd >/dev/null 2>&1; then echo 'cmd 不存在，跳过'; echo 'STAT=0|0'; rm -rf \"$T\"; else ");
-        if (est) {
-            // 第 343 轮：同 app，pm 输出直接管道给 adgod_pkg_lines，去掉 pmraw 临时文件。
-            sb.append("adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines > \"$T/pkgs\"; c=0; ");
-            sb.append(pmListLoop).append(selfSkip).append(patternCase);
-            sb.append("c=$((c+1)); done < \"$T/pkgs\"; echo \"预估可编译应用 $c 个\"; echo \"STAT=$c|0\"; rm -rf \"$T\"; fi");
-            return sb.toString();
-        }
         sb.append("adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines > \"$T/pkgs\"; n=0; ");
         sb.append(pmListLoop).append(selfSkip).append(patternCase);
         sb.append("if adgod_deadline_hit; then break; fi; ");

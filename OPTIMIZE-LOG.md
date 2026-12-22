@@ -11648,3 +11648,28 @@
 ### 后续
 
 - 第 363 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `storage` 排名临时文件评估；或轮换主题 B/D/F/G。
+
+## 第 363 轮（2026-12-20）— 主题 A：dex2 预估版流式计数，去掉临时目录/pkgs 文件与未使用时钟
+
+### 调研
+
+- `dex2Script(true)` 预估分支只需要按 `编译应用` 配置通配统计 pm 包名数量，却仍沿用执行版 `tmpInit() + deadlineInit(200)` 并写 `$T/pkgs`：建临时目录、L/R 与 pkgs 三个文件、fork 一次 date、结尾 rm -rf，之后 Shell 再读 pkgs 文件循环计数。
+- 预估分支不做 `adgod_deadline_hit`/批处理 worker，不需要 deadline/stop；pm 输出可以直接经 `adgod_pkg_lines` 管道给命令替换内的计数子壳，只输出一个数字，无需任何临时文件。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `dex2Script(true)` 在公共 sb 拼接前单独返回：`head + packageLinesSh + cmd 存在检查 + c=$(pm ... | adgod_pkg_lines | { c=0; while read p; do selfSkip patternCase c++; done; printf count; }); echo 预估/STAT`，不再调用 tmpInit/deadlineInit、不写 `$T/pkgs`、无 rm。
+  - `dex2Script(false)` 保持不变（仍用 tmpInit/deadline/pkg 文件）。
+- `tools/test_cleanup_perf.py`：新增 `test_round363_dex2_estimate_streams_package_count_without_temp_or_clock`：静态断言预估无 T/pkgs/date/mkdir/rm 且含管道计数子壳；动态 pm 混合包名+通配配置，计数正确且 date/mkdir/rm 包装 0 次；同步 round343 断言（执行版仍写 `$T/pkgs`，预估走流式计数）。
+- `tools/test_code_quality.py`：同步 `pmListLoop` 引用 2→1、`packageLinesSh()` 3→4、`append(selfSkip)` 2→1。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 261、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 364 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `sjk` 预估/执行临时文件评估；或轮换主题 B/D/F/G。

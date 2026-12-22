@@ -8257,9 +8257,10 @@ class CleanupPerfTest(CleanerSandboxTest):
                        "编译模式=speed-profile\n编译应用=com.test.*\n强制重新编译=1\n加速编译=0\n")
         dex = self.export("script", "dex2")
         dex_est = self.export("estimate", "dex2")
-        for script in (dex, dex_est):
-            self.assertIn('adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines > "$T/pkgs"', script)
-            self.assertNotIn('pmraw', script)
+        self.assertIn('adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines > "$T/pkgs"', dex)
+        self.assertNotIn('pmraw', dex)
+        self.assertIn('adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines | { c=0; ', dex_est)
+        self.assertNotIn('pmraw', dex_est)
         # 动态：app 仍按 pm 输出的包名清理缓存；dex2 预估仍识别包名。
         f = self.user0 / "com.test.app" / "cache" / "f343"
         f.parent.mkdir(parents=True)
@@ -8931,6 +8932,33 @@ class CleanupPerfTest(CleanerSandboxTest):
         bindir, log = self.wrappers("date", "mkdir", "rm")
         r = self.run_script(est, bindir)
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=1|0", r.stdout)
+        calls = log.read_text().splitlines() if log.exists() else []
+        for tool in ("date ", "mkdir ", "rm "):
+            self.assertEqual([l for l in calls if l.startswith(tool)], [], calls)
+
+    def test_round363_dex2_estimate_streams_package_count_without_temp_or_clock(self):
+        # 第 363 轮：dex2 预估版删掉 tmpInit/pkgs 临时文件/deadline/rm，pm 输出直接管道给计数子壳。
+        self.write_cfg("dex2oat.md",
+                       "编译模式=speed-profile\n编译应用=com.test.*\n强制重新编译=1\n加速编译=0\n")
+        est = self.export("estimate", "dex2")
+        self.assertNotIn("T=/data/local/tmp/.adgod.$$", est)
+        self.assertNotIn('$T/pkgs', est)
+        self.assertNotIn("date +%s", est)
+        self.assertNotIn("mkdir -p", est)
+        self.assertNotIn("rm -rf", est)
+        self.assertIn('adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines | { c=0; '
+                      'while IFS= read -r p; do ', est)
+        bindir, log = self.wrappers("date", "mkdir", "rm")
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'package:com.test.app\\r\\npackage:com.other\\n'\n")
+        pm.chmod(0o755)
+        cmd = bindir / "cmd"
+        cmd.write_text("#!/bin/sh\nexit 0\n")
+        cmd.chmod(0o755)
+        r = self.run_script(est, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("预估可编译应用 1 个", r.stdout)
         self.assertIn("STAT=1|0", r.stdout)
         calls = log.read_text().splitlines() if log.exists() else []
         for tool in ("date ", "mkdir ", "rm "):
