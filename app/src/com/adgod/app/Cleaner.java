@@ -563,9 +563,11 @@ public final class Cleaner {
             + "else for k in 0 1 2 3; do : > \"$T/hashed.$k\" || { " + onFail + "; }; done; "
             + "adgod_pids=''; "
             + "trap 'kill $adgod_pids 2>/dev/null; wait; " + onFail + ";' HUP INT TERM; "
-            + "for k in 0 1 2 3; do ( trap 'exit 1' HUP INT TERM; exec 6>> \"$T/hashed.$k\" || exit 1; ADGOD_SEL_WORK=$k; export ADGOD_SEL_WORK; "
+            // 第 331 轮：只为非空候选分片启动 worker（空分片已建空 hashed 文件），
+            // 少候选时不再固定起 4 个后台子 shell。
+            + "for k in 0 1 2 3; do if [ -s \"" + candFile + ".$k\" ]; then ( trap 'exit 1' HUP INT TERM; exec 6>> \"$T/hashed.$k\" || exit 1; ADGOD_SEL_WORK=$k; export ADGOD_SEL_WORK; "
             + dupHashWorkerSh(candFile, encoded)
-            + "exec 6>&-; exit 0 ) & adgod_pids=\"$adgod_pids $!\"; done; "
+            + "exec 6>&-; exit 0 ) & adgod_pids=\"$adgod_pids $!\"; fi; done; "
             + "adgod_hash_failed=0; for adgod_pid in $adgod_pids; do wait \"$adgod_pid\" || adgod_hash_failed=1; done; "
             + "trap 'exit 1' HUP INT TERM; [ \"$adgod_hash_failed\" = 0 ] || { " + onFail + "; }; "
             + "sort \"$T/hashed.0\" \"$T/hashed.1\" \"$T/hashed.2\" \"$T/hashed.3\" > \"$T/hsorted\" || { " + onFail + "; }; fi; ";

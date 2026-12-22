@@ -7852,5 +7852,28 @@ class CleanupPerfTest(CleanerSandboxTest):
             newlog.unlink()
 
 
+    def test_round331_dupscan_spawns_workers_only_for_nonempty_shards(self):
+        # 第 331 轮：hashShards 只为非空候选分片启动后台 worker，空分片直接留空 hashed 文件；
+        # 2 个同内容候选时只 2 个分片非空，worker 数 4→2，结果不变。
+        import shlex
+        for name in ("a.bin", "b.bin"):
+            (self.sd / name).write_bytes(b"D" * 1200000)
+        script = self.export("scanlist", "dupscan")
+        self.assertIn('if [ -s "$T/cand.$k" ]; then', script)
+        marker = 'ADGOD_SEL_WORK=$k;'
+        self.assertIn(marker, script)
+        bindir, log = self.wrappers("sha256sum")
+        log.write_text("")
+        probe = script.replace(marker, f"printf 'worker %s\\n' \"$k\" >> {shlex.quote(str(log))}; " + marker, 1)
+        result = self.run_script(probe, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        items = self.parse_scan_items(result.stdout)
+        self.assertEqual(len(items), 1, items)
+        workers = [l for l in log.read_text().splitlines() if l.startswith("worker ")]
+        self.assertEqual(len(workers), 2, workers)
+        self.assertEqual(sorted(workers), ["worker 1", "worker 2"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

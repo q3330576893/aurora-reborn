@@ -10873,3 +10873,25 @@
 ### 后续
 
 - 第 331 轮候选：主题 A —— `dupscan` hashShards 仅启动非空分片 worker；或 `apptop` 两段 du/awk 合并评估；或 `scan` 首轮预算检查复用起始时间；或轮换主题 B/D/F/G。
+
+## 第 331 轮（2026-12-20）— 主题 A：dupscan hashShards 只为非空分片启动 worker
+
+### 调研
+
+- `hashShards` 在候选表非空时无条件启动 4 个后台 worker（`for k in 0 1 2 3`），即使某分片 `cand.$k` 为空也照常起子 shell、执行校验循环与临时文件创建/清理；只剩 2 个候选（最小重复组）时仅 cand.1/cand.2 非空，一半 worker 是空转。
+- 空分片的 `hashed.$k` 已在外层预先 `: >` 建好，可直接跳过对应 worker；sort 仍读取 4 个分片文件，输出与错误语义不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `hashShards`：worker 启动循环加 `if [ -s "$candFile.$k" ]; then ... fi`，仅非空分片派生后台子 shell。
+- `tools/test_cleanup_perf.py`：新增 `test_round331_dupscan_spawns_workers_only_for_nonempty_shards`：2 个同内容候选时注入 worker 启动标记，断言仅 `worker 1`/`worker 2` 各 1 次（共 2 个 worker，旧实现 4 个），且仍正确输出 1 个勾选候选与 `ADGOD_SCAN_DONE`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 229、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 332 轮候选：主题 A —— `scan` 首轮预算检查复用起始时间（省一次 date）；或 `apptop` 两段 du/awk 合并评估；或 `dupscan` 最终 sort/分组评估；或轮换主题 B/D/F/G。
