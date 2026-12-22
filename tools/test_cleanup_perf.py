@@ -8605,6 +8605,38 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(items2), 70, r2.stdout[-300:])
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
+    def test_round352_storage_du_uses_command_substitution_without_du_temp_files(self):
+        # 第 352 轮：storageScan 每项 du -sb 输出经命令替换保存并按首空白取大小，
+        # 去掉 $T/du、$T/duerr 临时文件；成功/失败/超时口径与 TOP30 输出不变。
+        import shlex
+        script = self.export("script", "storage")
+        self.assertNotIn("$T/du", script)
+        self.assertNotIn("$T/duerr", script)
+        self.assertIn('adgod_du_out=$(timeout "$adgod_limit" du -sb "$d" 2>/dev/null)', script)
+        self.assertIn("sz=${adgod_du_out%%[[:space:]]*}", script)
+        ok = self.sd / "Ok352"
+        ok.mkdir()
+        (ok / "f.bin").write_bytes(b"x")
+        bad = self.sd / "Bad352"
+        bad.mkdir()
+        bindir, log = self.wrappers("du")
+        du = bindir / "du"
+        du.write_text(
+            "#!/bin/sh\n"
+            f"printf 'du %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \"$*\" in *Bad352*) printf 'denied\\n' >&2; exit 1;; esac\n"
+            "for a do case \"$a\" in -*) continue;; esac; printf '1048576 %s\\n' \"$a\"; done\n")
+        du.chmod(0o755)
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Ok352", r.stdout)
+        self.assertIn("未完成 1 项", r.stdout)
+        self.assertIn("不可读或测量失败", r.stdout)
+        self.assertIn("Bad352", r.stdout)
+        self.assertIn("STAT=0|0", r.stdout)
+        calls = log.read_text().splitlines()
+        self.assertEqual(len([l for l in calls if l.startswith("du ")]), 2, calls)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

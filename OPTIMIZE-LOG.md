@@ -11382,3 +11382,26 @@
 ### 后续
 
 - 第 352 轮候选：主题 A —— `corpse` 报告/勾选优化；或 `trashlist` 慢速回退/格式 awk 继续压缩；或 `storage` 余下临时文件评估；或轮换主题 B/D/F/G。
+
+## 第 352 轮（2026-12-20）— 主题 A：storage du 输出经命令替换解析，去掉每项 du 临时文件
+
+### 调研
+
+- `storageScan` 对每个一级项目执行 `timeout "$adgod_limit" du -sb "$d" > "$T/du" 2> "$T/duerr"`，随后 `read -r sz ... < "$T/du"` 取大小；每个项目都多一对临时文件创建/写入/回读，且 `$T/duerr` 从未被读取。
+- du 输出可直接保存在命令替换变量中：`adgod_du_out=$(timeout ... du -sb "$d" 2>/dev/null)`，取首空白前数字作为大小（`sz=${adgod_du_out%%[[:space:]]*}`），与原 `read` 首字段口径一致；超时/失败退出码判断与无效大小回退不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `storageScan` 删除 `$T/du`/`$T/duerr` 重定向，改为命令替换保存 du 输出并 `2>/dev/null`；大小解析改为 `sz=${adgod_du_out%%[[:space:]]*}`；其余超时/失败/无效大小分支保持原样。
+- `tools/test_cleanup_perf.py`：新增 `test_round352_storage_du_uses_command_substitution_without_du_temp_files`（静态无 `$T/du`/`$T/duerr`，断言命令替换与大小解析；动态正常项与失败项混合验证排名输出、失败原因与 STAT=0|0，du 调用 2 次）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 250、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 353 轮候选：主题 A —— `corpse` 报告/勾选优化；或 `trashlist` 慢速回退/格式 awk 继续压缩；或 `storage` 余下临时文件评估；或轮换主题 B/D/F/G。
