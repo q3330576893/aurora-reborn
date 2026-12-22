@@ -1082,11 +1082,11 @@ public final class Cleaner {
             + base64DecodeFunction() + "\n"
             + cleanupWorkFn(move, consume, list)
             + "trap 'adgod_cleanup_work' EXIT\n"
+            // 第 495 轮：支持 `base64 -w 0` 时直接用命令替换管道取编码结果，
+            // 不再为每条路径写/读 .work.in 与 .work.out；老 base64 仍走原临时文件回退。
             + "adgod_b64_fill() { ADGOD_B64_RESULT=''; adgod_bin=\"$ADGOD_INDEX_DIR/.work.$$.in\"; adgod_bout=\"$ADGOD_INDEX_DIR/.work.$$.out\"; "
-            + "if printf '%s' \"$1\" > \"$adgod_bin\" 2>/dev/null; then "
-            + "if [ \"$ADGOD_B64W\" = 1 ]; then base64 -w 0 < \"$adgod_bin\" > \"$adgod_bout\" 2>/dev/null || return 1; adgod_encoded=''; IFS= read -r adgod_encoded < \"$adgod_bout\" || [ -n \"$adgod_encoded\" ] || adgod_encoded=''; "
-            + "else base64 < \"$adgod_bin\" > \"$adgod_bout\" 2>/dev/null || return 1; adgod_encoded=''; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_ln=${adgod_ln%\"$ADGOD_CR\"}; adgod_encoded=\"$adgod_encoded$adgod_ln\"; done < \"$adgod_bout\"; fi; "
-            + "else if [ \"$ADGOD_B64W\" = 1 ]; then adgod_encoded=$(printf '%s' \"$1\" | base64 -w 0 2>/dev/null) || return 1; "
+            + "if [ \"$ADGOD_B64W\" = 1 ]; then adgod_encoded=$(printf '%s' \"$1\" | base64 -w 0 2>/dev/null) || return 1; "
+            + "else if printf '%s' \"$1\" > \"$adgod_bin\" 2>/dev/null; then base64 < \"$adgod_bin\" > \"$adgod_bout\" 2>/dev/null || return 1; adgod_encoded=''; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_ln=${adgod_ln%\"$ADGOD_CR\"}; adgod_encoded=\"$adgod_encoded$adgod_ln\"; done < \"$adgod_bout\"; "
             + "else adgod_encoded=$(printf '%s' \"$1\" | base64 2>/dev/null) || return 1; adgod_encoded=$(printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'); fi; fi; "
             + "ADGOD_B64_RESULT=$adgod_encoded; }\n"
             + pathPresentSh("\n")
@@ -1134,11 +1134,12 @@ public final class Cleaner {
             + "                elif [ \"$adgod_ppad\" = 2 ]; then printf '\\000\\000%s' \"$adgod_pb\" >> \"$adgod_pin\" 2>/dev/null || adgod_pw=0\n"
             + "                else printf '%s' \"$adgod_pb\" >> \"$adgod_pin\" 2>/dev/null || adgod_pw=0; fi\n"
             + "                if [ \"$adgod_pw\" = 1 ]; then\n"
-            + "                    if [ \"$ADGOD_B64W\" = 1 ]; then base64 -w 0 < \"$adgod_pin\" > \"$adgod_pout\" 2>/dev/null || adgod_pw=0\n"
-            + "                    else base64 < \"$adgod_pin\" > \"$adgod_pout\" 2>/dev/null || adgod_pw=0; fi\n"
+            // 第 495 轮：`-w 0` 时直接把 pin 编码进变量，不再写/读 .work.out；
+            // 老 base64 仍写 pout 并逐行去 CR 拼接。
+            + "                    if [ \"$ADGOD_B64W\" = 1 ]; then adgod_ps=$(base64 -w 0 < \"$adgod_pin\" 2>/dev/null) || adgod_pw=0\n"
+            + "                    else if base64 < \"$adgod_pin\" > \"$adgod_pout\" 2>/dev/null; then adgod_ps=''; while IFS= read -r adgod_pln || [ -n \"$adgod_pln\" ]; do adgod_pln=${adgod_pln%\"$ADGOD_CR\"}; adgod_ps=\"$adgod_ps$adgod_pln\"; done < \"$adgod_pout\"; else adgod_pw=0; fi; fi\n"
             + "                fi\n"
             + "                if [ \"$adgod_pw\" = 1 ]; then\n"
-            + "                    adgod_ps=''; if [ \"$ADGOD_B64W\" = 1 ]; then IFS= read -r adgod_ps < \"$adgod_pout\" || [ -n \"$adgod_ps\" ] || adgod_ps=''; else while IFS= read -r adgod_pln || [ -n \"$adgod_pln\" ]; do adgod_pln=${adgod_pln%\"$ADGOD_CR\"}; adgod_ps=\"$adgod_ps$adgod_pln\"; done < \"$adgod_pout\"; fi\n"
             + "                    adgod_pg4=$(( (adgod_pn + adgod_ppad) / 3 * 4 )); adgod_pq=''; adgod_pu='????'; adgod_pk=$((adgod_pg4 / 4))\n"
             + "                    while [ \"$adgod_pk\" -gt 0 ]; do\n"
             + "                        if [ $((adgod_pk % 2)) -eq 1 ]; then adgod_pq=\"$adgod_pq$adgod_pu\"; fi\n"

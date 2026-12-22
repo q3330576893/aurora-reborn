@@ -4261,8 +4261,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.write_cfg("config.md", "回收站=1\n")
         trash_script = self.export("script", "trash1")
         tview = trash_script.replace("'\\''", "'")
-        self.assertIn('IFS= read -r adgod_encoded < "$adgod_bout" || [ -n "$adgod_encoded" ] || adgod_encoded=\'\'', tview)
-        self.assertIn('if [ "$ADGOD_B64W" = 1 ]; then IFS= read -r adgod_ps < "$adgod_pout" || [ -n "$adgod_ps" ] || adgod_ps=\'\'; else while', tview)
+        self.assertIn("if [ \"$ADGOD_B64W\" = 1 ]; then adgod_encoded=$(printf '%s' \"$1\" | base64 -w 0 2>/dev/null) || return 1;", tview)
+        self.assertIn('if [ "$ADGOD_B64W" = 1 ]; then adgod_ps=$(base64 -w 0 < "$adgod_pin" 2>/dev/null) || adgod_pw=0', tview)
         scan_script = self.export("scanlist", "apkclean")
         # 第 282 轮起勾选协议函数写入单引号库串，静态断言前还原。
         sview = scan_script.replace("'\\''", "'")
@@ -7852,6 +7852,39 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("MB -> ", result.stdout)
         self.assertIn("STAT=0|0", result.stdout)
         self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
+
+    def test_round495_trash_b64_nowrap_direct_without_output_temp(self):
+        self.write_cfg("config.md", "回收站=1\n")
+        script = self.export("script", "trash1")
+        view = script.replace("'\\''", "'")
+        self.assertIn("if [ \"$ADGOD_B64W\" = 1 ]; then adgod_encoded=$(printf '%s' \"$1\" | base64 -w 0 2>/dev/null) || return 1;", view)
+        self.assertIn('if [ "$ADGOD_B64W" = 1 ]; then adgod_ps=$(base64 -w 0 < "$adgod_pin" 2>/dev/null) || adgod_pw=0', view)
+        # 老 base64 回退仍保留临时文件分支。
+        self.assertIn('base64 < "$adgod_pin" > "$adgod_pout"', view)
+        bulk = self.sd / ".thumbnails" / "direct"
+        bulk.mkdir(parents=True)
+        names = ["纯路径.tmp", "中文 空格.tmp", "ab.tmp"]
+        for name in names:
+            (bulk / name).write_bytes(b"pair")
+        bindir, log = self.wrappers("flock", "base64", "mktemp", "date")
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=4|0", result.stdout)
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 3, records)
+        decoded = []
+        for rec in records:
+            parts = rec.split("\t")
+            decoded.append((base64.b64decode(parts[1]).decode("utf-8"),
+                            base64.b64decode(parts[2]).decode("utf-8")))
+        self.assertEqual({o for _, o in decoded},
+                         {str(bulk / name) for name in names})
+        self.assertTrue(all(d.startswith(str(self.sd / ".adgod-trash") + "/") for d, _ in decoded), decoded)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+        w0 = [l for l in log.read_text().splitlines() if l.startswith("base64 -w 0")]
+        self.assertGreaterEqual(len(w0), 1, w0)
 
     def test_round494_trash_list_reads_index_directly_without_all_temp(self):
         import base64 as _b64
