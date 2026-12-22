@@ -1696,6 +1696,11 @@ public final class Cleaner {
         return "ADGOD_DEADLINE=${ADGOD_DEADLINE:-$(( $(date +%s) + " + budgetSec + " ))}; export ADGOD_DEADLINE; adgod_expired=0; ";
     }
 
+    /** 第 319 轮：把起始时间存下，供首轮预算检查复用，省一次 date 外进程。 */
+    private static String deadlineInitWithClock(int budgetSec) {
+        return "adgod_deadline_now=$(date +%s); ADGOD_DEADLINE=${ADGOD_DEADLINE:-$((adgod_deadline_now+" + budgetSec + "))}; export ADGOD_DEADLINE; adgod_expired=0; ";
+    }
+
     /**
      * 第 302 轮：时间预算耗尽提示单一源。条件由调用方给（`$T/stop` 存在 / `adgod_expired` = 1 /
      * 批退出码 124），文案只维护这一处，避免 20 多处拷贝漂移。
@@ -2102,12 +2107,14 @@ public final class Cleaner {
                 "com.xingin.xhs"
         };
         StringBuilder sb = new StringBuilder();
-        sb.append(head("短视频缓存清理")).append(tmpInit()).append(deadlineInit(70));
+        sb.append(head("短视频缓存清理")).append(tmpInit()).append(deadlineInitWithClock(70));
         sb.append(APP_DATA_BASES);
         appendPackageCacheDirs(sb, pkgs, false);
         // 分根增量扫描：每个缓存根单独 find（限深度+超时）并立即处理，边扫边删边出进度。
-        sb.append("adgod_vstop=0; for adgod_vd in $adgod_dirs; do [ -d \"$adgod_vd\" ] || continue; ");
-        sb.append("if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_vstop=1; break; fi; ");
+        // 第 319 轮：首个存在缓存根复用起始时间，后续根才重新取 date（每次运行少 1 个 date 外进程）。
+        sb.append("adgod_vstop=0; adgod_vfirst=1; for adgod_vd in $adgod_dirs; do [ -d \"$adgod_vd\" ] || continue; ");
+        sb.append("if [ \"$adgod_vfirst\" = 1 ]; then adgod_vfirst=0; else adgod_deadline_now=$(date +%s); fi; ");
+        sb.append("if [ \"$adgod_deadline_now\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_vstop=1; break; fi; ");
         sb.append("adgod_timeout 10 find \"$adgod_vd\" -mindepth 1 -maxdepth 8 -type f -print0 >> \"$L\" 2>/dev/null; ");
         sb.append("adgod_scan_flush; done; ");
         sb.append(budgetNoticeSh("[ \"$adgod_expired\" = 1 ]"));

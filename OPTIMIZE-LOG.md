@@ -10587,3 +10587,29 @@
 ### 后续
 
 - 第 319 轮候选：主题 A —— `videoScript` 首轮复用 deadlineInit 已取时间省一次 date；或 `dupscan` 的 `sort -n "$T/sized" > "$T/sized.n"` 与候选分组 awk 合并去中转文件；或 `logcatScript` 清空缓冲区评估；或轮换主题 B/D/F/G。
+
+## 第 319 轮（2026-12-20）— 主题 A：videoScript 首根预算检查复用起始时间
+
+### 调研
+
+- `videoScript` 使用 `deadlineInit(70)` 取一次 `date +%s` 算截止时间，随后每个存在的缓存根循环开头又各取一次 `date +%s` 做预算判断：N 个存在缓存根共 N+1 次 date 外进程，而第一根检查距离起始时间仅毫秒级。
+- 新增 `deadlineInitWithClock` 把起始时间存入 `adgod_deadline_now` 并用于计算 `ADGOD_DEADLINE`；dy 循环用 `adgod_vfirst` 标记，首个存在缓存根直接复用 `adgod_deadline_now`，后续存在根才重新取 `date +%s`。N 个存在根时 date 调用 N+1→N；若外部预设 `ADGOD_DEADLINE`（旧实现 0 次起始 date + N 次检查），新实现 1 次起始 + N-1 次检查仍为 N 次，不增加。预算粒度只在首根前复用毫秒内的起始时间，语义不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `deadlineInitWithClock(int budgetSec)`（`adgod_deadline_now=$(date +%s); ADGOD_DEADLINE=${ADGOD_DEADLINE:-$((adgod_deadline_now+budget))}; ...`）。
+  - `videoScript` 改用 `deadlineInitWithClock(70)`；循环增加 `adgod_vfirst=1`，首根不清空、后续根才 `adgod_deadline_now=$(date +%s)`，预算判断改用 `$adgod_deadline_now`。
+- `tools/test_cleanup_perf.py`：
+  - 新增 `test_round319_video_reuses_initial_clock_for_first_budget_check`：4 个存在空缓存根，断言脚本含复用结构、无旧每根 date 检查；date 包装器计数 4（旧实现 5）。
+  - 调整 round261_video_deadline_returns_partial_progress 的模拟时钟步长 25→40s（首根复用后日期序列为 起始→删除守卫→第二根检查），仍断言 `PARTIAL=1|100`/`STAT=1|100`/第二个根保留。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 218、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入）、core_logic 74、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 320 轮候选：主题 A —— `dupscan` 的 `sort -n "$T/sized" > "$T/sized.n"` 与候选分组 awk 合并去中转文件；或 `scan/empty/logfiles` 首轮预算检查复用起始时间（需同步日期步长回归）；或 `logcatScript` 缓冲区清空批量评估；或轮换主题 B/D/F/G。

@@ -5144,7 +5144,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         (internal / "v3").write_bytes(b"3" * 300)
         self.assertIn("-maxdepth 8", script)
         self.assertIn("adgod_timeout 10 find", script)
-        bindir, log = self._incrementing_date_wrapper(start=1000, step=25)
+        # 第 319 轮：首根复用起始时间后，日期序列为 起始→删除守卫→第二根检查；
+        # step=40 使起始+70 预算在第二个存在缓存根检查时恰好耗尽。
+        bindir, log = self._incrementing_date_wrapper(start=1000, step=40)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("PARTIAL=1|100", result.stdout)
@@ -7399,6 +7401,30 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines()
         self.assertEqual([l for l in calls if l.startswith("sort ")], [], calls)
         self.assertEqual(len([l for l in calls if l.startswith("awk ")]), 1, calls)
+
+
+    def test_round319_video_reuses_initial_clock_for_first_budget_check(self):
+        # 第 319 轮：dy 首个存在缓存根复用起始时间，后续根才取 date；N 个存在根时
+        # date 调用从 N+1 降为 N（夹具 4 个空缓存根，无文件删除 worker，date 5→4）。
+        pkg = "com.ss.android.ugc.aweme"
+        dirs = []
+        for root in (self.sd / "Android" / "data" / pkg / "cache",
+                     self.sd / "Android" / "data" / pkg / "files" / "cache",
+                     self.user0 / pkg / "cache",
+                     self.user_de / pkg / "cache"):
+            root.mkdir(parents=True)
+            dirs.append(root)
+        script = self.export("script", "dy")
+        self.assertIn("adgod_deadline_now=$(date +%s); ADGOD_DEADLINE=${ADGOD_DEADLINE:-$((adgod_deadline_now+70))}", script)
+        self.assertIn("adgod_vfirst=1", script)
+        self.assertIn('if [ "$adgod_vfirst" = 1 ]; then adgod_vfirst=0; else adgod_deadline_now=$(date +%s); fi;', script)
+        self.assertNotIn('for adgod_vd in $adgod_dirs; do [ -d "$adgod_vd" ] || continue; if [ "$(date +%s)"', script)
+        bindir, log = self.wrappers("date")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=0|0", result.stdout)
+        dates = [l for l in log.read_text().splitlines() if l.startswith("date +%s")]
+        self.assertEqual(len(dates), 4, dates)
 
 
 if __name__ == "__main__":
