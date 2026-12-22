@@ -9230,5 +9230,31 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertIn("! -path " + str(tmp) + "/*/*/*", finds[0])
 
 
+    def test_round373_im_wx_qq_filters_missing_cache_dirs_and_skips_empty_find(self):
+        # 第 373 轮：wx/qq 构建的候选缓存路径先用 shell 内建 [ -d ] 过滤，
+        # 没有不存在路径传给 find；全部缺失时不启动 find。
+        for task in ("wx", "qq"):
+            script = self.export("script", task)
+            self.assertIn("adgod_existing=''; for adgod_d in $adgod_dirs; do [ -d \"$adgod_d\" ] || continue; adgod_existing=\"$adgod_existing $adgod_d\"; done; adgod_dirs=$adgod_existing; ", script)
+            self.assertIn('[ -n "$adgod_dirs" ] && adgod_timeout 20 find $adgod_dirs -mindepth 1 -type f -print0 >> "$L" 2>/dev/null; ', script)
+        bindir, log = self.wrappers("find")
+        for task in ("wx", "qq"):
+            r = self.run_script(self.export("script", task), bindir)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("STAT=0|0", r.stdout)
+        self.assertFalse(log.exists() and self.find_calls(log))
+        cache = self.sd / "Android" / "data" / "com.tencent.mm" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "w1").write_bytes(b"abc")
+        log.write_text("")
+        r = self.run_script(self.export("script", "wx"), bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=1|3", r.stdout)
+        finds = self.find_calls(log)
+        self.assertEqual(len(finds), 1, finds)
+        self.assertIn(str(cache), finds[0])
+        self.assertNotIn(str(self.sd / "Android" / "data" / "com.tencent.mm" / "files" / "cache"), finds[0])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

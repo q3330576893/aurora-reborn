@@ -11887,3 +11887,25 @@
 ### 后续
 
 - 第 373 轮候选：主题 A —— `wx`/`qq` 无存在候选缓存目录时跳过 find（只把存在路径传给 find）；或 `empty` 公共空目录 find 全缺失时跳过；或轮换主题 B/D/F/G。
+
+## 第 373 轮（2026-12-20）— 主题 A：wx/qq 只把存在的缓存目录交给 find，全缺失时跳过 find
+
+### 调研
+
+- `imScript`（wx/qq）把所有候选缓存目录（外部 Android/data + /data/user/0、/data/user_de/0 的 cache/code_cache）拼进 `adgod_dirs` 后无条件 `find $adgod_dirs`；应用未安装或缓存目录不存在时仍启动 find/timeout 并传入多段缺失路径。
+- 改为先用 shell 内建 `[ -d ]` 过滤 `adgod_dirs` 仅保留真实存在的目录；一个都不存在时用 `[ -n "$adgod_dirs" ]` 跳过 find。存在目录、文件谓词、超时与删除/统计口径不变；MicroMsg 子树 find 仍保留原有 `[ -d ]` 守卫。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`imScript` 在 `appendPackageCacheDirs` 后插入存在目录过滤，并把 find 改为 `[ -n "$adgod_dirs" ] && adgod_timeout 20 find $adgod_dirs ...`。
+- `tools/test_cleanup_perf.py`：新增 `test_round373_im_wx_qq_filters_missing_cache_dirs_and_skips_empty_find`：静态断言过滤片段；动态 wx/qq 无目录时 find 调用 0 次且 STAT=0|0，仅建 wx cache 后 find 1 次、参数只含存在路径且 STAT=1|3。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 271、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 374 轮候选：主题 A —— `app` 应用缓存 find 同样过滤只保留存在的 cache/code_cache 目录；或 `empty` 空目录阶段静态根全缺失时跳过 find；或轮换主题 B/D/F/G。

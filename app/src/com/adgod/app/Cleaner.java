@@ -2164,7 +2164,9 @@ public final class Cleaner {
         sb.append(head(label + "缓存清理")).append(tmpInit()).append(deadlineInit(70));
         sb.append(APP_DATA_BASES);
         appendPackageCacheDirs(sb, pkgs, true);
-        sb.append("adgod_timeout 20 find $adgod_dirs -mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
+        // 第 373 轮：先过滤为实际存在的缓存目录；一个都没有时不再启动 find。
+        sb.append("adgod_existing=''; for adgod_d in $adgod_dirs; do [ -d \"$adgod_d\" ] || continue; adgod_existing=\"$adgod_existing $adgod_d\"; done; adgod_dirs=$adgod_existing; ");
+        sb.append("[ -n \"$adgod_dirs\" ] && adgod_timeout 20 find $adgod_dirs -mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
         if (wxSpecial) {
             sb.append("[ -d ").append(q(SD + "/tencent/MicroMsg")).append(" ] && adgod_timeout 15 find ")
               .append(q(SD + "/tencent/MicroMsg"))
