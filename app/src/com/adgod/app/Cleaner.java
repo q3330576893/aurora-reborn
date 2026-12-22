@@ -2255,20 +2255,23 @@ public final class Cleaner {
                 ? "PRAGMA busy_timeout=2000; PRAGMA optimize; VACUUM;"
                 : "PRAGMA busy_timeout=2000; PRAGMA optimize;";
         StringBuilder sb = new StringBuilder();
-        sb.append(head("数据库优化")).append(deadlineInit(200));
+        sb.append(head("数据库优化"));
+        // 第 364 轮：预估版不需要预算守卫/临时文件，find -print0 直接管道 NUL 计数。
+        if (!est) sb.append(deadlineInit(200));
         sb.append("SQLITE=''; if command -v sqlite3 >/dev/null 2>&1; then SQLITE=sqlite3; else ");
         sb.append("for s in /system/xbin/sqlite3 /system/bin/sqlite3 /vendor/bin/sqlite3; do [ -x \"$s\" ] && { SQLITE=\"$s\"; break; }; done; fi; ");
         sb.append("if [ -z \"$SQLITE\" ]; then echo 'sqlite3 不存在，跳过'; echo 'STAT=0|0'; else ");
-        sb.append("T=/data/local/tmp/.adgod.$$; mkdir -p \"$T\" 2>/dev/null || T=/tmp/.adgod.$$; L=\"$T/db\"; : > \"$L\"; ");
         sb.append(APP_DATA_BASES);
         // 第 315 轮：存在的 base 合并为一次 find + 一次 timeout（原每个 base 各一次 find/timeout）。
         sb.append("adgod_bases=''; for base in $bases; do [ -d \"$base\" ] && adgod_bases=\"$adgod_bases $base\"; done; ");
-        sb.append("[ -n \"$adgod_bases\" ] && adgod_timeout 30 find $adgod_bases -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 >> \"$L\" 2>/dev/null; ");
-        sb.append("adgod_countv \"$L\"; total=$ADGOD_COUNT; ");
         if (est) {
-            sb.append("rm -rf \"$T\"; echo \"预估可优化数据库 $total 个\"; echo \"STAT=$total|0\"; fi");
+            sb.append("total=0; if [ -n \"$adgod_bases\" ]; then total=$(adgod_timeout 30 find $adgod_bases -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 2>/dev/null | tr -cd '\\000' | wc -c); total=${total##* }; case \"$total\" in ''|*[!0-9]*) total=0;; esac; fi; ");
+            sb.append("echo \"预估可优化数据库 $total 个\"; echo \"STAT=$total|0\"; fi");
             return sb.toString();
         }
+        sb.append("T=/data/local/tmp/.adgod.$$; mkdir -p \"$T\" 2>/dev/null || T=/tmp/.adgod.$$; L=\"$T/db\"; : > \"$L\"; ");
+        sb.append("[ -n \"$adgod_bases\" ] && adgod_timeout 30 find $adgod_bases -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 >> \"$L\" 2>/dev/null; ");
+        sb.append("adgod_countv \"$L\"; total=$ADGOD_COUNT; ");
         String ownStat = vacuum ? "own=$(stat -c %u:%g \"$db\" 2>/dev/null); " : "";
         String chownSafe = vacuum ? "case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; " : "";
         String dbWorker = rmDeadlineGuardSh()

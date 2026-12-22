@@ -8964,6 +8964,33 @@ class CleanupPerfTest(CleanerSandboxTest):
         for tool in ("date ", "mkdir ", "rm "):
             self.assertEqual([l for l in calls if l.startswith(tool)], [], calls)
 
+    def test_round364_sjk_estimate_counts_nul_pipeline_without_tmp_or_deadline(self):
+        # 第 364 轮：sjk 预估版不建 $T/db 临时文件、不初始化 deadline，find -print0 直接管道 NUL 计数。
+        est = self.export("estimate", "sjk")
+        self.assertNotIn("T=/data/local/tmp/.adgod.$$", est)
+        self.assertNotIn('$T/db', est)
+        self.assertNotIn("date +%s", est)
+        self.assertNotIn("rm -rf", est)
+        self.assertNotIn("adgod_countv", est)
+        self.assertIn("adgod_timeout 30 find $adgod_bases -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 2>/dev/null | tr -cd '\\000' | wc -c", est)
+        self.assertIn('total=${total##* }; case "$total" in \'\'|*[!0-9]*) total=0;; esac;', est)
+        base = self.user0
+        for name in ("com.a.app", "com.b.app"):
+            d = base / name / "databases"
+            d.mkdir(parents=True)
+            (d / "main.db").write_bytes(b"db")
+        bindir, log = self.wrappers("date", "mkdir", "rm")
+        sqlite = bindir / "sqlite3"
+        sqlite.write_text("#!/bin/sh\nexit 0\n")
+        sqlite.chmod(0o755)
+        r = self.run_script(est, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("预估可优化数据库 2 个", r.stdout)
+        self.assertIn("STAT=2|0", r.stdout)
+        calls = log.read_text().splitlines() if log.exists() else []
+        for tool in ("date ", "mkdir ", "rm "):
+            self.assertEqual([l for l in calls if l.startswith(tool)], [], calls)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

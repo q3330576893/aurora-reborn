@@ -11673,3 +11673,27 @@
 ### 后续
 
 - 第 364 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `sjk` 预估/执行临时文件评估；或轮换主题 B/D/F/G。
+
+## 第 364 轮（2026-12-20）— 主题 A：sjk 预估版去掉临时文件与 deadline，NUL 计数直通管道
+
+### 调研
+
+- `dbScript(true)`（任务 sjk 预估）只需统计各应用库文件数量，却沿用执行版 `deadlineInit(200)`（fork date）并建 `$T/db` 空文件、find 追加写文件、`adgod_countv` 读文件、`rm -rf "$T"`；预估没有 deadline 检查/worker，临时文件纯属中转。
+- 改为预估分支不初始化 deadline/不建 `$T`：`find ... -print0 2>/dev/null | tr -cd ' ' | wc -c` 直接在命令替换里统计 NUL 数，再做 `${total##* }` 与数字校验兜底；执行版仍保留 T/L 文件与 adgod_countv 批处理。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `dbScript(est)` 重构：公共 SQLITE 探测与 APP_DATA_BASES 沿用；`deadlineInit(200)` 仅执行版添加。
+  - 预估分支改为 `total=0; if [ -n "$adgod_bases" ]; then total=$(adgod_timeout 30 find ... -print0 2>/dev/null | tr -cd ' ' | wc -c); total=${total##* }; case ...; fi;`，直接输出预估与 STAT；执行版保留 T/L/adgod_countv/worker/rm。
+- `tools/test_cleanup_perf.py`：新增 `test_round364_sjk_estimate_counts_nul_pipeline_without_tmp_or_deadline`：静态断言预估无 T/$T/db/date/rm/adgod_countv 且含管道计数；动态两库计数 2 且 date/mkdir/rm 包装 0 次。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 262、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 365 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `app`/`sort`/`emptydir` 预估分支临时文件评估；或轮换主题 B/D/F/G。
