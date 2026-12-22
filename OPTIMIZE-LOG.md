@@ -10729,3 +10729,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 222（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 476 轮（2026-12-22）— 主题 A：/data/log 扫描并入系统缓存与日志清理主 find
+
+### 调研
+
+- `logcatScript` 与 `systemCacheScript` 都先对 crash/dropbox 等目录跑主 find，再单独用 `LOG_FIND` 启动一次 `find /data/log -type f -mtime +0`，最后再跑 `TMP_LOG_FIND`。每次任务 3 个 find 进程，其中 `/data/log` 只占一部分遍历。
+- `/data/log` 的“1 天前日志”条件可以用路径谓词并入主 find：其它根由 `! -path '/data/log/*'` 恒真放行；`-mindepth 1` 与原先主 find 一致且排除 /data/log 根自身。缺失目录只报 stderr 并继续其余根，与既有合并 find 的约定一致（同第 474/475 轮去掉多余 find 启动器的思路）。
+
+### 改动
+
+- `Cleaner.java`：`LOG_FIND` 改为共享谓词片段（`-mindepth 1 -type f \( ! -path '/data/log/*' -o -mtime +0 \)`）；`logcatScript` 把 `/data/log` 加入 crash 目录 find 的根列表，`systemCacheScript` 把 `/data/log` 加入主目录 find，均删除独立的 `LOG_FIND` find 调用；`TMP_LOG_FIND` 保持不变。
+- `tools/test_cleanup_perf.py`：新增 round476 回归（`logcat` 与 `system` 各仅 2 次 find 且 `/data/log` 并入主 find；`/data/log` 旧日志与 dropbox 新文件被清理，`/data/log` 新日志保留，STAT 正确）；同步 `test_system_merged_finds`/`test_logcat_merged_finds` 的 find 次数与谓词断言。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 223（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

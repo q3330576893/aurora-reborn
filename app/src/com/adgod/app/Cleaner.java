@@ -77,8 +77,10 @@ public final class Cleaner {
             SD + "/.cache", SD + "/cache", SD + "/tmp", SD + "/Download/.tmp"
     };
 
+    // 第 476 轮：/data/log 只收 1 天前文件，改为合并进主 find 的谓词片段；其它根
+    // 由 `! -path '/data/log/*'` 恒真放行，语义与原先独立的 `/data/log` find 相同。
     private static final String LOG_FIND =
-            "[ -d /data/log ] && adgod_timeout 15 find /data/log -type f -mtime +0 -print0 >> \"$L\" 2>/dev/null; ";
+            " -mindepth 1 -type f \\( ! -path '/data/log/*' -o -mtime +0 \\) ";
 
     private static final String TMP_LOG_FIND =
             "[ -d /data/local/tmp ] && adgod_timeout 15 find /data/local/tmp -maxdepth 2 "
@@ -1969,11 +1971,11 @@ public final class Cleaner {
     private static String logcatScript(boolean est) {
         StringBuilder sb = new StringBuilder();
         sb.append(head("日志缓存清理")).append(tmpInit()).append(deadlineInit(70));
-        sb.append(LOG_FIND);
-        String[] crash = {"/data/tombstones", "/data/anr", "/data/system/dropbox"};
+        // 第 476 轮：/data/log 并入崩溃目录主 find，省掉一次 find 进程。
+        String[] crash = {"/data/tombstones", "/data/anr", "/data/system/dropbox", "/data/log"};
         sb.append("adgod_timeout 15 find ");
         for (String d : crash) sb.append(q(d)).append(" ");
-        sb.append("-mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
+        sb.append(LOG_FIND).append("-print0 >> \"$L\" 2>/dev/null; ");
         sb.append(TMP_LOG_FIND);
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
         sb.append("bn=0; ");
@@ -2049,11 +2051,11 @@ public final class Cleaner {
     private static String systemCacheScript() {
         StringBuilder sb = new StringBuilder();
         sb.append(head("系统缓存清理")).append(tmpInit()).append(deadlineInit(150));
-        String[] dirs = {"/cache", "/data/cache", "/data/system/dropbox", "/data/tombstones", "/data/anr"};
+        // 第 476 轮：/data/log（仅 1 天前）并入主 find，省掉一次 find 进程。
+        String[] dirs = {"/cache", "/data/cache", "/data/system/dropbox", "/data/tombstones", "/data/anr", "/data/log"};
         sb.append("adgod_timeout 20 find ");
         for (String d : dirs) sb.append(q(d)).append(" ");
-        sb.append("-mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
-        sb.append(LOG_FIND);
+        sb.append(LOG_FIND).append("-print0 >> \"$L\" 2>/dev/null; ");
         sb.append(TMP_LOG_FIND);
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
         sb.append(budgetNoticeSh("[ -e \"$T/stop\" ]"));

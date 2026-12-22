@@ -1697,8 +1697,12 @@ class CleanupPerfTest(CleanerSandboxTest):
         result = self.run_script(self.export("script", "system"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=5|200", result.stdout)
-        # merged 5-dir find + LOG_FIND + TMP_LOG_FIND = 3 invocations.
-        self.assertEqual(len(self.find_calls(log)), 3, self.find_calls(log))
+        # 第 476 轮：/data/log 并入主 find，主 find + TMP_LOG_FIND = 2 invocations。
+        finds = self.find_calls(log)
+        self.assertEqual(len(finds), 2, finds)
+        main = [c for c in finds if "/data/log" in c]
+        self.assertEqual(len(main), 1, finds)
+        self.assertIn("-mtime +0", main[0])
 
     def test_logcat_merged_finds(self):
         old = __import__("time").time() - 2 * 86400
@@ -1719,8 +1723,12 @@ class CleanupPerfTest(CleanerSandboxTest):
         result = self.run_script(self.export("script", "logcat"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=4|150", result.stdout)
-        # merged 3-crash-dir find + LOG_FIND + TMP_LOG_FIND = 3 invocations.
-        self.assertEqual(len(self.find_calls(log)), 3, self.find_calls(log))
+        # 第 476 轮：/data/log 并入崩溃目录主 find，主 find + TMP_LOG_FIND = 2 invocations。
+        finds = self.find_calls(log)
+        self.assertEqual(len(finds), 2, finds)
+        main = [c for c in finds if "/data/log" in c]
+        self.assertEqual(len(main), 1, finds)
+        self.assertIn("-mtime +0", main[0])
 
     def test_scan_merged_find_and_file_root_untouched(self):
         (self.sd / ".cache").mkdir()
@@ -7491,6 +7499,43 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(inner), 1, inner)
         self.assertIn("com.a/cache/image_manager_disk_cache", inner[0])
         self.assertIn("com.b/cache/image_manager_disk_cache", inner[0])
+
+    def test_round476_log_dir_merged_into_main_finds(self):
+        # 第 476 轮：/data/log 只收 1 天前日志的条件作为谓词并入主 find，
+        # 不再单独启动 find；近期日志与其它根文件口径不变。
+        now = __import__("time").time()
+        old = now - 2 * 86400
+        datalog = self.data / "log"
+        datalog.mkdir(parents=True)
+        (datalog / "old.log").write_bytes(b"o" * 11)
+        (datalog / "new.log").write_bytes(b"n" * 13)
+        os.utime(datalog / "old.log", (old, old))
+        os.utime(datalog / "new.log", (now, now))
+        dropbox = self.data / "system" / "dropbox"
+        dropbox.mkdir(parents=True)
+        (dropbox / "fresh.bin").write_bytes(b"d" * 17)
+        os.utime(dropbox / "fresh.bin", (now, now))
+        for task in ("logcat", "system"):
+            script = self.export("script", task)
+            self.assertIn("! -path '/data/log/*' -o -mtime +0", script)
+            bindir, log = self.wrappers("find")
+            if log.exists():
+                log.unlink()
+            result = self.run_script(script, bindir)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("STAT=2|28", result.stdout)
+            self.assertFalse((datalog / "old.log").exists())
+            self.assertTrue((datalog / "new.log").exists())
+            self.assertFalse((dropbox / "fresh.bin").exists())
+            finds = self.find_calls(log)
+            self.assertEqual(len(finds), 2, finds)
+            main = [c for c in finds if "/data/log" in c]
+            self.assertEqual(len(main), 1, finds)
+            # 恢复 fixture，供 system 用量复测。
+            (datalog / "old.log").write_bytes(b"o" * 11)
+            os.utime(datalog / "old.log", (old, old))
+            (dropbox / "fresh.bin").write_bytes(b"d" * 17)
+            os.utime(dropbox / "fresh.bin", (now, now))
 
     def test_round298_corpse_report_throttles_deadline_checks(self):
         # 第 298 轮：批量 stat/du 可用时报告循环每 32 条才取一次时间，不再每条 date 外进程。
