@@ -10800,3 +10800,27 @@
 ### 后续
 
 - 第 328 轮候选：主题 A —— `dupscan` 哈希合并统计 evaluate；或 `selectionFind`/其余任务 find 合并；或 `oldfile`/`bigfiles` 报告内建循环优化；或轮换主题 B/D/F/G。
+
+## 第 328 轮（2026-12-20）— 主题 A：oldfile 报告把 Download 与截图根合并为单次 find
+
+### 调研
+
+- `oldFile` 报告对 Download（`-size +10M -mtime +dlDays`）与 `DCIM/Screenshots`、`Pictures/Screenshots`（`-mtime +shotDays`）分别调用 `collectSizes`，固定 2 次 find（各带一次 timeout 包装；`-printf` 不可用时各 1 次 find + xargs）。两段根路径互不重叠，只是谓词不同。
+- GNU/BSD find 支持多个起始路径统一遍历，再用 `-path` 区分各自谓词；把 3 个根放在一条 find 的起始位置、用分组 OR 谓词匹配各自规则，即可一次遍历输出全部旧文件，缺失根仍由 find 报 stderr 后继续其余根。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `oldFile`：删除 `downloadArgs`/`shotArgs` 两次 `collectSizes`，改为 `mergedArgs`（3 根 + `\( \( -path Download/* ... \) -o \( \( -path DCIM/* -o -path Pictures/* \) ... \) \)`）一次 `collectSizes`；输出顺序/统计/回退路径保持一致。
+- `tools/test_cleanup_perf.py`：
+  - 更新 `test_oldfile_report_uses_inline_sizes_and_fallback`：find 总数 3→2（探测 + 合并 find），并断言合并 find 同时含下载与两截图根。
+  - 新增 `test_round328_oldfile_report_merges_download_and_screenshot_find`：只存在 Download 与一个截图根（另一截图根缺失）仍产出正确 `STAT=2|总字节`，find 仅 2 次且合并 find 含两个谓词的 `-size +10M -mtime +90`、`-mtime +180` 与 `-o`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 226、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 329 轮候选：主题 A —— oldfile 勾选扫描同样用跨谓词单次 find 合并 Download 与截图根（再少 1 次 find）；或 `dupscan` 哈希合并统计；或 `bigfiles`/`oldfile` 内建循环优化；或轮换主题 B/D/F/G。

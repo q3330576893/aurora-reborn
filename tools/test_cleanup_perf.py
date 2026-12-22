@@ -693,7 +693,12 @@ class CleanupPerfTest(CleanerSandboxTest):
         lines = log.read_text().splitlines()
         self.assertFalse(any(l.startswith("stat ") for l in lines), lines)
         finds = [l for l in lines if l.startswith("find ")]
-        self.assertEqual(len(finds), 3, finds)  # cached probe + Download + screenshots
+        # 第 328 轮：缓存探测 + 合并 Download/截图根一次 find = 2。
+        self.assertEqual(len(finds), 2, finds)
+        merged = [l for l in finds if str(download) in l]
+        self.assertEqual(len(merged), 1, finds)
+        self.assertIn(str(shot1.parent), merged[0])
+        self.assertIn(str(shot2.parent), merged[0])
         fallback = self.run_script("ADGOD_PF=0; " + script, bindir)
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertEqual(fast.stdout, fallback.stdout)
@@ -7739,6 +7744,38 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=0|0", r3.stdout)
         calls3 = log.read_text().splitlines()
         self.assertEqual(len([l for l in calls3 if l.startswith("df ")]), 3, calls3)
+
+
+    def test_round328_oldfile_report_merges_download_and_screenshot_find(self):
+        # 第 328 轮：oldfile 报告把不同谓词的 Download 与两个截图根合并进一次 find；
+        # 缺失根仍继续其余根，输出/统计与旧两次 find 一致。
+        self.write_cfg("scan.md", "旧文件天数=90\n截图天数=180\n")
+        download = self.sd / "Download"
+        download.mkdir()
+        big = download / "old328.bin"
+        with big.open("wb") as f:
+            f.truncate(11 * 1024 * 1024)
+        self.age_file(big, 120)
+        shot = self.sd / "Pictures" / "Screenshots" / "only.png"
+        shot.parent.mkdir(parents=True)
+        shot.write_bytes(b"s" * 23)
+        self.age_file(shot, 200)
+        bindir, log = self.wrappers("find")
+        script = self.export("script", "oldfile")
+        self.assertIn('\\( \\(', script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        total = 11 * 1024 * 1024 + 23
+        self.assertIn(f"STAT=2|{total}", result.stdout)
+        finds = [l for l in log.read_text().splitlines() if l.startswith("find ")]
+        self.assertEqual(len(finds), 2, finds)  # probe + merged
+        merged = [l for l in finds if str(download) in l]
+        self.assertEqual(len(merged), 1, finds)
+        self.assertIn("-size +10M -mtime +90", merged[0])
+        self.assertIn(str(shot.parent), merged[0])
+        self.assertIn("-mtime +180", merged[0])
+        self.assertIn("-o", merged[0])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
