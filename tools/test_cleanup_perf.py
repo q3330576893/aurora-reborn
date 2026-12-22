@@ -4261,16 +4261,16 @@ class CleanupPerfTest(CleanerSandboxTest):
             'if adgod_fast_n=$(awk -F"$ADGOD_TAB" -v b64="$adgod_tl.b64" ',
             '"$ADGOD_INDEX_FILE" > "$adgod_tl.m"',
             '[ "$adgod_fast_n" -ge 64 ]',
-            ': > "$adgod_tl.st" && : > "$adgod_tl.cnt" && exec 9>> "$adgod_tl.brc"',
+            ': > "$adgod_tl.st" && exec 9>> "$adgod_tl.brc"',
             '{ base64 -d < "$adgod_tl.b64"; printf \'%s\\n\' "$?" >&9; } 2>/dev/null | tr -s \'\\000\' \'\\000\' | xargs -0 -n 256 "$adgod_self" -c',
             'exec 9>&-; adgod_brc=\'\'; IFS= read -r adgod_brc < "$adgod_tl.brc"',
             'adgod_pair_safe \"$adgod_pd\" \"$adgod_po\" && adgod_path_present \"$adgod_pd\"',
             '.work.$$.tl.b64',
             '.work.$$.tl.brc',
             '.work.$$.tl.st',
-            '.work.$$.tl.cnt',
         ):
             self.assertIn(needle, script)
+        self.assertNotIn('.work.$$.tl.cnt', script)
 
         # 300 条 V2 索引：5 条对象缺失，其余 295 条含特殊字符，一次批量解码+校验
         trash = self.sd / ".adgod-trash"
@@ -8565,6 +8565,45 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotEqual(r2.returncode, 0)
         self.assertIn("路径编码失败：扫描未完成", r2.stdout)
         self.assertIn("STAT=0|0", r2.stdout)
+
+    def test_round351_trashlist_fast_path_drops_tl_cnt_and_detects_incomplete_worker(self):
+        # 第 351 轮：回收站列表快路径删除 .tl.cnt 计数文件与 shell 求和；
+        # worker 被截断/未处理时，.tl.st 行数与 fast_n 严格比对失败并回退旧路径。
+        import base64
+        import shlex
+        import shutil
+        script = self.export("trashlist")
+        self.assertNotIn(".tl.cnt", script)
+        self.assertNotIn("adgod_fast_sum", script)
+        self.assertIn(': > "$adgod_tl.st" && exec 9>> "$adgod_tl.brc"', script)
+        self.assertIn('adgod "$adgod_tl.st" "$adgod_tl.d" 2>/dev/null', script)
+        self.assertIn('if(bad||ns!=nrec||na!=nrec) exit 1;', script)
+        expected = self._trash_list_fixture(70)
+        bindir, log = self.wrappers("xargs")
+        real = shutil.which("xargs")
+        wrapper = bindir / "xargs"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'xargs %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \" $* \" in *\" -c \"*) exit 0;; esac\n"
+            f"exec {shlex.quote(real)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        items = [l for l in r.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in items]
+        self.assertEqual(decoded, expected)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+        calls = log.read_text().splitlines()
+        self.assertTrue(any("-c" in l for l in calls), calls)
+        # 正常路径（worker 完整处理）同样输出全量且无 .tl.cnt 残留。
+        log.write_text("")
+        r2 = self.run_script(script)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        items2 = [l for l in r2.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(items2), 70, r2.stdout[-300:])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
 if __name__ == "__main__":

@@ -11358,3 +11358,27 @@
 ### 后续
 
 - 第 351 轮候选：主题 A —— `trashlist` 快路径继续压缩；或 `corpse` 报告/勾选优化；或 `storage` 余下临时文件评估；或轮换主题 B/D/F/G。
+
+## 第 351 轮（2026-12-20）— 主题 A：trashlist 快路径去掉 .tl.cnt 计数文件与 shell 求和
+
+### 调研
+
+- `trashListScript` 的 >=64 条快路径让 worker 每批把 `$#` 写入 `.tl.cnt`，随后 shell 逐行累加并与 `fast_n*2` 比对；worker 已逐条写 `.tl.st` 状态，且紧随其后的过滤 awk 对 `.tl.st` 行数与 `fast_n` 做严格比对（`ns!=nrec||na!=nrec` 则 exit 1 回退），xargs/worker 退出码也由管道 `|| adgod_fast_ok=0` 捕获。
+- `.tl.cnt` 因此是每批一次额外文件写入 + 启动建文件 + shell 读取求和循环 + 清理名单一项；删除后仍能检测 worker 被截断/少处理（状态行数不足触发回退）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashListWorkerSh()` 去掉 `$adgod_cf` 参数与 `printf '%s\n' "$#" >> cnt`；签名改为 `adgod_st=$1; adgod_dl=$2; shift 2;`。
+  - `trashListScript()` 快速路径去掉 `: > "$adgod_tl.cnt"`、xargs worker 末尾 `.cnt` 参数、`adgod_fast_sum` 求和循环；`cleanupWorkFn(list)` 清理名单移除 `.work.$$.tl.cnt`。
+- `tools/test_cleanup_perf.py`：更新 round245 静态断言（无 `.tl.cnt`，初始化只建 `.tl.st`）；新增 `test_round351_trashlist_fast_path_drops_tl_cnt_and_detects_incomplete_worker`：静态无 `.tl.cnt`/`adgod_fast_sum`；假 xargs 对 `-c` worker 直接返回 0 不吃输入，验证 `.tl.st` 行数比对失败后回退旧路径仍完整输出 70 条；正常路径同样 70 条且无 `.work.*` 残留。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 249、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 352 轮候选：主题 A —— `corpse` 报告/勾选优化；或 `trashlist` 慢速回退/格式 awk 继续压缩；或 `storage` 余下临时文件评估；或轮换主题 B/D/F/G。
