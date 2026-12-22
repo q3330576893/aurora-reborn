@@ -11526,3 +11526,29 @@
 ### 后续
 
 - 第 358 轮候选：主题 A —— `dupscan` 大小流/中转评估；或 `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批处理临时文件评估；或轮换主题 B/D/F/G。
+
+## 第 358 轮（2026-12-20）— 主题 A：dupscan 候选分组不再另写整份 $T/cand
+
+### 调研
+
+- `dupCandidateGroupSh` 的 awk 在写 4 个哈希分片 `cand.0..3` 的同时，还把每条重复候选打印到 stdout 重定向为完整副本 `$T/cand`；随后仅用于 `hashShards` 判空（`[ ! -s "$T/cand" ]`）和旧调试，没有任何后续读取。候选量大时等于把全部重复路径多写一份磁盘文件。
+- 第 331 轮已改为按非空分片启动 worker；空候选时 4 个 `cand.0..3` 已由 awk 预创建，直接检查四分片全空即可保留原空候选分支语义。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `dupCandidateAwk()` 删除 `print;`，只写 `cand.(cn%4)` 分片。
+  - `dupCandidateGroupSh()` 去掉 `> "$T/cand"` 重定向。
+  - `hashShards()` 空候选判断改为四分片均 `! -s` 时直接生成空 `hashed.0..3`。
+- `tools/test_core_logic.py`：同步 round295/round320 断言（去掉 `print;`、改为四分片判空、`"$T/sized" || ...`）。
+- `tools/test_cleanup_perf.py`：新增 `test_round358_dupscan_groups_candidates_into_shards_without_cand_copy`：两入口均无 `print; cn++`/`> "$T/cand"`，含四分片判空；动态测试 2 个同内容+1 个同大小异内容 1.2MB 文件，勾选输出 1 项且正确。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 256、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 359 轮候选：主题 A —— `dupscan` 大小流/暂存评估；或 `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批处理临时文件评估；或轮换主题 B/D/F/G。

@@ -8823,6 +8823,26 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=0|0", r2.stdout)
         self.assertNotIn(" MB ", r2.stdout)
 
+    def test_round358_dupscan_groups_candidates_into_shards_without_cand_copy(self):
+        # 第 358 轮：候选分组 awk 不再另写整份 $T/cand，只写 4 个 cand.0..3 分片；
+        # 空候选判断改查四分片全空，诊断/勾选结果保持一致。
+        report = self.export("script", "dupscan")
+        scan = self.export("scanlist", "dupscan")
+        for script in (report, scan):
+            self.assertNotIn('print; cn++;', script)
+            self.assertIn('{ if(cnt[$1] > 1){ cn++; print > (d "/cand." (cn%4)) } }', script)
+            self.assertIn('if [ ! -s "$T/cand.0" ] && [ ! -s "$T/cand.1" ] && [ ! -s "$T/cand.2" ] && [ ! -s "$T/cand.3" ]; then for k in 0 1 2 3; do : > "$T/hashed.$k"', script)
+            self.assertNotIn('> "$T/cand"', script)
+        (self.sd / "dup1.bin").write_bytes(b"Z" * 1200000)
+        (self.sd / "dup2.bin").write_bytes(b"Z" * 1200000)
+        (self.sd / "uniq.bin").write_bytes(b"U" * 1200000)
+        r = self.run_script(scan)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", r.stdout)
+        items = self.parse_scan_items(r.stdout)
+        self.assertEqual(len(items), 1, items)
+        self.assertIn("dup1.bin", items.pop())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

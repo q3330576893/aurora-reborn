@@ -3088,14 +3088,14 @@ class CoreLogicTest(unittest.TestCase):
         for script in (report, scan):
             self.assertIn(group, script)
             self.assertEqual(script.count(group), 1, script)
-            self.assertIn('{ if(cnt[$1] > 1){ print; cn++; print > (d "/cand." (cn%4)) } }', script)
+            self.assertIn('{ if(cnt[$1] > 1){ cn++; print > (d "/cand." (cn%4)) } }', script)
             self.assertIn("done < \"$T/cand.$k\"; exec 6>&-; exit 0 )", script)
             self.assertIn('exec 6>> "$T/hashed.$k" || exit 1;', script)
             self.assertNotIn('i=$((i+1)); [ $((i%4)) -eq "$k" ] || continue;', script)
             self.assertNotIn('done < "$T/cand";', script)
             self.assertNotIn('{print > (d "/cand." (NR%4))}', script)
         # 空候选时不启动 4 个 hash worker，直接建好 4 个空 hashed 分片。
-        self.assertIn('if [ ! -s "$T/cand" ]; then for k in 0 1 2 3; do : > "$T/hashed.$k"', report)
+        self.assertIn('if [ ! -s "$T/cand.0" ] && [ ! -s "$T/cand.1" ] && [ ! -s "$T/cand.2" ] && [ ! -s "$T/cand.3" ]; then for k in 0 1 2 3; do : > "$T/hashed.$k"', report)
 
     def test_round296_hash_shards_sort_four_shards_directly_without_hashed_concat(self):
         # 第 296 轮去 cat 中转；第 334 轮进一步去掉外部 sort 与 hsorted，4 份 hashed 分片直读。
@@ -3175,8 +3175,8 @@ class CoreLogicTest(unittest.TestCase):
             self.assertIn("h=${h%% *}; [ \"${#h}\" -eq 64 ] || continue; ", script)
             self.assertIn("printf \"%s\\t%s\\t%s\\n\" \"$h\" \"$sz\" \"" + third + "\" >&6 || exit 1; ", script)
         # 第 320 轮：候选分组 awk 两遍读文件自行统计同大小，上游 sort -n 与 $T/sized.n 已删除。
-        self.assertIn('"$T/sized" > "$T/cand" || { rm -rf "$T"; exit 1; }; ', report)
-        self.assertIn('"$T/sized" > "$T/cand" || exit 1; ', scan)
+        self.assertIn('"$T/sized" || { rm -rf "$T"; exit 1; }; ', report)
+        self.assertIn('"$T/sized" || exit 1; ', scan)
         self.assertNotIn("sort -n \"$T/sized\"", report)
         self.assertNotIn("sort -n \"$T/sized.raw\"", scan)
         self.assertIn("while((getline line < f) > 0)", report)

@@ -495,9 +495,10 @@ public final class Cleaner {
      * 输出顺序虽改为原输入顺序，但最终报告/勾选由第 334 轮的 awk 直读 4 个 hashed 分片分组。
      */
     private static String dupCandidateAwk() {
+        // 第 358 轮：不再把全部候选另写一份 $T/cand，只写 4 个分片；空候选由四分片全空判断。
         return "BEGIN{for(k=0;k<4;k++) printf \"\" > (d \"/cand.\" k); f=ARGV[1]; "
             + "while((getline line < f) > 0){ split(line, a, \"\\t\"); cnt[a[1]]++ } close(f)} "
-            + "{ if(cnt[$1] > 1){ print; cn++; print > (d \"/cand.\" (cn%4)) } }";
+            + "{ if(cnt[$1] > 1){ cn++; print > (d \"/cand.\" (cn%4)) } }";
     }
 
     /**
@@ -566,7 +567,7 @@ public final class Cleaner {
      * failClause 为失败分支（报告版整段失败清理，勾选版直接 exit 1）。
      */
     private static String dupCandidateGroupSh(String sizedFile, String failClause) {
-        return "awk -v d=\"$T\" -F'\\t' '" + dupCandidateAwk() + "' \"" + sizedFile + "\" > \"$T/cand\" || " + failClause + "; ";
+        return "awk -v d=\"$T\" -F'\\t' '" + dupCandidateAwk() + "' \"" + sizedFile + "\" || " + failClause + "; ";
     }
 
     /**
@@ -578,7 +579,7 @@ public final class Cleaner {
      */
     private static String hashShards(String candFile, boolean encoded, String onFail) {
         return tabVar()
-            + "if [ ! -s \"" + candFile + "\" ]; then for k in 0 1 2 3; do : > \"$T/hashed.$k\" || { " + onFail + "; }; done; "
+            + "if [ ! -s \"" + candFile + ".0\" ] && [ ! -s \"" + candFile + ".1\" ] && [ ! -s \"" + candFile + ".2\" ] && [ ! -s \"" + candFile + ".3\" ]; then for k in 0 1 2 3; do : > \"$T/hashed.$k\" || { " + onFail + "; }; done; "
             + "else for k in 0 1 2 3; do : > \"$T/hashed.$k\" || { " + onFail + "; }; done; "
             + "adgod_pids=''; "
             + "trap 'kill $adgod_pids 2>/dev/null; wait; " + onFail + ";' HUP INT TERM; "
