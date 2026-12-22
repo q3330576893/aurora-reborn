@@ -8680,6 +8680,48 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("共 3 个失效链接", r2.stdout)
         self.assertIn("STAT=3|0", r2.stdout)
 
+    def test_round354_corpse_streams_package_list_without_packages_temp(self):
+        # 第 354 轮：corpse 报告/勾选扫描把 pm list packages 输出用命令替换接管，
+        # 管道喂给只读 stdin 的 adgod_pkg_index 并回填变量，不再写 $T/packages 临时文件。
+        import shlex
+        os_dir = self.sd / "Android" / "data"
+        (os_dir / "com.keep.app").mkdir(parents=True)
+        stale = os_dir / "com.stale.354"
+        stale.mkdir()
+        (self.sd / "Android" / "obb").mkdir(parents=True)
+        (self.data / "data").mkdir(parents=True)
+        report = self.export("script", "corpse")
+        scan = self.export("scanlist", "corpse")
+        for script in (report, scan):
+            self.assertNotIn("$T/packages", script)
+            self.assertNotIn('pm list packages --user 0 >', script)
+            self.assertIn("adgod_pkg_out=$(printf '%s\\n' \"$adgod_praw\" | adgod_pkg_index)", script)
+            self.assertIn("adgod_pkg_set() { case \"$adgod_pkg_out\" in", script)
+            self.assertIn('printf \'%s\\n%s\\n\' "$adgod_pgn" "$adgod_pi"', script)
+        bindir = self.root / "bin354"
+        bindir.mkdir()
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'WARN noise\\r\\npackage:com.keep.app\\r\\npackage:com.other\\r\\n'\n")
+        pm.chmod(0o755)
+        r = self.run_script(report, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("疑似残留 1 处", r.stdout)
+        self.assertIn("com.stale.354", r.stdout)
+        s = self.run_script(scan, bindir)
+        self.assertEqual(s.returncode, 0, s.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", s.stdout)
+        self.assertEqual(self.parse_scan_items(s.stdout), {str(stale)})
+        # pm 退出非 0（即使输出了 package 行）仍按旧口径判为查询失败。
+        pm.write_text("#!/bin/sh\nprintf 'package:com.keep.app\\n'\nexit 1\n")
+        pm.chmod(0o755)
+        r2 = self.run_script(report, bindir)
+        self.assertNotEqual(r2.returncode, 0)
+        self.assertIn("包名查询失败或结果为空", r2.stdout)
+        self.assertIn("STAT=0|0", r2.stdout)
+        s2 = self.run_script(scan, bindir)
+        self.assertNotEqual(s2.returncode, 0)
+        self.assertNotIn("ADGOD_SCAN_DONE", s2.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

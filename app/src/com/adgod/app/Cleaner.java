@@ -428,10 +428,15 @@ public final class Cleaner {
 
     private static String packageIndexSh() {
         // 第 324 轮：索引解析顺带统计以 package: 开头的有效行数，替代外部 grep -q '^package:' 守卫。
-        return "adgod_pcr=$(printf '\\r'); "
+        // 第 354 轮：解析器改为读 stdin 并输出 "count\n|pkg|..."，由 adgod_pkg_set 回填变量；
+        // pm 输出用命令替换接管，不再先写 $T/packages 临时文件再读回。
+        return "adgod_pcr=$(printf '\\r'); adgod_pkgnl=$(printf '\\nx'); adgod_pkgnl=${adgod_pkgnl%x}; "
             + "adgod_pkg_index() { adgod_pi='|'; adgod_pgn=0; while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do "
             + "case \"$adgod_pl\" in package:*) adgod_pgn=$((adgod_pgn+1));; esac; "
-            + "adgod_pl=${adgod_pl#package:}; adgod_pl=${adgod_pl%\"$adgod_pcr\"}; adgod_pi=\"$adgod_pi$adgod_pl|\"; done < \"$1\"; ADGOD_PKGS=$adgod_pi; ADGOD_PKG_COUNT=$adgod_pgn; }; ";
+            + "adgod_pl=${adgod_pl#package:}; adgod_pl=${adgod_pl%\"$adgod_pcr\"}; adgod_pi=\"$adgod_pi$adgod_pl|\"; done; "
+            + "printf '%s\\n%s\\n' \"$adgod_pgn\" \"$adgod_pi\"; }; "
+            + "adgod_pkg_set() { case \"$adgod_pkg_out\" in *\"$adgod_pkgnl\"*) adgod_pgn=${adgod_pkg_out%%\"$adgod_pkgnl\"*}; adgod_pi=${adgod_pkg_out#*\"$adgod_pkgnl\"}; ;; *) adgod_pgn=0; adgod_pi='|';; esac; "
+            + "case \"$adgod_pgn\" in ''|*[!0-9]*) adgod_pgn=0;; esac; ADGOD_PKG_COUNT=$adgod_pgn; ADGOD_PKGS=$adgod_pi; }; ";
     }
 
     /**
@@ -2575,7 +2580,8 @@ public final class Cleaner {
             + lineCountSh()
             + "T=$(mktemp -d /data/local/tmp/.adgod-corpse.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-corpse.XXXXXX) || exit 1; "
             + "trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; "
-            + "if pm list packages --user 0 > \"$T/packages\" 2>/dev/null; then adgod_pkg_index \"$T/packages\"; else ADGOD_PKG_COUNT=0; fi; "
+            + "adgod_praw=$(pm list packages --user 0 2>/dev/null); adgod_pmrc=$?; "
+            + "if [ \"$adgod_pmrc\" = 0 ]; then adgod_pkg_out=$(printf '%s\\n' \"$adgod_praw\" | adgod_pkg_index); adgod_pkg_set; else ADGOD_PKG_COUNT=0; ADGOD_PKGS=''; fi; "
             + "if [ \"${ADGOD_PKG_COUNT:-0}\" -lt 1 ]; then "
             + "echo '包名查询失败或结果为空，无法判断归属；未生成残留结论，未删除文件。'; echo 'STAT=0|0'; exit 1; fi; "
             + "installed=$ADGOD_PKGS; "
@@ -3403,8 +3409,8 @@ public final class Cleaner {
                     + selectionWorker(regular);
         } else if ("corpse".equals(id)) {
             body = packageIndexSh()
-                    + "pm list packages --user 0 > \"$T/packages\" 2>/dev/null || exit 1; "
-                    + "adgod_pkg_index \"$T/packages\"; [ \"${ADGOD_PKG_COUNT:-0}\" -ge 1 ] || exit 1; installed=$ADGOD_PKGS; "
+                    + "adgod_praw=$(pm list packages --user 0 2>/dev/null); adgod_pmrc=$?; [ \"$adgod_pmrc\" = 0 ] || exit 1; "
+                    + "adgod_pkg_out=$(printf '%s\\n' \"$adgod_praw\" | adgod_pkg_index); adgod_pkg_set; [ \"${ADGOD_PKG_COUNT:-0}\" -ge 1 ] || exit 1; installed=$ADGOD_PKGS; "
                     + ": > \"$T/dirs\" || exit 1; exec 6>> \"$T/dirs\"; "
                     + "for base in '" + SD + "/Android/data' '" + SD + "/Android/obb' /data/data; do "
                     + "[ -d \"$base\" ] || continue; for f in \"$base\"/*; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "

@@ -11428,3 +11428,27 @@
 ### 后续
 
 - 第 354 轮候选：主题 A —— `corpse` 报告/勾选优化；或 `trashlist` 慢速回退/格式 awk 继续压缩；或 `storage` 余下临时文件评估；或轮换主题 B/D/F/G。
+
+## 第 354 轮（2026-12-20）— 主题 A：corpse 包列表命令替换直读解析，去掉 packages 临时文件
+
+### 调研
+
+- `corpseScan` 报告与 `scanListScript("corpse")` 都先 `pm list packages --user 0 > "$T/packages"` 落盘完整包列表，再由 `adgod_pkg_index "$T/packages"` 重新读取解析；每次多一份列表文件写+读。
+- 改为 `adgod_praw=$(pm list packages --user 0 2>/dev/null); adgod_pmrc=$?;` 保存 pm 输出与原退出码，管道 `printf '%s\n' "$adgod_praw" | adgod_pkg_index` 让只读 stdin 的解析器输出 `count\n|pkg|...|`，再由 `adgod_pkg_set` 用 shell 参数展开回填 `ADGOD_PKG_COUNT`/`ADGOD_PKGS`；pm 非 0 即使有 package 行也按失败处理，口径不变。换行变量用 `adgod_pkgnl=$(printf '\nx'); adgod_pkgnl=${adgod_pkgnl%x}` 避免命令替换吞掉换行。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `packageIndexSh()`：`adgod_pkg_index()` 改读 stdin 并 `printf` 计数+索引；新增 `adgod_pkg_set()` 解析该输出并设置全局变量；保留 `adgod_pgn=0` 与 `package:*` 统计。
+  - `corpseScan()` 与 `scanListScript("corpse")` 改为命令替换保存 pm 输出 + 管道解析 + `adgod_pkg_set`，删除 `$T/packages` 重定向与文件参数；pm 失败/空结果分支保持原提示与退出码。
+- `tools/test_cleanup_perf.py`：新增 `test_round354_corpse_streams_package_list_without_packages_temp`（静态无 `$T/packages`、断言命令替换/解析回填；动态含噪声行仍正确匹配并输出残留/候选；`pm` 退出 1 即使输出 package 行仍按失败处理）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 252、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 355 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `storage` 余下临时文件评估；或 `emptyDir` 批处理临时文件评估；或轮换主题 B/D/F/G。
