@@ -1378,6 +1378,23 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("Fail\\nName\\tX", result.stdout)
         self.assertIn("不可读或测量失败（du退出码 1）", result.stdout)
 
+    def test_round498_storage_du_output_captured_without_temp_file(self):
+        # 第 498 轮：storageScan 单项 du 输出直接命令替换取值，stderr 丢弃，
+        # 不再写/读 $T/du / $T/duerr 临时文件；失败仍按 du 退出码报告。
+        script = self.export("script", "storage")
+        self.assertIn('adgod_du_out=$(timeout "$adgod_limit" du -sb "$d" 2>/dev/null)', script)
+        self.assertIn("sz=''; [ -n \"$adgod_du_out\" ] && sz=${adgod_du_out%%[!0-9]*}", script)
+        self.assertNotIn('"$T/du"', script)
+        self.assertNotIn('"$T/duerr"', script)
+        d = self.sd / "DuTemp"
+        d.mkdir()
+        (d / "f.bin").write_bytes(b"x" * 12)
+        bindir, log = self.wrappers("du")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ranked = [l for l in result.stdout.splitlines() if " MB " in l]
+        self.assertTrue(any(str(d) in l for l in ranked), ranked)
+
     def test_storage_scan_encodes_paths_from_file_without_subshell(self):
         first = self.sd / "One"
         first.mkdir()
