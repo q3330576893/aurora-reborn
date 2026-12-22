@@ -7717,7 +7717,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         (self.sd / "One").mkdir()
         (self.sd / "One" / "f.bin").write_bytes(b"x" * 10)
         script = self.export("script", "storage")
-        self.assertIn('timeout 5 df -h "$adgod_storage_root" /data', script)
+        self.assertIn('adgod_storage_df() { adgod_df_out=$(timeout 5 df -h "$@" 2>/dev/null); adgod_rc=$?;', script)
+        self.assertIn('if adgod_storage_df "$adgod_storage_root" /data; then :; else', script)
         self.assertIn('for adgod_partition in "$adgod_storage_root" /data; do', script)
         bindir, log = self.wrappers("df")
         wrapper = bindir / "df"
@@ -8456,6 +8457,50 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(r2.returncode, 0, r2.stderr)
         dates2 = [l for l in log.read_text().splitlines() if l.startswith("date +%s")]
         self.assertEqual(len(dates2), 2, dates2)
+
+    def test_round348_storage_df_streams_via_command_substitution_without_temp_or_cat(self):
+        # 第 348 轮：storageScan 的 df 输出经函数命令替换直接 shell printf，
+        # 去掉 $T/df、$T/dferr 临时文件与 cat 外进程；合并/回退/失败口径不变。
+        import shlex
+        (self.sd / "One").mkdir()
+        (self.sd / "One" / "f.bin").write_bytes(b"x" * 10)
+        script = self.export("script", "storage")
+        self.assertNotIn("$T/df", script)
+        self.assertNotIn("$T/dferr", script)
+        self.assertNotIn('cat "$T/df"', script)
+        self.assertIn('adgod_storage_df() { adgod_df_out=$(timeout 5 df -h "$@" 2>/dev/null); adgod_rc=$?;', script)
+        self.assertIn('if adgod_storage_df "$adgod_storage_root" /data; then :; else', script)
+        bindir, log = self.wrappers("df", "cat")
+        wrapper = bindir / "df"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'df %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "printf 'Filesystem Size Used Avail Use%% Mounted on\\n'\n"
+            "printf 'fake %s\\n' \"$2\"\n"
+            "printf 'fake %s\\n' \"$3\"\n")
+        wrapper.chmod(0o755)
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"fake {self.sd}", r.stdout)
+        self.assertIn("fake /data", r.stdout)
+        calls = log.read_text().splitlines()
+        self.assertEqual(len([l for l in calls if l.startswith("df ")]), 1, calls)
+        self.assertEqual([l for l in calls if l.startswith("cat ")], [], calls)
+        # 合并调用失败回退逐分区：成功项仍直接输出，cat 调用仍为 0。
+        log.write_text("")
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'df %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "if [ \"$#\" -ge 3 ]; then exit 1; fi\n"
+            "printf 'Filesystem Size Used Avail Use%% Mounted on\\n'\n"
+            "printf 'fake %s\\n' \"$2\"\n")
+        wrapper.chmod(0o755)
+        r2 = self.run_script(script, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertNotIn("分区容量读取失败", r2.stdout)
+        calls2 = log.read_text().splitlines()
+        self.assertEqual(len([l for l in calls2 if l.startswith("df ")]), 3, calls2)
+        self.assertEqual([l for l in calls2 if l.startswith("cat ")], [], calls2)
 
 
 if __name__ == "__main__":

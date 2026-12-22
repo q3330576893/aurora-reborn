@@ -2681,15 +2681,14 @@ public final class Cleaner {
             + "adgod_deadline=$((ADGOD_STORAGE_NOW+210))\n"
             // 第 326 轮：正常路径把两个分区合并为一次 df 外进程（输出一次表头两行）；
             // 任一参数失败时丢弃合并输出并回退逐分区重跑，保留逐分区失败计数与原提示。
+            // 第 348 轮：df 输出经命令替换保存，成功直接 shell printf，去掉 $T/df/$T/dferr 中转与 cat 外进程。
             + "echo '== 分区容量（df，可能与目录逻辑大小不同）=='\n"
             + "adgod_df_failed=0\n"
-            + "timeout 5 df -h \"$adgod_storage_root\" /data > \"$T/df\" 2> \"$T/dferr\"\n"
-            + "adgod_rc=$?\n"
-            + "if [ \"$adgod_rc\" = 0 ]; then cat \"$T/df\"; else\n"
+            + "adgod_storage_df() { adgod_df_out=$(timeout 5 df -h \"$@\" 2>/dev/null); adgod_rc=$?; "
+            + "[ \"$adgod_rc\" = 0 ] || return \"$adgod_rc\"; [ -z \"$adgod_df_out\" ] || printf '%s\\n' \"$adgod_df_out\"; return 0; }\n"
+            + "if adgod_storage_df \"$adgod_storage_root\" /data; then :; else\n"
             + "    for adgod_partition in \"$adgod_storage_root\" /data; do\n"
-            + "        timeout 5 df -h \"$adgod_partition\" > \"$T/df\" 2> \"$T/dferr\"\n"
-            + "        adgod_rc=$?\n"
-            + "        if [ \"$adgod_rc\" = 0 ]; then cat \"$T/df\"; else\n"
+            + "        if adgod_storage_df \"$adgod_partition\"; then :; else\n"
             + "            adgod_df_failed=$((adgod_df_failed+1))\n"
             + "            printf '分区容量读取失败（退出码 %s）：%s\\n' \"$adgod_rc\" \"$adgod_partition\"\n"
             + "        fi\n"

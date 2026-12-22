@@ -11287,3 +11287,26 @@
 ### 后续
 
 - 第 348 轮候选：主题 A —— `corpse` 批处理/报告优化；或 `storage` 整批编码/中转文件评估；或 `trashlist` 快路径继续压缩；或轮换主题 B/D/F/G。
+
+## 第 348 轮（2026-12-20）— 主题 A：storage df 输出经命令替换直接 printf，去掉临时文件与 cat
+
+### 调研
+
+- `storageScan` 的 df 阶段把每次 `timeout 5 df -h ...` 输出与未使用的 stderr 落盘到 `$T/df`、`$T/dferr`，成功后再 `cat "$T/df"` 输出；合并成功路径与回退路径每段都多一个临时文件写+读和 1 个 cat 外进程（回退成功两项时 cat 2 次）。
+- df 输出可直接用命令替换保存在变量中：成功且非空时用 shell 内建 `printf '%s\n'` 输出，失败返回原退出码供回退计数；stderr 原文件从未被读取，改为 `2>/dev/null`，空输出保持“成功但无输出”。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `storageScan` 新增 `adgod_storage_df()` 封装 `adgod_df_out=$(timeout 5 df -h "$@" 2>/dev/null); adgod_rc=$?`，失败 `return $adgod_rc`，成功直接 `printf '%s\n'`（空则只 return 0）；合并 df 与回退循环改调用该函数；删除 `$T/df`、`$T/dferr` 与全部 `cat "$T/df"`。
+- `tools/test_cleanup_perf.py`：新增 `test_round348_storage_df_streams_via_command_substitution_without_temp_or_cat`（静态无 `$T/df`/`$T/dferr`/cat，函数与调用断言；动态合并成功与回退各跑，df 1/3 次、cat 0 次、输出与失败提示不变）；更新 round326 静态断言为新函数调用结构。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 246、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 349 轮候选：主题 A —— `empty` 首轮预算检查复用起始时钟（文件阶段）；或 `storage` 整批编码/中转文件评估；或 `trashlist` 快路径继续压缩；或轮换主题 B/D/F/G。
