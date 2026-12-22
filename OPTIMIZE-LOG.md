@@ -10964,3 +10964,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 235（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致（scan find 2→1）；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 489 轮（2026-12-22）— 主题 A：存储分析 df 直写 stdout、去掉临时文件与 cat
+
+### 调研
+
+- `storageScan` 分区容量阶段把每次 `timeout 5 df -h` 写到 `$T/df` 与 `$T/dferr`，成功后再 `cat "$T/df"` 输出；每次调用多一个临时文件、一次 cat 子进程，另有一个无用的 stderr 临时文件。
+- `df` 输出直接写当前 stdout 即可保持顺序一致；stderr 直接丢弃到 `/dev/null`；失败时按退出码统计并打印原失败提示，输出口径不变。
+
+### 改动
+
+- `Cleaner.java` `storageScan`：df 行改为 `timeout 5 df -h "$adgod_partition" 2>/dev/null`，删除 `$T/df`、`$T/dferr` 与 `cat`，改为 `[ "$adgod_rc" != 0 ]` 分支统计失败。
+- `tools/test_cleanup_perf.py`：新增 round489 回归（静态检查无 `$T/df`/`$T/dferr`/`cat "$T/df"`；运行时 df 原样输出、无 cat 调用、失败路径仍统计并输出提示）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 236（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出与工具计数一致；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

@@ -2663,9 +2663,11 @@ public final class Cleaner {
             + "echo '== 分区容量（df，可能与目录逻辑大小不同）=='\n"
             + "adgod_df_failed=0\n"
             + "for adgod_partition in \"$adgod_storage_root\" /data; do\n"
-            + "    timeout 5 df -h \"$adgod_partition\" > \"$T/df\" 2> \"$T/dferr\"\n"
+            // 第 489 轮：df 直接输出到当前 stdout，去掉临时文件 $T/df / $T/dferr 与 cat 子进程；
+            // 失败时 stdout 无输出（stderr 丢弃），仍按退出码统计并打印同口径失败提示。
+            + "    timeout 5 df -h \"$adgod_partition\" 2>/dev/null\n"
             + "    adgod_rc=$?\n"
-            + "    if [ \"$adgod_rc\" = 0 ]; then cat \"$T/df\"; else\n"
+            + "    if [ \"$adgod_rc\" != 0 ]; then\n"
             + "        adgod_df_failed=$((adgod_df_failed+1))\n"
             + "        printf '分区容量读取失败（退出码 %s）：%s\\n' \"$adgod_rc\" \"$adgod_partition\"\n"
             + "    fi\n"

@@ -7853,6 +7853,37 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=0|0", result.stdout)
         self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
 
+    def test_round489_storage_df_writes_directly_without_temp_or_cat(self):
+        # 第 489 轮：storage 的 df 直接写 stdout，不再落 $T/df / $T/dferr 或调用 cat；
+        # 正常路径输出 df 表头，失败路径仍按退出码统计并打印失败提示。
+        (self.sd / "Dir").mkdir()
+        (self.sd / "Dir" / "f.bin").write_bytes(b"x" * 10)
+        script = self.export("script", "storage")
+        self.assertNotIn('> "$T/df"', script)
+        self.assertNotIn('$T/dferr', script)
+        self.assertNotIn('cat "$T/df"', script)
+        self.assertIn('timeout 5 df -h "$adgod_partition" 2>/dev/null', script)
+        bindir, log = self.wrappers("df", "cat")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("分区容量", result.stdout)
+        self.assertIn("Filesystem", result.stdout)
+        self.assertIn("部分结果：一级项目 1/1", result.stdout)
+        self.assertIn("分区容量读取失败", result.stdout)
+        self.assertIn("分区容量失败 1 处", result.stdout)
+        calls = log.read_text().splitlines()
+        self.assertEqual(len([c for c in calls if c.startswith("df ")]), 2, calls)
+        self.assertFalse([c for c in calls if c.startswith("cat ")], calls)
+        # 失败路径：df 非零不输出半截表，统计失败并继续剩余项目。
+        df_wrapper = bindir / "df"
+        df_wrapper.write_text("#!/bin/sh\nexit 1\n")
+        df_wrapper.chmod(0o755)
+        failed = self.run_script(script, bindir)
+        self.assertEqual(failed.returncode, 0, failed.stderr)
+        self.assertIn("分区容量读取失败（退出码 1）", failed.stdout)
+        self.assertNotIn("Filesystem", failed.stdout)
+        self.assertIn("分区容量失败 2 处", failed.stdout)
+
     def test_round298_corpse_report_throttles_deadline_checks(self):
         # 第 298 轮：批量 stat/du 可用时报告循环每 32 条才取一次时间，不再每条 date 外进程。
         data = self.sd / "Android" / "data"
