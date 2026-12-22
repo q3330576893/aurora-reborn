@@ -3160,6 +3160,20 @@ public final class Cleaner {
     }
 
     /**
+     * 第 480 轮：多个根的勾选候选合并为一次 find（只把存在的根传给 find，缺根静默跳过，
+     * 与逐根 selectionFind 的 [ -d ] 守卫口径一致）；回收站 prune 与 -printf/裸路径回退不变。
+     */
+    private static String selectionFindMerged(java.util.List<String> roots, String predicate) {
+        StringBuilder setup = new StringBuilder("set --; for adgod_r in");
+        for (String root : roots) setup.append(" ").append(q(root));
+        setup.append("; do [ -d \"$adgod_r\" ] && set -- \"$@\" \"$adgod_r\"; done; ");
+        String findHead = "find \"$@\" \\( -path '*/.adgod-trash' -prune \\) -o " + predicate + " ";
+        return setup + "if [ \"$#\" -gt 0 ]; then if adgod_pf; then " + findHead
+                + "-printf 'S%s\\t%p\\0' 2>/dev/null > \"$L\" || exit 1; "
+                + "else " + findHead + "-print0 2>/dev/null > \"$L\" || exit 1; fi; fi; ";
+    }
+
+    /**
      * 勾选扫描版 Android/data 缓存子树：只枚举一级应用目录下的 cache/code_cache/files/cache，
      * 每 16 根一批带超时 find，输出格式与 selectionFind 一致（支持 -printf 时自带大小）。
      * 避免整棵 Android/data 的 -path 全树遍历在大存储/FUSE 上卡死。
@@ -3307,9 +3321,11 @@ public final class Cleaner {
         } else if ("oldfile".equals(id)) {
             String config = cfg(c, "scan.md", cfgCache);
             int dlDays = valInt(config, "旧文件天数", 90), shotDays = valInt(config, "截图天数", 180);
-            body = selectionFind(SD + "/Download", "-type f -size +10M -mtime +" + dlDays, false)
-                    + selectionFind(SD + "/DCIM/Screenshots", "-type f -mtime +" + shotDays, true)
-                    + selectionFind(SD + "/Pictures/Screenshots", "-type f -mtime +" + shotDays, true)
+            // 第 480 轮：三个根合并为一次 find，路径谓词保留 Download 与截图各自条件。
+            String pred = "-type f \\( \\( -path '" + SD + "/Download/*' -size +10M -mtime +" + dlDays + " \\) -o "
+                    + "\\( ! -path '" + SD + "/Download/*' -mtime +" + shotDays + " \\) \\)";
+            body = selectionFindMerged(java.util.Arrays.asList(
+                    SD + "/Download", SD + "/DCIM/Screenshots", SD + "/Pictures/Screenshots"), pred)
                     + selectionWorker(regular);
         } else if ("corpse".equals(id)) {
             body = packageIndexSh()

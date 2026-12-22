@@ -328,7 +328,40 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(any(l.startswith("stat ") for l in lines), lines)
         finds = [l for l in lines if l.startswith("find ")]
         self.assertEqual(sum(1 for l in finds if l.startswith("find / -maxdepth 0 -printf ")), 1, finds)
-        self.assertEqual(len(finds), 4, finds)  # one cached probe + three roots
+        self.assertEqual(len(finds), 2, finds)  # 第 480 轮：one cached probe + one merged roots find
+
+    def test_round480_oldfile_selection_merges_three_roots_find(self):
+        # 第 480 轮：旧文件勾选扫描的三个根合并为一次 find，路径谓词保留各自条件，
+        # 缺根静默跳过，-printf 元数据与候选输出不变。
+        self.write_cfg("scan.md", "旧文件天数=90\n截图天数=180\n")
+        script = self.export("scanlist", "oldfile")
+        self.assertEqual(script.count("-printf 'S%s\\t%p\\0'"), 1, script)  # one merged find fast branch
+        self.assertIn("-path '/storage/emulated/0/Download/*' -size +10M -mtime +90", script)
+        download = self.sd / "Download"
+        download.mkdir()
+        big = download / "old480.bin"
+        with big.open("wb") as f:
+            f.truncate(11 * 1024 * 1024)
+        self.age_file(big, 120)
+        small = download / "small480.bin"
+        small.write_bytes(b"x" * 16)
+        self.age_file(small, 120)
+        shot = self.sd / "Pictures" / "Screenshots" / "old480.png"
+        shot.parent.mkdir(parents=True)
+        shot.write_bytes(b"p" * 21)
+        self.age_file(shot, 200)
+        recent = self.sd / "DCIM" / "Screenshots" / "new480.png"
+        recent.parent.mkdir(parents=True)
+        recent.write_bytes(b"n" * 22)
+        bindir, log = self.wrappers("find", "stat")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(big), str(shot)})
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        calls = log.read_text().splitlines()
+        finds = [l for l in calls if l.startswith("find ")]
+        self.assertEqual(len(finds), 2, finds)  # cached probe + one merged find
+        self.assertFalse(any(l.startswith("stat ") for l in calls), calls)
 
     def test_dupscan_inline_metadata_sharded_hash_agrees_with_fallback(self):
         expected = self.make_duplicate_tree(include_newline=True)

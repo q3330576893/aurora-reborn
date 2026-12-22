@@ -10802,3 +10802,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 226（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致，oldfile find 调用 3→2；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 480 轮（2026-12-22）— 主题 A：旧文件勾选扫描合并三个根 find
+
+### 调研
+
+- `scanListScript` 的 `oldfile` 分支仍对 `Download`、`DCIM/Screenshots`、`Pictures/Screenshots` 逐一调用 `selectionFind`，共 3 次 find、3 次 `[ -d ]` 守卫，并把结果追加到同一清单；与第 478/479 轮方向一致。
+- 可用与第 479 轮相同的路径谓词把三个根并入一次 find，同时保留“只把存在的根传给 find、缺根静默跳过”的原有守卫语义。
+
+### 改动
+
+- `Cleaner.java`：新增 `selectionFindMerged(List<String> roots, String predicate)`，先收集存在的根参数，再在支持 `-printf` 时一次输出 `S%s<TAB>%p<NUL>`、否则回退 `-print0`，均带回收站 prune 与失败退出；`scanListScript` 的 `oldfile` 分支改用合并调用，谓词按 `Download/*` 区分大小+天数与截图天数条件，输出顺序不变。
+- `tools/test_cleanup_perf.py`：新增 round480 回归（静态检查只保留一次合并 find 快速分支；运行时 find 调用数 = 1 加缓存探测、无 stat，命中旧大下载与旧截图，排除小/新文件）；同步 `test_selection_probe_is_cached_across_multiple_roots` 的 find 次数断言（4→2）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 227（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
