@@ -77,8 +77,9 @@ public final class Cleaner {
             SD + "/.cache", SD + "/cache", SD + "/tmp", SD + "/Download/.tmp"
     };
 
-    private static final String LOG_FIND =
-            "[ -d /data/log ] && adgod_timeout 15 find /data/log -type f -mtime +0 -print0 >> \"$L\" 2>/dev/null; ";
+    // 第 330 轮：/data/log 只收 mtime+0，与其它崩溃/缓存根合并为一次 find（少一次 find+timeout）。
+    private static final String LOG_ROOT_FILTER =
+            "\\( ! -path '/data/log/*' -o -mtime +0 \\) ";
 
     private static final String TMP_LOG_FIND =
             "[ -d /data/local/tmp ] && adgod_timeout 15 find /data/local/tmp -maxdepth 2 -type f "
@@ -1971,11 +1972,12 @@ public final class Cleaner {
     private static String logcatScript(boolean est) {
         StringBuilder sb = new StringBuilder();
         sb.append(head("日志缓存清理")).append(tmpInit()).append(deadlineInit(70));
-        sb.append(LOG_FIND);
         String[] crash = {"/data/tombstones", "/data/anr", "/data/system/dropbox"};
+        // 第 330 轮：/data/log 合并进崩溃根同一次 find（-path 过滤只保留 mtime+0），find 3→2。
         sb.append("adgod_timeout 15 find ");
         for (String d : crash) sb.append(q(d)).append(" ");
-        sb.append("-mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
+        sb.append(q("/data/log"));
+        sb.append(" -mindepth 1 -type f ").append(LOG_ROOT_FILTER).append("-print0 >> \"$L\" 2>/dev/null; ");
         sb.append(TMP_LOG_FIND);
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
         sb.append("bn=0; ");
@@ -2054,10 +2056,11 @@ public final class Cleaner {
         StringBuilder sb = new StringBuilder();
         sb.append(head("系统缓存清理")).append(tmpInit()).append(deadlineInit(150));
         String[] dirs = {"/cache", "/data/cache", "/data/system/dropbox", "/data/tombstones", "/data/anr"};
+        // 第 330 轮：/data/log 合并进基础目录同一次 find（-path 过滤只保留 mtime+0），find 3→2。
         sb.append("adgod_timeout 20 find ");
         for (String d : dirs) sb.append(q(d)).append(" ");
-        sb.append("-mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
-        sb.append(LOG_FIND);
+        sb.append(q("/data/log"));
+        sb.append(" -mindepth 1 -type f ").append(LOG_ROOT_FILTER).append("-print0 >> \"$L\" 2>/dev/null; ");
         sb.append(TMP_LOG_FIND);
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
         sb.append(budgetNoticeSh("[ -e \"$T/stop\" ]"));

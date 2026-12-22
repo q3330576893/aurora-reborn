@@ -1712,8 +1712,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         result = self.run_script(self.export("script", "system"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=5|200", result.stdout)
-        # merged 5-dir find + LOG_FIND + TMP_LOG_FIND = 3 invocations.
-        self.assertEqual(len(self.find_calls(log)), 3, self.find_calls(log))
+        # 第 330 轮：merged 5-dir+/data/log find + TMP_LOG_FIND = 2 invocations。
+        self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
 
     def test_logcat_merged_finds(self):
         old = __import__("time").time() - 2 * 86400
@@ -1734,8 +1734,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         result = self.run_script(self.export("script", "logcat"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=4|150", result.stdout)
-        # merged 3-crash-dir find + LOG_FIND + TMP_LOG_FIND = 3 invocations.
-        self.assertEqual(len(self.find_calls(log)), 3, self.find_calls(log))
+        # 第 330 轮：merged 3-crash-dir+/data/log find + TMP_LOG_FIND = 2 invocations。
+        self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
 
     def test_scan_merged_find_and_file_root_untouched(self):
         (self.sd / ".cache").mkdir()
@@ -7818,6 +7818,38 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(finds2), 1, finds2)
         roots_part = finds2[0].split(" (")[0]
         self.assertNotIn(str(download), roots_part)
+
+
+    def test_round330_system_and_logcat_merge_datalog_find(self):
+        # 第 330 轮：system 与 logcat 把 /data/log 合并进主 find（-path 过滤只保留 mtime+0），
+        # find 调用各 3→2；/data/log 的新文件仍不进入清理清单，其它根文件全部保留。
+        old = __import__("time").time() - 2 * 86400
+        for task in ("system", "logcat"):
+            for rel in ("system/dropbox/drop.bin", "tombstones/tomb.bin", "anr/anr.bin",
+                        "cache/sys.bin"):
+                p = self.data / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b"x")
+            datalog = self.data / "log"
+            datalog.mkdir(exist_ok=True)
+            oldlog = datalog / "old.log"
+            oldlog.write_bytes(b"o")
+            os.utime(oldlog, (old, old))
+            newlog = datalog / "new.log"
+            newlog.write_bytes(b"n")
+            script = self.export("script", task)
+            self.assertIn("/data/log", script)
+            self.assertIn("! -path '/data/log/*' -o -mtime +0", script)
+            bindir, log = self.wrappers("find")
+            log.write_text("")
+            r = self.run_script(script, bindir)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
+            expected = "STAT=5|5" if task == "system" else "STAT=4|4"
+            self.assertIn(expected, r.stdout, (task, r.stdout))
+            self.assertFalse(oldlog.exists())
+            self.assertTrue(newlog.exists())
+            newlog.unlink()
 
 
 if __name__ == "__main__":

@@ -10849,3 +10849,27 @@
 ### 后续
 
 - 第 330 轮候选：主题 A —— `bigfiles`/`oldfile` 报告与小任务内建循环优化；或 `dupscan` 哈希合并统计；或 `brokenlink` / `logfiles` find 复用评估；或轮换主题 B/D/F/G。
+
+## 第 330 轮（2026-12-20）— 主题 A：system/logcat 把 /data/log 合并进主 find
+
+### 调研
+
+- `systemCacheScript` 先对 5 个缓存/崩溃根做一次合并 find，再执行 `LOG_FIND`（/data/log 只取 `-mtime +0`）与 `TMP_LOG_FIND`，共 3 次 find（各一次 timeout）；`logcatScript` 同理（3 个崩溃根 find + `LOG_FIND` + `TMP_LOG_FIND`）。
+- 把 `/data/log` 直接加入主 find 的起始根，用 `\( ! -path '/data/log/*' -o -mtime +0 \)` 仅对 /data/log 下文件应用 mtime 条件（其它根文件不过滤），两次任务各少 1 次 find + timeout 外进程（3→2）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`LOG_FIND` 常量替换为共享 `LOG_ROOT_FILTER`；`logcatScript` 崩溃根与 `/data/log` 一次 find；`systemCacheScript` 基础目录与 `/data/log` 一次 find；`TMP_LOG_FIND` 保留。
+- `tools/test_cleanup_perf.py`：
+  - 更新 `test_system_merged_finds` 与 `test_logcat_merged_finds`：find 调用数 3→2。
+  - 新增 `test_round330_system_and_logcat_merge_datalog_find`：两任务分别准备旧/新 `/data/log` 与其它根文件，断言 find=2、旧日志被清理、新日志保留、统计分别为 `STAT=5|5`（system）/`STAT=4|4`（logcat）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 228、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 331 轮候选：主题 A —— `dupscan` hashShards 仅启动非空分片 worker；或 `apptop` 两段 du/awk 合并评估；或 `scan` 首轮预算检查复用起始时间；或轮换主题 B/D/F/G。
