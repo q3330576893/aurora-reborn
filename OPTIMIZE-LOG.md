@@ -10484,3 +10484,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 210（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+## 第 463 轮（2026-12-22）— 主题 A：空目录清理剪枝回收站与相册/应用数据子树
+
+### 调研
+
+- 审计 `emptyDirScript`：全存储 `find ... -depth -mindepth 2 -type d -empty` 只在结果端用 `! -path` 排除 `.adgod-trash*`、`Android`、`DCIM`、`Pictures`、`Movies`、`Music`，仍会深入这些目录（相册/视频可含数万项）逐项测试 `-empty`。
+- 实测 GNU find：`-depth` 会让 `-prune` 失效；`-mindepth 2` 会抑制第 1 层的 `-prune` 导致仍下探 `Android` 等顶层受保护目录。去掉两者后可在受保护目录首次访问时剪枝，再用 `-path "SD/*/*"` 保留原“只输出深度 >=2 目录”的语义；与实际删除 worker 的爬升边界一致。
+
+### 改动
+
+- `Cleaner.java` `emptyDirScript`：`find` 表达式改为 `\( -path '*/.adgod-trash*' -o -path SD/Android -o -path '*/DCIM*' -o -path '*/Pictures*' -o -path '*/Movies*' -o -path '*/Music*' \) -prune -o -type d -empty -path SD/*/* -print0`；受保护目录与回收站子树不再被遍历，输出集合与原实现一致（原顶层保护 `TopEmpty`、深度 1 目录不进入候选）。
+- `tools/test_cleanup_perf.py`：新增 round463 回归，静态检查 prune 与深度过滤表达式；用 GNU find `-D search` 确认 DCIM/Pictures/Movies/Music/Android/回收站的一级目录自身被看到后不再访问其子目录，普通空目录链仍被删除且 STAT 正确；既有 emptydir 回归全部保留。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 211（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。

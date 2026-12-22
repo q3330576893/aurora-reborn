@@ -7041,6 +7041,54 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn("hidden.apk", visited, name)
         self.assertNotIn("deep-big.bin", self.run_script(scripts["bigfiles"]).stdout)
 
+    def test_round463_emptydir_prunes_protected_subtrees(self):
+        # 第 463 轮：emptydir 的全存储 find 在受保护目录（回收站/Android/DCIM/Pictures/
+        # Movies/Music）处 prune，不再遍历相册/视频/应用数据子树，同时保留深度 >=2 语义。
+        script = self.export("script", "emptydir")
+        self.assertIn("\\( -path '*/.adgod-trash*'", script)
+        self.assertIn("\\) -prune -o -type d -empty -path", script)
+        self.assertIn("-path '/storage/emulated/0/*/*'", script)
+        self.assertNotIn("-depth -mindepth 2", script)
+
+        cases = [
+            self.sd / "DCIM" / "Camera" / "empty",
+            self.sd / "Pictures" / "Screenshots" / "empty",
+            self.sd / "Movies" / "trip" / "empty",
+            self.sd / "Music" / "album" / "empty",
+            self.sd / "Android" / "data" / "com.x" / "empty",
+            self.sd / ".adgod-trash" / "obj" / "empty",
+        ]
+        for p in cases:
+            p.mkdir(parents=True)
+        normal = self.sd / "Download" / "deep" / "empty"
+        normal.mkdir(parents=True)
+        top = self.sd / "TopEmpty"
+        top.mkdir()
+
+        import shlex
+        import shutil
+        bindir = self.root / "bin_prune463"
+        bindir.mkdir(exist_ok=True)
+        searchlog = self.root / "search463.log"
+        real_find = shutil.which("find")
+        wrapper = bindir / "find"
+        wrapper.write_text("#!/bin/sh\nexec " + shlex.quote(real_find)
+                           + " -D search \"$@\" 2>>" + shlex.quote(str(searchlog)) + "\n")
+        wrapper.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|0", result.stdout)
+        self.assertFalse(normal.exists())
+        self.assertFalse((self.sd / "Download" / "deep").exists())
+        for p in cases:
+            self.assertTrue(p.exists(), str(p))
+        self.assertTrue(top.exists())
+        visited = searchlog.read_text(encoding="utf-8", errors="replace")
+        for name in ("DCIM/Camera", "Pictures/Screenshots", "Movies/trip", "Music/album",
+                     "Android/data", ".adgod-trash/obj"):
+            self.assertNotIn(name, visited, name)
+        self.assertIn(str(normal), visited)
+
     def test_round298_corpse_report_throttles_deadline_checks(self):
         # 第 298 轮：批量 stat/du 可用时报告循环每 32 条才取一次时间，不再每条 date 外进程。
         data = self.sd / "Android" / "data"

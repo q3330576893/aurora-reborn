@@ -2843,12 +2843,15 @@ public final class Cleaner {
             + "[ \"$adgod_protected\" = 0 ] || break; "
             + "rmdir \"$adgod_cur\" 2>/dev/null || break; adgod_edn=$((adgod_edn+1)); adgod_cur=${adgod_cur%/*}; "
             + "done; done; if [ \"$adgod_edn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_edn\"; fi";
+        // 受保护目录在遍历前 prune（回收站/Android/相册视频音乐），不再深入其子树；
+        // 不用 -mindepth（它会抑制浅层 prune），改用 -path 'SD/*/*' 只输出深度 >=2 的目录。
         return head("空文件夹深度清理") + tmpInit() + deadlineInit(180) + "d2=0; "
             + "ADGOD_EMPTY_ROOT=" + q(SD) + "; export ADGOD_EMPTY_ROOT; "
-            + "adgod_timeout 60 find '" + SD + "' -depth -mindepth 2 -type d -empty "
-            + "! -path '*/.adgod-trash*' ! -path " + q(SD + "/Android") + " ! -path " + q(SD + "/Android/*") + " "
-            + "! -path '*/DCIM*' ! -path '*/Pictures*' "
-            + "! -path '*/Movies*' ! -path '*/Music*' -print0 2>/dev/null > \"$L2\"; "
+            + "adgod_timeout 60 find '" + SD + "' "
+            + "\\( -path '*/.adgod-trash*' -o -path " + q(SD + "/Android") + " "
+            + "-o -path '*/DCIM*' -o -path '*/Pictures*' "
+            + "-o -path '*/Movies*' -o -path '*/Music*' \\) -prune "
+            + "-o -type d -empty -path " + q(SD + "/*/*") + " -print0 2>/dev/null > \"$L2\"; "
             + (est
                 ? "adgod_rmdir_list \"$L2\"; c=$ADGOD_LIST_COUNT; "
                 : "ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$L2\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; ")
