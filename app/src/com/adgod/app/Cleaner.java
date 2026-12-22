@@ -1928,9 +1928,10 @@ public final class Cleaner {
 
     private static String scanScript() {
         StringBuilder sb = new StringBuilder();
-        sb.append(head("碎片文件清理")).append(tmpInit()).append(deadlineInit(70));
+        // 第 333 轮：起始时间存入 adgod_deadline_now，公共目录首轮预算检查直接复用，省一次 date 外进程。
+        sb.append(head("碎片文件清理")).append(tmpInit()).append(deadlineInitWithClock(70));
         // 公共目录：有界深度合并为一次 find（带超时），缺失目录只报 stderr，-mindepth 1 排除同名文件根。
-        sb.append("if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; else adgod_timeout 10 find ");
+        sb.append("if [ \"$adgod_deadline_now\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; else adgod_timeout 10 find ");
         for (String d : COMMON_SCAN_DIRS) sb.append(q(d)).append(" ");
         sb.append("-mindepth 1 -maxdepth 4 -type f ").append(SCAN_EXPR).append("-print0 >> \"$L\" 2>/dev/null; adgod_scan_flush; fi; ");
         // Android/data 不再全树遍历：只枚举一级应用目录下的 cache/code_cache/files/cache，

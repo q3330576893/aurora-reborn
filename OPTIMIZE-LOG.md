@@ -10919,3 +10919,27 @@
 ### 后续
 
 - 第 333 轮候选：主题 A —— `cachetop` find|xargs du|awk 管道评估；或 `scan` 首轮预算检查复用起始时间；或 `dupscan` 最终 sort/分组评估；或轮换主题 B/D/F/G。
+
+## 第 333 轮（2026-12-20）— 主题 A：scan 首轮预算检查复用起始时间
+
+### 调研
+
+- `scanScript` 用 `deadlineInit(70)` 取一次 `date +%s` 设置 `ADGOD_DEADLINE`，紧接着公共目录首轮检查又执行一次 `$(date +%s)`；两次相隔仅 Shell 内建语句，等于重复 fork date。
+- 改用第 319 轮已引入的 `deadlineInitWithClock(70)`（把起始时间写入 `adgod_deadline_now`），首轮检查直接比较 `$adgod_deadline_now` 与 `$ADGOD_DEADLINE`，每次 scan 少 1 个 date 外进程，预算口径不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `scanScript`：`deadlineInit(70)` → `deadlineInitWithClock(70)`；首轮公共目录检查 `$(date +%s)` → `$adgod_deadline_now`（androidDataCacheBatches 的后续检查仍实际取时）。
+- `tools/test_cleanup_perf.py`：
+  - 更新 `test_round261_scan_deadline_returns_partial_progress`：步长 25→35，保持第一段删除后第三段检查恰好到期。
+  - 新增 `test_round333_scan_reuses_initial_clock_for_first_budget_check`：静态断言起始时钟赋值与首轮复用；两批删除夹具用 date 包装器记录，date 调用 5→4（init、两批 rm 守卫日期、android 检查）且 `STAT=2|30`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 231、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 334 轮候选：主题 A —— `dupscan` 最终 sort/分组评估；或 `cachetop` 并行 du 评估；或 `trashListScript` 索引扫描外进程评估；或轮换主题 B/D/F/G。

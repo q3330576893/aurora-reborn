@@ -5140,7 +5140,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         cache = self.sd / "Android" / "data" / "com.app" / "cache"
         cache.mkdir(parents=True)
         (cache / "b.tmp").write_bytes(b"b" * 100)
-        bindir, log = self._incrementing_date_wrapper(start=1000, step=25)
+        # 第 333 轮：首轮检查复用起始时间后少一次 date，步长调整为 35 保持第三段检查恰好到期。
+        bindir, log = self._incrementing_date_wrapper(start=1000, step=35)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("PARTIAL=1|100", result.stdout)
@@ -7918,6 +7919,26 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines()
         self.assertEqual(len([l for l in calls if l.startswith("du ")]), 1, calls)
         self.assertEqual(len([l for l in calls if l.startswith("awk ")]), 1, calls)
+
+
+    def test_round333_scan_reuses_initial_clock_for_first_budget_check(self):
+        # 第 333 轮：scan 首轮预算检查复用 deadlineInitWithClock 留下的起始时间，
+        # 一次 date 不再重复 fork；两批删除流程的 date 调用 5→4。
+        (self.sd / ".cache").mkdir()
+        (self.sd / ".cache" / "a.tmp").write_bytes(b"a" * 10)
+        cache = self.sd / "Android" / "data" / "com.app" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "b.tmp").write_bytes(b"b" * 20)
+        script = self.export("script", "scan")
+        self.assertIn("adgod_deadline_now=$(date +%s); ADGOD_DEADLINE=${ADGOD_DEADLINE:-$((adgod_deadline_now+70))}", script)
+        self.assertIn('if [ "$adgod_deadline_now" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else adgod_timeout 10 find ', script)
+        self.assertNotIn('if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else adgod_timeout 10 find \'/data/local/tmp\'', script)
+        bindir, log = self.wrappers("date")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|30", result.stdout)
+        dates = [l for l in log.read_text().splitlines() if l.startswith("date +%s")]
+        self.assertEqual(len(dates), 4, dates)
 
 
 if __name__ == "__main__":
