@@ -3054,7 +3054,7 @@ class CoreLogicTest(unittest.TestCase):
     def test_round297_android_data_deadline_checked_per_batch_and_every_64_dirs(self):
         # 第 297 轮：Android/data 缓存枚举循环不再每个目录取一次 date。
         #  - androidDataCacheBatches：预算检查移到每 16 目录一批的 find 前与最后一批 find 前；
-        #  - thumbClean：每 64 个应用目录检查一次，find 前再查一次。
+        #  - thumbClean：每 256 个应用目录检查一次（第 455 轮由 64 提高到 256），find 前再查一次。
         batch_check = ('if [ "$#" -ge 16 ]; then if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; '
                        'then adgod_expired=1; adgod_ad_stop=1; break; fi; adgod_timeout 10 find')
         old_per_dir = ('|| continue; if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; '
@@ -3072,7 +3072,7 @@ class CoreLogicTest(unittest.TestCase):
                                   'then adgod_expired=1; else adgod_timeout 10 find'), 1, scan)
         self.assertNotIn('continue; if [ "$(date +%s)"', scan)
         thumb = self.java("script", "thumbclean")
-        self.assertIn('adgod_img_n=$((adgod_img_n+1)); if [ $((adgod_img_n % 64)) -eq 0 ]', thumb)
+        self.assertIn('adgod_img_n=$((adgod_img_n+1)); if [ $((adgod_img_n % 256)) -eq 0 ]', thumb)
         self.assertNotIn('|| continue; if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; adgod_img_stop=1; break; fi; ', thumb)
         self.assertIn('if [ "$adgod_img_stop" != 1 ] && [ "$#" -gt 0 ] && [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; elif', thumb)
         # 动态：预算已用完时 scan 不跑任何 find，直接返回部分结果提示。

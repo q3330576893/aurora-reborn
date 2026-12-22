@@ -10354,3 +10354,15 @@
 ### 验证
 
 - 串行全部 `tools/*.py` 通过；`git diff --check` 通过。
+
+## 第 455 轮（2026-12-22）— 主题 E：缩略图缓存枚举降低预算取时频率
+
+### 改动
+
+- `Cleaner.configLines`：空配置文本直接返回空列表（补齐第 454 轮日志所述但未落到源码的改动）。
+- `Cleaner.thumbClean`：Android/data 应用目录枚举的预算取时从每 64 个目录一次提高到每 256 个目录一次，减少循环内 `date +%s` 外进程。
+- `tools/test_core_logic.py`：同步更新 round297 回归对 `thumbClean` 间隔的断言，保留 find 前预算检查与其他断言不变。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过；`git diff --check` 通过。

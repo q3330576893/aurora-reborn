@@ -2256,7 +2256,7 @@ public final class Cleaner {
     /** 配置逐行扫描：一次遍历去掉行内 CR，避免 replace+split 的正则与整份行数组分配。 */
     private static java.util.List<String> configLines(String text) {
         java.util.ArrayList<String> lines = new java.util.ArrayList<String>();
-        if (text == null) return lines;
+        if (text == null || text.length() == 0) return lines;
         int len = text.length();
         int start = 0;
         while (start <= len) {
@@ -2727,10 +2727,11 @@ public final class Cleaner {
             + "'" + SD + "/Pictures/.thumbnails' -mindepth 1 -maxdepth 8 -type f -print0 2>/dev/null >> \"$L\"; "
             // 不再遍历整棵 Android/data：逐个一级应用目录检查已知 image_manager_disk_cache 位置。
             // 第 297 轮：枚举循环每 64 个应用目录才取一次时间（原每目录一次 date 外进程），
+            // 第 455 轮：提高到每 256 个应用目录一次，进一步减少 date 外进程。
             // 循环内只有内建测试；实际耗时在随后的 find（已由 adgod_timeout 15 限时）。
             + "set --; adgod_img_stop=0; adgod_img_n=0; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
             + "[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; "
-            + "adgod_img_n=$((adgod_img_n+1)); if [ $((adgod_img_n % 64)) -eq 0 ] && [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_img_stop=1; break; fi; "
+            + "adgod_img_n=$((adgod_img_n+1)); if [ $((adgod_img_n % 256)) -eq 0 ] && [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_img_stop=1; break; fi; "
             + "for adgod_ic in \"$adgod_ad/image_manager_disk_cache\" \"$adgod_ad/cache/image_manager_disk_cache\" \"$adgod_ad/code_cache/image_manager_disk_cache\" \"$adgod_ad/files/cache/image_manager_disk_cache\" \"$adgod_ad/files/image_manager_disk_cache\"; do "
             + "[ -d \"$adgod_ic\" ] && [ ! -L \"$adgod_ic\" ] || continue; set -- \"$@\" \"$adgod_ic\"; done; done; "
             + "if [ \"$adgod_img_stop\" != 1 ] && [ \"$#\" -gt 0 ] && [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; elif [ \"$adgod_img_stop\" != 1 ] && [ \"$#\" -gt 0 ]; then adgod_timeout 15 find \"$@\" -maxdepth 0 -exec sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 8 find \"$@\" -type f -print0 2>/dev/null; else find \"$@\" -type f -print0 2>/dev/null; fi' sh {} + >> \"$L\" 2>/dev/null; fi; "
