@@ -951,8 +951,7 @@ public final class Cleaner {
         }
         if (list) {
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.brc\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.n\" ");
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.brc\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" ");
         }
         return "adgod_cleanup_work() { rm -f " + names + "2>/dev/null; "
              + "[ -n \"${ADGOD_TRASH_WORKER:-}\" ] || { rm -f \"$ADGOD_TRASH_LIB\" 2>/dev/null; "
@@ -3955,7 +3954,7 @@ public final class Cleaner {
             // 第 380 轮：快路径状态过滤 awk 会以 > 重建 .tl.m，回退分支也重新截断，
             // 起始不再多余预建一次空 .tl.m（只保留快路径 worker 需要的 .tl.d 截断）。
             + ": > \"$adgod_tl.d\" || { adgod_unlock_index; exit 1; }; "
-            + "adgod_fast_ok=1; adgod_fast_n=0; "
+            + "adgod_fast_ok=1; adgod_fast_n=0; adgod_tn=0; "
             // 第 325 轮：直接用 /proc/$$/exe 作为 xargs 批处理的 shell 路径，去掉一次 readlink 外进程。
             + "adgod_self=/proc/$$/exe; "
             + "if [ -x \"$adgod_self\" ] && [ -r \"$ADGOD_INDEX_FILE\" ] && : > \"$adgod_tl.b64\" 2>/dev/null; then "
@@ -3969,9 +3968,9 @@ public final class Cleaner {
             + ": > \"$adgod_tl.st\" && exec 9>> \"$adgod_tl.brc\" || adgod_fast_ok=0; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then { base64 -d < \"$adgod_tl.b64\"; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 256 \"$adgod_self\" -c " + q(trashListWorkerSh()) + " adgod \"$adgod_tl.st\" \"$adgod_tl.d\" 2>/dev/null || adgod_fast_ok=0; exec 9>&-; adgod_brc=''; IFS= read -r adgod_brc < \"$adgod_tl.brc\" 2>/dev/null || adgod_brc=''; [ \"$adgod_brc\" = 0 ] || adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then "
-            // 第 335 轮：建 .tl.m 的同一次 awk 把有效行数写入 .tl.n，替代事后 wc -l 全量再读；回退路径直接写同一计数文件。
-            // 第 337 轮：不再写 .tl.all 中转文件；状态过滤 awk 直接按行锁步读已校验索引，取原始规范字段输出 .tl.m。
-            + "awk -F\"$ADGOD_TAB\" -v nrec=\"$adgod_fast_n\" -v nf=\"$adgod_tl.n\" 'FILENAME==ARGV[1]{if($0!=\"0\" && $0!=\"1\") bad=1; s[++ns]=$0; next}{if(++na<=ns && s[na]==\"1\"){ if(NF!=3 || $1!=\"ADGOD_TRASH_V2\"){bad=1} else { print $2 \"\\t\" $3; c++ } }} END{if(bad||ns!=nrec||na!=nrec) exit 1; print c+0 > nf}' \"$adgod_tl.st\" \"$ADGOD_INDEX_FILE\" > \"$adgod_tl.m\" || adgod_fast_ok=0; "
+            // 第 335/337 轮：状态过滤 awk 直读已校验索引并写 .tl.m；第 381 轮改为 awk 自己写 .tl.m、
+            // 有效行数直接打印到 stdout 由命令替换存入 adgod_tn，去掉 .tl.n 临时文件的写入与回读。
+            + "if adgod_fast_c=$(awk -F\"$ADGOD_TAB\" -v nrec=\"$adgod_fast_n\" -v mf=\"$adgod_tl.m\" 'FILENAME==ARGV[1]{if($0!=\"0\" && $0!=\"1\") bad=1; s[++ns]=$0; next}{if(++na<=ns && s[na]==\"1\"){ if(NF!=3 || $1!=\"ADGOD_TRASH_V2\"){bad=1} else { print ($2 \"\\t\" $3) > mf; c++ } }} END{if(bad||ns!=nrec||na!=nrec) exit 1; print c+0}' \"$adgod_tl.st\" \"$ADGOD_INDEX_FILE\"); then case \"$adgod_fast_c\" in ''|*[!0-9]*) adgod_fast_ok=0;; *) adgod_tn=$adgod_fast_c;; esac; else adgod_fast_ok=0; fi; "
             + "fi; "
             + "else adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then :; else "
@@ -3986,11 +3985,9 @@ public final class Cleaner {
             + "printf '%s\\000' \"$dest\" >&3 || { adgod_unlock_index; exit 1; }; "
             + "printf '%s\\t%s\\n' \"$adgod_d64\" \"$adgod_o64\" >&4 || { adgod_unlock_index; exit 1; }; "
             + "adgod_tl_n=$((adgod_tl_n+1)); "
-            + "done < \"$ADGOD_INDEX_FILE\"; exec 3>&- 4>&-; printf '%s\\n' \"$adgod_tl_n\" > \"$adgod_tl.n\" 2>/dev/null || :; "
+            + "done < \"$ADGOD_INDEX_FILE\"; exec 3>&- 4>&-; adgod_tn=$adgod_tl_n; "
             + "fi; "
             + "if [ -s \"$adgod_tl.m\" ]; then "
-            +   "adgod_tl_n=''; IFS= read -r adgod_tl_n < \"$adgod_tl.n\" 2>/dev/null || adgod_tl_n=''; "
-            +   "case \"$adgod_tl_n\" in ''|*[!0-9]*) adgod_tl_n=0; while IFS= read -r adgod_x || [ -n \"$adgod_x\" ]; do adgod_tl_n=$((adgod_tl_n+1)); done < \"$adgod_tl.m\";; esac; adgod_tn=$adgod_tl_n; "
             +   "xargs -0 -n 256 du -sb < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; "
             // 第 341 轮：去掉 .tl.s 的 wc -l 全量再读；最终 awk 读大小文件时顺便比对行数（nrec>0），
             // 行数不一致 exit 3 才回退逐项 du worker 并重试格式；其它 awk 失败仍走旧 shell 格式化回退。

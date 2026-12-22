@@ -12074,3 +12074,28 @@
 ### 后续
 
 - 第 381 轮候选：主题 A —— `trashList` 小索引免预扫描评估；或 `empty` 空目录阶段 find 存在性/范围；或轮换主题 B/D/F/G。
+
+## 第 381 轮（2026-12-20）— 主题 A：回收站列表快路径计数直传变量，去掉 .tl.n 临时文件
+
+### 调研
+
+- 第 335 轮把 `.tl.m` 行数计数并入状态过滤 awk，但计数仍写入 `.work.$$.tl.n` 临时文件，随后 shell 再 `read` 回 `adgod_tl_n`；快路径每次列表都多一次临时文件创建/写入/回读，回退路径同样写 `.tl.n` 后立即回读（明明循环内已有 shell 变量）。
+- 状态过滤 awk 本来就需要输出 `.tl.m`；改为 awk 直接用 `-v mf=".tl.m"` 写文件，把最终计数 `print c+0` 打到 stdout，由 `adgod_fast_c=$(awk ...)` 命令替换直接捕获到 `adgod_tn`；回退循环直接令 `adgod_tn=$adgod_tl_n`，彻底删除 `.tl.n` 及其清理清单条目。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashListScript` 起始增加 `adgod_tn=0`；快路径状态过滤 awk 改为 `if adgod_fast_c=$(awk ... -v mf="$adgod_tl.m" '... print ($2 "\t" $3) > mf; c++ ... END{...; print c+0}' "$adgod_tl.st" "$ADGOD_INDEX_FILE"); then case ... in ''|*[!0-9]*) adgod_fast_ok=0;; *) adgod_tn=$adgod_fast_c;; esac; else adgod_fast_ok=0; fi;`。
+  - 回退分支去掉 `printf ... > "$adgod_tl.n"`，循环后直接 `adgod_tn=$adgod_tl_n`；后续不再回读/重数 `.tl.n`。
+  - `cleanupWorkFn` 的 list 清单移除 `.work.$$.tl.n`。
+- `tools/test_cleanup_perf.py`：新增 `test_round381_trashlist_fast_count_avoids_tl_n_temp_file`（静态断言无 `.tl.n`、含命令替换计数/回退赋值；动态 70 项快路径输出与清理正常）；同步更新 round245/250/335/337 中旧 `awk ... > "$adgod_tl.m"` 断言。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 279、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`--repeat 3 --baseline-ref HEAD` 对比 trashlist median 40.5→27.8ms、best 29.3→27.2ms，输出哈希一致；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 382 轮候选：主题 A —— `empty` 空目录阶段 find 存在性/范围压缩；或还原/清空快速路径小项阈值与非临时文件 IO；或轮换主题 B/D/F/G。
