@@ -444,24 +444,6 @@ public final class Cleaner {
     }
 
     /**
-     * 收集 `大小<TAB>路径` 行（报告类扫描用）。
-     * 支持 find -printf 时一次 find 直接带出大小，省掉每文件一个 stat 子进程；
-     * 不支持时回退 -print0 + 逐文件 stat，口径一致（非数字/取不到大小即跳过）。
-     */
-    private static String collectSizes(String findArgs, String outFile) {
-        return collectSizes(findArgs, outFile, false);
-    }
-
-    private static String collectSizes(String findArgs, String outFile, boolean append) {
-        String op = append ? ">>" : ">";
-        String pre = append ? "" : ": > \"" + outFile + "\"; ";
-        String rcCheck = "adgod_fcr=$?; [ \"$adgod_fcr\" = 124 ] && adgod_expired=1; ";
-        return "if adgod_pf; then adgod_timeout 120 find " + findArgs + " -printf '%s\\t%p\\n' " + op + " \"" + outFile + "\" 2>/dev/null; " + rcCheck
-            + "else " + pre + "adgod_timeout 120 find " + findArgs + " -print0 2>/dev/null > \"$T/psz\"; " + rcCheck
-            + "xargs -0 -n 256 sh -c " + q(collectSizesBatchBody()) + " sh \"$T\" < \"$T/psz\" 2>/dev/null " + op + " \"" + outFile + "\"; fi; ";
-    }
-
-    /**
      * 第 355 轮：把 `大小<TAB>路径` 流直接管道给报告 awk（bigfiles/oldfile 专用），
      * 不再落盘 $T/sized / $T/psz 中间文件；find 超时 124 只写入 $T/fexp 标记供收尾提示。
      */
@@ -503,6 +485,13 @@ public final class Cleaner {
         return "BEGIN{for(k=0;k<4;k++) printf \"\" > (d \"/cand.\" k); f=ARGV[1]; "
             + "while((getline line < f) > 0){ split(line, a, \"\\t\"); cnt[a[1]]++ } close(f)} "
             + "{ if(cnt[$1] > 1){ cn++; print > (d \"/cand.\" (cn%4)) } }";
+    }
+
+    /** 第 378 轮：报告版直接从管道流式读大小输出，内存缓存原行后 END 写分片，免除 $T/sized 临时文件。 */
+    private static String dupCandidateStreamAwk() {
+        return "BEGIN{for(k=0;k<4;k++) printf \"\" > (d \"/cand.\" k); n=0} "
+            + "{ lines[++n]=$0; split($0, a, \"\\t\"); cnt[a[1]]++ } "
+            + "END{ for(i=1;i<=n;i++){ split(lines[i], a, \"\\t\"); if(cnt[a[1]] > 1){ cn++; print lines[i] > (d \"/cand.\" (cn%4)) } } }";
     }
 
     /**
@@ -2579,10 +2568,13 @@ public final class Cleaner {
         int minMb = valInt(cfg(c, "scan.md", cfgCache), "重复最小MB", 1);
         String findArgs = "'" + SD + "' " + trashPrune() + "-type f -size +" + minMb + "M";
         String onFail = "rm -rf \"$T\"; exit 1";
+        String rcMark = "adgod_fcr=$?; [ \"$adgod_fcr\" = 124 ] && : > \"$T/fexp\"; ";
         return head("重复文件扫描（SHA256，只报告）") + tmpDirInit() + deadlineInit(200)
-            + collectSizes(findArgs, "$T/sized")
-            + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
-            + dupCandidateGroupSh("$T/sized", "{ " + onFail + "; }")
+            // 第 378 轮：find/stat 的大小流直接管道入候选分组 awk，去掉 $T/sized 临时文件写入与两遍读取。
+            + "rm -f \"$T/fexp\"; adgod_cand_awk() { awk -v d=\"$T\" '" + dupCandidateStreamAwk() + "'; }\n"
+            + "if adgod_pf; then { adgod_timeout 120 find " + findArgs + " -printf '%s\\t%p\\n' 2>/dev/null; " + rcMark + "} | adgod_cand_awk || { " + onFail + "; } "
+            + "else { adgod_timeout 120 find " + findArgs + " -print0 2>/dev/null; " + rcMark + "} | xargs -0 -n 256 sh -c " + q(collectSizesBatchBody()) + " sh \"$T\" 2>/dev/null | adgod_cand_awk || { " + onFail + "; }; fi; "
+            + budgetNoticeSh("[ -e \"$T/fexp\" ]")
             + hashShards("$T/cand", false, onFail)
             // 第 334 轮：去掉外部 sort 与 hsorted 中转，awk 两遍直读 4 个 hashed 分片：
             // 第一遍统计每个哈希出现次数，第二遍只为重复哈希收集路径，END 按首次出现顺序成组输出。

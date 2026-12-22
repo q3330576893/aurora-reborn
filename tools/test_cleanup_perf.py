@@ -7494,9 +7494,12 @@ class CleanupPerfTest(CleanerSandboxTest):
             paths[name] = str(p)
         report = self.export("script", "dupscan")
         scan = self.export("scanlist", "dupscan")
+        self.assertIn("cnt[a[1]]++", report)
+        self.assertIn("if(cnt[a[1]] > 1)", report)
+        self.assertNotIn("$T/sized", report)
+        self.assertIn("while((getline line < f) > 0)", scan)
+        self.assertIn("if(cnt[$1] > 1)", scan)
         for script in (report, scan):
-            self.assertIn("while((getline line < f) > 0)", script)
-            self.assertIn("if(cnt[$1] > 1)", script)
             self.assertNotIn("sort -n", script)
             self.assertNotIn("sized.n", script)
             self.assertNotIn("$T/hsorted", script)
@@ -8837,9 +8840,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         scan = self.export("scanlist", "dupscan")
         for script in (report, scan):
             self.assertNotIn('print; cn++;', script)
-            self.assertIn('{ if(cnt[$1] > 1){ cn++; print > (d "/cand." (cn%4)) } }', script)
             self.assertIn('if [ ! -s "$T/cand.0" ] && [ ! -s "$T/cand.1" ] && [ ! -s "$T/cand.2" ] && [ ! -s "$T/cand.3" ]; then for k in 0 1 2 3; do : > "$T/hashed.$k"', script)
             self.assertNotIn('> "$T/cand"', script)
+        self.assertIn('{ if(cnt[$1] > 1){ cn++; print > (d "/cand." (cn%4)) } }', scan)
+        self.assertIn('END{ for(i=1;i<=n;i++){ split(lines[i], a, "\\t"); if(cnt[a[1]] > 1){ cn++; print lines[i] > (d "/cand." (cn%4)) } } }', report)
         (self.sd / "dup1.bin").write_bytes(b"Z" * 1200000)
         (self.sd / "dup2.bin").write_bytes(b"Z" * 1200000)
         (self.sd / "uniq.bin").write_bytes(b"U" * 1200000)
@@ -9369,6 +9373,40 @@ class CleanupPerfTest(CleanerSandboxTest):
         r2 = self.run_script(self.export("estimate", "emptydir"))
         self.assertEqual(r2.returncode, 0, r2.stderr)
         self.assertIn("STAT=0|0", r2.stdout)
+
+
+    def test_round378_dupscan_report_streams_sizes_without_sized_temp(self):
+        # 第 378 轮：dupscan 报告版把 find/stat 大小流直接管道入候选分组 awk（内存缓存原行后 END
+        # 写分片），去掉 $T/sized 临时文件写入与两遍读取；快路径与 stat 回退输出一致。
+        script = self.export("script", "dupscan")
+        self.assertNotIn("$T/sized", script)
+        self.assertNotIn("$T/psz", script)
+        self.assertIn("rm -f \"$T/fexp\"; adgod_cand_awk() { awk -v d=\"$T\" '", script)
+        self.assertIn("lines[++n]=$0; split($0, a, \"\\t\"); cnt[a[1]]++", script)
+        self.assertIn("if(cnt[a[1]] > 1){ cn++; print lines[i] > (d \"/cand.\" (cn%4)) }", script)
+        self.assertIn("| adgod_cand_awk || { rm -rf \"$T\"; exit 1; }; fi; ", script)
+        self.assertIn('if [ -e "$T/fexp" ]', script)
+        payload = b"D" * 1200000
+        paths = []
+        for name in ("a1.bin", "a2.bin", "a3.bin"):
+            p = self.sd / name
+            p.write_bytes(payload)
+            paths.append(str(p))
+        (self.sd / "u.bin").write_bytes(b"U" * 1300000)
+        bindir, log = self.wrappers("find", "stat")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=2|2400000", r.stdout)
+        self.assertEqual(r.stdout.count("  重复: "), 2, r.stdout)
+        for p in paths:
+            self.assertIn(p, r.stdout)
+        self.assertNotIn("u.bin", r.stdout)
+        self.assertFalse(any(l.startswith("stat ") for l in log.read_text().splitlines()))
+        log.write_text("")
+        fb = self.run_script("ADGOD_PF=0; " + script, bindir)
+        self.assertEqual(fb.returncode, 0, fb.stderr)
+        self.assertIn("STAT=2|2400000", fb.stdout)
+        self.assertTrue(any(l.startswith("stat ") for l in log.read_text().splitlines()))
 
 
 if __name__ == "__main__":

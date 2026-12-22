@@ -11999,3 +11999,28 @@
 ### 后续
 
 - 第 378 轮候选：主题 A —— `empty` 空目录阶段 find 存在性/范围压缩；或 `trashList` 小索引路径（避免给大索引加外进程）；或轮换主题 B/D/F/G。
+
+## 第 378 轮（2026-12-20）— 主题 A：dupscan 报告版流式分组，去掉 $T/sized 临时文件
+
+### 调研
+
+- dupscan 报告版之前用 `collectSizes` 把全盘 `find -printf`/stat 输出写入 `$T/sized`，再由候选分组 awk 两遍读取该文件（第一遍统计同大小、第二遍写出 4 个分片）；`$T/sized` 写入与两遍读取都是额外磁盘 IO，且 `collectSizes` 仅此一处使用。
+- 改为把 find/stat 大小流直接管道入分组 awk：awk 单遍把原始行缓存到内存数组并统计大小次数，END 时按原顺序为 count>1 的行写出 `$T/cand.0..3` 分片（分片归属/输出顺序不变）；find 超时 124 仍经 `$T/fexp` 标记提示。删除不再使用的 `collectSizes` 两个方法。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 删除仅被报告版 dupscan 使用的 `collectSizes` 两重载。
+  - 新增 `dupCandidateStreamAwk()`（BEGIN 清空四分片；主规则缓存行并统计；END 按原顺序写分片）；`dupScan` 改用 `adgod_cand_awk` 管道（-printf 快路径与 stat 回退路径均直通），保留 `$T/fexp` 超时提示与 `hashShards`。
+- `tools/test_cleanup_perf.py`：新增 `test_round378_dupscan_report_streams_sizes_without_sized_temp`：静态断言报告版无 `$T/sized`/`$T/psz`、含流式 awk 与管道/超时标记；动态校验快路径与 `ADGOD_PF=0` stat 回退均输出 STAT=2|2400000 且内容一致。同步 round320/round358 断言区分报告版流式与勾选版文件分组两种等价实现。
+- `tools/test_core_logic.py`：同步 round295/round299 单源断言（报告版流式 awk 与勾选版 `dupCandidateAwk` 各一份，dupCandidateGroupSh 调用数 3→2，报告版无 `$T/sized`）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 276、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`--baseline-ref HEAD` dupscan:script 输出哈希一致（fa9d741e1849）、候选分组仍 4 分片。`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 379 轮候选：主题 A —— 勾选版 dupscan 也流式分组（避免 $T/sized 写入）；或 `trashList` 小索引/格式 awk 压缩；或轮换主题 B/D/F/G。
