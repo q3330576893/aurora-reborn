@@ -2874,12 +2874,20 @@ public final class Cleaner {
     // ------------------------------------------------- 新增分析：缓存排行 / 应用占用 / 失效链接
 
     private static String cacheTopScan() {
-        return head("应用缓存排行")
-            + "echo '缓存占用 TOP30（点「处理」可勾选清理）：'; "
-            + "adgod_timeout 20 find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d \\( -name cache -o -name code_cache \\) -print0 2>/dev/null "
-            + "| xargs -0 -n 256 timeout 20 du -sk 2>/dev/null "
+        // 第 465 轮：直接用 glob 枚举已知缓存根（/data/data 与 Android/data 一级应用目录的
+        // cache/code_cache），不再对整棵应用树跑 find；每 32 个根一批 du，批前检查 70 秒预算。
+        String duOneBatch = "adgod_timeout 20 du -sk \"$@\" 2>/dev/null; set --; ";
+        return head("应用缓存排行") + deadlineInit(70)
+            + "echo '缓存占用 TOP30（点「处理」可勾选清理）：'; exec 3>&1; { set --; "
+            + "for adgod_cd in /data/data/*/cache /data/data/*/code_cache '" + SD + "/Android/data'/*/cache '" + SD + "/Android/data'/*/code_cache; do "
+            + "[ -d \"$adgod_cd\" ] && [ ! -L \"$adgod_cd\" ] || continue; set -- \"$@\" \"$adgod_cd\"; "
+            + "if [ \"$#\" -ge 32 ]; then if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; break; fi; "
+            + duOneBatch + "fi; done; "
+            + "if [ \"$adgod_expired\" != 1 ] && [ \"$#\" -gt 0 ]; then "
+            + "if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; else " + duOneBatch + "fi; fi; "
+            + "{ " + budgetNoticeSh("[ \"$adgod_expired\" = 1 ]") + "} >&3; } "
             + "| sort -rn "
-            + "| awk -F'\\t' '$1 ~ /^[0-9]+$/ && $1+0 > 1024 {n++; if (n <= 30) printf \"%8.1f MB  %s\\n\", $1/1024, $2; if (n >= 30) exit}'; "
+            + "| awk -F'\\t' '$1 ~ /^[0-9]+$/ && $1+0 > 1024 {n++; if (n <= 30) printf \"%8.1f MB  %s\\n\", $1/1024, $2; if (n >= 30) exit}'; exec 3>&-; "
             + "echo 'STAT=0|0'";
     }
 

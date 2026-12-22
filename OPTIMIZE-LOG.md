@@ -10519,3 +10519,22 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 212（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py` 与 `tools/make_icon.py` 退出码 0；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+## 第 465 轮（2026-12-22）— 主题 A：缓存排行改用已知根枚举并接入时间预算
+
+### 调研
+
+- 审计 `cacheTopScan`：当前实现仍对 `/data/data` 与 `Android/data` 跑 `find -mindepth 2 -maxdepth 2 -type d \( -name cache -o -name code_cache \)`，会读取整棵一级应用树后再合并 du；第 278 轮日志记录过“已知缓存根枚举”方案，但当前源码与对应断言已回到旧 find 形态（疑似后续合并丢失），本轮恢复并补强。
+- 缓存目录只可能是应用目录直属的 `cache`/`code_cache`。用 shell glob 枚举四个已知模式可直接得到候选根，不需要 find；每个 root 匹配仍是独立参数，含空格/换行的目录名不会被再次分词。每 32 个根一批 `du`，可避免一次超长 du，批前检查 70 秒任务预算。
+
+### 改动
+
+- `Cleaner.java` `cacheTopScan`：改为 `for adgod_cd in /data/data/*/cache /data/data/*/code_cache SD/Android/data/*/cache SD/Android/data/*/code_cache` 枚举；跳过非目录和符号链接；每 32 个根调用一次 `adgod_timeout 20 du -sk "$@" 2>/dev/null`；接入 `deadlineInit(70)`，批前检查预算并复用 `budgetNoticeSh` 输出提示（经 FD3 旁路到 stdout，不进入 sort/awk 管道）；保留 TOP30、>1MB 过滤与 `STAT=0|0`。
+- `tools/test_cleanup_perf.py`：新增 round465 回归（40 个缓存根分 2 批 du、零 find、files/cache 不入选、预算过期不调用 du 并输出提示）；更新 round200 静态断言不再要求旧 xargs 形态，并更新旧 cachetop 测试为 0 次 find + 1 次批量 du。
+- `tools/test_core_logic.py`：同步 round302 的 `budgetNoticeSh(` 调用计数（新增 1 处，文案仍单一来源）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 213（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py` 与 `tools/make_icon.py` 退出码 0；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

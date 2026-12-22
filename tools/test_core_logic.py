@@ -3168,7 +3168,8 @@ class CoreLogicTest(unittest.TestCase):
         #  - adgod_trash_move_locked / _b64 共用 trashMoveLockedSh 模板。
         src = CLEANER.read_text(encoding="utf-8")
         self.assertEqual(src.count("已达单次时间预算，已返回部分结果，剩余项目下次继续"), 1)
-        self.assertEqual(src.count("budgetNoticeSh("), 21, src.count("budgetNoticeSh("))
+        # 第 465 轮 cachetop 预算提示也走同一 helper（补充 1 处调用）。
+        self.assertEqual(src.count("budgetNoticeSh("), 22, src.count("budgetNoticeSh("))
         self.assertEqual(src.count("rmBatchStatHeadSh("), 3, src.count("rmBatchStatHeadSh("))
         self.assertEqual(src.count("adgod_sn=0; while IFS= read -r adgod_ln"), 1)
         self.assertEqual(src.count("trashMoveLockedSh("), 3, src.count("trashMoveLockedSh("))

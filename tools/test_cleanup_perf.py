@@ -1758,9 +1758,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("com.big.ext", out)
         self.assertNotIn("com.small.app", out)
         du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
-        # One merged find across both bases and one batched du, not per base/dir.
+        # 第 465 轮：直接用 glob 枚举已知缓存根，不再跑 find；仍只有一次批量 du。
         self.assertEqual(len(du_calls), 1, du_calls)
-        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
+        self.assertEqual(len(self.find_calls(log)), 0, self.find_calls(log))
 
     def test_thumbclean_batched_image_cache_and_mindepth(self):
         (self.sd / ".thumbnails").mkdir()
@@ -2989,8 +2989,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("sh -c 'stat -c %y", corpse)
         self.assertIn('xargs -n 256 stat -c %y -- < \\"$T/found\\"', corpse)
         cachetop = source.split("private static String cacheTopScan()", 1)[1].split("\n    }", 1)[0]
-        self.assertNotIn("xargs -0 -n 256 sh -c", cachetop)
-        self.assertIn("xargs -0 -n 256 timeout 20 du -sk 2>/dev/null", cachetop)
+        self.assertNotIn("sh -c", cachetop)
+        self.assertIn('String duOneBatch = "adgod_timeout 20 du -sk \\"$@\\" 2>/dev/null; set --; "', cachetop)
+        self.assertNotIn("find /data/data", cachetop)
 
 
     def test_round201_whitelist_prepared_java_and_single_canonical_case_check(self):
@@ -7040,6 +7041,47 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn("deep-big.bin", visited, name)
             self.assertNotIn("hidden.apk", visited, name)
         self.assertNotIn("deep-big.bin", self.run_script(scripts["bigfiles"]).stdout)
+
+    def test_round465_cachetop_enumerates_known_roots_without_find(self):
+        # 第 465 轮：恢复并强化缓存排行：glob 枚举已知 cache/code_cache 根，不再对
+        # /data/data 与 Android/data 跑整树 find；32 个根一批 du，批前检查 70 秒预算。
+        script = self.export("script", "cachetop")
+        self.assertNotIn("find /data/data", script)
+        self.assertNotIn("find '" + str(self.sd) + "/Android/data'", script)
+        self.assertIn("for adgod_cd in /data/data/*/cache /data/data/*/code_cache", script)
+        self.assertIn("if [ \"$#\" -ge 32 ]", script)
+        self.assertIn("ADGOD_DEADLINE", script)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", script)
+
+        internal = self.data / "data"
+        roots = []
+        for i in range(36):
+            d = internal / f"com.batch{i:02d}" / ("cache" if i % 2 == 0 else "code_cache")
+            d.mkdir(parents=True)
+            (d / "blob").write_bytes(b"B" * (1100 * 1024))
+            roots.append(d)
+        # files/cache 与非缓存目录不在枚举范围。
+        skip = internal / "com.skip" / "files" / "cache"
+        skip.mkdir(parents=True)
+        (skip / "blob").write_bytes(b"S" * (2000 * 1024))
+        bindir, log = self.wrappers("du", "find")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=0|0", result.stdout)
+        self.assertNotIn("com.skip", result.stdout)
+        du_calls = [l for l in log.read_text().splitlines() if l.startswith("du ")]
+        self.assertEqual(len(du_calls), 2, du_calls)
+        self.assertTrue(all("du -sk " in l for l in du_calls), du_calls)
+        self.assertEqual(self.find_calls(log), [])
+
+        bindir_dead, _log_dead = self._incrementing_date_wrapper(start=1000, step=200)
+        du_dead = bindir_dead / "du"
+        du_dead.write_text("#!/bin/sh\nexit 0\n")
+        du_dead.chmod(0o755)
+        r_dead = self.run_script(script, bindir_dead)
+        self.assertEqual(r_dead.returncode, 0, r_dead.stderr)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", r_dead.stdout)
+        self.assertIn("STAT=0|0", r_dead.stdout)
 
     def test_round464_brokenlink_scan_prunes_trash(self):
         # 第 464 轮：失效链接报告扫描与勾选扫描一致，在 .adgod-trash 处 prune，
