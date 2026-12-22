@@ -3117,18 +3117,23 @@ class CoreLogicTest(unittest.TestCase):
         #  - thumbClean：每 64 个应用目录检查一次，find 前再查一次。
         batch_check = ('if [ "$#" -ge 16 ]; then if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; '
                        'then adgod_expired=1; adgod_ad_stop=1; break; fi; adgod_timeout 10 find')
+        scan_batch_check = batch_check.replace('"$(date +%s)"', '"$adgod_ad_now"')
         old_per_dir = ('|| continue; if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; '
                        'then adgod_expired=1; adgod_ad_stop=1; break; fi; set --')
         for task in ("scan", "empty", "logfiles"):
             script = self.java("script", task)
-            self.assertIn(batch_check, script, task)
+            self.assertIn(scan_batch_check if task == "scan" else batch_check, script, task)
             self.assertNotIn(old_per_dir, script, task)
-            self.assertIn('if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else adgod_timeout 10 find', script, task)
-        # 每 16 目录一批：循环体内只在批次边界前查 date，收集目录的 `set --` 后紧跟批次判断。
+            final_check = ('if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else adgod_timeout 10 find')
+            if task == "scan":
+                final_check = final_check.replace('"$(date +%s)"', '"$adgod_ad_now"')
+            self.assertIn(final_check, script, task)
+        # 每 16 目录一批：循环体内只在批次边界前查时间，收集目录的 `set --` 后紧跟批次判断。
         scan = self.java("script", "scan")
-        self.assertIn('set -- "$@" "$adgod_ac"; if [ "$#" -ge 16 ]; then if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then '
+        self.assertIn('set -- "$@" "$adgod_ac"; if [ "$#" -ge 16 ]; then if [ "$adgod_ad_now" -ge "$ADGOD_DEADLINE" ]; then '
                       'adgod_expired=1; adgod_ad_stop=1; break; fi; adgod_timeout 10 find', scan)
-        self.assertEqual(scan.count('if [ "$adgod_ad_stop" != 1 ] && [ "$#" -gt 0 ]; then if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; '
+        self.assertIn('adgod_scan_flush; adgod_ad_now=$(date +%s); set --; fi;', scan)
+        self.assertEqual(scan.count('if [ "$adgod_ad_stop" != 1 ] && [ "$#" -gt 0 ]; then if [ "$adgod_ad_now" -ge "$ADGOD_DEADLINE" ]; '
                                   'then adgod_expired=1; else adgod_timeout 10 find'), 1, scan)
         self.assertNotIn('continue; if [ "$(date +%s)"', scan)
         thumb = self.java("script", "thumbclean")

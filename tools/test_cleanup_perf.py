@@ -1751,8 +1751,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=3|300", result.stdout)
         self.assertEqual((self.sd / "cache").read_bytes(), b"root file")
-        # merged common-dirs find + Android/data find.
-        self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
+        # 第 339 轮：common dirs 与 Android/data 缓存根合并为一次 find。
+        calls = self.find_calls(log)
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn(f"{self.sd}/.cache", calls[0])
+        self.assertIn(f"{self.sd}/Android/data/com.app/cache", calls[0])
 
     def test_cachetop_batched_du_and_size_filter(self):
         internal = self.data / "data"
@@ -5132,8 +5135,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse((cache / "hit.tmp").exists())
         self.assertTrue((files / "keep.tmp").exists())
         calls = self.find_calls(log)
-        self.assertEqual(len(calls), 2, calls)
-        self.assertTrue(any("Android/data/com.app/cache" in c for c in calls), calls)
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn("Android/data/com.app/cache", calls[0], calls)
+        self.assertIn(f"{self.sd}/.cache", calls[0], calls)
         self.assertFalse(any(c.startswith(f"find {self.sd}/Android/data ") for c in calls), calls)
 
     def test_round261_scan_deadline_returns_partial_progress(self):
@@ -5143,6 +5147,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         cache = self.sd / "Android" / "data" / "com.app" / "cache"
         cache.mkdir(parents=True)
         (cache / "b.tmp").write_bytes(b"b" * 100)
+        # 第 339 轮：公共根与缓存根合并为单次 find，用 15 个空 app cache 把首批凑满 16 根，
+        # 首批删掉 a.tmp，第二批前预算到期跳过 b.tmp，仍覆盖增量 PARTIAL 行为。
+        for i in range(15):
+            (self.sd / "Android" / "data" / f"com.a{i:02d}" / "cache").mkdir(parents=True)
         # 第 333 轮：首轮检查复用起始时间后少一次 date，步长调整为 35 保持第三段检查恰好到期。
         bindir, log = self._incrementing_date_wrapper(start=1000, step=35)
         result = self.run_script(script, bindir)
@@ -7927,8 +7935,8 @@ class CleanupPerfTest(CleanerSandboxTest):
 
 
     def test_round333_scan_reuses_initial_clock_for_first_budget_check(self):
-        # 第 333 轮：scan 首轮预算检查复用 deadlineInitWithClock 留下的起始时间，
-        # 一次 date 不再重复 fork；两批删除流程的 date 调用 5→4。
+        # 第 333 轮：scan 首轮预算检查复用 deadlineInitWithClock 留下的起始时间；
+        # 第 339 轮合并公共/缓存根为一次 find 后，两批删除变一批，date 调用 4→2。
         (self.sd / ".cache").mkdir()
         (self.sd / ".cache" / "a.tmp").write_bytes(b"a" * 10)
         cache = self.sd / "Android" / "data" / "com.app" / "cache"
@@ -7936,14 +7944,37 @@ class CleanupPerfTest(CleanerSandboxTest):
         (cache / "b.tmp").write_bytes(b"b" * 20)
         script = self.export("script", "scan")
         self.assertIn("adgod_deadline_now=$(date +%s); ADGOD_DEADLINE=${ADGOD_DEADLINE:-$((adgod_deadline_now+70))}", script)
-        self.assertIn('if [ "$adgod_deadline_now" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else adgod_timeout 10 find ', script)
-        self.assertNotIn('if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else adgod_timeout 10 find \'/data/local/tmp\'', script)
+        self.assertIn("adgod_ad_now=${adgod_deadline_now:-$(date +%s)};", script)
+        self.assertNotIn('if [ "$adgod_deadline_now" -ge "$ADGOD_DEADLINE" ]', script)
         bindir, log = self.wrappers("date")
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=2|30", result.stdout)
         dates = [l for l in log.read_text().splitlines() if l.startswith("date +%s")]
-        self.assertEqual(len(dates), 4, dates)
+        self.assertEqual(len(dates), 2, dates)
+
+    def test_round339_scan_merges_common_roots_into_cache_batch_and_reuses_clock(self):
+        # 第 339 轮：scan 公共目录与 Android/data 缓存目录合并进同一次 find（2→1），
+        # 首轮预算检查复用起始时钟，批后刷新时间，保留公共+缓存根与 16 根有界分批。
+        (self.sd / ".cache").mkdir()
+        (self.sd / ".cache" / "a.tmp").write_bytes(b"a" * 11)
+        cache = self.sd / "Android" / "data" / "com.app" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "b.tmp").write_bytes(b"b" * 22)
+        script = self.export("script", "scan")
+        self.assertIn("for adgod_pr in '/data/local/tmp' '/cache' '/data/cache' '/storage/emulated/0/.cache'", script)
+        self.assertIn("adgod_ad_now=${adgod_deadline_now:-$(date +%s)};", script)
+        self.assertIn("adgod_ad_now=$(date +%s); set --; fi;", script)
+        bindir, log = self.wrappers("find", "date")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|33", result.stdout)
+        calls = self.find_calls(log)
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn(f"{self.sd}/.cache", calls[0])
+        self.assertIn(f"{self.sd}/Android/data/com.app/cache", calls[0])
+        dates = [l for l in log.read_text().splitlines() if l.startswith("date +%s")]
+        self.assertEqual(len(dates), 2, dates)
 
 
     def test_round334_dupscan_final_grouping_reads_shards_without_sort(self):

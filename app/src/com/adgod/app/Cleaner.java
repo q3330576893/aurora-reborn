@@ -1925,6 +1925,14 @@ public final class Cleaner {
 
     /** 第 338 轮：可先加入多个同谓词静态根（如 empty 的公共目录）到同一批位置参数，合并为一次 find。 */
     private static String androidDataCacheBatches(String findTail, String redirect, String afterFind, String[] preRoots) {
+        return androidDataCacheBatches(findTail, redirect, afterFind, preRoots, false);
+    }
+
+    /**
+     * 第 339 轮：可复用 deadlineInitWithClock 留下的 adgod_deadline_now 作为首轮预算时间，
+     * 首轮 check 不再 fork date；一旦真正跑过一批 find 再刷新为 date +%s，后续检查语义不变。
+     */
+    private static String androidDataCacheBatches(String findTail, String redirect, String afterFind, String[] preRoots, boolean reuseInitialClock) {
         StringBuilder pre = new StringBuilder();
         if (preRoots != null && preRoots.length == 1) {
             pre.append("[ -d ").append(q(preRoots[0])).append(" ] && set -- \"$@\" ").append(q(preRoots[0])).append("; ");
@@ -1933,30 +1941,31 @@ public final class Cleaner {
             for (String r : preRoots) pre.append(q(r)).append(' ');
             pre.append("; do [ -d \"$adgod_pr\" ] && set -- \"$@\" \"$adgod_pr\"; done; ");
         }
-        String expiredSh = "if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_ad_stop=1; break; fi; ";
-        return "set --; " + pre + "adgod_ad_stop=0; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
+        String clockInit = reuseInitialClock ? "adgod_ad_now=${adgod_deadline_now:-$(date +%s)}; " : "";
+        String nowExpr = reuseInitialClock ? "\"$adgod_ad_now\"" : "\"$(date +%s)\"";
+        String afterRun = reuseInitialClock ? "adgod_ad_now=$(date +%s); " : "";
+        String expiredSh = "if [ " + nowExpr + " -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_ad_stop=1; break; fi; ";
+        return "set --; " + pre + clockInit + "adgod_ad_stop=0; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
             + "[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; "
             + "for adgod_ac in \"$adgod_ad/cache\" \"$adgod_ad/code_cache\" \"$adgod_ad/files/cache\"; do "
             + "[ -d \"$adgod_ac\" ] && [ ! -L \"$adgod_ac\" ] || continue; "
             + "set -- \"$@\" \"$adgod_ac\"; "
-            + "if [ \"$#\" -ge 16 ]; then " + expiredSh + "adgod_timeout 10 find \"$@\" " + findTail + " " + redirect + "; " + afterFind + "set --; fi; "
+            + "if [ \"$#\" -ge 16 ]; then " + expiredSh + "adgod_timeout 10 find \"$@\" " + findTail + " " + redirect + "; " + afterFind + afterRun + "set --; fi; "
             + "done; [ \"$adgod_ad_stop\" = 1 ] && break; done; "
             + "if [ \"$adgod_ad_stop\" != 1 ] && [ \"$#\" -gt 0 ]; then "
-            + "if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; else adgod_timeout 10 find \"$@\" " + findTail + " " + redirect + "; " + afterFind + "fi; fi; ";
+            + "if [ " + nowExpr + " -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; else adgod_timeout 10 find \"$@\" " + findTail + " " + redirect + "; " + afterFind + "fi; fi; ";
     }
 
     private static String scanScript() {
         StringBuilder sb = new StringBuilder();
-        // 第 333 轮：起始时间存入 adgod_deadline_now，公共目录首轮预算检查直接复用，省一次 date 外进程。
+        // 第 333 轮：起始时间存入 adgod_deadline_now，首轮预算检查直接复用，省一次 date 外进程。
+        // 第 339 轮：公共目录与 Android/data 缓存目录同谓词/同深度，合并进同一批位置参数一次 find
+        // （2→1），首轮预算检查复用 adgod_deadline_now，跑过批后再刷新时间，仍保留 16 根有界分批。
         sb.append(head("碎片文件清理")).append(tmpInit()).append(deadlineInitWithClock(70));
-        // 公共目录：有界深度合并为一次 find（带超时），缺失目录只报 stderr，-mindepth 1 排除同名文件根。
-        sb.append("if [ \"$adgod_deadline_now\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; else adgod_timeout 10 find ");
-        for (String d : COMMON_SCAN_DIRS) sb.append(q(d)).append(" ");
-        sb.append("-mindepth 1 -maxdepth 4 -type f ").append(SCAN_EXPR).append("-print0 >> \"$L\" 2>/dev/null; adgod_scan_flush; fi; ");
         // Android/data 不再全树遍历：只枚举一级应用目录下的 cache/code_cache/files/cache，
         // 每 16 个 cache 根一批 find 并立即处理/输出进度，避免全盘 find 卡死。
         sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 4 -type f " + SCAN_EXPR + "-print0",
-                ">> \"$L\" 2>/dev/null", "adgod_scan_flush; "));
+                ">> \"$L\" 2>/dev/null", "adgod_scan_flush; ", COMMON_SCAN_DIRS, true));
         sb.append(budgetNoticeSh("[ \"$adgod_expired\" = 1 ]"));
         sb.append(tailFilesAccum());
         return sb.toString();

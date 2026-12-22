@@ -11071,3 +11071,28 @@
 ### 后续
 
 - 第 339 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `brokenlink` 批处理/显示评估；或 `trashListScript` 快路径临时文件继续压缩；或轮换主题 B/D/F/G。
+
+## 第 339 轮（2026-12-20）— 主题 A：scan 公共目录并入缓存批次单次 find 并复用起始时钟
+
+### 调研
+
+- `scanScript` 先对 `COMMON_SCAN_DIRS` 单独一次 `timeout 10 find` + `adgod_scan_flush`，再调用 `androidDataCacheBatches` 扫 Android/data 缓存根；两处谓词/深度/重定向完全相同，公共 7 根 + 缓存根通常 <16，固定 2 次 find、2 次 timeout、2 轮删除 worker（各一次 date），第 333 轮还留有一次独立公共目录预算检查。
+- `androidDataCacheBatches` 支持多静态根合并（第 338 轮）但没有复用 `deadlineInitWithClock` 留下的时间；直接合并会让公共根后那次 date 又回来。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `androidDataCacheBatches` 增加 `boolean reuseInitialClock` 重载：为 true 时生成 `adgod_ad_now=${adgod_deadline_now:-$(date +%s)};`，首轮批检查/末批检查读 `$adgod_ad_now`，真正跑过一批 find 后刷新 `adgod_ad_now=$(date +%s);`（保留 16 根有界分批与超时语义）；非复用任务脚本保持原输出。
+  - `scanScript` 去掉公共目录独立 find/预算检查，改调 `androidDataCacheBatches(..., COMMON_SCAN_DIRS, true)`，公共与缓存根同批一次 find。
+- `tools/test_cleanup_perf.py`：新增 `test_round339_scan_merges_common_roots_into_cache_batch_and_reuses_clock`（静态多项根循环/时钟复用/批后刷新；动态 find 1 次含公共+缓存根、date 2 次、STAT=2|33）；更新 round261/round333 与既有 scan 合并测试断言（find 2→1、date 4→2；partial 测试用 15 个空 app cache 凑满 16 根首批，仍验证 PARTIAL=1）。
+- `tools/test_core_logic.py`：更新 round297 scan 批次/末批预算检查使用 `$adgod_ad_now`，并断言批后刷新日期；empty/logfiles 仍用 `$(date +%s)`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 237、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 340 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `brokenlink` 批处理/显示评估；或 `trashListScript` 快路径临时文件继续压缩；或轮换主题 B/D/F/G。
