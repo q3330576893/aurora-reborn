@@ -1626,33 +1626,55 @@ public final class Cleaner {
 
     private static String rmdirSkipCall() { return "adgod_skipdir && continue; "; }
 
-    /** 规则垃圾空目录删除：逐级上爬清理变空的父目录，停在清理根与保护边界。 */
+    /**
+     * 第 311 轮：规则垃圾空目录删除 worker —— 与第 309 轮 emptydir 同构，一轮只做一次
+     * `xargs -0 -n 256 rmdir --` 批处理：第一趟把通过保护判定且仍存在的候选写 NUL 清单整批删除，
+     * 第二趟按「已不存在」累计本轮删除数，并把刚删除目录的父目录（同样通过保护判定）写入
+     * 下一轮候选表 $ADGOD_EB_NEXT；逐级上爬改由外层轮次完成，不再为每个空目录各起一个 rmdir 进程。
+     * 保护判定 adgod_tok：必须严格位于某个清理根之下（用 "$1/" 配合 ROOT/?* 一次排除根自身与根外路径），
+     * 且不命中 RMDIR_SKIP_CASE（adgod_skipdir）/白名单与核心跳过规则（adgod_skipf）。
+     */
     private static String trashDirClimbWorker(List<String> roots, boolean wlLib) {
-        StringBuilder rootCase = new StringBuilder();
+        StringBuilder rootUnder = new StringBuilder();
         for (int i = 0; i < roots.size(); i++) {
-            if (i > 0) rootCase.append('|');
-            rootCase.append(q(roots.get(i)));
+            if (i > 0) rootUnder.append('|');
+            rootUnder.append(q(roots.get(i))).append("/?*");
         }
-        // 第 310 轮：wlLib 模式下原先把 RMDIR_SKIP_CASE 的 continue 直接去掉，等于把
-        // .stfolder/.trash-storage 等标记目录保护变成空 case（配置根下的空标记目录会被
-        // 删除）；改为把 RMDIR_SKIP_CASE 转成 adgod_skipdir 函数，与白名单库的 adgod_skipf
-        // 取并集后跳过，与非 wlLib 模式（RMDIR_SKIP_CASE + WHITE_SKIP_CASE）的保护集合一致。
-        String guard = wlLib
-            ? "d=$adgod_cur; f=$adgod_cur; adgod_skipdir || adgod_skipf || adgod_protected=0; "
-            : "for adgod_once in 1; do d=$adgod_cur; f=$adgod_cur; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
-              + "adgod_protected=0; done; ";
-        return (wlLib ? ". \"$ADGOD_WL_LIB\" 2>/dev/null || exit 1; "
-                + "adgod_skipdir() { " + skipCaseAsFn(RMDIR_SKIP_CASE) + "return 1; }; "
-            : "")
-            + "adgod_tdn=0; for adgod_td in \"$@\"; do adgod_cur=$adgod_td; "
-            + "while :; do "
-            + "adgod_protected=1; "
-            + guard
-            + "[ \"$adgod_protected\" = 0 ] || break; "
-            + "rmdir \"$adgod_cur\" 2>/dev/null || break; adgod_tdn=$((adgod_tdn+1)); "
-            + "adgod_cur=${adgod_cur%/*}; "
-            + "case \"$adgod_cur\" in " + rootCase + ") break;; esac; "
-            + "done; done; if [ \"$adgod_tdn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_tdn\"; fi";
+        // 嵌套根（自身落在另一个根之下）本身不得被删除：只列这几项做精确匹配，
+        // 默认配置无嵌套根时该段为空，不增加脚本体积。
+        StringBuilder nested = new StringBuilder();
+        for (int i = 0; i < roots.size(); i++) {
+            String r = roots.get(i);
+            for (int j = 0; j < roots.size(); j++) {
+                String o = roots.get(j);
+                if (!r.equals(o) && r.startsWith(o + "/")) {
+                    if (nested.length() > 0) nested.append('|');
+                    nested.append(q(r));
+                    break;
+                }
+            }
+        }
+        String nestedCase = nested.length() == 0 ? ""
+            : "case \"$1\" in " + nested + ") return 1;; esac; ";
+        // 第 310 轮：wlLib 模式下 RMDIR_SKIP_CASE 转成 adgod_skipdir 函数，与白名单库的
+        // adgod_skipf 取并集；非 wlLib（当前不可达，保留兼容）内嵌 WHITE_SKIP_CASE。
+        String skipDefs = wlLib
+            ? ". \"$ADGOD_WL_LIB\" 2>/dev/null || exit 1; adgod_skipdir() { " + skipCaseAsFn(RMDIR_SKIP_CASE) + "return 1; }; "
+            : "adgod_skipdir() { " + skipCaseAsFn(RMDIR_SKIP_CASE + WHITE_SKIP_CASE) + "return 1; }; ";
+        String skipCall = wlLib ? "adgod_skipdir || adgod_skipf" : "adgod_skipdir";
+        return skipDefs
+            + "adgod_tok() { " + nestedCase + "case \"$1/\" in " + rootUnder + ") ;; *) return 1;; esac; "
+            + "d=$1; f=$1; " + skipCall + " || return 0; return 1; }; "
+            + "adgod_tdn=0; adgod_eb=\"$ADGOD_RM_TMP/.eb.$$\"; "
+            + "if : > \"$adgod_eb\" 2>/dev/null && exec 6>> \"$adgod_eb\"; then "
+            +   "for adgod_td in \"$@\"; do adgod_tok \"$adgod_td\" || continue; [ -d \"$adgod_td\" ] || continue; "
+            +   "printf '%s\\000' \"$adgod_td\" >&6 2>/dev/null || break; done; exec 6>&-; "
+            +   "if [ -s \"$adgod_eb\" ]; then xargs -0 -n 256 rmdir -- < \"$adgod_eb\" 2>/dev/null; fi; "
+            +   "for adgod_td in \"$@\"; do adgod_tok \"$adgod_td\" || continue; [ ! -e \"$adgod_td\" ] || continue; "
+            +   "adgod_tdn=$((adgod_tdn+1)); adgod_tp=${adgod_td%/*}; adgod_tok \"$adgod_tp\" || continue; "
+            +   "printf '%s\\000' \"$adgod_tp\" >> \"${ADGOD_EB_NEXT:-/dev/null}\" 2>/dev/null; done; "
+            +   "rm -f \"$adgod_eb\" 2>/dev/null; fi; "
+            + "if [ \"$adgod_tdn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_tdn\"; fi";
     }
 
     private static String head(String label) {
@@ -1842,8 +1864,13 @@ public final class Cleaner {
             if (est) {
                 sb.append("adgod_rmdir_list \"$L2\"; c=$ADGOD_LIST_COUNT; ");
             } else {
-                sb.append("xargs -0 -n 256 sh -c ").append(q(trashDirClimbWorker(roots, wlLib)))
-                  .append(" sh < \"$L2\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; ");
+                // 第 311 轮：每轮一次批处理 rmdir，父目录作为下一轮候选（sort -zu 去重保持 NUL 记录）。
+                sb.append(": > \"$T/cnt.$$\"; adgod_tr=0; ADGOD_EB_NEXT=\"$T/e.next\"; export ADGOD_EB_NEXT; ")
+                  .append("while [ -s \"$L2\" ] && [ \"$adgod_tr\" -lt 64 ]; do adgod_tr=$((adgod_tr+1)); : > \"$T/e.next\"; ")
+                  .append("ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c ").append(q(trashDirClimbWorker(roots, wlLib)))
+                  .append(" sh < \"$L2\" >> \"$T/cnt.$$\" 2>/dev/null; ")
+                  .append("if [ -s \"$T/e.next\" ]; then LC_ALL=C sort -zu \"$T/e.next\" > \"$L2.n\" 2>/dev/null && mv -f \"$L2.n\" \"$L2\" || break; else break; fi; done; ")
+                  .append("adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; ");
             }
             sb.append("fi; ");
             sb.append("d2=$((d2+c)); ");

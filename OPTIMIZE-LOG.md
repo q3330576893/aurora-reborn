@@ -10385,3 +10385,27 @@
 ### 后续
 
 - 第 311 轮候选：主题 A —— `trashDirClimbWorker` 的逐目录 `rmdir` 也改成第 309 轮式的按轮 `xargs rmdir` 批处理（规则垃圾空目录上爬最后一个按目录 fork 的 rmdir）；或 `thumbClean` 去掉外层 `find -maxdepth 0 -exec sh` 包装；或 `dbVacuum` 的每库 `head -n 1` 管道可省；或 `videoScript` 每缓存目录一次 `date`。
+
+## 第 311 轮（2026-12-20）— 主题 A：规则垃圾空目录爬升改按轮批处理 rmdir
+
+### 调研
+
+- 第 309 轮已把 emptydir 的逐目录 rmdir 改为按轮 `xargs -0 -n 256 rmdir --`；对照 `trashDirClimbWorker` 仍是每空目录一个 `rmdir` 进程，是规则垃圾清理里最后一个按目录线性 fork 的外进程。
+- 逐个删除改为整批删除后，父目录变空靠外层轮次把 `$T/e.next` 去重回灌 `$L2` 完成；计数改为第一趟列存在候选、第二趟按 `[ ! -e ]` 统计实际删除，天然与退出码无关。
+- 保护边界复用第 310 轮的 `adgod_skipdir`（RMDIR_SKIP_CASE）与白名单库 `adgod_skipf` 并集，并新增 `adgod_tok`：只允许严格位于清理根之下的路径（`root/?*`），嵌套根自身用精确 case 拒绝。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `trashDirClimbWorker` / `trashScript`：worker 改为第一趟 NUL 清单 + 一次 `xargs rmdir --`，第二趟计数并写下一轮父目录候选；外层按轮循环（上限 64 轮）`sort -zu` 去重回灌 `$L2`，保留 `ADGOD_RM_TMP` 预算与 `ADGOD_DEADLINE`。
+- `tools/test_cleanup_perf.py`：新增 round311 回归（批处理断言、嵌套根/白名单/标记目录保护、计数 `STAT=129|1`、rmdir 调用 ≤ 8 次）；更新 round287/288/310 的静态断言到新的 `adgod_tok` 保护口径并校验批处理 rmdir 存在；体积上限按新增 worker 调整（trash1 12500→13300、batch 21800→22800/24800→25500、回收站=1 41500→42000）。
+
+### 验证
+
+- 串行全部 `tools/*.py` 测试通过：cleanup_perf 210、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入）、core_logic 74、ui_details 98、battery 14、security 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py` 七项基准通过（输出哈希不变）；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 /tmp 与仓库内的旧测试残留和 `__pycache__`。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 312 轮候选：主题 A —— `thumbClean` 去掉外层 `find -maxdepth 0 -exec sh` 包装（每批 1 sh + 1 外 find）；或 `videoScript` 每缓存目录一次 `date` 预算检查改批；或 `dbVacuum` 每库 `head -n 1` 管道可省。

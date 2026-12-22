@@ -6561,15 +6561,19 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertEqual(batch.count("ADGOD_WL_LIB=/data/local/tmp/.adgod-wl.$$;"), 1, trash)
             self.assertEqual(batch.count("adgod_skipf() { "), 1, trash)
             self.assertGreaterEqual(batch.count('. "$ADGOD_WL_LIB" 2>/dev/null || exit 1; '), 2, trash)
-            self.assertIn("adgod_skipf || adgod_protected=0;", batch)
+            # 第 311 轮：目录爬升 worker 的保护判定改为 adgod_tok 内调用 skipdir/skipf，
+            # 白名单与核心规则仍取并集。
+            self.assertIn("adgod_skipdir || adgod_skipf || return 0;", batch)
+            self.assertIn('xargs -0 -n 256 rmdir -- < "$adgod_eb"', batch)
             plain = self.export("batch", "scan", "empty")
             self.assertNotIn("ADGOD_WL_LIB=/data/local/tmp", plain, trash)
         # 体积：批量含 trash1 时白名单守卫只一份库（回收站=0：21.5KB，回收站=1：42.0KB）。
         self.write_cfg("config.md", "回收站=0\n")
-        self.assertLess(len(self.export("batch", "trash1", "empty")), 21800)
-        self.assertLess(len(self.export("batch", "trash1", "scan", "empty")), 24800)
+        # 第 311 轮：trash1 目录爬升改成按轮批处理 rmdir（+约 0.8KB，换掉每目录一个 rmdir 进程）。
+        self.assertLess(len(self.export("batch", "trash1", "empty")), 22800)
+        self.assertLess(len(self.export("batch", "trash1", "scan", "empty")), 25500)
         self.write_cfg("config.md", "回收站=1\n")
-        self.assertLess(len(self.export("batch", "trash1", "empty")), 41500)
+        self.assertLess(len(self.export("batch", "trash1", "empty")), 42000)
         # 动态：两种回收站配置下批量(trash1, empty) 的白名单保护生效且无临时库残留。
         import shutil as _shutil
         for trash in ("0", "1"):
@@ -6613,7 +6617,10 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertIn('. "$ADGOD_WL_LIB" 2>/dev/null || exit 1; ', t1)
             # rm_list worker 一次 source + 目录爬升 worker 一次 source。
             self.assertGreaterEqual(t1.count('. "$ADGOD_WL_LIB" 2>/dev/null || exit 1; '), 2, trash)
-            self.assertIn("adgod_skipf || adgod_protected=0;", t1)
+            # 第 311 轮：目录爬升 worker 的保护判定改为 adgod_tok 内调用 skipdir/skipf，
+            # 白名单保护与批处理 rmdir 均在脚本中。
+            self.assertIn("adgod_skipdir || adgod_skipf || return 0;", t1)
+            self.assertIn('xargs -0 -n 256 rmdir -- < "$adgod_eb"', t1)
             # 预估：rm_list + rmdir 预估 worker 都从库文件 source。
             est = self.export("estimate", "trash1")
             self.assertIn("ADGOD_WL_LIB=/data/local/tmp/.adgod-wl.$$;", est)
@@ -6631,9 +6638,9 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn("ADGOD_WL_LIB=/data/local/tmp", wl_batch, trash)
         # 体积上限：白名单守卫不再重复内嵌（trash1 每份再省约 3.7KB）。
         self.write_cfg("config.md", "回收站=0\n")
-        self.assertLess(len(self.export("script", "trash1")), 12500)
+        self.assertLess(len(self.export("script", "trash1")), 13300)
         self.assertLess(len(self.export("estimate", "trash1")), 10600)
-        self.assertLess(len(self.export("batch", "trash1", "empty")), 21800)
+        self.assertLess(len(self.export("batch", "trash1", "empty")), 22800)
         self.write_cfg("config.md", "回收站=1\n")
         self.assertLess(len(self.export("script", "trash1")), 32900)
         # 动态：白名单保护生效、受保护文件不动、其余清理，且 $T 随任务结束删除。
@@ -7001,7 +7008,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         (root / "keep" / "x.tmp").write_text("x")
         (root / "plain" / "empty").mkdir(parents=True)
         script = self.export("script", "trash1")
-        self.assertIn("adgod_skipdir || adgod_skipf || adgod_protected=0;", script)
+        self.assertIn("adgod_skipdir || adgod_skipf || return 0;", script)
         self.assertIn("adgod_skipdir() { case \"$d\" in */.adgod-trash|*/.adgod-trash/*", script)
         self.assertNotIn("continue;; esac; adgod_skipf", script)
         result = self.run_script(script)
@@ -7018,11 +7025,60 @@ class CleanupPerfTest(CleanerSandboxTest):
         for p in protected:
             p.mkdir(parents=True, exist_ok=True)
         batch = self.export("batch", "trash1", "empty")
-        self.assertIn("adgod_skipdir || adgod_skipf || adgod_protected=0;", batch)
+        self.assertIn("adgod_skipdir || adgod_skipf || return 0;", batch)
         rb = self.run_script(batch)
         self.assertEqual(rb.returncode, 0, rb.stderr)
         for p in protected:
             self.assertTrue(p.exists(), str(p))
+
+    def test_round311_trash1_climb_rmdir_batched_per_round(self):
+        # 第 311 轮：trash1 空目录爬升改成按轮一次 xargs rmdir，父目录写下一轮候选表，
+        # 不再每目录 fork 一次 rmdir；嵌套根/根自身/白名单/标记目录保护与计数口径不变。
+        self.write_cfg("blacklist.md",
+                       "/storage/emulated/0/custom\n"
+                       "/storage/emulated/0/custom/sub\n"
+                       "/storage/emulated/0/custom2\n")
+        self.write_cfg("whitelist.md", "/storage/emulated/0/custom2/keep\n")
+        root = self.sd / "custom"
+        for i in range(60):
+            (root / f"w{i}" / "leaf").mkdir(parents=True)
+        (root / "sub" / "leaf").mkdir(parents=True)
+        (root / "keep" / ".stfolder").mkdir(parents=True)
+        (root / "a" / "b" / "c").mkdir(parents=True)
+        root2 = self.sd / "custom2"
+        (root2 / "keep" / "inner").mkdir(parents=True)
+        (root2 / "x" / "y").mkdir(parents=True)
+        (root2 / "mix" / "s").mkdir(parents=True)
+        (root2 / "mix" / "f.txt").write_text("x")
+        script = self.export("script", "trash1")
+        self.assertIn('xargs -0 -n 256 rmdir -- < "$adgod_eb"', script)
+        self.assertIn('ADGOD_EB_NEXT="$T/e.next"', script)
+        self.assertIn('sort -zu "$T/e.next"', script)
+        # 嵌套根 custom/sub 进精确拒绝分支（脚本里单引号被 sh -c 包装转义，按上下文断言）。
+        tok_i = script.find('return 1;; esac; case "$1/" in')
+        self.assertGreater(tok_i, 0)
+        self.assertIn("/storage/emulated/0/custom/sub", script[tok_i - 120:tok_i])
+        self.assertNotIn('rmdir "$adgod_cur"', script)
+        bindir, log = self.wrappers("rmdir")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # 60*2 + sub/leaf 1 + a/b/c 3 + x/y 2 + mix/s 与变空的 mix 2 = 128 个目录 + f.txt 1 个文件。
+        self.assertIn("STAT=129|1", result.stdout)
+        self.assertFalse((root / "w0" / "leaf").exists())
+        self.assertFalse((root / "w0").exists())
+        self.assertFalse((root / "a").exists())
+        self.assertFalse((root2 / "x").exists())
+        self.assertFalse((root2 / "mix" / "s").exists())
+        self.assertFalse((root2 / "mix" / "f.txt").exists())
+        self.assertFalse((root2 / "mix").exists())
+        for keep in (root, root / "sub", root / "keep" / ".stfolder",
+                     root2, root2 / "keep" / "inner"):
+            self.assertTrue(keep.exists(), str(keep))
+        text = log.read_text()
+        invocations = text.count("rmdir --")
+        self.assertLessEqual(invocations, 8, invocations)
+        self.assertGreaterEqual(invocations, 2, invocations)
+        self.assertLessEqual(text.count(str(self.sd)), 170)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
