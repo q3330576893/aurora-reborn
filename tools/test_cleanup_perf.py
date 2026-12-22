@@ -6946,6 +6946,45 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn(str(deep), visited)
         self.assertNotIn(str(trash / "obj"), visited)
 
+    def test_round460_report_line_filters_newline_filenames(self):
+        # 第 460 轮：报告任务直接读 `大小\t路径\n` 中间文件；文件名内的换行会把一条记录
+        # 拆成两行，续行曾被当作额外文件计入 STAT。只保留“数字大小 + 绝对路径”的完整行。
+        self.write_cfg("scan.md", "大文件阈值MB=1\n旧文件天数=90\n截图天数=180\n")
+        big_dir = self.sd / "bigs"
+        big_dir.mkdir(parents=True)
+        for name, size in (("a.bin", 1200000), ("b.bin", 1300000), ("w\n9\tevil.bin", 1200000)):
+            (big_dir / name).write_bytes(b"x" * size)
+        big_script = self.export("script", "bigfiles")
+        self.assertIn("$1 !~ /^[0-9]+$/ || $2 !~ /^\\//", big_script)
+        self.assertIn("$1 ~ /^[0-9]+$/ && $2 ~ /^\\//", big_script)
+        result = self.run_script(big_script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=3|3700000", result.stdout)
+        self.assertNotIn("evil.bin", result.stdout)
+        fallback = self.run_script("ADGOD_PF=0; " + big_script)
+        self.assertEqual(fallback.returncode, 0, fallback.stderr)
+        self.assertEqual(result.stdout, fallback.stdout)
+
+        download = self.sd / "Download"
+        download.mkdir()
+        old_ok = download / "old-ok.bin"
+        old_weird = download / "old\n5\tevil.bin"
+        for p in (old_ok, old_weird):
+            with p.open("wb") as f:
+                f.truncate(11 * 1024 * 1024)
+            self.age_file(p, 120)
+        old_script = self.export("script", "oldfile")
+        self.assertIn("$1 !~ /^[0-9]+$/ || $2 !~ /^\\//", old_script)
+        old = self.run_script(old_script)
+        self.assertEqual(old.returncode, 0, old.stderr)
+        total = 2 * 11 * 1024 * 1024
+        self.assertIn(f"旧文件 2 个，共 {total} 字节", old.stdout)
+        self.assertIn(f"STAT=2|{total}", old.stdout)
+        self.assertNotIn("evil.bin", old.stdout)
+
+        dup_script = self.export("script", "dupscan")
+        self.assertIn("$1 !~ /^[a-f0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^\\//", dup_script)
+
     def test_round298_corpse_report_throttles_deadline_checks(self):
         # 第 298 轮：批量 stat/du 可用时报告循环每 32 条才取一次时间，不再每条 date 外进程。
         data = self.sd / "Android" / "data"

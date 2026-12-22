@@ -10424,3 +10424,24 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 208、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、UI 98、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
 - 未做 Kotlin/Android 构建或真机验收，GPU 帧耗时未实测；未改版本、不发包、不 push。
+
+## 第 460 轮（2026-12-22）— 主题 C：报告任务过滤换行文件名造成的伪记录
+
+### 调研
+
+- 审计 `collectSizes` / `bigFiles` / `oldFile` / `dupScan`：报告任务把 `find -printf '%s\t%p\n'` 或 `stat` 结果按行写入 `$T/sized`，文件名含换行时一条记录被拆成两行，续行会被 awk 当作额外文件计入数量与字节（`STAT` 被污染），bigFiles 中续行还可能占用 TOP100 名额。
+- 既有删除/回收站路径已有“显示截断到首个换行/回车之前”的约定（`displayShFunction`、`adgod_sname`），报告任务缺少同类防护。路径均为绝对路径，文件名不能包含 `/`，因此续行无法构成“数字大小 + 以 `/` 开头的路径”的完整记录。
+
+### 改动
+
+- `Cleaner.java`：
+  - `oldFile` 报告 awk 跳过 `$1` 非数字或 `$2` 不以 `/` 开头的行后再显示与累计。
+  - `bigFiles` 在 `sort -rn` 前用同一条件 awk 过滤 `$T/sized`，最终 TOP100 awk 再校验一次，避免续行参与排序/占名额或混入 STAT。
+  - `dupScan` 报告 awk 校验三列格式（哈希十六进制/数字大小/绝对路径）后跳过异常行。
+- `tools/test_cleanup_perf.py`：新增 round460 回归，构造含换行+TAB 的大文件与旧文件，断言 bigfiles/oldfile 的 `STAT` 只计真实文件、续行文本不进入输出、bigfiles 回退路径与快路径输出一致，并静态检查三处脚本含校验条件。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 209（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、UI 98、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。

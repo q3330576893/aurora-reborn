@@ -2458,7 +2458,8 @@ public final class Cleaner {
             + "sort -n \"$T/sized\" > \"$T/sized.n\" || { " + onFail + "; }; "
             + dupCandidateGroupSh("$T/sized.n", "{ " + onFail + "; }")
             + hashShards("$T/cand", false, onFail)
-            + "awk -F'\\t' '{if($1==ph){if(!shown){print \"组 \"substr(ph,1,12)\"… 首份保留: \"pf; shown=1} "
+            + "awk -F'\\t' '$1 !~ /^[a-f0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^\\// {next} "
+            + "{if($1==ph){if(!shown){print \"组 \"substr(ph,1,12)\"… 首份保留: \"pf; shown=1} "
             + "n++; b+=$2; print \"  重复: \"$3\" (\"$2\" 字节)\"} "
             + "else {ph=$1; pf=$3; shown=0}} "
             + "END{printf \"STAT=%d|%d\\n\", n, b}' \"$T/hsorted\"; "
@@ -2472,7 +2473,10 @@ public final class Cleaner {
         return head("大文件分析 TOP100（只报告）") + tmpInit() + deadlineInit(200)
             + collectSizes(findArgs, "$T/sized")
             + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
-            + "sort -rn \"$T/sized\" | awk -F'\\t' 'NR>100{exit} {mb=$1/1048576; tag=\"其他\"; "
+            // 文件名可含换行，raw `%p\n` 会把一条记录拆成两行；只认“数字大小 + 绝对路径”的完整行，
+            // 在排序前过滤，避免续行占用 TOP100 名额或混入 STAT。
+            + "awk -F'\\t' '$1 ~ /^[0-9]+$/ && $2 ~ /^\\//' \"$T/sized\" | sort -rn | awk -F'\\t' "
+            + "'NR>100{exit} {if($1 !~ /^[0-9]+$/ || $2 !~ /^\\//) next; mb=$1/1048576; tag=\"其他\"; "
             + "if($2 ~ /\\.(mp4|mkv|mov|avi|webm)$/) tag=\"视频\"; "
             + "else if($2 ~ /\\.(apk|apks|xapk)$/) tag=\"安装包\"; "
             + "else if($2 ~ /\\.(zip|rar|7z|tar|gz)$/) tag=\"压缩包\"; "
@@ -2773,7 +2777,9 @@ public final class Cleaner {
             + collectSizes(shotArgs, "$T/sized", true)
             + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
             // 第 306 轮：数量/字节在 awk 内一次累计，不再为每个文件再写一行到 $R 并在 Shell 里循环求和。
-            + "awk -F'\\t' 'BEGIN{n=0; b=0} {printf \"%s 字节  %s\\n\", $1, $2; n++; b+=$1} END{printf \"旧文件 %s 个，共 %s 字节（只报告，点「处理」可勾选删除）\\nSTAT=%s|%s\\n\", n, b, n, b}' \"$T/sized\" || exit 1; "
+            + "awk -F'\\t' 'BEGIN{n=0; b=0} {if($1 !~ /^[0-9]+$/ || $2 !~ /^\\//) next; "
+            + "printf \"%s 字节  %s\\n\", $1, $2; n++; b+=$1} "
+            + "END{printf \"旧文件 %s 个，共 %s 字节（只报告，点「处理」可勾选删除）\\nSTAT=%s|%s\\n\", n, b, n, b}' \"$T/sized\" || exit 1; "
             + "rm -rf \"$T\"";
     }
 
