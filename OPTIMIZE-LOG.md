@@ -10344,3 +10344,13 @@
 
 - 串行全部 `tools/*.py` 通过：cleanup 207、code quality 11、core logic 74、security 12、UI 98、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `git diff --check` 通过。
+
+## 第 454 轮（2026-12-22）— 主题 E：configLines 空配置快速返回
+
+### 改动
+
+- `Cleaner.configLines`：空配置文本直接返回空列表，避免分配 ArrayList。
+
+### 验证
+
+- 串行全部 `tools/*.py` 通过；`git diff --check` 通过。
