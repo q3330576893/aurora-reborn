@@ -11768,3 +11768,25 @@
 ### 后续
 
 - 第 368 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `thumbclean` 无静态目录时跳过 find；或轮换主题 B/D/F/G。
+
+## 第 368 轮（2026-12-20）— 主题 A：thumbclean 静态缩略图目录全不存在时跳过静态 find
+
+### 调研
+
+- `thumbClean` 每次都先 `adgod_timeout 10 find` 扫三个静态缩略图目录（`/.thumbnails`、`/DCIM/.thumbnails`、`/Pictures/.thumbnails`），再枚举 `Android/data/*/image_manager_disk_cache` 做缓存 find；多数设备三个静态目录并不存在（或为空），这次 find 纯属空跑外进程。
+- 改为先用 shell 内建 `[ -d ]` 探测三个目录，全不存在时直接不启动该 find；任一存在时仍保持原来一次 find 合并扫描，深度/参数语义不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`thumbClean()` 增加 `adgod_th=0; for adgod_tr in ...; do [ -d "$adgod_tr" ] && adgod_th=1; done;` 与 `if [ "$adgod_th" = 1 ]; then adgod_timeout 10 find ... >> "$L"; fi;` 条件包裹。
+- `tools/test_cleanup_perf.py`：新增 `test_round368_thumbclean_skips_static_find_when_roots_absent`（静态断言条件探测；动态无静态目录 find 仅 1 次且缓存清理/STAT 正确，存在静态目录恢复 2 次）；同步旧 thumbclean 缓存批处理测试夹具断言（无静态目录时 find 2→1）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 266、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 369 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `emptydir` 静态根缺失时跳过 find 类同款；或轮换主题 B/D/F/G。

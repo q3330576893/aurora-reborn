@@ -2871,9 +2871,13 @@ public final class Cleaner {
     private static String thumbClean() {
         // 第 347 轮：起始时钟存入 adgod_deadline_now，首个预算检查直接复用，之后每轮检查再取时；
         // 首次检查（64 个应用目录或末轮）不再 fork date，常见 <64 目录场景省 1 次末轮 date。
+        // 第 368 轮：三个静态缩略图目录都不存在时跳过该 find（省一次 find/timeout 外进程）；
+        // 存在任一时仍一次 find 合并扫描，参数/深度语义不变。
         return head("缩略图清理") + tmpInit() + deadlineInitWithClock(70)
-            + "adgod_timeout 10 find '" + SD + "/.thumbnails' '" + SD + "/DCIM/.thumbnails' "
-            + "'" + SD + "/Pictures/.thumbnails' -mindepth 1 -maxdepth 8 -type f -print0 2>/dev/null >> \"$L\"; "
+            + "adgod_th=0; for adgod_tr in '" + SD + "/.thumbnails' '" + SD + "/DCIM/.thumbnails' '"
+            + SD + "/Pictures/.thumbnails'; do [ -d \"$adgod_tr\" ] && adgod_th=1; done; "
+            + "if [ \"$adgod_th\" = 1 ]; then adgod_timeout 10 find '" + SD + "/.thumbnails' '" + SD + "/DCIM/.thumbnails' "
+            + "'" + SD + "/Pictures/.thumbnails' -mindepth 1 -maxdepth 8 -type f -print0 2>/dev/null >> \"$L\"; fi; "
             // 不再遍历整棵 Android/data：逐个一级应用目录检查已知 image_manager_disk_cache 位置。
             // 第 297 轮：枚举循环每 64 个应用目录才取一次时间（原每目录一次 date 外进程），
             // 循环内只有内建测试；实际耗时在随后的 find（已由 adgod_timeout 15 限时）。

@@ -3237,10 +3237,11 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertFalse(f.exists())
         calls = log.read_text().splitlines()
         finds = [l for l in calls if l.startswith("find ")]
-        self.assertEqual(len(finds), 2, finds)
+        # 第 368 轮：本 fixture 无静态缩略图目录，静态 find 跳过只剩缓存 find 1 次。
+        self.assertEqual(len(finds), 1, finds)
         # 70 个缓存目录全部由同一次 find 处理，不再每批额外起 sh/timeout。
-        self.assertIn(str(names[0].parent), finds[1])
-        self.assertIn(str(names[-1].parent), finds[1])
+        self.assertIn(str(names[0].parent), finds[0])
+        self.assertIn(str(names[-1].parent), finds[0])
         sh_find = [l for l in calls if l.startswith("sh ") and 'find "$@"' in l]
         self.assertEqual(len(sh_find), 0, calls)
         # 仅剩批处理删除 worker 的 1 次 sh，不再有 find 批处理的 sh 中转。
@@ -9066,6 +9067,32 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("big367.bin", r.stdout)
         self.assertIn("STAT=1|2097152", r.stdout)
+
+    def test_round368_thumbclean_skips_static_find_when_roots_absent(self):
+        # 第 368 轮：三个静态缩略图目录都不存在时，跳过该 find（find 2→1）；
+        # 存在静态目录时仍一次 find 合并扫描，缓存清理与计数不变。
+        script = self.export("script", "thumbclean")
+        self.assertIn('adgod_th=0; for adgod_tr in ', script)
+        self.assertIn('if [ "$adgod_th" = 1 ]; then adgod_timeout 10 find ', script)
+        cache = self.sd / "Android" / "data" / "com.r368" / "image_manager_disk_cache"
+        cache.mkdir(parents=True)
+        f = cache / "c1"
+        f.write_bytes(b"x" * 7)
+        bindir, log = self.wrappers("find")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=1|7", r.stdout)
+        self.assertFalse(f.exists())
+        finds = self.find_calls(log)
+        self.assertEqual(len(finds), 1, finds)
+        self.assertIn(str(cache), finds[0])
+        # 静态目录存在时恢复两次 find（静态根 + 缓存根）。
+        (self.sd / ".thumbnails").mkdir()
+        (self.sd / ".thumbnails" / "s1").write_bytes(b"s" * 3)
+        log.write_text("")
+        r2 = self.run_script(script, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
 
 
 if __name__ == "__main__":
