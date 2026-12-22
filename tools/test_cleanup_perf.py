@@ -727,6 +727,27 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertEqual(fast.stdout, fallback.stdout)
 
+    def test_round483_cachetop_selection_uses_one_fd_and_no_head(self):
+        # 第 483 轮：cachetop 勾选扫描的根清单共用一次打开的 fd；TOP30 由 awk NR>30 截断，
+        # 不再启动 head 进程。
+        script = self.export("scanlist", "cachetop")
+        self.assertIn("exec 6>> \"$T/dirs\"", script)
+        self.assertIn("printf '%s\\0' \"$adgod_cd\" >&6", script)
+        self.assertNotIn("printf '%s\\0' \"$adgod_cd\" >> \"$T/dirs\"", script)
+        self.assertNotIn("| head -30 |", script)
+        self.assertIn("NR>30{exit}", script)
+        internal = self.data / "data"
+        good = internal / "com.one" / "cache"
+        good.mkdir(parents=True)
+        (good / "blob").write_bytes(b"A" * (1200 * 1024))
+        bindir, log = self.wrappers("head", "du")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(good)})
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse(any(l.startswith("head ") for l in calls), calls)
+
     def test_round482_fstrim_reads_dirty_segments_without_cat(self):
         # 第 482 轮：脏块整理读 dirty_segments 改用 shell 内建 read，不再启动 cat。
         script = self.export("script", "f2fs")
@@ -7382,7 +7403,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("scanlist", "cachetop")
         self.assertNotIn("find /data/data", script)
         self.assertIn("for adgod_cd in /data/data/*/cache /data/data/*/code_cache", script)
-        self.assertIn("printf '%s\\0' \"$adgod_cd\" >> \"$T/dirs\"", script)
+        self.assertIn("printf '%s\\0' \"$adgod_cd\" >&6", script)
         internal = self.data / "data"
         good = internal / "com.good" / "cache"
         good.mkdir(parents=True)

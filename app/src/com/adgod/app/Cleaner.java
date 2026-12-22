@@ -3364,13 +3364,15 @@ public final class Cleaner {
         } else if ("cachetop".equals(id)) {
             // 第 466 轮：与报告版一致，用 glob 直接枚举已知 cache/code_cache 根，不再 find 整棵
             // 应用树；结果写 NUL 分隔的 $T/dirs，保留含换行目录名的批量 du 回退行为。
-            body = ": > \"$T/dirs\" || exit 1; "
+            // 第 483 轮：目录清单一次打开 fd 顺序写入（不再每个根重开文件），TOP30 由
+            // awk 的 NR>30 提前结束，去掉单独 head 进程。
+            body = ": > \"$T/dirs\" || exit 1; exec 6>> \"$T/dirs\" || exit 1; "
                     + "for adgod_cd in /data/data/*/cache /data/data/*/code_cache '" + SD + "/Android/data'/*/cache '" + SD + "/Android/data'/*/code_cache; do "
                     + "[ -d \"$adgod_cd\" ] && [ ! -L \"$adgod_cd\" ] || continue; "
-                    + "printf '%s\\0' \"$adgod_cd\" >> \"$T/dirs\" || exit 1; done; "
+                    + "printf '%s\\0' \"$adgod_cd\" >&6 || exit 1; done; exec 6>&-; "
                     + "if [ -s \"$T/dirs\" ]; then : > \"$T/top\" || exit 1; "
                     + "xargs -0 -n 256 sh -c " + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + cacheTopBatchBody()) + " sh \"$T\" < \"$T/dirs\" >> \"$T/top\" || exit 1; "
-                    + "sort -rn \"$T/top\" | head -30 | awk -F'\\t' '{printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $1, $2}'; fi; ";
+                    + "sort -rn \"$T/top\" | awk -F'\\t' 'NR>30{exit} {printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $1, $2}'; fi; ";
         } else {
             body = selectionFind(SD, "-type l", false)
                     + selectionWorker("[ -L \"$f\" ] && [ ! -e \"$f\" ] || continue; adgod_emit_item 0 \"$f\" || exit 1; ");

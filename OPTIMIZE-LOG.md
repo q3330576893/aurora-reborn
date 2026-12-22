@@ -10856,3 +10856,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 229（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 483 轮（2026-12-22）— 主题 A：缓存排行勾选扫描复用清单 fd、去掉独立 head
+
+### 调研
+
+- `scanListScript` 的 `cachetop` 分支枚举每个 cache/code_cache 根时都用 `printf … >> "$T/dirs"` 重新打开清单文件；根数量多时产生大量 open/close。
+- 输出 TOP30 用 `sort -rn "$T/top" | head -30 | awk …`，多一个 `head` 进程；可在 awk 内用 `NR>30{exit}` 同口径截断。
+
+### 改动
+
+- `Cleaner.java` `scanListScript` cachetop：清单改为一次打开 `exec 6>> "$T/dirs"`，循环内写 `>&6` 后关闭；排序管道改为 `sort -rn | awk -F'\t' 'NR>30{exit} {printf …}'`，删除 `head -30`。
+- `tools/test_cleanup_perf.py`：新增 round483 回归（静态检查清单走 `>&6`、无 `| head -30 |`、含 `NR>30{exit}`；运行时用 `head` 包装器确认未启动 head 且候选输出正确）；同步 round466 的清单写入断言。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 230（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
