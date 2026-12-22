@@ -1940,10 +1940,12 @@ public final class Cleaner {
         // -mindepth 1 排除同名普通文件根，等价于旧 [ -d ] 过滤。
         sb.append("adgod_timeout 10 find ");
         for (String d : COMMON_SCAN_DIRS) sb.append(q(d)).append(" ");
-        // 空文件阶段不 prune 本应用临时目录：本任务脚本体积有上限回归（第 286 轮），
-        // 这里保持 `! -path` 过滤（结果相同），只承受一次尾部过滤。
-        sb.append("-mindepth 1 -maxdepth 4 -type f -empty ! -name '.nomedia' ! -path '*/.adgod.*' -print0 >> \"$L\" 2>/dev/null; ");
-        sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 4 -type f -empty ! -name '.nomedia' ! -path '*/.adgod.*' -print0",
+        // 第 474 轮：本应用 .adgod* 临时目录在文件扫描里直接 prune（不再下降后按路径过滤），
+        // 空目录扫描同样排除其路径，避免把正在使用的临时子目录当作候选；脚本体积仍 < 9700。
+        sb.append("-mindepth 1 -maxdepth 4 ").append(SELF_PRUNE)
+          .append("-type f -empty ! -name '.nomedia' -print0 >> \"$L\" 2>/dev/null; ");
+        sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 4 " + SELF_PRUNE
+                + "-type f -empty ! -name '.nomedia' -print0",
                 ">> \"$L\" 2>/dev/null", ""));
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
 
@@ -1952,8 +1954,8 @@ public final class Cleaner {
         // 本应用临时目录里的空子目录被删除无副作用。
         sb.append(": > \"$L2\"; adgod_timeout 10 find ");
         for (String d : COMMON_SCAN_DIRS) sb.append(q(d)).append(" ");
-        sb.append("-depth -mindepth 1 -maxdepth 4 -type d -empty -print0 >> \"$L2\" 2>/dev/null; ");
-        sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 6 -depth -type d -empty -print0",
+        sb.append("-depth -mindepth 1 -maxdepth 4 -type d -empty ! -path '*/.adgod.*' -print0 >> \"$L2\" 2>/dev/null; ");
+        sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 6 -depth -type d -empty ! -path '*/.adgod.*' -print0",
                 ">> \"$L2\" 2>/dev/null", ""));
         sb.append("adgod_rmdir_list \"$L2\"; d2=$((d2+ADGOD_LIST_COUNT)); ");
         sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; ")
@@ -2020,21 +2022,22 @@ public final class Cleaner {
         sb.append("PK=\"$T/pkgs\"; adgod_timeout 10 pm list packages -3 2>/dev/null > \"$T/pkgs.raw\"; adgod_pkg_lines \"$T/pkgs.raw\" > \"$PK\"; ");
         sb.append(APP_DATA_BASES);
         sb.append(": > \"$L\"; ");
+        sb.append("adgod_dirs=''; ");
         sb.append("for base in $bases; do [ -e \"$T/stop\" ] && break; [ -d \"$base\" ] || continue; ");
         sb.append("if [ ! -s \"$PK\" ]; then ls -1 \"$base\" 2>/dev/null > \"$PK\"; fi; ");
-        sb.append("adgod_dirs=''; ");
         sb.append("while IFS= read -r p; do [ -n \"$p\" ] || continue; ");
         sb.append("case \"$p\" in com.adgod.app) continue;; esac; ");
         // 包名只含 [A-Za-z0-9_.]，不含 IFS 字符；非此字符集的行跳过，保证下面
         // find $adgod_dirs 无引号展开按词切分安全（有意为之：数百包各 2 次 find
-        // 合并为每 base 一次 find；缺失路径只报 stderr 并继续其余路径）。
+        // 合并为一次 find；缺失路径只报 stderr 并继续其余路径）。
         sb.append("case \"$p\" in *[!A-Za-z0-9_.]*) continue;; esac; ");
         sb.append("adgod_dirs=\"$adgod_dirs $base/$p/cache $base/$p/code_cache\"; ");
         sb.append("done < \"$PK\"; ");
-        sb.append("[ -n \"$adgod_dirs\" ] && adgod_timeout 45 find $adgod_dirs -mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
-        // 两个 base 的候选合并到同一清单，一次性进入 adgod_rm_list：回收站模式只需
-        // 一次索引锁/时间戳与较少 xargs worker，删除计数口径不变。
         sb.append("done; ");
+        // 第 474 轮：两个数据基目录的缓存根合并为一次 find 的多个根（同第 473 轮数据库任务），
+        // 候选仍合并到同一清单，一次性进入 adgod_rm_list：回收站模式只需一次索引锁/时间戳
+        // 与较少 xargs worker，删除计数口径不变。
+        sb.append("[ -n \"$adgod_dirs\" ] && adgod_timeout 45 find $adgod_dirs -mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
         sb.append(budgetNoticeSh("[ -e \"$T/stop\" ]"));
         sb.append(tailFiles());

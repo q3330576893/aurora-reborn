@@ -45,6 +45,17 @@ class Bench:
             directory.mkdir(exist_ok=True)
             (directory / f"u{i}.bin").write_bytes(bytes([i % 251]) * dup_bytes)
         (self.sd / "Download" / "chain" / "deep").mkdir(parents=True)
+        # 第 474 轮：给 scan/empty 估算用例准备缓存根小文件（均 < 1MB，不影响 dupscan/bigfiles
+        # 的 1MB 阈值外的统计）。
+        for sub in ("cache", "code_cache", "files/cache"):
+            cache = self.sd / "Android" / "data" / "com.bench.app" / sub
+            cache.mkdir(parents=True, exist_ok=True)
+            (cache / "junk.tmp").write_bytes(b"j" * 64)
+            (cache / "empty.tmp").write_bytes(b"")
+        common = self.sd / ".cache"
+        common.mkdir(exist_ok=True)
+        (common / "c.tmp").write_bytes(b"c" * 32)
+        (root / "tmp" / "t.tmp").write_bytes(b"t" * 16)
         self.index = root / "private" / "recycle"
         self.index.mkdir(parents=True)
         trash = self.sd / ".adgod-trash"
@@ -155,7 +166,8 @@ def main() -> int:
         for task, mode in (("dupscan", "script"), ("dupscan", "scanlist"),
                            ("bigfiles", "script"), ("oldfile", "script"),
                            ("trashlist", "trashlist"),
-                           ("emptydir", "estimate"), ("brokenlink", "scanlist")):
+                           ("emptydir", "estimate"), ("brokenlink", "scanlist"),
+                           ("scan", "estimate"), ("empty", "estimate")):
             baseline_output = None
             for label, classes in versions:
                 median, best, output, calls = bench.run(bench.export(classes, mode, task), args.repeat)

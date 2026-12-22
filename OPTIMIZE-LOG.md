@@ -10687,3 +10687,26 @@
 - `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
 - 宿主 `/tmp` 已满（其他任务的临时目录），本轮回归统一用 `TMPDIR=~/workspace/tmp-adgod` 跑，未删除任何非本任务文件。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 474 轮（2026-12-22）— 主题 A：应用缓存合并 base find、空文件任务剪枝临时目录
+
+### 调研
+
+- `appCacheScript` 仍按 `$bases`（`/data/user/0` 与 `/data/user_de/0`）各跑一次 `find`，两棵树无重叠；与第 473 轮数据库任务同思路，可合并为一次 `find` 的多个根，减少一次 find 进程与重复公共路径解析。
+- `emptyScript` 的公共目录与 Android/data 缓存文件扫描仍用 `! -path '*/.adgod.*'` 过滤本应用临时目录，find 仍需下降遍历这些正在被写的目录；第 468 轮因脚本体积上限未改，本轮实测 `script empty` 距 9700 字节上限尚有余量。
+- `emptyScript` 的空目录阶段（`-depth` 不能配合 `-prune`）原本完全未排除 `.adgod*`，会把任务自身临时目录里的空子目录计入候选并可能删除。
+- 工作区未提交的 `tools/bench_cleanup.py` 改动为 scan/empty 估算补齐缓存根与临时目录小文件 fixture，并把两项加入基准对比；改动完整且基准/输出对比通过，本轮一并提交。
+
+### 改动
+
+- `Cleaner.java` `appCacheScript`：先在 `$bases` 循环里累积 `$adgod_dirs`（保留 `$T/stop` 与目录存在检查），循环结束后只起一次 `adgod_timeout 45 find $adgod_dirs`；候选仍合并到同一清单进入 `adgod_rm_list`，删除计数口径不变。
+- `Cleaner.java` `emptyScript`：公共目录与 `androidDataCacheBatches` 的空文件 find 改为 `SELF_PRUNE` 前置剪枝（`\( -path '*/.adgod.*' -prune \) -o -type f -empty ! -name '.nomedia'`）；空目录 find（公共深度 4 与缓存深度 6）追加 `! -path '*/.adgod.*'` 排除自身临时目录候选；`script empty` 体积 9640 < 9700。
+- `tools/test_cleanup_perf.py`：新增 round474 回归（两数据基目录缓存根合并为一次 find 且两基路径都在同一调用；`empty` 脚本 prune/排除断言与 9700 字节上限；`.cache/.adgod.474` 内空文件/空子目录不计入候选且不被删除，普通空文件仍计入 STAT=1|0）；同步 `test_app_cache_single_find_per_base_and_guards` 的 find 调用数 2→1 与 round262 的空文件 find 断言为 prune 形态。
+- `tools/bench_cleanup.py`：补完未提交改动，新增 scan/empty 估算用例的 fixture 与基准条目（baseline/current 输出一致）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 221（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准全部通过且 baseline/current 输出一致；`git diff --check` 通过。
+- 宿主以 root 运行且 `/home/...` 父目录为 setgid `nogroup` 时 dbvacuum 所属组断言受影响；本轮回归用 `TMPDIR=/tmp/adgod-test-tmp` 运行，未改任何测试语义。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

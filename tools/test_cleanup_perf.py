@@ -1585,6 +1585,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         # pm missing -> `ls -1` fallback; charset guard skips non-pkg names;
         # self package skipped; a plain file named code_cache is NOT collected
         # (-mindepth 1 mirrors the old [ -d ] guard); both bases scanned.
+        # 第 474 轮：两个数据基目录合并为一次 find。
         good = self.user0 / "com.good.app"
         (good / "cache").mkdir(parents=True)
         (good / "cache" / "f1").write_bytes(b"1" * 4)
@@ -1617,8 +1618,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines() if log.exists() else []
         self.assertEqual(len([l for l in calls if l.startswith("xargs -P 1 true")]), 1, calls)
         self.assertTrue((fileapp / "code_cache").exists())
-        # One batched find per base (user0 + user_de), no per-package finds.
-        self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
+        # 第 474 轮：两个 base 的缓存根合并为一次 batched find，仍无逐包 find。
+        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
 
     def test_video_cache_one_find_across_all_bases(self):
         pkg = "com.ss.android.ugc.aweme"
@@ -5277,7 +5278,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("-path '*/cache/*'", script)
         self.assertIn('for adgod_ac in \'/storage/emulated/0/Android/data\'/*/cache ', script)
         self.assertIn('adgod_timeout 10 find', script)
-        self.assertIn("-mindepth 1 -maxdepth 4 -type f -empty", script)
+        # 第 474 轮：空文件/空目录扫描在文件侧 prune 本应用临时目录并排除其目录候选。
+        self.assertIn("-mindepth 1 -maxdepth 4 \\( -path '*/.adgod.*' -prune \\) -o -type f -empty", script)
         self.assertIn("-mindepth 1 -maxdepth 6 -depth -type d -empty", script)
 
         common = self.sd / ".cache"
@@ -7420,6 +7422,50 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn(str(work / "left.tmp"), visited)
         self.assertNotIn(str(nested / "inner.log"), visited)
         self.assertIn(str(plain), visited)
+
+    def test_round474_app_cache_merges_bases_and_empty_prunes_work_dirs(self):
+        # 第 474 轮：应用缓存两个数据基目录合并为一次 find；空文件清理在文件扫描 prune
+        # 本应用 .adgod* 临时目录，并在空目录候选里排除它们（不再清理自己的临时空目录）。
+        good = self.user0 / "com.good.app" / "cache"
+        good.mkdir(parents=True)
+        (good / "a").write_bytes(b"a" * 7)
+        other = self.user_de / "com.good.app" / "cache"
+        other.mkdir(parents=True)
+        (other / "b").write_bytes(b"b" * 9)
+        bindir, log = self.wrappers("find")
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'package:com.good.app\\n'\n")
+        pm.chmod(0o755)
+        result = self.run_script(self.export("script", "app"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|16", result.stdout)
+        self.assertFalse((good / "a").exists())
+        self.assertFalse((other / "b").exists())
+        finds = [c for c in self.find_calls(log) if "com.good.app" in c]
+        self.assertEqual(len(finds), 1, finds)
+        self.assertIn(str(self.user0), finds[0])
+        self.assertIn(str(self.user_de), finds[0])
+
+        est = self.export("estimate", "empty")
+        self.assertGreaterEqual(est.count("\\( -path '*/.adgod.*' -prune \\) -o -type f -empty ! -name '.nomedia'"), 2, est)
+        self.assertNotIn("-type f -empty ! -name '.nomedia' ! -path '*/.adgod.*'", est)
+        self.assertIn("-type d -empty ! -path '*/.adgod.*'", est)
+        self.assertLess(len(self.export("script", "empty")), 9700)
+
+        work = self.sd / ".cache" / ".adgod.474"
+        work.mkdir(parents=True)
+        keep_file = work / "keep.tmp"
+        keep_file.write_bytes(b"")
+        keep_dir = work / "sub"
+        keep_dir.mkdir()
+        normal = self.sd / ".cache" / "empty.tmp"
+        normal.write_bytes(b"")
+        result = self.run_script(est)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+        self.assertTrue(keep_file.exists())
+        self.assertTrue(keep_dir.exists())
+        self.assertTrue(normal.exists())
 
     def test_round298_corpse_report_throttles_deadline_checks(self):
         # 第 298 轮：批量 stat/du 可用时报告循环每 32 条才取一次时间，不再每条 date 外进程。
