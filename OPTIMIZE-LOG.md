@@ -10593,3 +10593,22 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 215（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 469 轮（2026-12-22）— 主题 A：缩略图清理用 glob 直接枚举图片缓存根
+
+### 调研
+
+- `thumbClean` 仍逐个一级应用目录探测 5 个已知 `image_manager_disk_cache` 位置：每个应用 1 次 `[ -d ]` + 5 次探测，200 个应用的设备约 1200 次 stat；循环里还要每 256 个目录取一次 `date` 做预算检查。
+- 与第 465/466 轮缓存根结论一致：这些位置都是固定后缀，5 条 glob 就能直接展开成候选根，shell 只需对每个匹配做一次 `[ -d ]`（同名普通文件仍被过滤）；枚举本身就是 5 次 readdir，循环内不再需要取时间。
+
+### 改动
+
+- `Cleaner.java` `thumbClean`：枚举改为 `for adgod_ic in 'SD/Android/data'/*/image_manager_disk_cache '…'/*/cache/image_manager_disk_cache '…'/*/code_cache/… '…'/*/files/cache/… '…'/*/files/…`，逐个 `[ -d ] && [ ! -L ]` 后累积到 `$@`；去掉应用目录循环与 `adgod_img_n % 256` 的循环内预算检查（批量 find 前仍有一次 `date` 预算检查，`adgod_timeout 15` 不变）。
+- `tools/test_cleanup_perf.py`：新增 round469 回归（300 个应用 + 1 个直接位置全部命中，STAT 与字节数正确；静态断言 5 条 glob 存在、无应用目录循环）；同步 round263 断言为 glob 形态。
+- `tools/test_core_logic.py`：同步 round297 的 thumbClean 断言（不再有 `adgod_img_n`，批量 find 前查一次预算）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 216（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

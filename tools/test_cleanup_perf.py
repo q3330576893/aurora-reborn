@@ -1787,6 +1787,37 @@ class CleanupPerfTest(CleanerSandboxTest):
         # static find + outer discovery find + one batched inner find.
         self.assertEqual(len(self.find_calls(log)), 3, self.find_calls(log))
 
+    def test_round469_thumbclean_enumerates_image_cache_roots_by_glob(self):
+        # 第 469 轮：image_manager_disk_cache 根用 5 条 glob 直接枚举，
+        # 不再对每个应用目录做 5 次 [ -d ] 探测；结果集合与旧枚举一致。
+        script = self.export("script", "thumbclean")
+        self.assertIn("/*/image_manager_disk_cache", script)
+        self.assertIn("/*/cache/image_manager_disk_cache", script)
+        self.assertIn("/*/code_cache/image_manager_disk_cache", script)
+        self.assertIn("/*/files/cache/image_manager_disk_cache", script)
+        self.assertIn("/*/files/image_manager_disk_cache", script)
+        self.assertNotIn("for adgod_ad in", script)
+        self.assertNotIn("adgod_img_n", script)
+        self.assertIn(
+            '[ -d "$adgod_ic" ] && [ ! -L "$adgod_ic" ] || continue; set -- "$@" "$adgod_ic"; done',
+            script)
+
+        data = self.sd / "Android" / "data"
+        total = 0
+        for i in range(300):
+            cache = data / f"com.glide.n{i}" / "cache" / "image_manager_disk_cache"
+            cache.mkdir(parents=True)
+            (cache / "img").write_bytes(b"x" * 3)
+            total += 3
+        other = data / "com.plain.app" / "image_manager_disk_cache"
+        other.mkdir(parents=True)
+        (other / "img").write_bytes(b"y" * 4)
+        total += 4
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=301|{total}", result.stdout)
+        self.assertEqual(list(data.glob("*/**/img")), [])
+
     # ------------------------------------------------ round 126 dbvacuum combined stat
 
     def test_dbvacuum_reads_metadata_once_and_runs_three_sqlite_steps(self):
@@ -5232,7 +5263,9 @@ class CleanupPerfTest(CleanerSandboxTest):
     def test_round263_thumbclean_targets_known_cache_dirs_only(self):
         script = self.export("script", "thumbclean")
         self.assertNotIn("-maxdepth 4 -type d -name 'image_manager_disk_cache'", script)
-        self.assertIn("for adgod_ic in \"$adgod_ad/image_manager_disk_cache\"", script)
+        # 第 469 轮起改为 5 条 glob 直接枚举，等价于旧“逐个应用目录探测 5 个已知位置”。
+        self.assertIn("for adgod_ic in '/storage/emulated/0/Android/data'/*/image_manager_disk_cache", script)
+        self.assertIn("'/storage/emulated/0/Android/data'/*/cache/image_manager_disk_cache", script)
         self.assertIn("-maxdepth 0 -exec sh -c", script)
         self.assertIn("ADGOD_DEADLINE", script)
         self.assertIn("timeout 8 find \"$@\" -type f -print0", script)
