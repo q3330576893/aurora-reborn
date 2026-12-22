@@ -1882,8 +1882,8 @@ public final class Cleaner {
             if (est) {
                 sb.append("adgod_rmdir_list \"$L2\"; c=$ADGOD_LIST_COUNT; ");
             } else {
-                sb.append("xargs -0 -n 256 sh -c ").append(q(trashDirClimbWorker(roots, wlLib)))
-                  .append(" sh < \"$L2\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; ");
+                sb.append("c=$(xargs -0 -n 256 sh -c ").append(q(trashDirClimbWorker(roots, wlLib)))
+                  .append(" sh < \"$L2\" 2>/dev/null | adgod_sum_count); ");
             }
             sb.append("fi; ");
             sb.append("d2=$((d2+c)); ");
