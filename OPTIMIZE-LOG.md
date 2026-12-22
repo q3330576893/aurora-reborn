@@ -11310,3 +11310,28 @@
 ### 后续
 
 - 第 349 轮候选：主题 A —— `empty` 首轮预算检查复用起始时钟（文件阶段）；或 `storage` 整批编码/中转文件评估；或 `trashlist` 快路径继续压缩；或轮换主题 B/D/F/G。
+
+## 第 349 轮（2026-12-20）— 主题 A：empty 文件阶段首轮预算检查复用起始时钟
+
+### 调研
+
+- `emptyScript` 文件阶段调用 `androidDataCacheBatches(..., COMMON_SCAN_DIRS)` 但用 `deadlineInit(70)` 且未启用 `reuseInitialClock`：即使只有 4 个公共根（<16），末批前仍 `date +%s` 检查一次，与起始 `deadlineInit` 的 date 各 1 次。
+- 与 scan/logfiles 一致改为 `deadlineInitWithClock(70)` 并把文件阶段 helper 的 `reuseInitialClock=true`：首轮/末批复用 `$adgod_an`（起始时钟），跑过批后再刷新；空目录阶段保持原实时检查。同时把 helper 复用时钟初始化简化为 `adgod_an=$adgod_deadline_now;`（所有复用调用方都经 `deadlineInitWithClock`），并将 helper 内变量缩短为 `adgod_an`/`adgod_as`，使 empty 脚本体积保持在 9.7KB 上限内。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `androidDataCacheBatches(..., reuseInitialClock)`：复用变量改 `adgod_an`/`adgod_as`，clockInit 改为直接赋值 `adgod_an=$adgod_deadline_now;`（去掉多余的 `:-$(date +%s)` 兜底）。
+  - `emptyScript`：`deadlineInitWithClock(70)`；文件阶段 `androidDataCacheBatches(..., COMMON_SCAN_DIRS, true)`；空目录阶段保持原行为。
+- `tools/test_cleanup_perf.py`：新增 `test_round349_empty_file_phase_reuses_initial_clock`（静态起始时钟断言；动态有/无空文件场景 date 2/1 次，旧实现 3/2 次，空文件被删、STAT 正确）；同步 round333/339/344 复用断言中的变量名与初始化形式。
+- `tools/test_core_logic.py`：同步 round297/新断言中 `adgod_an`/`adgod_as` 名称与 empty 文件阶段复用断言。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 247、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 350 轮候选：主题 A —— `storage` 整批编码/中转文件评估；或 `trashlist` 快路径继续压缩；或 `corpse` 报告/勾选优化；或轮换主题 B/D/F/G。

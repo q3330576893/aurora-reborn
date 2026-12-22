@@ -3116,31 +3116,35 @@ class CoreLogicTest(unittest.TestCase):
         #  - androidDataCacheBatches：预算检查移到每 16 目录一批的 find 前与最后一批 find 前；
         #  - thumbClean：每 64 个应用目录检查一次，find 前再查一次。
         batch_check = ('if [ "$#" -ge 16 ]; then if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; '
-                       'then adgod_expired=1; adgod_ad_stop=1; break; fi; adgod_timeout 10 find')
-        scan_batch_check = batch_check.replace('"$(date +%s)"', '"$adgod_ad_now"')
+                       'then adgod_expired=1; adgod_as=1; break; fi; adgod_timeout 10 find')
+        scan_batch_check = batch_check.replace('"$(date +%s)"', '"$adgod_an"')
         old_per_dir = ('|| continue; if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; '
-                       'then adgod_expired=1; adgod_ad_stop=1; break; fi; set --')
+                       'then adgod_expired=1; adgod_as=1; break; fi; set --')
         for task in ("scan", "empty", "logfiles"):
             script = self.java("script", task)
-            # 第 344 轮：logfiles 也复用 adgod_deadline_now/adgod_ad_now，首轮与末轮预算检查不再 fork date。
+            # 第 344 轮：logfiles 也复用 adgod_deadline_now/adgod_an，首轮与末轮预算检查不再 fork date。
             reused = task in ("scan", "logfiles")
             self.assertIn(scan_batch_check if reused else batch_check, script, task)
             self.assertNotIn(old_per_dir, script, task)
             final_check = ('if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else adgod_timeout 10 find')
             if reused:
-                final_check = final_check.replace('"$(date +%s)"', '"$adgod_ad_now"')
+                final_check = final_check.replace('"$(date +%s)"', '"$adgod_an"')
             self.assertIn(final_check, script, task)
         # 每 16 目录一批：循环体内只在批次边界前查时间，收集目录的 `set --` 后紧跟批次判断。
         scan = self.java("script", "scan")
-        self.assertIn('set -- "$@" "$adgod_ac"; if [ "$#" -ge 16 ]; then if [ "$adgod_ad_now" -ge "$ADGOD_DEADLINE" ]; then '
-                      'adgod_expired=1; adgod_ad_stop=1; break; fi; adgod_timeout 10 find', scan)
-        self.assertIn('adgod_scan_flush; adgod_ad_now=$(date +%s); set --; fi;', scan)
+        self.assertIn('set -- "$@" "$adgod_ac"; if [ "$#" -ge 16 ]; then if [ "$adgod_an" -ge "$ADGOD_DEADLINE" ]; then '
+                      'adgod_expired=1; adgod_as=1; break; fi; adgod_timeout 10 find', scan)
+        self.assertIn('adgod_scan_flush; adgod_an=$(date +%s); set --; fi;', scan)
+        empty = self.java("script", "empty")
+        self.assertIn("adgod_deadline_now=$(date +%s); ADGOD_DEADLINE=${ADGOD_DEADLINE:-$((adgod_deadline_now+70))}", empty)
+        self.assertIn('adgod_an=$adgod_deadline_now;', empty)
+        self.assertIn('adgod_an=$(date +%s); set --; fi;', empty)
         logfiles = self.java("script", "logfiles")
         self.assertIn("adgod_deadline_now=$(date +%s); ADGOD_DEADLINE=${ADGOD_DEADLINE:-$((adgod_deadline_now+180))}", logfiles)
-        self.assertIn('adgod_ad_now=${adgod_deadline_now:-$(date +%s)};', logfiles)
-        self.assertIn('adgod_scan_flush; adgod_ad_now=$(date +%s); set --; fi;', logfiles)
-        self.assertIn('if [ "$adgod_ad_now" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else adgod_timeout 10 find', logfiles)
-        self.assertEqual(scan.count('if [ "$adgod_ad_stop" != 1 ] && [ "$#" -gt 0 ]; then if [ "$adgod_ad_now" -ge "$ADGOD_DEADLINE" ]; '
+        self.assertIn('adgod_an=$adgod_deadline_now;', logfiles)
+        self.assertIn('adgod_scan_flush; adgod_an=$(date +%s); set --; fi;', logfiles)
+        self.assertIn('if [ "$adgod_an" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else adgod_timeout 10 find', logfiles)
+        self.assertEqual(scan.count('if [ "$adgod_as" != 1 ] && [ "$#" -gt 0 ]; then if [ "$adgod_an" -ge "$ADGOD_DEADLINE" ]; '
                                   'then adgod_expired=1; else adgod_timeout 10 find'), 1, scan)
         self.assertNotIn('continue; if [ "$(date +%s)"', scan)
         thumb = self.java("script", "thumbclean")

@@ -7958,7 +7958,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         (cache / "b.tmp").write_bytes(b"b" * 20)
         script = self.export("script", "scan")
         self.assertIn("adgod_deadline_now=$(date +%s); ADGOD_DEADLINE=${ADGOD_DEADLINE:-$((adgod_deadline_now+70))}", script)
-        self.assertIn("adgod_ad_now=${adgod_deadline_now:-$(date +%s)};", script)
+        self.assertIn("adgod_an=$adgod_deadline_now;", script)
         self.assertNotIn('if [ "$adgod_deadline_now" -ge "$ADGOD_DEADLINE" ]', script)
         bindir, log = self.wrappers("date")
         result = self.run_script(script, bindir)
@@ -7977,8 +7977,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         (cache / "b.tmp").write_bytes(b"b" * 22)
         script = self.export("script", "scan")
         self.assertIn("for adgod_pr in '/data/local/tmp' '/cache' '/data/cache' '/storage/emulated/0/.cache'", script)
-        self.assertIn("adgod_ad_now=${adgod_deadline_now:-$(date +%s)};", script)
-        self.assertIn("adgod_ad_now=$(date +%s); set --; fi;", script)
+        self.assertIn("adgod_an=$adgod_deadline_now;", script)
+        self.assertIn("adgod_an=$(date +%s); set --; fi;", script)
         bindir, log = self.wrappers("find", "date")
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -8288,7 +8288,7 @@ class CleanupPerfTest(CleanerSandboxTest):
 
     def test_round344_logfiles_reuses_initial_clock_and_refreshes_after_batch(self):
         # 第 344 轮：logfiles 起始时钟存入 adgod_deadline_now，androidDataCacheBatches
-        # 首轮/末轮预算检查复用 $adgod_ad_now，跑过一批 find 后才刷新时间；
+        # 首轮/末轮预算检查复用 $adgod_an，跑过一批 find 后才刷新时间；
         # 预算内单批/末批不再 fork date（旧实现固定多一次末轮 date）。
         download = self.sd / "Download"
         download.mkdir()
@@ -8305,8 +8305,8 @@ class CleanupPerfTest(CleanerSandboxTest):
             caches.append(str(f))
         script = self.export("script", "logfiles")
         self.assertIn("adgod_deadline_now=$(date +%s); ADGOD_DEADLINE=${ADGOD_DEADLINE:-$((adgod_deadline_now+180))}", script)
-        self.assertIn("adgod_ad_now=${adgod_deadline_now:-$(date +%s)};", script)
-        self.assertIn("adgod_ad_now=$(date +%s); set --; fi;", script)
+        self.assertIn("adgod_an=$adgod_deadline_now;", script)
+        self.assertIn("adgod_an=$(date +%s); set --; fi;", script)
         self.assertNotIn('if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else', script)
         bindir, log = self.wrappers("date", "find")
         result = self.run_script(script, bindir)
@@ -8501,6 +8501,30 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls2 = log.read_text().splitlines()
         self.assertEqual(len([l for l in calls2 if l.startswith("df ")]), 3, calls2)
         self.assertEqual([l for l in calls2 if l.startswith("cat ")], [], calls2)
+
+    def test_round349_empty_file_phase_reuses_initial_clock(self):
+        # 第 349 轮：empty 文件阶段起始时钟存入 adgod_deadline_now，首轮/末轮预算检查复用
+        # adgod_an，跑过批后刷新；有/无空文件场景分别少 1 次 date 外进程。
+        script = self.export("script", "empty")
+        self.assertIn("adgod_deadline_now=$(date +%s); ADGOD_DEADLINE=${ADGOD_DEADLINE:-$((adgod_deadline_now+70))}", script)
+        common = self.sd / ".cache"
+        common.mkdir(parents=True)
+        e = common / "e349.tmp"
+        e.write_bytes(b"")
+        bindir, log = self.wrappers("date", "find")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(e.exists())
+        self.assertIn("STAT=1|0", r.stdout)
+        dates = [l for l in log.read_text().splitlines() if l.startswith("date +%s")]
+        # 1 起始 + 1 xargs worker 预算守卫；文件阶段末轮复用起始（旧实现共 3 次）。
+        self.assertEqual(len(dates), 2, dates)
+        log.write_text("")
+        r2 = self.run_script(script, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        dates2 = [l for l in log.read_text().splitlines() if l.startswith("date +%s")]
+        # 无空文件：1 起始 + 0 worker；文件阶段末轮复用起始（旧实现 2 次）。
+        self.assertEqual(len(dates2), 1, dates2)
 
 
 if __name__ == "__main__":

@@ -1942,18 +1942,18 @@ public final class Cleaner {
             for (String r : preRoots) pre.append(q(r)).append(' ');
             pre.append("; do [ -d \"$adgod_pr\" ] && set -- \"$@\" \"$adgod_pr\"; done; ");
         }
-        String clockInit = reuseInitialClock ? "adgod_ad_now=${adgod_deadline_now:-$(date +%s)}; " : "";
-        String nowExpr = reuseInitialClock ? "\"$adgod_ad_now\"" : "\"$(date +%s)\"";
-        String afterRun = reuseInitialClock ? "adgod_ad_now=$(date +%s); " : "";
-        String expiredSh = "if [ " + nowExpr + " -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_ad_stop=1; break; fi; ";
-        return "set --; " + pre + clockInit + "adgod_ad_stop=0; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
+        String clockInit = reuseInitialClock ? "adgod_an=$adgod_deadline_now; " : "";
+        String nowExpr = reuseInitialClock ? "\"$adgod_an\"" : "\"$(date +%s)\"";
+        String afterRun = reuseInitialClock ? "adgod_an=$(date +%s); " : "";
+        String expiredSh = "if [ " + nowExpr + " -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_as=1; break; fi; ";
+        return "set --; " + pre + clockInit + "adgod_as=0; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
             + "[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; "
             + "for adgod_ac in \"$adgod_ad/cache\" \"$adgod_ad/code_cache\" \"$adgod_ad/files/cache\"; do "
             + "[ -d \"$adgod_ac\" ] && [ ! -L \"$adgod_ac\" ] || continue; "
             + "set -- \"$@\" \"$adgod_ac\"; "
             + "if [ \"$#\" -ge 16 ]; then " + expiredSh + "adgod_timeout 10 find \"$@\" " + findTail + " " + redirect + "; " + afterFind + afterRun + "set --; fi; "
-            + "done; [ \"$adgod_ad_stop\" = 1 ] && break; done; "
-            + "if [ \"$adgod_ad_stop\" != 1 ] && [ \"$#\" -gt 0 ]; then "
+            + "done; [ \"$adgod_as\" = 1 ] && break; done; "
+            + "if [ \"$adgod_as\" != 1 ] && [ \"$#\" -gt 0 ]; then "
             + "if [ " + nowExpr + " -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; else adgod_timeout 10 find \"$@\" " + findTail + " " + redirect + "; " + afterFind + "fi; fi; ";
     }
 
@@ -1976,12 +1976,14 @@ public final class Cleaner {
 
     private static String emptyScript() {
         StringBuilder sb = new StringBuilder();
-        sb.append(head("空文件清理")).append(tmpInit()).append(deadlineInit(70)).append("d2=0; ");
+        // 第 349 轮：文件阶段起始时钟存入 adgod_deadline_now，首轮/末轮预算检查复用
+        // adgod_an，跑过一批 find 后再刷新；空目录阶段仍按原实时检查。
+        sb.append(head("空文件清理")).append(tmpInit()).append(deadlineInitWithClock(70)).append("d2=0; ");
         // 文件阶段：公共目录合并为一次 find（缺失目录报 stderr 后继续其余路径），
         // -mindepth 1 排除同名普通文件根，等价于旧 [ -d ] 过滤。
         // 第 338 轮：公共目录与 Android/data 缓存目录同谓词/同深度，合并进同一批一次 find（2→1）。
         sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 4 -type f -empty ! -name '.nomedia' ! -path '*/.adgod.*' -print0",
-                ">> \"$L\" 2>/dev/null", "", COMMON_SCAN_DIRS));
+                ">> \"$L\" 2>/dev/null", "", COMMON_SCAN_DIRS, true));
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
 
         // 空目录阶段：公共目录合并为一次 find + 一次 rmdir_list（原为每目录各一次）。
@@ -2956,7 +2958,7 @@ public final class Cleaner {
     /** 7 天前的日志/临时/备份文件（Download + Android/data 缓存子树），通用入口只预估，删除必须走单项勾选。 */
     private static String logFilesScript() {
         String expr = "\\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7 ! -path '*/.adgod-trash/*' -print0";
-        // 第 344 轮：起始时钟存入 adgod_deadline_now，首轮/末轮预算检查复用 $adgod_ad_now，
+        // 第 344 轮：起始时钟存入 adgod_deadline_now，首轮/末轮预算检查复用 $adgod_an，
         // 跑过批后刷新时间；单 helper 场景省一次最终 date 外进程。
         return head("日志/临时文件清理") + tmpInit() + deadlineInitWithClock(180)
             + androidDataCacheBatches("-mindepth 1 -maxdepth 6 -type f " + expr,
