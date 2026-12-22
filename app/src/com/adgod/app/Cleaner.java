@@ -2759,26 +2759,27 @@ public final class Cleaner {
             + "exec 6>&- 7>&-\n"
             // 第 304 轮：整批编码后按每行记下的组数/余数还原规范 Base64（纯 Shell，无 fork），
             // 组数不全对齐即按扫描未完成报错（不输出可能错位的排名）。
+            // 第 350 轮：批量编码结果的还原不再落盘 $T/sizes.joined 再 mv 覆盖 sizes，
+            // 直接流式管道给 TOP30 awk；编码失败/中途解码失败仍按原口径报错退出。
+            + "adgod_storage_top() { LC_ALL=C awk -F'\\t' '"
+            + topInsertAwkFn(30)
+            + "$1 ~ /^[0-9]+$/ { adgod_put($1+0, $0) } END { for(i=1;i<=n;i++) print l[i] }'; }\n"
             + "if [ \"$adgod_enc_batch\" = 1 ]; then\n"
             + "    exec 8>&-; adgod_jok=0\n"
             + "    if base64 -w 4 < \"$T/enc.in\" > \"$T/enc.raw\" 2>/dev/null; then adgod_eline=$(wc -l < \"$T/enc.raw\" 2>/dev/null); case \"$adgod_eline\" in ''|*[!0-9]*) adgod_eline=0;; esac; [ \"$adgod_eline\" = \"$adgod_enc_groups\" ] && adgod_jok=1; fi\n"
-            + "    if [ \"$adgod_jok\" = 1 ]; then exec 5< \"$T/enc.raw\";\n"
-            + "        { while IFS=\"$ADGOD_TAB\" read -r adgod_rsz adgod_rrem adgod_rg adgod_rtag || [ -n \"$adgod_rsz\" ]; do\n"
-            + "            adgod_rb=''; adgod_rk=$adgod_rg\n"
-            + "            while [ \"$adgod_rk\" -gt 0 ]; do IFS= read -r adgod_rg4 <&5 || { adgod_jok=0; break 2; }; adgod_rb=\"$adgod_rb$adgod_rg4\"; adgod_rk=$((adgod_rk-1)); done\n"
-            + "            case \"$adgod_rrem\" in 1) adgod_rb=\"${adgod_rb%??}==\";; 2) adgod_rb=\"${adgod_rb%?}=\";; esac\n"
-            + "            printf '%s\\t%s\\t%s\\n' \"$adgod_rsz\" \"$adgod_rb\" \"$adgod_rtag\"\n"
-            + "        done < \"$T/sizes\"; } > \"$T/sizes.joined\" 2>/dev/null\n"
-            + "        exec 5<&-; fi\n"
-            + "    if [ \"$adgod_jok\" = 1 ] && mv -f \"$T/sizes.joined\" \"$T/sizes\" 2>/dev/null; then :; else echo '路径编码失败：扫描未完成'; echo 'STAT=0|0'; exit 1; fi\n"
-            + "fi\n"
+            + "    if [ \"$adgod_jok\" != 1 ]; then echo '路径编码失败：扫描未完成'; echo 'STAT=0|0'; exit 1; fi\n"
+            + "    exec 5< \"$T/enc.raw\"; rm -f \"$T/tfail\"\n"
+            + "    { while IFS=\"$ADGOD_TAB\" read -r adgod_rsz adgod_rrem adgod_rg adgod_rtag || [ -n \"$adgod_rsz\" ]; do\n"
+            + "        adgod_rb=''; adgod_rk=$adgod_rg\n"
+            + "        while [ \"$adgod_rk\" -gt 0 ]; do IFS= read -r adgod_rg4 <&5 || { : > \"$T/tfail\"; break 2; }; adgod_rb=\"$adgod_rb$adgod_rg4\"; adgod_rk=$((adgod_rk-1)); done\n"
+            + "        case \"$adgod_rrem\" in 1) adgod_rb=\"${adgod_rb%??}==\";; 2) adgod_rb=\"${adgod_rb%?}=\";; esac\n"
+            + "        printf '%s\\t%s\\t%s\\n' \"$adgod_rsz\" \"$adgod_rb\" \"$adgod_rtag\"\n"
+            + "    done < \"$T/sizes\"; } | adgod_storage_top > \"$T/top\" || { echo '排名生成失败：扫描未完成'; exit 1; }\n"
+            + "    exec 5<&-\n"
+            + "    [ ! -e \"$T/tfail\" ] || { echo '路径编码失败：扫描未完成'; echo 'STAT=0|0'; exit 1; }\n"
+            + "else adgod_storage_top < \"$T/sizes\" > \"$T/top\" || { echo '排名生成失败：扫描未完成'; exit 1; }; fi\n"
             + "printf '== 已测量项目 TOP30（相对最大项条形，非全盘占比）==\\n'\n"
             // 第 317 轮：TOP30 选择改单次 awk 内插入排序，去掉 sort -rn、head 与 $T/sorted 中转文件。
-            + "LC_ALL=C awk -F'\\t' '" + topInsertAwkFn(30)
-            + "$1 ~ /^[0-9]+$/ { adgod_put($1+0, $0) } END { for(i=1;i<=n;i++) print l[i] }' \"$T/sizes\" > \"$T/top\" || { echo '排名生成失败：扫描未完成'; exit 1; }\n"
-            // 第 301 轮：逐项解码仍走纯 Shell（无 fork），结果写 $T/p.<行号>（带 '.' 标记，
-            // 含换行路径可无损还原）；条形/转义/标签输出合并为最后一次 awk，
-            // 不再每条一个 awk 进程与 $T/shown、$T/fmt 临时文件。
             + "adgod_i=0\n"
             + "while IFS=\"$ADGOD_TAB\" read -r sz adgod_encoded adgod_tag; do\n"
             + "    adgod_i=$((adgod_i+1))\n"

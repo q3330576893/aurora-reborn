@@ -8526,6 +8526,46 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 无空文件：1 起始 + 0 worker；文件阶段末轮复用起始（旧实现 2 次）。
         self.assertEqual(len(dates2), 1, dates2)
 
+    def test_round350_storage_streams_decoded_sizes_into_top_awk_without_joined_temp(self):
+        # 第 350 轮：storageScan 批量编码结果还原直接管道进 TOP30 awk，
+        # 不再写 $T/sizes.joined 再 mv 覆盖 sizes；路径余数/异常路径/输出与失败口径不变。
+        import shlex
+        import shutil
+        script = self.export("script", "storage")
+        self.assertNotIn("$T/sizes.joined", script)
+        self.assertNotIn('mv -f "$T/sizes.joined"', script)
+        self.assertIn("adgod_storage_top() { LC_ALL=C awk -F'\\t' '", script)
+        self.assertIn('} | adgod_storage_top > "$T/top" ||', script)
+        self.assertIn('else adgod_storage_top < "$T/sizes" > "$T/top" ||', script)
+        dirs = []
+        for i, name in enumerate(("A350", "B 350", "C\n350", "D350")):
+            d = self.sd / name
+            d.mkdir()
+            (d / "f.bin").write_bytes(b"x" * (100 + i * 50))
+            dirs.append(d)
+        bindir, log = self.wrappers("mv", "awk")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=0|0", r.stdout)
+        ranked = [l for l in r.stdout.splitlines() if " MB " in l]
+        self.assertEqual(len(ranked), 4, ranked)
+        self.assertIn("C\\n350", "\n".join(ranked))
+        self.assertIn("B 350", "\n".join(ranked))
+        calls = log.read_text().splitlines()
+        self.assertEqual([l for l in calls if l.startswith("mv ")], [], calls)
+        self.assertEqual(len([l for l in calls if l.startswith("awk ")]), 2, calls)
+        # base64 -w 4 输出行数远少于分组数时仍按原口径报错并清理临时目录。
+        failbin = self.root / "bin350"
+        failbin.mkdir()
+        b64 = failbin / "base64"
+        real = shlex.quote(shutil.which("base64"))
+        b64.write_text("#!/bin/sh\ncase \"$*\" in *'-w 4'*) printf 'AAAA\\n'; exit 0;; esac\nexec " + real + " \"$@\"\n")
+        b64.chmod(0o755)
+        r2 = self.run_script(script, failbin)
+        self.assertNotEqual(r2.returncode, 0)
+        self.assertIn("路径编码失败：扫描未完成", r2.stdout)
+        self.assertIn("STAT=0|0", r2.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

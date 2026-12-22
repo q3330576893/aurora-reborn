@@ -11335,3 +11335,26 @@
 ### 后续
 
 - 第 350 轮候选：主题 A —— `storage` 整批编码/中转文件评估；或 `trashlist` 快路径继续压缩；或 `corpse` 报告/勾选优化；或轮换主题 B/D/F/G。
+
+## 第 350 轮（2026-12-20）— 主题 A：storage 批量编码还原直通 TOP30 awk，去掉 sizes.joined 与 mv
+
+### 调研
+
+- `storageScan` 批量路径先 `base64 -w 4 < enc.in > enc.raw`，再逐条按组数还原写 `$T/sizes.joined`，`mv -f` 覆盖 `$T/sizes`，最后 TOP30 awk 再全量读 `$T/sizes`；多一次完整中间文件写+读、一次 mv 与临时文件。
+- 还原流可直接管道给 TOP30 awk 写入 `$T/top`：把 TOP30 awk 封装成 shell 函数 `adgod_storage_top()`，批量路径 `{ while ...; } | adgod_storage_top > "$T/top"`，非批量路径 `adgod_storage_top < "$T/sizes" > "$T/top"`；解码中途读失败用 `$T/tfail` 标记（管道子壳无法回传变量），结束后检查仍输出原“路径编码失败”并以 STAT=0|0 退出。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `storageScan` 新增 `adgod_storage_top()`（内含原 30 槽插入排序 awk）；删除 `$T/sizes.joined` 写入与 `mv -f`；批量路径在 `adgod_jok != 1` 时立即报路径编码失败，成功时还原循环管道给 `adgod_storage_top`，读失败落 `$T/tfail` 并在 `exec 5<&-` 后检查；非批量路径同样经函数跑 TOP30。
+- `tools/test_cleanup_perf.py`：新增 `test_round350_storage_streams_decoded_sizes_into_top_awk_without_joined_temp`：静态无 sizes.joined/mv、断言函数与两条路径；动态 4 个含空格/换行路径验证排名输出、mv 0 次、awk 2 次；假 `base64 -w 4` 输出行数不齐验证原错误提示与 STAT=0|0。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 248、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 351 轮候选：主题 A —— `trashlist` 快路径继续压缩；或 `corpse` 报告/勾选优化；或 `storage` 余下临时文件评估；或轮换主题 B/D/F/G。
