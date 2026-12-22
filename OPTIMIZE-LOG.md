@@ -10710,3 +10710,22 @@
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准全部通过且 baseline/current 输出一致；`git diff --check` 通过。
 - 宿主以 root 运行且 `/home/...` 父目录为 setgid `nogroup` 时 dbvacuum 所属组断言受影响；本轮回归用 `TMPDIR=/tmp/adgod-test-tmp` 运行，未改任何测试语义。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 475 轮（2026-12-22）— 主题 A：缩略图清理去掉外层 find 启动器
+
+### 调研
+
+- `thumbClean` 把 5 条 glob 枚举出的 `image_manager_disk_cache` 缓存根交给 `adgod_timeout 15 find "$@" -maxdepth 0 -exec sh -c '… timeout 8 find "$@" …' sh {} +`：外层 `find -maxdepth 0` 只用于按 ARG_MAX 分批并触发 `sh -c`，本身不做实际遍历，每次任务多一次 find 进程与 maxdepth 0 根探测。
+- 这些缓存根数量是应用级（通常几十到几百），单个 `sh "$@"` 命令行远小于 ARG_MAX；直接由外层 `adgod_timeout 15 sh -c` 传入全部根即可，内层 `timeout 8 find "$@"` 的分批限时语义与输出完全保留。
+
+### 改动
+
+- `Cleaner.java` `thumbClean`：`adgod_timeout 15 find "$@" -maxdepth 0 -exec sh -c '…' sh {} +` 改为 `adgod_timeout 15 sh -c '…' sh "$@"`；内层 `timeout 8 find "$@" -type f -print0` 及无 timeout 回退不变。
+- `tools/test_cleanup_perf.py`：新增 round475 回归（脚本无 `-maxdepth 0 -exec`、有直接 `adgod_timeout 15 sh -c`，多个缓存根在同一次内层 find 中处理，find 调用数为 2）；同步 round211/round263 与 `test_thumbclean_batched_image_cache_and_mindepth` 的 find 次数与断言。
+- `tools/test_core_logic.py`：同步 round297 的 thumbclean 启动断言为 `adgod_timeout 15 sh -c`。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 222（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

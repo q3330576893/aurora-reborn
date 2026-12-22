@@ -2783,8 +2783,10 @@ public final class Cleaner {
             + q(SD + "/Android/data") + "/*/files/image_manager_disk_cache"
             + "; do "
             + "[ -d \"$adgod_ic\" ] && [ ! -L \"$adgod_ic\" ] || continue; set -- \"$@\" \"$adgod_ic\"; done; "
+            // 第 475 轮：去掉外层 `find -maxdepth 0 -exec sh -c ... {} +` 启动器，直接由 sh 一次性
+            // 把全部缓存根交给限时内层 find，减少一次 find 进程与 maxdepth 0 探测。
             + "if [ \"$#\" -gt 0 ] && [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; "
-            + "elif [ \"$#\" -gt 0 ]; then adgod_timeout 15 find \"$@\" -maxdepth 0 -exec sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 8 find \"$@\" -type f -print0 2>/dev/null; else find \"$@\" -type f -print0 2>/dev/null; fi' sh {} + >> \"$L\" 2>/dev/null; fi; "
+            + "elif [ \"$#\" -gt 0 ]; then adgod_timeout 15 sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 8 find \"$@\" -type f -print0 2>/dev/null; else find \"$@\" -type f -print0 2>/dev/null; fi' sh \"$@\" >> \"$L\" 2>/dev/null; fi; "
             + "adgod_rm_list \"$L\" \"$R\"; " + tailFiles();
     }
 

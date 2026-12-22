@@ -3144,7 +3144,7 @@ class CoreLogicTest(unittest.TestCase):
         self.assertNotIn('adgod_img_n', thumb)
         self.assertIn("'/storage/emulated/0/Android/data'/*/image_manager_disk_cache", thumb)
         self.assertNotIn('|| continue; if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; adgod_img_stop=1; break; fi; ', thumb)
-        self.assertIn('if [ "$#" -gt 0 ] && [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; elif [ "$#" -gt 0 ]; then adgod_timeout 15 find', thumb)
+        self.assertIn('if [ "$#" -gt 0 ] && [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; elif [ "$#" -gt 0 ]; then adgod_timeout 15 sh -c', thumb)
         # 动态：预算已用完时 scan 不跑任何 find，直接返回部分结果提示。
         result = self.run_script(self.sandbox("ADGOD_DEADLINE=1; export ADGOD_DEADLINE; " + scan))
         self.assertEqual(result.returncode, 0, result.stderr)

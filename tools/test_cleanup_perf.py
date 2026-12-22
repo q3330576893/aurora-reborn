@@ -1785,8 +1785,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(
             (self.sd / "Android" / "data" / "com.notdir" / "image_manager_disk_cache").read_bytes(),
             b"x")
-        # static find + outer discovery find + one batched inner find.
-        self.assertEqual(len(self.find_calls(log)), 3, self.find_calls(log))
+        # 第 475 轮：static find + 一次直接 sh 启动的限时内层 find（无外层 maxdepth 0 find）。
+        self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
 
     def test_round469_thumbclean_enumerates_image_cache_roots_by_glob(self):
         # 第 469 轮：image_manager_disk_cache 根用 5 条 glob 直接枚举，
@@ -3303,7 +3303,9 @@ class CleanupPerfTest(CleanerSandboxTest):
     def test_round211_thumbclean_batches_image_cache_find_via_exec_plus(self):
         script = self.export("script", "thumbclean")
         self.assertNotIn("xargs -0 -n 256 sh -c '[ $# -gt 0 ] && find", script)
-        self.assertIn("-exec sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 8 find \"$@\" -type f -print0 2>/dev/null; else find \"$@\" -type f -print0 2>/dev/null; fi' sh {} +", script)
+        # 第 475 轮起改为直接 adgod_timeout 15 sh -c 一次性传入全部缓存根，无外层 find 启动器。
+        self.assertIn("adgod_timeout 15 sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 8 find \"$@\" -type f -print0 2>/dev/null; else find \"$@\" -type f -print0 2>/dev/null; fi' sh \"$@\"", script)
+        self.assertNotIn("-maxdepth 0 -exec sh -c", script)
         import shlex
         names = []
         for i in range(70):
@@ -3320,7 +3322,8 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertFalse(f.exists())
         calls = log.read_text().splitlines()
         finds = [l for l in calls if l.startswith("find ")]
-        self.assertEqual(len(finds), 3, finds)
+        # 第 475 轮：静态缩略图 find + 一次内层 find（不再有外层 maxdepth 0 find）。
+        self.assertEqual(len(finds), 2, finds)
         find_sh = [l for l in calls if l.startswith("sh ") and 'find "$@" -type f -print0' in l]
         self.assertEqual(len(find_sh), 1, calls)
 
@@ -5352,7 +5355,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 第 469 轮起改为 5 条 glob 直接枚举，等价于旧“逐个应用目录探测 5 个已知位置”。
         self.assertIn("for adgod_ic in '/storage/emulated/0/Android/data'/*/image_manager_disk_cache", script)
         self.assertIn("'/storage/emulated/0/Android/data'/*/cache/image_manager_disk_cache", script)
-        self.assertIn("-maxdepth 0 -exec sh -c", script)
+        self.assertNotIn("-maxdepth 0 -exec sh -c", script)
+        self.assertIn("adgod_timeout 15 sh -c", script)
         self.assertIn("ADGOD_DEADLINE", script)
         self.assertIn("timeout 8 find \"$@\" -type f -print0", script)
 
@@ -5377,7 +5381,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse((std / "s1").exists())
         self.assertTrue((other / "keep.tmp").exists())
         calls = self.find_calls(log)
-        self.assertEqual(len(calls), 3, calls)
+        self.assertEqual(len(calls), 2, calls)
         self.assertFalse(any(c.startswith(f"find {self.sd}/Android/data ") for c in calls), calls)
 
 
@@ -7466,6 +7470,27 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(keep_file.exists())
         self.assertTrue(keep_dir.exists())
         self.assertTrue(normal.exists())
+
+    def test_round475_thumbclean_drops_launcher_find(self):
+        # 第 475 轮：去掉外层 `find -maxdepth 0 -exec sh -c ... {} +`，直接由 sh 一次性
+        # 把全部缓存根交给限时内层 find；所有缓存根仍在同一次 find 中处理。
+        script = self.export("script", "thumbclean")
+        self.assertNotIn("-maxdepth 0 -exec", script)
+        self.assertIn("adgod_timeout 15 sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 8 find \"$@\"", script)
+        for app in ("com.a", "com.b"):
+            d = self.sd / "Android" / "data" / app / "cache" / "image_manager_disk_cache"
+            d.mkdir(parents=True)
+            (d / "img").write_bytes(b"i" * 3)
+        bindir, log = self.wrappers("find", "timeout")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|6", result.stdout)
+        finds = self.find_calls(log)
+        self.assertEqual(len(finds), 2, finds)
+        inner = [c for c in finds if "image_manager" in c]
+        self.assertEqual(len(inner), 1, inner)
+        self.assertIn("com.a/cache/image_manager_disk_cache", inner[0])
+        self.assertIn("com.b/cache/image_manager_disk_cache", inner[0])
 
     def test_round298_corpse_report_throttles_deadline_checks(self):
         # 第 298 轮：批量 stat/du 可用时报告循环每 32 条才取一次时间，不再每条 date 外进程。
