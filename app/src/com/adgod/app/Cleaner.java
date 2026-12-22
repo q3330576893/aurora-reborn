@@ -3141,17 +3141,15 @@ public final class Cleaner {
             + "ADGOD_DECODED=${ADGOD_DECODED%.}; [ -n \"$ADGOD_DECODED\" ]; }; ";
     }
 
-    private static String selectionTmpInit(boolean needL) {
+    private static String selectionTmpInit() {
         return "command -v base64 >/dev/null 2>&1 && command -v readlink >/dev/null 2>&1 || exit 1; "
             + base64Probe()
             + "T=$(mktemp -d /data/local/tmp/.adgod-selection.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-selection.XXXXXX) || exit 1; "
             + "ADGOD_SEL_TMP=\"$T\"; export ADGOD_SEL_TMP; "
             + "adgod_bl='中'; if [ \"${#adgod_bl}\" = 3 ]; then ADGOD_BYTELEN=1; else ADGOD_BYTELEN=0; fi; export ADGOD_BYTELEN; "
             + "adgod_sel_timeout() { adgod_st=$1; shift; if command -v timeout >/dev/null 2>&1; then timeout \"$adgod_st\" \"$@\"; else \"$@\"; fi; }; "
-            // 第 380 轮：scanlist 不再定义/预建未使用的 $R 空文件；第 382 轮只有 logfiles 批次扫描仍需 $L，
-            // 其余任务 find 结果直接管道入 worker，不再预建 $L。
-            + "trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; "
-            + (needL ? "L=\"$T/lst\"; : > \"$L\" || exit 1; " : "");
+            // 第 380/382/383 轮：scanlist 既不定义/预建 $R，也不再预建 $L；所有任务 find 直接流式管道入 worker。
+            + "trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; ";
     }
 
     /** 拆分一条候选记录：`S大小<TAB>路径`（find -printf）或裸路径（回退）：得到 $sz 与 $f。 */
@@ -3310,8 +3308,9 @@ public final class Cleaner {
 
     /** 第 336 轮：可先把同谓词静态根（logfiles 的 Download）放入同一批根，与缓存目录合并为一次 find。 */
     private static String selectionAndroidDataCacheScan(String predicate, String preRoot) {
-        String pfTail = " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null >> \"$L\" || exit 1; ";
-        String bareTail = " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null >> \"$L\" || exit 1; ";
+        // 第 383 轮：批次 find 直接写 stdout 流式喂给管道 worker，不再经 $L 落盘；失败写 $T/ff 标记。
+        String pfTail = " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null || { : > \"$T/ff\"; exit 1; }; ";
+        String bareTail = " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null || { : > \"$T/ff\"; exit 1; }; ";
         String tail = " find \"$@\" " + predicate;
         String pre = preRoot == null ? "" : "[ -d " + q(preRoot) + " ] && set -- \"$@\" " + q(preRoot) + "; ";
         return "adgod_pf_ok=0; if adgod_pf; then adgod_pf_ok=1; fi; set --; " + pre
@@ -3509,7 +3508,8 @@ public final class Cleaner {
                     + "if(p==1){ cnt[h]++ } else if(cnt[h]>1){ if(h in seen){ printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", a[2], a[3] } else { seen[h]=1 } } } close(f) } } }'; ";
         } else if ("logfiles".equals(id)) {
             String predicate = "-maxdepth 6 -type f \\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7";
-            body = selectionAndroidDataCacheScan(predicate, SD + "/Download") + selectionWorker(regular);
+            body = "{ " + selectionAndroidDataCacheScan(predicate, SD + "/Download")
+                    + " } | " + selectionWorkerPiped(regular) + "[ ! -e \"$T/ff\" ]||exit 1; ";
         } else if ("cachetop".equals(id)) {
             // 第 345 轮：候选 worker 输出直接管道给 TOP30 awk，去掉 $T/top 全量中转文件；
             // xargs 任一 worker 失败时只在 $T/tfail 落空标记，管道结束后仍以 exit 1 终止扫描。
@@ -3528,7 +3528,7 @@ public final class Cleaner {
                     + selectionWorkerPiped("[ -L \"$f\" ] && [ ! -e \"$f\" ] || continue; adgod_emit_item 0 \"$f\" || exit 1; ")
                     + "[ ! -e \"$T/ff\" ]||exit 1; ";
         }
-        return selectionTmpInit("logfiles".equals(id)) + (ensureProbe && !"brokenlink".equals(id) ? ensureSizeProbe() : "") + tabVar()
+        return selectionTmpInit() + (ensureProbe && !"brokenlink".equals(id) ? ensureSizeProbe() : "") + tabVar()
             + selectionLibPrelude() + body + "printf 'ADGOD_SCAN_DONE\\n'; ";
     }
 

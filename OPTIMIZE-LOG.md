@@ -12125,3 +12125,28 @@
 ### 后续
 
 - 第 383 轮候选：主题 A —— `selectionAndroidDataCacheScan`/cachetop/corpse 的 dirs/$L 中转进一步流式化；或 `empty` 空目录 find/worker 临时文件；或轮换主题 B/D/F/G。
+
+## 第 383 轮（2026-12-20）— 主题 A：logfiles 批次 find 流式入 worker，scanlist 全面去掉 $L
+
+### 调研
+
+- 第 382 轮把 4 个单 find 勾选任务改为流式后，只剩 logfiles 的 `selectionAndroidDataCacheScan` 仍把每批 Android/data 缓存 find 追加到 `$L`，等所有批次跑完才启动 worker；`selectionTmpInit(boolean needL)` 仍为它保留 `$L` 预建。
+- 改为批次循环整体作为上游组直接管道入 worker（`{ 批次 find... } | worker`），find 输出实时被 worker 消费，批次间与 worker 重叠执行；find 失败/超时写 `$T/ff` 标记，管道后统一校验退出；`selectionTmpInit` 不再创建 `$L`，scanlist 所有 7 个任务均无 `$L` 临时清单。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `selectionAndroidDataCacheScan` 的 `pfTail`/`bareTail` 去掉 `>> "$L"`，find 失败改为 `|| { : > "$T/ff"; exit 1; };`。
+  - logfiles 勾选 body 改为 `{ selectionAndroidDataCacheScan(...) } | selectionWorkerPiped(regular) + "[ ! -e \"$T/ff\" ]||exit 1; "`。
+  - `selectionTmpInit` 恢复无参版本，删除 `needL` 分支与 `$L` 创建；调用点改回 `selectionTmpInit()`。
+- `tools/test_cleanup_perf.py`：新增 `test_383_logfiles_selection_streams_cache_batches_into_worker`（静态断言无 `$L`/有管道与 `$T/ff`；动态 Download 旧日志流式命中；注入 find 失败时非零退出且无 `ADGOD_SCAN_DONE`）；round380 断言扩展为所有 scanlist 任务均无 `$L`/`sh < "$L"`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 281、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过（输出哈希与上轮一致）；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 384 轮候选：主题 A —— cachetop/corpse 的 `$T/dirs` 清单流式化（边枚举边喂 xargs）；或 `empty` 空目录 worker 临时文件；或轮换主题 B/D/F/G。

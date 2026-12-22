@@ -9455,11 +9455,9 @@ class CleanupPerfTest(CleanerSandboxTest):
             scan = self.export("scanlist", task)
             self.assertNotIn('R="$T/res"', scan, task)
             self.assertNotIn(': > "$R"', scan, task)
-            if task == "logfiles":
-                self.assertIn('L="$T/lst"; : > "$L" || exit 1; ', scan, task)
-            else:
-                self.assertNotIn('L="$T/lst"', scan, task)
-                self.assertNotIn(': > "$L"', scan, task)
+            self.assertNotIn('L="$T/lst"', scan, task)
+            self.assertNotIn(': > "$L"', scan, task)
+            self.assertNotIn('sh < "$L"', scan, task)
         tl = self.export("trashlist")
         self.assertEqual(tl.count(': > "$adgod_tl.m" || { adgod_unlock_index; exit 1; }; '), 1, tl)
         self.assertEqual(tl.count(': > "$adgod_tl.d" || { adgod_unlock_index; exit 1; }; '), 2, tl)
@@ -9527,6 +9525,39 @@ class CleanupPerfTest(CleanerSandboxTest):
                            f"exec {real} \"$@\"\n")
         wrapper.chmod(0o755)
         fail = self.run_script(self.export("scanlist", "apkclean"), bindir)
+        self.assertNotEqual(fail.returncode, 0, fail.stdout)
+        self.assertNotIn("ADGOD_SCAN_DONE", fail.stdout)
+
+
+    def test_383_logfiles_selection_streams_cache_batches_into_worker(self):
+        # 第 383 轮：logfiles 勾选扫描的多批 Android/data 缓存 find 也直接流式管道入 worker，
+        # 不再经 $L 落盘或预建空文件；find 失败写 $T/ff 标记，失败不输出完成标记。
+        script = self.export("scanlist", "logfiles")
+        self.assertNotIn('L="$T/lst"', script)
+        self.assertNotIn('$L', script)
+        self.assertIn("} | ", script)
+        self.assertIn("sh 2>/dev/null ", script)
+        self.assertIn("|| { : > \"$T/ff\"; exit 1; }; ", script)
+        self.assertIn('[ ! -e "$T/ff" ]||exit 1; ', script)
+        dl = self.sd / "Download"
+        dl.mkdir()
+        old = dl / "old383.log"
+        old.write_bytes(b"o")
+        self.age_file(old, 9)
+        r = self.run_script(script)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", r.stdout)
+        self.assertEqual(self.parse_scan_items(r.stdout), {str(old)})
+        import shlex
+        import shutil
+        bindir, _log = self.wrappers("find")
+        real = shlex.quote(shutil.which("find"))
+        wrapper = bindir / "find"
+        wrapper.write_text("#!/bin/sh\n"
+                           "case \"$*\" in *-iname*) exit 1;; esac\n"
+                           f"exec {real} \"$@\"\n")
+        wrapper.chmod(0o755)
+        fail = self.run_script(script, bindir)
         self.assertNotEqual(fail.returncode, 0, fail.stdout)
         self.assertNotIn("ADGOD_SCAN_DONE", fail.stdout)
 
