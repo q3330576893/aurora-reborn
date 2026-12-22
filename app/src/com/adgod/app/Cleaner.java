@@ -4,8 +4,6 @@ import android.content.Context;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * 28 项本地清理能力（20 项清理/优化 + 8 项只报告分析），全部通过 root shell 执行（无网络、无 daemon）。
@@ -63,12 +61,6 @@ public final class Cleaner {
     };
 
     private static final String SD = "/storage/emulated/0";
-    private static final Pattern STAT_PATTERN =
-            Pattern.compile("(?m)^[ \\t]*(?:STAT|EST)=([0-9]+)\\|([0-9]+)[ \\t\\r]*$");
-
-    private static final Pattern PARTIAL_PATTERN =
-            Pattern.compile("(?m)^[ \\t]*PARTIAL=([0-9]+)\\|([0-9]+)[ \\t\\r]*$");
-
     private static final String APP_DATA_BASES =
             "if [ -d /data/user/0 ]; then bases='/data/user/0 /data/user_de/0'; else bases='/data/data'; fi; ";
 
@@ -213,32 +205,60 @@ public final class Cleaner {
 
     /** 从合并输出中解析 STAT=n|bytes（同时兼容 EST=n|bytes）；只认整行统计标记，累加饱和不溢出。 */
     public static long[] parseStats(String text) {
-        long n = 0, b = 0;
-        if (text == null) return new long[]{0, 0};
-        Matcher m = STAT_PATTERN.matcher(text);
-        while (m.find()) {
-            try {
-                long dn = Long.parseLong(m.group(1));
-                long db = Long.parseLong(m.group(2));
-                n = saturatingAdd(n, dn);
-                b = saturatingAdd(b, db);
-            } catch (Throwable ignored) {}
-        }
-        return new long[]{n, b};
+        return parseStatLines(text, false);
     }
 
     /** 汇总超时前已完成的 PARTIAL=n|b 进度行，用于超时场景展示部分结果。 */
     public static long[] parsePartialStats(String text) {
+        return parseStatLines(text, true);
+    }
+
+    /**
+     * 逐行手动解析统计标记，避免对大输出跑正则/Matcher。
+     * 语义与原 (?m)^[ \t]*(?:STAT|EST|PARTIAL)=([0-9]+)\|([0-9]+)[ \t\r]*$ 一致：
+     * 只接受整行、前缀可带空格/制表符、尾部只允许空格/制表符/CR，溢出数字整行忽略。
+     */
+    private static long[] parseStatLines(String text, boolean partial) {
         long n = 0, b = 0;
-        if (text == null) return new long[]{0, 0};
-        Matcher m = PARTIAL_PATTERN.matcher(text);
-        while (m.find()) {
-            try {
-                long dn = Long.parseLong(m.group(1));
-                long db = Long.parseLong(m.group(2));
-                n = saturatingAdd(n, dn);
-                b = saturatingAdd(b, db);
-            } catch (Throwable ignored) {}
+        if (text == null || text.length() == 0) return new long[]{0, 0};
+        int len = text.length();
+        int pos = 0;
+        while (pos < len) {
+            int end = pos;
+            while (end < len) {
+                char ch = text.charAt(end);
+                if (ch == '\n' || ch == '\r') break;
+                end++;
+            }
+            int p = pos;
+            while (p < end && (text.charAt(p) == ' ' || text.charAt(p) == '\t')) p++;
+            boolean match = false;
+            if (partial) {
+                if (end - p >= 8 && text.startsWith("PARTIAL=", p)) { p += 8; match = true; }
+            } else if (end - p >= 5 && text.startsWith("STAT=", p)) {
+                p += 5; match = true;
+            } else if (end - p >= 4 && text.startsWith("EST=", p)) {
+                p += 4; match = true;
+            }
+            if (match) {
+                int d1 = p;
+                while (p < end && text.charAt(p) >= '0' && text.charAt(p) <= '9') p++;
+                if (p > d1 && p < end && text.charAt(p) == '|') {
+                    int d2 = p + 1;
+                    p = d2;
+                    while (p < end && text.charAt(p) >= '0' && text.charAt(p) <= '9') p++;
+                    int d2end = p;
+                    while (p < end && (text.charAt(p) == ' ' || text.charAt(p) == '\t' || text.charAt(p) == '\r')) p++;
+                    if (d2end > d2 && p == end) {
+                        try {
+                            n = saturatingAdd(n, Long.parseLong(text.substring(d1, d2 - 1)));
+                            b = saturatingAdd(b, Long.parseLong(text.substring(d2, d2end)));
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            }
+            if (end == len) break;
+            pos = end + 1;
         }
         return new long[]{n, b};
     }

@@ -10366,3 +10366,14 @@
 ### 验证
 
 - 串行运行全部 `tools/*.py` 通过；`git diff --check` 通过。
+
+## 第 456 轮（2026-12-22）— 主题 B：统计标记改为逐行手动解析
+
+### 改动
+
+- `Cleaner.parseStats` / `parsePartialStats`：改用共享的 `parseStatLines` 逐行扫描，不再用 `Pattern`/`Matcher` 对整段任务输出做正则匹配；删除 `STAT_PATTERN`、`PARTIAL_PATTERN` 与正则 import。
+- 语义保持与原正则一致：整行锚定、可带前导空格/制表符、尾部只允许空格/制表符/CR、数字溢出整行忽略、累加饱和。
+
+### 验证
+
+- 串行运行全部 `tools/*.py`、`bench_cleanup.py`、`make_icon.py` 通过；`git diff --check` 通过。
