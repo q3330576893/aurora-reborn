@@ -467,10 +467,15 @@ public final class Cleaner {
      * 后续 4 个 hash worker 只读自己的分片，不再各自通读整份 cand 并逐行 i%4 过滤。
      * 分片归属与旧 i%4（i 从 1 起）一致：候选序号 1/2/3/4 → cand.1/2/3/0。
      */
+    /**
+     * 第 320 轮：候选分组 awk 自己两遍读文件（第一遍只统计同大小数量，第二遍输出 count>1 的组），
+     * 不再要求上游先 `sort -n` 排序，去掉 sort 外进程与 $T/sized.n 中转文件；
+     * 输出顺序虽改为原输入顺序，但后续哈希结果统一 sort 成 hsorted，最终报告顺序不变。
+     */
     private static String dupCandidateAwk() {
-        return "BEGIN{for(k=0;k<4;k++) printf \"\" > (d \"/cand.\" k)} "
-            + "{if($1==p){if(!s){print b; cn++; print b > (d \"/cand.\" (cn%4)); s=1} "
-            + "print; cn++; print > (d \"/cand.\" (cn%4))} else {p=$1;b=$0;s=0}}";
+        return "BEGIN{for(k=0;k<4;k++) printf \"\" > (d \"/cand.\" k); f=ARGV[1]; "
+            + "while((getline line < f) > 0){ split(line, a, \"\\t\"); cnt[a[1]]++ } close(f)} "
+            + "{ if(cnt[$1] > 1){ print; cn++; print > (d \"/cand.\" (cn%4)) } }";
     }
 
     /**
@@ -2468,8 +2473,7 @@ public final class Cleaner {
         return head("重复文件扫描（SHA256，只报告）") + tmpInit() + deadlineInit(200)
             + collectSizes(findArgs, "$T/sized")
             + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
-            + "sort -n \"$T/sized\" > \"$T/sized.n\" || { " + onFail + "; }; "
-            + dupCandidateGroupSh("$T/sized.n", "{ " + onFail + "; }")
+            + dupCandidateGroupSh("$T/sized", "{ " + onFail + "; }")
             + hashShards("$T/cand", false, onFail)
             + "awk -F'\\t' '{if($1==ph){if(!shown){print \"组 \"substr(ph,1,12)\"… 首份保留: \"pf; shown=1} "
             + "n++; b+=$2; print \"  重复: \"$3\" (\"$2\" 字节)\"} "
@@ -3312,8 +3316,7 @@ public final class Cleaner {
                     + "{ " + selectionWorker("[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
                         + "adgod_path_b64 \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
                         + "printf '%s\\t%s\\n' \"$sz\" \"$e\" || exit 1; ")
-                    + "} > \"$T/sized.raw\" || exit 1; "
-                    + "sort -n \"$T/sized.raw\" > \"$T/sized\" || exit 1; "
+                    + "} > \"$T/sized\" || exit 1; "
                     + dupCandidateGroupSh("$T/sized", "exit 1")
                     + hashShards("$T/cand", true, "exit 1")
                     + "awk -F'\\t' '{if($1==ph){printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $2, $3} else {ph=$1}}' \"$T/hsorted\"; ";

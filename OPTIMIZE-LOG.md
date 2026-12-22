@@ -10613,3 +10613,29 @@
 ### 后续
 
 - 第 320 轮候选：主题 A —— `dupscan` 的 `sort -n "$T/sized" > "$T/sized.n"` 与候选分组 awk 合并去中转文件；或 `scan/empty/logfiles` 首轮预算检查复用起始时间（需同步日期步长回归）；或 `logcatScript` 缓冲区清空批量评估；或轮换主题 B/D/F/G。
+
+## 第 320 轮（2026-12-20）— 主题 A：dupscan 候选分组两遍读文件，去掉上游 sort -n 与中转文件
+
+### 调研
+
+- dupscan 报告与勾选两条入口都先对外部 `sort -n` 把 `大小<TAB>路径` 按大小排序，再交给 `dupCandidateAwk` 逐行相邻比较分组：报告版多 `$T/sized.n` 文件，勾选版多 `$T/sized.raw`→`$T/sized` 中转；每条路径都产生一次 sort 外进程与一次额外文件写。
+- 同大小分组只需知道每个 size 出现次数：awk 在 BEGIN 里以 `getline line < ARGV[1]` 预读一遍 `$T/sized` 只统计 `cnt[$1]++`（内存仅每个尺寸一个计数），主循环第二遍输出 `cnt[$1]>1` 的记录并按原轮转写 4 个分片。候选输出顺序变为原输入顺序，但哈希产物最终仍经 `sort "$T/hashed.*"` 按哈希排序成 `hsorted`，报告/勾选最终顺序与集合不变；同时删除 `sort -n` 与 `$T/sized.n`/中转。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `dupCandidateAwk`：`BEGIN` 建立 4 个 cand 分片并预读 `ARGV[1]` 统计 `cnt[a[1]]++`；正文 `{ if(cnt[$1] > 1){ print; cn++; print > (d "/cand." (cn%4)) } }`。
+  - `dupScan`：删除 `sort -n "$T/sized" > "$T/sized.n"`，直接 `dupCandidateGroupSh("$T/sized", ...)`。
+  - `scanListScript("dupscan")`：选择 worker 直接写 `$T/sized`（原 `sized.raw`），删除 `sort -n "$T/sized.raw" > "$T/sized"`。
+- `tools/test_cleanup_perf.py`：新增 `test_round320_dupscan_grouping_unsorted_without_size_sort`：假 find 输出交错顺序 5 个文件（a1/b1/a2/b2/u，两组同内容同大小），断言报告 `STAT=2|2300000`、输出含 a1/b2 不含 u；勾选扫描 2 候选且属于两组；静态无 `sort -n`/`sized.n`/两遍读和 `cnt[$1] > 1`；sort 仅剩哈希合并 1 次（旧实现 2 次）。
+- `tools/test_core_logic.py`：更新 round295 分组 awk 前缀断言（两遍读文件）与 round299 报告输入 `$T/sized`，补充断言报告/勾选无 `sort -n "$T/sized"`/`$T/sized.raw` 且含 `while((getline line < f) > 0)`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 219、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入）、core_logic 74、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 321 轮候选：主题 A —— `scan/empty/logfiles` 首轮预算检查复用起始时间；或 `logcatScript` 清空缓冲区命令评估；或 `src` 预扫描/回收站列表路径其他重复 sort；或轮换主题 B/D/F/G。

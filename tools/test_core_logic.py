@@ -3023,12 +3023,12 @@ class CoreLogicTest(unittest.TestCase):
         # 改为一次 awk 切成 cand.0..3 分片后各读自己的分片；分片归属与原 i%4 一致。
         report = self.java("script", "dupscan")
         scan = self.java("scanlist", "dupscan")
-        group = 'awk -v d="$T" -F\'\\t\' \'BEGIN{for(k=0;k<4;k++) printf "" > (d "/cand." k)}'
+        # 第 320 轮：分组 awk 改为两遍读文件（先统计同大小数量），仍一次切成 4 个分片。
+        group = 'awk -v d="$T" -F\'\\t\' \'BEGIN{for(k=0;k<4;k++) printf "" > (d "/cand." k); f=ARGV[1];'
         for script in (report, scan):
             self.assertIn(group, script)
             self.assertEqual(script.count(group), 1, script)
-            self.assertIn('print b > (d "/cand." (cn%4))', script)
-            self.assertIn('print > (d "/cand." (cn%4))', script)
+            self.assertIn('{ if(cnt[$1] > 1){ print; cn++; print > (d "/cand." (cn%4)) } }', script)
             self.assertIn("done < \"$T/cand.$k\"; exec 6>&-; exit 0 )", script)
             self.assertIn('exec 6>> "$T/hashed.$k" || exit 1;', script)
             self.assertNotIn('i=$((i+1)); [ $((i%4)) -eq "$k" ] || continue;', script)
@@ -3096,8 +3096,13 @@ class CoreLogicTest(unittest.TestCase):
             self.assertIn("h=$(sha256sum < \"$f\" 2>/dev/null) || { [ -f \"$f\" ] && [ -r \"$f\" ] && exit 1; continue; }; ", script)
             self.assertIn("h=${h%% *}; [ \"${#h}\" -eq 64 ] || continue; ", script)
             self.assertIn("printf \"%s\\t%s\\t%s\\n\" \"$h\" \"$sz\" \"" + third + "\" >&6 || exit 1; ", script)
-        self.assertIn('"$T/sized.n" > "$T/cand" || { rm -rf "$T"; exit 1; }; ', report)
+        # 第 320 轮：候选分组 awk 两遍读文件自行统计同大小，上游 sort -n 与 $T/sized.n 已删除。
+        self.assertIn('"$T/sized" > "$T/cand" || { rm -rf "$T"; exit 1; }; ', report)
         self.assertIn('"$T/sized" > "$T/cand" || exit 1; ', scan)
+        self.assertNotIn("sort -n \"$T/sized\"", report)
+        self.assertNotIn("sort -n \"$T/sized.raw\"", scan)
+        self.assertIn("while((getline line < f) > 0)", report)
+        self.assertIn("while((getline line < f) > 0)", scan)
 
     def test_round300_cachetop_and_corpse_du_batch_bodies_single_source(self):
         # 第 300 轮：勾选候选的 du 批处理骨架（一次 du -sk 批、行数对齐判定、回退循环、

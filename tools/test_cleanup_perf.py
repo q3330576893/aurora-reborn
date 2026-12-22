@@ -7427,5 +7427,69 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(dates), 4, dates)
 
 
+    def test_round320_dupscan_grouping_unsorted_without_size_sort(self):
+        # 第 320 轮：dupscan 候选分组 awk 自己两遍读文件统计同大小，去掉上游 sort -n 与
+        # $T/sized.n / $T/sized(raw→) 中转；非相邻的同大小文件也必须成组。
+        import shlex
+        content_a = b"A" * 1100000
+        content_b = b"B" * 1200000
+        paths = {}
+        for name, data in (("a1.bin", content_a), ("b1.bin", content_b),
+                           ("a2.bin", content_a), ("b2.bin", content_b),
+                           ("u.bin", b"U" * 1300000)):
+            p = self.sd / name
+            p.write_bytes(data)
+            paths[name] = str(p)
+        report = self.export("script", "dupscan")
+        scan = self.export("scanlist", "dupscan")
+        for script in (report, scan):
+            self.assertIn("while((getline line < f) > 0)", script)
+            self.assertIn("if(cnt[$1] > 1)", script)
+            self.assertNotIn("sort -n", script)
+            self.assertNotIn("sized.n", script)
+        bindir, log = self.wrappers("find", "sort", "awk")
+        finder = bindir / "find"
+        order = (("1100000", "a1.bin"), ("1200000", "b1.bin"),
+                 ("1100000", "a2.bin"), ("1200000", "b2.bin"),
+                 ("1300000", "u.bin"))
+        body = ["#!/bin/sh", "printf 'find %s\\n' \"$*\" >> " + shlex.quote(str(log)),
+                'case "$*" in', "  *'/ -maxdepth 0 '*) exit 0;;",
+                '  *"S%s"*)']
+        for size, name in order:
+            body.append("    printf 'S%s\\t%s\\000' " + shlex.quote(size) + " " + shlex.quote(paths[name]))
+        body.append("    ;;") ; body.append("  *)")
+        for size, name in order:
+            body.append("    printf '%s\\t%s\\n' " + shlex.quote(size) + " " + shlex.quote(paths[name]))
+        body.append("    ;;") ; body.append("esac")
+        body.append("exit 0")
+        finder.write_text("\n".join(body) + "\n")
+        finder.chmod(0o755)
+
+        r = self.run_script(report, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=2|2300000", r.stdout)
+        self.assertIn(paths["a1.bin"], r.stdout)
+        self.assertIn(paths["b2.bin"], r.stdout)
+        self.assertNotIn(paths["u.bin"], r.stdout)
+        calls = log.read_text().splitlines()
+        sorts = [l for l in calls if l.startswith("sort ")]
+        self.assertEqual(len(sorts), 1, sorts)
+        self.assertIn("hashed.0", sorts[0])
+        self.assertFalse(any("sized" in l for l in sorts), sorts)
+
+        log.write_text("")
+        s = self.run_script(scan, bindir)
+        self.assertEqual(s.returncode, 0, s.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", s.stdout)
+        items = self.parse_scan_items(s.stdout)
+        self.assertEqual(len(items), 2, items)
+        self.assertTrue(items.issubset({paths["a1.bin"], paths["a2.bin"],
+                                        paths["b1.bin"], paths["b2.bin"]}), items)
+        calls = log.read_text().splitlines()
+        sorts = [l for l in calls if l.startswith("sort ")]
+        self.assertEqual(len(sorts), 1, sorts)
+        self.assertIn("hashed.0", sorts[0])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
