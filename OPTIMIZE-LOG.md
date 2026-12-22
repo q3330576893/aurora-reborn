@@ -11405,3 +11405,26 @@
 ### 后续
 
 - 第 353 轮候选：主题 A —— `corpse` 报告/勾选优化；或 `trashlist` 慢速回退/格式 awk 继续压缩；或 `storage` 余下临时文件评估；或轮换主题 B/D/F/G。
+
+## 第 353 轮（2026-12-20）— 主题 A：brokenlink 最小化临时初始化并懒创建状态文件
+
+### 调研
+
+- `brokenLinkScan` 通过 `tmpInit()` 预建 `$T/lst`、`$T/res` 两个文件并赋值 `L/R/L2`，但整个失效链接扫描只用 `$T/state` 一个状态文件；脚本还额外 `: > "$T/state"`。无失效链接时也要先创建 3 个空文件。
+- 改为最小临时目录初始化 `T=/data/local/tmp/.adgod.$$; mkdir -p "$T" 2>/dev/null || T=/tmp/.adgod.$$;` 并去掉 `: > "$T/state"`：worker 首次处理批次时才写状态文件，收尾读取前已有 `[ -r "$T/state" ]` 守卫（无文件时 n=0），语义不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `brokenLinkScan` 去掉 `tmpInit()` 与 `: > "$T/state"`，改最小 `T` 目录初始化；worker/find/收尾逻辑不变。
+- `tools/test_cleanup_perf.py`：更新 round346 静态断言（不再预建 state、断言最小临时初始化）；新增 `test_round353_brokenlink_lazy_state_and_minimal_temp_init`：静态无 `: > "$T/state"`/`: > "$L"`/`: > "$R"`；假 find 检查运行时 `$T` 已建且 state/lst/res 均未预创建，无失效链接输出 STAT=0|0；有 3 条失效链接时 worker 懒写状态并正确输出 STAT=3|0。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 251、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 354 轮候选：主题 A —— `corpse` 报告/勾选优化；或 `trashlist` 慢速回退/格式 awk 继续压缩；或 `storage` 余下临时文件评估；或轮换主题 B/D/F/G。

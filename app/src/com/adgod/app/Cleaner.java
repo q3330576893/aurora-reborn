@@ -3017,8 +3017,10 @@ public final class Cleaner {
     private static String brokenLinkScan() {
         // 第 346 轮：计数与已显示数合并进单个 $T/state（"total shown" 一行），
         // 每个 find -exec 批次少一次文件创建/读取/写入，跨批次仍保持前 50 条显示上限。
-        return head("失效链接扫描") + tmpInit() + deadlineInit(70)
-            + ": > \"$T/state\"; "
+        // 第 353 轮：不用 tmpInit 预建未使用的 L/R；$T/state 也改为首次命中时由 worker 懒创建。
+        return head("失效链接扫描")
+            + "T=/data/local/tmp/.adgod.$$; mkdir -p \"$T\" 2>/dev/null || T=/tmp/.adgod.$$; "
+            + deadlineInit(70)
             + "adgod_timeout 60 find '" + SD + "' -type l -exec sh -c " + q("ADGOD_LF='\n'; ADGOD_CR='\r'; "
                 + "state=$1; shift; total=0; shown=0; "
                 + "if [ -r \"$state\" ]; then read -r total shown < \"$state\" || { total=0; shown=0; }; fi; "

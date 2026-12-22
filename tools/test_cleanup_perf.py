@@ -8393,7 +8393,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "brokenlink")
         self.assertNotIn("$T/n", script)
         self.assertNotIn("$T/shown", script)
-        self.assertIn(': > "$T/state"; ', script)
+        self.assertNotIn(': > "$T/state"', script)
+        self.assertIn('T=/data/local/tmp/.adgod.$$; mkdir -p "$T" 2>/dev/null || T=/tmp/.adgod.$$; ', script)
         self.assertIn('read -r total shown < "$state"', script)
         unfolded = script.replace("'\\''", "'")
         self.assertIn('printf \'%s %s\\n\' "$total" "$shown" > "$state"', unfolded)
@@ -8636,6 +8637,48 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=0|0", r.stdout)
         calls = log.read_text().splitlines()
         self.assertEqual(len([l for l in calls if l.startswith("du ")]), 2, calls)
+
+    def test_round353_brokenlink_lazy_state_and_minimal_temp_init(self):
+        # 第 353 轮：brokenlink 不再用 tmpInit 预建未使用的 L/R 文件，$T/state 也由
+        # 首个 find -exec worker 懒创建；无失效链接时仅建目录、不产生状态文件。
+        import shlex
+        script = self.export("script", "brokenlink")
+        self.assertNotIn(': > "$T/state"', script)
+        self.assertNotIn(': > "$L"', script)
+        self.assertNotIn(': > "$R"', script)
+        self.assertIn('T=/data/local/tmp/.adgod.$$; mkdir -p "$T" 2>/dev/null || T=/tmp/.adgod.$$; ', script)
+        (self.sd / "empty").mkdir()
+        bindir = self.root / "bin353"
+        bindir.mkdir()
+        log = self.root / "find353.log"
+        finder = bindir / "find"
+        finder.write_text(
+            "#!/bin/sh\n"
+            f"printf 'find %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "for a do case \"$a\" in */state) d=${a%/state}; "
+            f"[ -d \"$d\" ] || printf 'missing_tmp\\\\n' >> {shlex.quote(str(log))}; "
+            f"[ -e \"$d/state\" ] && printf 'state_precreated\\\\n' >> {shlex.quote(str(log))}; "
+            f"[ -e \"$d/lst\" ] && printf 'lst_precreated\\\\n' >> {shlex.quote(str(log))}; "
+            f"[ -e \"$d/res\" ] && printf 'res_precreated\\\\n' >> {shlex.quote(str(log))};; esac; done\n"
+            "exit 0\n")
+        finder.chmod(0o755)
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("共 0 个失效链接", r.stdout)
+        self.assertIn("STAT=0|0", r.stdout)
+        lines = log.read_text().splitlines()
+        self.assertTrue(any(l.startswith("find ") for l in lines), lines)
+        for bad in ("missing_tmp", "state_precreated", "lst_precreated", "res_precreated"):
+            self.assertNotIn(bad, lines)
+        # 有失效链接时 worker 首次写入 state，跨批计数仍正确。
+        links = self.sd / "links"
+        links.mkdir()
+        for i in range(3):
+            (links / f"b{i}").symlink_to(self.sd / f"missing{i}")
+        r2 = self.run_script(script)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("共 3 个失效链接", r2.stdout)
+        self.assertIn("STAT=3|0", r2.stdout)
 
 
 if __name__ == "__main__":
