@@ -10688,3 +10688,25 @@
 ### 后续
 
 - 第 323 轮候选：主题 A —— `storageScan` df 两分区命令评估合并；或 `corpseScan`/`logfiles` 剩余 find 合并；或 `logcatScript` 清空缓冲区命令评估；或轮换主题 B/D/F/G。
+
+## 第 323 轮（2026-12-20）— 主题 A：logcat 缓冲区清空合并单次多 -b 命令并保留回退
+
+### 调研
+
+- `logcatScript` 执行版对 7 个 logcat 缓冲区逐个执行 `adgod_timeout 10 logcat -c -b "$lb"`，再执行一次 `adgod_timeout 10 logcat -c`：每次成功全部 8 个 `logcat` + 8 个 `timeout` 外进程；Android logcat CLI 支持多个 `-b` 参数同时指定多个 ring buffer（官方帮助：Multiple -b parameters are allowed）。
+- 改为先尝试一次 `adgod_timeout 10 logcat -b main -b system -b radio -b events -b kernel -b crash -b default -c`；成功则 `bn=7`，仅需 1 logcat + 1 timeout；若设备不支持/缺 buffer/权限失败则回退旧的逐 buffer 循环（保持逐项部分成功计数，再执行单独 `logcat -c` 计数），不牺牲兼容性。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `logcatScript`：执行清空段改为「组合多 -b 命令 → 成功 bn=7；失败回退 7 个逐 buffer 循环；最后仍执行 `logcat -c`」。
+- `tools/test_cleanup_perf.py`：新增 `test_round323_logcat_batches_buffer_clears_with_fallback`：静态断言含组合命令与旧回退循环；假 logcat 成功路径断言 `清空缓冲区 8 个`/`STAT=8|0`、logcat=2、logcat timeout=2（总 timeout=4 含 2 次 find 超时包装；旧实现 logcat 8、logcat timeout 8）；回退路径假 logcat 拒绝多 `-b` 命令，断言仍 `清空缓冲区 8 个`、logcat=9（1 失败组合 + 7 逐 buffer + 1 单独）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 222、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入）、core_logic 74、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 324 轮候选：主题 A —— `corpse` 包列表校验去掉外部 grep（并入 packageIndexSh 内建计数）；或 `storageScan` df 两分区合并评估；或 `trashListScript` 大索引 `tr` 外部进程评估；或轮换主题 B/D/F/G。

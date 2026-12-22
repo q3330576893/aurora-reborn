@@ -7549,5 +7549,51 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(finds2, [])
 
 
+    def test_round323_logcat_batches_buffer_clears_with_fallback(self):
+        # 第 323 轮：logcat 清空 7 个缓冲区合并为单次多 -b 命令，成功时 logcat/timeout 各 8→2；
+        # 组合命令失败（如某 buffer 不支持）时回退旧逐 buffer 循环并保留部分成功计数。
+        import shlex
+        script = self.export("script", "logcat")
+        self.assertIn("logcat -b main -b system -b radio -b events -b kernel -b crash -b default -c", script)
+        self.assertIn("for lb in main system radio events kernel crash default; do adgod_timeout 10 logcat -c -b", script)
+        bindir, log = self.wrappers("timeout")
+        lc = bindir / "logcat"
+        lc.write_text(
+            "#!/bin/sh\n"
+            f"printf 'logcat %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "exit 0\n")
+        lc.chmod(0o755)
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("清空缓冲区 8 个", r.stdout)
+        self.assertIn("STAT=8|0", r.stdout)
+        calls = log.read_text().splitlines()
+        lc_calls = [l for l in calls if l.startswith("logcat ")]
+        tm_calls = [l for l in calls if l.startswith("timeout ")]
+        tm_lc = [l for l in tm_calls if l.startswith("timeout 10 logcat ")]
+        self.assertEqual(len(lc_calls), 2, lc_calls)
+        self.assertEqual(len(tm_lc), 2, tm_calls)
+        self.assertEqual(len(tm_calls), 4, tm_calls)  # 2 次 logcat + 2 次 find 超时包装
+        self.assertIn("-b main -b system -b radio -b events -b kernel -b crash -b default -c", lc_calls[0])
+
+        # 回退：拒绝多 -b 组合命令，逐 buffer 7 次 + 单独 logcat -c 1 次均成功。
+        log.write_text("")
+        lc.write_text(
+            "#!/bin/sh\n"
+            f"printf 'logcat %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \"$*\" in *'-b main -b system'*) exit 1;; esac\n"
+            "exit 0\n")
+        lc.chmod(0o755)
+        r2 = self.run_script(script, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("清空缓冲区 8 个", r2.stdout)
+        self.assertIn("STAT=8|0", r2.stdout)
+        calls = log.read_text().splitlines()
+        lc_calls = [l for l in calls if l.startswith("logcat ")]
+        self.assertEqual(len(lc_calls), 9, lc_calls)
+        tm_lc = [l for l in calls if l.startswith("timeout 10 logcat ")]
+        self.assertEqual(len(tm_lc), 9, calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

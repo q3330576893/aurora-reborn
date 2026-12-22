@@ -1978,7 +1978,9 @@ public final class Cleaner {
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
         sb.append("bn=0; ");
         if (!est) {
-            sb.append("for lb in main system radio events kernel crash default; do adgod_timeout 10 logcat -c -b \"$lb\" >/dev/null 2>&1 && bn=$((bn+1)); done; ");
+            // 第 323 轮：正常设备用单次多 -b logcat 清空 7 个缓冲区（logcat/timeout 各 7→1），
+            // 任一 buffer 不支持或失败时回退旧逐 buffer 循环，保持部分成功计数口径。
+            sb.append("if adgod_timeout 10 logcat -b main -b system -b radio -b events -b kernel -b crash -b default -c >/dev/null 2>&1; then bn=7; else bn=0; for lb in main system radio events kernel crash default; do adgod_timeout 10 logcat -c -b \"$lb\" >/dev/null 2>&1 && bn=$((bn+1)); done; fi; ");
             sb.append("adgod_timeout 10 logcat -c >/dev/null 2>&1 && bn=$((bn+1)); ");
         }
         sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; n=$((n+bn)); ")
