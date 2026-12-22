@@ -1712,8 +1712,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         result = self.run_script(self.export("script", "system"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=5|200", result.stdout)
-        # 第 330 轮：merged 5-dir+/data/log find + TMP_LOG_FIND = 2 invocations。
-        self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
+        # 第 372 轮：5-dir+/data/log + /data/local/tmp 合并为单次 find = 1 invocation。
+        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
 
     def test_logcat_merged_finds(self):
         old = __import__("time").time() - 2 * 86400
@@ -1734,8 +1734,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         result = self.run_script(self.export("script", "logcat"), bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=4|150", result.stdout)
-        # 第 330 轮：merged 3-crash-dir+/data/log find + TMP_LOG_FIND = 2 invocations。
-        self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
+        # 第 372 轮：3-crash-dir+/data/log + /data/local/tmp 合并为单次 find = 1 invocation。
+        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
 
     def test_scan_merged_find_and_file_root_untouched(self):
         (self.sd / ".cache").mkdir()
@@ -7619,7 +7619,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         tm_lc = [l for l in tm_calls if l.startswith("timeout 10 logcat ")]
         self.assertEqual(len(lc_calls), 2, lc_calls)
         self.assertEqual(len(tm_lc), 2, tm_calls)
-        self.assertEqual(len(tm_calls), 4, tm_calls)  # 2 次 logcat + 2 次 find 超时包装
+        self.assertEqual(len(tm_calls), 3, tm_calls)  # 2 次 logcat + 1 次合并 find 超时包装
         self.assertIn("-b main -b system -b radio -b events -b kernel -b crash -b default -c", lc_calls[0])
 
         # 回退：拒绝多 -b 组合命令，逐 buffer 7 次 + 单独 logcat -c 1 次均成功。
@@ -7883,7 +7883,7 @@ class CleanupPerfTest(CleanerSandboxTest):
             log.write_text("")
             r = self.run_script(script, bindir)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
+            self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
             expected = "STAT=5|5" if task == "system" else "STAT=4|4"
             self.assertIn(expected, r.stdout, (task, r.stdout))
             self.assertFalse(oldlog.exists())
@@ -9195,6 +9195,39 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(finds), 1, finds)
         self.assertIn("-prune", finds[0])
         self.assertIn("-o -type l -exec sh -c ", finds[0])
+
+
+    def test_round372_logcat_system_merge_tmp_log_find_into_main_find(self):
+        # 第 372 轮：logcat/system 把 /data/local/tmp 日志 find 合并进主崩溃/缓存 find，
+        # find 2→1；用路径谓词保持 maxdepth 2、后缀与 .adgod 过滤语义。
+        for task in ("logcat", "system"):
+            script = self.export("script", task)
+            self.assertIn("'/data/log' '/data/local/tmp' -mindepth 1 -type f", script)
+            self.assertIn("\\( -path '/data/local/tmp/*' ! -path '/data/local/tmp/*/*/*'", script)
+            self.assertNotIn("[ -d /data/local/tmp ] && adgod_timeout 15 find", script)
+        tmp = self.restricted
+        tomb = self.data / "tombstones"
+        (tmp / "sub" / "deep").mkdir(parents=True, exist_ok=True)
+        tomb.mkdir(parents=True, exist_ok=True)
+        bindir, log = self.wrappers("find")
+        for task in ("logcat", "system"):
+            (tmp / "one.log").write_bytes(b"a")
+            (tmp / "sub" / "two.tmp").write_bytes(b"bb")
+            (tmp / "sub" / "logcat123").write_bytes(b"ccc")
+            (tmp / "keep.txt").write_bytes(b"k")
+            (tmp / ".adgod.tmp").write_bytes(b"x")
+            (tmp / "sub" / "deep" / "three.log").write_bytes(b"dddd")
+            (tomb / "tomb.bin").write_bytes(b"t")
+            log.write_text("")
+            r = self.run_script(self.export("script", task), bindir)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            # 4 个有效项（1+2+3+1 字节）：one.log + two.tmp + logcat123 + tomb.bin；
+            # 深层/非后缀/.adgod 不计。
+            self.assertIn("STAT=4|7", r.stdout)
+            finds = self.find_calls(log)
+            self.assertEqual(len(finds), 1, finds)
+            self.assertIn("-mindepth 1 -type f", finds[0])
+            self.assertIn("! -path " + str(tmp) + "/*/*/*", finds[0])
 
 
 if __name__ == "__main__":

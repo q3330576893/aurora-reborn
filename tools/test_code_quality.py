@@ -328,7 +328,7 @@ class CodeQualityTest(unittest.TestCase):
         self.assertGreaterEqual(source.count("APP_DATA_BASES"), 5)
         self.assertGreaterEqual(source.count("COMMON_SCAN_DIRS"), 4)
         self.assertGreaterEqual(source.count("LOG_FIND"), 3)
-        self.assertGreaterEqual(source.count("TMP_LOG_FIND"), 3)
+        self.assertGreaterEqual(source.count("LOG_FIND_TMP_PREDICATE"), 2)
         # Round 14: shared package-dir accumulation and dex2 loop constants.
         self.assertEqual(source.count("StringBuilder dirs = new StringBuilder();"), 1)
         self.assertIn(

@@ -11860,3 +11860,30 @@
 ### 后续
 
 - 第 372 轮候选：主题 A —— logcat/system 的 crash 根全缺失时跳过 find；或 `apkClean` 缺 Download 目录跳过 find；或 `trashList` 小索引路径继续评估；或轮换主题 B/D/F/G。
+
+## 第 372 轮（2026-12-20）— 主题 A：logcat/system 将 /data/local/tmp 日志 find 合并进主 find
+
+### 调研
+
+- `logcatScript` 与 `systemCacheScript` 先跑一次崩溃/缓存根 find，再用 `TMP_LOG_FIND` 在 `/data/local/tmp` 存在时另起一次 `find -maxdepth 2` 找 `*.log`/`*.tmp`/`logcat*`；标准设备 `/data/local/tmp` 恒存在，因此两任务每次都是 2 次 find + 2 次 timeout 包装。
+- 两个 find 根不重叠、谓词不同，可用 find 表达式按路径分组合并：`/data/local/tmp/*` 分支用 `! -path '/data/local/tmp/*/*/*'` 等价限制 `-maxdepth 2`，其余根分支沿用 `LOG_ROOT_FILTER`（/data/log 仅收 mtime+0），一次 find 产出同一 NUL 清单，顺序语义不影响后续 rm_list/sumv。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 移除 `TMP_LOG_FIND` 命令常量，新增 `LOG_FIND_TMP_PREDICATE` 与 `LOG_FIND_TAIL`（合并谓词表达式）。
+  - `logcatScript`、`systemCacheScript` 主 find 根追加 `/data/local/tmp` 并使用 `LOG_FIND_TAIL`，删除第二次 TMP find。
+- `tools/test_cleanup_perf.py`：
+  - 新增 `test_round372_logcat_system_merge_tmp_log_find_into_main_find`：静态断言合并表达式与无独立 TMP find；动态覆盖 depth1/depth2 命中、深度 3/非后缀/.adgod 不命中、崩溃根仍命中，两任务 find 各 1 次且 STAT=4|7。
+  - 同步既有 find 计数断言（system/logcat merged、round320? 实为 round330、round323 timeout 包装 4→3）。
+- `tools/test_code_quality.py`：token 守卫从 `TMP_LOG_FIND` >=3 改为 `LOG_FIND_TMP_PREDICATE` >=2（仍锁定合并谓词 token，未弱化 su 参数检查等其它断言）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 270、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 373 轮候选：主题 A —— `wx`/`qq` 无存在候选缓存目录时跳过 find（只把存在路径传给 find）；或 `empty` 公共空目录 find 全缺失时跳过；或轮换主题 B/D/F/G。

@@ -81,9 +81,13 @@ public final class Cleaner {
     private static final String LOG_ROOT_FILTER =
             "\\( ! -path '/data/log/*' -o -mtime +0 \\) ";
 
-    private static final String TMP_LOG_FIND =
-            "[ -d /data/local/tmp ] && adgod_timeout 15 find /data/local/tmp -maxdepth 2 -type f "
-          + "\\( -name '*.log' -o -name '*.tmp' -o -name 'logcat*' \\) ! -path '*/.adgod.*' -print0 >> \"$L\" 2>/dev/null; ";
+    /** 第 372 轮：/data/local/tmp 的日志/临时文件谓词（原独立 find，合并进主 find，用路径深度模拟 maxdepth 2）。 */
+    private static final String LOG_FIND_TMP_PREDICATE =
+            "\\( -path '/data/local/tmp/*' ! -path '/data/local/tmp/*/*/*' "
+          + "\\( -name '*.log' -o -name '*.tmp' -o -name 'logcat*' \\) ! -path '*/.adgod.*' \\)";
+
+    private static final String LOG_FIND_TAIL =
+            "-mindepth 1 -type f \\( " + LOG_FIND_TMP_PREDICATE + " -o \\( ! -path '/data/local/tmp/*' " + LOG_ROOT_FILTER + "\\) \\) -print0";
 
     // ------------------------------------------------------------- public API
 
@@ -2036,12 +2040,12 @@ public final class Cleaner {
         StringBuilder sb = new StringBuilder();
         sb.append(head("日志缓存清理")).append(tmpInit()).append(deadlineInit(70));
         String[] crash = {"/data/tombstones", "/data/anr", "/data/system/dropbox"};
-        // 第 330 轮：/data/log 合并进崩溃根同一次 find（-path 过滤只保留 mtime+0），find 3→2。
+        // 第 330 轮：/data/log 合并进崩溃根同一次 find（-path 过滤只保留 mtime+0）。
+        // 第 372 轮：/data/local/tmp 并入同一次 find（路径谓词模拟 maxdepth 2），find 2→1。
         sb.append("adgod_timeout 15 find ");
         for (String d : crash) sb.append(q(d)).append(" ");
-        sb.append(q("/data/log"));
-        sb.append(" -mindepth 1 -type f ").append(LOG_ROOT_FILTER).append("-print0 >> \"$L\" 2>/dev/null; ");
-        sb.append(TMP_LOG_FIND);
+        sb.append(q("/data/log")).append(" ").append(q("/data/local/tmp"));
+        sb.append(" ").append(LOG_FIND_TAIL).append(" >> \"$L\" 2>/dev/null; ");
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
         sb.append("bn=0; ");
         if (!est) {
@@ -2120,12 +2124,12 @@ public final class Cleaner {
         StringBuilder sb = new StringBuilder();
         sb.append(head("系统缓存清理")).append(tmpInit()).append(deadlineInit(150));
         String[] dirs = {"/cache", "/data/cache", "/data/system/dropbox", "/data/tombstones", "/data/anr"};
-        // 第 330 轮：/data/log 合并进基础目录同一次 find（-path 过滤只保留 mtime+0），find 3→2。
+        // 第 330 轮：/data/log 合并进基础目录同一次 find（-path 过滤只保留 mtime+0）。
+        // 第 372 轮：/data/local/tmp 并入同一次 find（路径谓词模拟 maxdepth 2），find 2→1。
         sb.append("adgod_timeout 20 find ");
         for (String d : dirs) sb.append(q(d)).append(" ");
-        sb.append(q("/data/log"));
-        sb.append(" -mindepth 1 -type f ").append(LOG_ROOT_FILTER).append("-print0 >> \"$L\" 2>/dev/null; ");
-        sb.append(TMP_LOG_FIND);
+        sb.append(q("/data/log")).append(" ").append(q("/data/local/tmp"));
+        sb.append(" ").append(LOG_FIND_TAIL).append(" >> \"$L\" 2>/dev/null; ");
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
         sb.append(budgetNoticeSh("[ -e \"$T/stop\" ]"));
         sb.append(tailFiles());
