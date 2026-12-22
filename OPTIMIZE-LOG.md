@@ -10946,3 +10946,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 234（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 488 轮（2026-12-22）— 主题 A：碎片文件清理公共目录并入缓存批次 find
+
+### 调研
+
+- 第 487 轮给 `androidDataCacheBatches` 增加初始根支持后，`scanScript` 仍把 `COMMON_SCAN_DIRS` 单独跑一次 find；其谓词与 Android/data 缓存批次完全一致（`-mindepth 1 -maxdepth 4` + `SELF_PRUNE` + `SCAN_EXPR` + `-print0`）。
+- 合并后公共目录不再单独起 find，预算检查仍在每 16 根批次与最后一批 find 前；批次推进时公共目录与首批缓存根一起处理，后续批次仍可按时预算跳过。
+
+### 改动
+
+- `Cleaner.java` `scanScript`：删除公共目录独立 find，改为 `androidDataCacheBatches(COMMON_SCAN_DIRS, …)`，find 调用 2→1；预算提示与 `tailFilesAccum` 不变。
+- `tools/test_cleanup_perf.py`：新增 round488 回归（静态检查初始根并入 `set --`；运行时公共目录与 Android 缓存文件均清理且 find 仅 1 次）；同步 round261 与 merged-find 的 find 次数断言（2→1）；round261 截止预算测试补 9 个靠前的空缓存根，让 `com.app` 落入预算到期后的下一批，仍验证部分进度与剩余文件保留。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 235（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致（scan find 2→1）；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

@@ -1935,15 +1935,12 @@ public final class Cleaner {
     private static String scanScript() {
         StringBuilder sb = new StringBuilder();
         sb.append(head("碎片文件清理")).append(tmpInit()).append(deadlineInit(70));
-        // 公共目录：有界深度合并为一次 find（带超时），缺失目录只报 stderr，-mindepth 1 排除同名文件根。
-        sb.append("if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; else adgod_timeout 10 find ");
-        for (String d : COMMON_SCAN_DIRS) sb.append(q(d)).append(" ");
-        sb.append("-mindepth 1 -maxdepth 4 ").append(SELF_PRUNE).append("-type f ")
-          .append(SCAN_EXPR).append("-print0 >> \"$L\" 2>/dev/null; adgod_scan_flush; fi; ");
-        // Android/data 不再全树遍历：只枚举一级应用目录下的 cache/code_cache/files/cache，
-        // 每 16 个 cache 根一批 find 并立即处理/输出进度，避免全盘 find 卡死。
-        sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 4 " + SELF_PRUNE + "-type f "
-                + SCAN_EXPR + "-print0",
+        // 公共目录：作为初始根并入缓存批次 find（有界深度与超时，缺失目录只报 stderr，
+        // -mindepth 1 排除同名文件根）；每 16 个 cache 根一批 find 并立即处理/输出进度，
+        // 避免全盘 find 卡死。
+        // 第 488 轮：公共目录不再单独起 find，与 Android/data 缓存根共用批次 find。
+        sb.append(androidDataCacheBatches(COMMON_SCAN_DIRS, "-mindepth 1 -maxdepth 4 " + SELF_PRUNE
+                + "-type f " + SCAN_EXPR + "-print0",
                 ">> \"$L\" 2>/dev/null", "adgod_scan_flush; "));
         sb.append(budgetNoticeSh("[ \"$adgod_expired\" = 1 ]"));
         sb.append(tailFilesAccum());

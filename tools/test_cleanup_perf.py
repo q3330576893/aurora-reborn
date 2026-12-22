@@ -727,6 +727,26 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertEqual(fast.stdout, fallback.stdout)
 
+    def test_round488_scan_merges_common_roots_into_cache_batches(self):
+        # 第 488 轮：scan 的公共目录作为初始根并入 Android/data 缓存批次 find。
+        script = self.export("script", "scan")
+        self.assertIn("set -- '/data/local/tmp' '/cache' '/data/cache' '/storage/emulated/0/.cache'", script)
+        common = self.sd / ".cache"
+        common.mkdir()
+        (common / "s488.tmp").write_bytes(b"a" * 20)
+        cache = self.sd / "Android" / "data" / "com.app488" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "c488.tmp").write_bytes(b"b" * 30)
+        bindir, log = self.wrappers("find")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|50", result.stdout)
+        self.assertFalse((common / "s488.tmp").exists())
+        self.assertFalse((cache / "c488.tmp").exists())
+        calls = self.find_calls(log)
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn("Android/data/com.app488/cache", calls[0])
+
     def test_round487_logfiles_and_empty_merge_initial_roots_into_cache_batches(self):
         # 第 487 轮：logfiles 的 Download 与 empty 的公共目录作为初始根并入缓存批次 find。
         log_script = self.export("script", "logfiles")
@@ -1995,8 +2015,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=3|300", result.stdout)
         self.assertEqual((self.sd / "cache").read_bytes(), b"root file")
-        # merged common-dirs find + Android/data find.
-        self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
+        # 第 488 轮：merged common-dirs + Android/data find.
+        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
 
     def test_cachetop_batched_du_and_size_filter(self):
         internal = self.data / "data"
@@ -5472,7 +5492,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse((cache / "hit.tmp").exists())
         self.assertTrue((files / "keep.tmp").exists())
         calls = self.find_calls(log)
-        self.assertEqual(len(calls), 2, calls)
+        self.assertEqual(len(calls), 1, calls)
         self.assertTrue(any("Android/data/com.app/cache" in c for c in calls), calls)
         self.assertFalse(any(c.startswith(f"find {self.sd}/Android/data ") for c in calls), calls)
 
@@ -5480,6 +5500,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "scan")
         (self.sd / ".cache").mkdir()
         (self.sd / ".cache" / "a.tmp").write_bytes(b"a" * 100)
+        # 第 488 轮：公共目录并入首批 find，补足 9 个排在 com.app 前的缓存根，
+        # 让 com.app 落到下一批（预算到期后跳过）。
+        for i in range(9):
+            (self.sd / "Android" / "data" / f"com.a{i}" / "cache").mkdir(parents=True)
         cache = self.sd / "Android" / "data" / "com.app" / "cache"
         cache.mkdir(parents=True)
         (cache / "b.tmp").write_bytes(b"b" * 100)
