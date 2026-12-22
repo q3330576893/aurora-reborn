@@ -2988,7 +2988,11 @@ public final class Cleaner {
         // 一次 find 收集初始空目录；执行版每轮把候选整批交给 xargs rmdir（见 emptyDirWorkerSh），
         // 父目录作为下一轮候选（sort -zu 去重保持 NUL 记录），轮数受树高与 64 轮上限约束。
         String worker = est ? "" : emptyDirWorkerSh();
-        return head("空文件夹深度清理") + tmpInit() + deadlineInit(180) + "d2=0; "
+        // 第 366 轮：emptyDir 只用 $L2（find 输出）与 $T/stop、$T/e.next，不用 $L/$R；
+        // 改用最小临时初始化，不再预建两个未使用空文件。
+        return head("空文件夹深度清理")
+            + "T=/data/local/tmp/.adgod.$$; mkdir -p \"$T\" 2>/dev/null || T=/tmp/.adgod.$$; L2=\"$T/lst2\"; "
+            + deadlineInit(180) + "d2=0; "
             + "ADGOD_EMPTY_ROOT=" + q(SD) + "; export ADGOD_EMPTY_ROOT; "
             + "adgod_timeout 60 find '" + SD + "' -depth -mindepth 2 -type d -empty "
             + "! -path '*/.adgod-trash*' ! -path " + q(SD + "/Android") + " ! -path " + q(SD + "/Android/*") + " "

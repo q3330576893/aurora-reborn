@@ -11722,3 +11722,25 @@
 ### 后续
 
 - 第 366 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `empty`/`emptydir` 预估版临时文件/时钟评估；或轮换主题 B/D/F/G。
+
+## 第 366 轮（2026-12-20）— 主题 A：emptyDir 去掉未使用的 $L/$R 临时空文件
+
+### 调研
+
+- `emptyDirScript` 执行/预估都调用 `tmpInit()`，预建 `$L=$T/lst` 与 `$R=$T/res` 两个空文件；但该任务只用 `$L2` 保存初始空目录列表，以及 `$T/stop`、`$T/e.next`（执行版），从未读写 L/R，两个空文件创建纯浪费。
+- 改为最小临时初始化（同 brokenlink 口径）：只 `T=/data/local/tmp/.adgod.$$; mkdir -p ... || T=/tmp/.adgod.$$; L2="$T/lst2";`，不再 `: > "$L"`/`: > "$R"`；保留 deadlineInit 与收尾 rm。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`emptyDirScript` 用最小 T+L2 初始化替换 `tmpInit()`。
+- `tools/test_cleanup_perf.py`：新增 `test_round366_emptydir_skips_unused_l_r_temp_files`：静态断言 script/estimate 都无 `L="$T/lst"`/`R="$T/res"`/`: > "$L"`/`: > "$R"` 且含最小 T+L2 初始化；动态执行/预估计数与保护目录行为不变。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 264、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 367 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `thumbclean` 无静态目录时跳过 find；或轮换主题 B/D/F/G。

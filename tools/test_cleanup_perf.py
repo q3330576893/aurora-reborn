@@ -9026,6 +9026,28 @@ class CleanupPerfTest(CleanerSandboxTest):
         for tool in ("date ", "mkdir ", "rm "):
             self.assertEqual([l for l in calls if l.startswith(tool)], [], calls)
 
+    def test_round366_emptydir_skips_unused_l_r_temp_files(self):
+        # 第 366 轮：emptyDir 只用 L2 与 $T/stop、$T/e.next，不再预建未使用的 $L/$R 空文件。
+        for mode in ("script", "estimate"):
+            script = self.export(mode, "emptydir")
+            self.assertIn('T=/data/local/tmp/.adgod.$$; mkdir -p "$T" 2>/dev/null || T=/tmp/.adgod.$$; L2="$T/lst2"; ', script)
+            self.assertNotIn('L="$T/lst"', script)
+            self.assertNotIn('R="$T/res"', script)
+            self.assertNotIn(': > "$L"', script)
+            self.assertNotIn(': > "$R"', script)
+        deep = self.sd / "a" / "b" / "c"
+        deep.mkdir(parents=True)
+        (self.sd / "DCIM" / "Camera").mkdir(parents=True)
+        r = self.run_script(self.export("script", "emptydir"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=2|0", r.stdout)
+        self.assertTrue((self.sd / "a").exists())
+        self.assertFalse((self.sd / "a" / "b").exists())
+        self.assertTrue((self.sd / "DCIM" / "Camera").exists())
+        r2 = self.run_script(self.export("estimate", "emptydir"))
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("STAT=0|0", r2.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
