@@ -1632,9 +1632,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(list((self.restricted / "adgod_dir").iterdir()), [])
         self.assertFalse((self.restricted / "adgod_file").exists())
         self.assertFalse(custom_file.exists())
-        # One find for junk roots (incl. glob), one for Android/data caches,
-        # one for the empty-dir pass.
-        self.assertEqual(len(self.find_calls(log)), 3, self.find_calls(log))
+        # 第 481 轮：one merged find for junk roots + Android/data caches, one for the empty-dir pass.
+        self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
 
     def test_trash1_whitelisted_roots_skip_empty_dir_pass(self):
         # Whitelist every builtin root: the empty-dir pass must be skipped
@@ -1653,8 +1652,39 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=1|3", result.stdout)
         self.assertFalse((self.restricted / "adgod_solo").exists())
-        # Only the roots find + the Android/data caches find remain.
-        self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
+        # 第 481 轮：only the merged roots + Android/data caches find remains.
+        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
+
+    def test_round481_trash1_merges_junk_and_android_data_cache_finds(self):
+        # 第 481 轮：规则垃圾根与 Android/data 外部 cache 合并为一次 find；
+        # 同名普通文件 cache 仍不作为目录根被删除。
+        script = self.export("script", "trash1")
+        self.assertIn("if [ \"$#\" -gt 0 ]; then adgod_timeout 20 find \"$@\" -type f -print0 >> \"$L\"", script)
+        self.assertNotIn("adgod_timeout 20 find '" + "/storage/emulated/0/Android/data" + "'/*/cache ", script)
+        cache = self.sd / "Android" / "data" / "com.example" / "cache"
+        cache.mkdir(parents=True)
+        victim = cache / "victim.bin"
+        victim.write_bytes(b"v" * 9)
+        plain_cache = self.sd / "Android" / "data" / "com.plain" / "cache"
+        plain_cache.parent.mkdir(parents=True)
+        plain_cache.write_bytes(b"p" * 6)
+        tmp = self.sd / "tmp"
+        tmp.mkdir()
+        junk = tmp / "junk.bin"
+        junk.write_bytes(b"j" * 5)
+        bindir, log = self.wrappers("find")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|14", result.stdout)
+        self.assertFalse(victim.exists())
+        self.assertFalse(junk.exists())
+        self.assertTrue(plain_cache.exists())
+        calls = self.find_calls(log)
+        self.assertEqual(len(calls), 2, calls)  # merged roots find + empty-dir find
+        merged = [c for c in calls if str(cache) in c]
+        self.assertEqual(len(merged), 1, calls)
+        self.assertIn("-type f -print0", merged[0])
+        self.assertNotIn("-depth", merged[0])
 
     def test_app_cache_single_find_per_base_and_guards(self):
         # pm missing -> `ls -1` fallback; charset guard skips non-pkg names;

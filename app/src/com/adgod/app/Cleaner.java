@@ -1841,13 +1841,15 @@ public final class Cleaner {
                 findArgs.append(q(d)).append(" ");
             }
         }
-        sb.append("adgod_timeout 20 find ").append(findArgs).append("-type f -print0 >> \"$L\" 2>/dev/null; ");
-        // Android/data 下所有外部 cache（规则垃圾的核心项之一）：两次循环 find 合并为
-        // 一次 find 的两个 glob 路径。-mindepth 1 排除名为 cache 的普通文件根，
-        // 等价于旧 [ -d ] 过滤（目录根子项深度 ≥1 不受影响）。
-        sb.append("adgod_timeout 20 find ").append(q(SD + "/Android/data")).append("/*/cache ")
-          .append(q(SD + "/Android/data")).append("/*/files/cache ")
-          .append("-mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
+        // 第 481 轮：规则垃圾根与 Android/data 外部 cache 目录合并为一次 find。
+        // 用 set -- 累积成位置参数：规则根保留原有的无引号 glob 展开与文件根行为，
+        // 而外部 cache 根只收集 [ -d ] 且非符号链接的目录，等价于旧 -mindepth 1 守卫
+        //（同名普通文件 cache 仍不会被删除）。
+        sb.append("set -- ").append(findArgs).append("; ");
+        sb.append("for adgod_cc in ").append(q(SD + "/Android/data")).append("/*/cache ")
+          .append(q(SD + "/Android/data")).append("/*/files/cache; do ")
+          .append("[ -d \"$adgod_cc\" ] && [ ! -L \"$adgod_cc\" ] && set -- \"$@\" \"$adgod_cc\"; done; ");
+        sb.append("if [ \"$#\" -gt 0 ]; then adgod_timeout 20 find \"$@\" -type f -print0 >> \"$L\" 2>/dev/null; fi; ");
         if (needsDedupe) {
             sb.append("if [ -s \"$L\" ]; then LC_ALL=C sort -z -u \"$L\" > \"$T/lst.u\" 2>/dev/null ")
               .append("&& mv -f \"$T/lst.u\" \"$L\" || rm -f \"$T/lst.u\"; fi; ");

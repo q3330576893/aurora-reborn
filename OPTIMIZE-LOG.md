@@ -10820,3 +10820,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 227（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 481 轮（2026-12-22）— 主题 A：规则垃圾清理合并垃圾根与外部缓存根 find
+
+### 调研
+
+- `trashScript`（规则垃圾清理）先对黑名单/内置垃圾根跑一次 find，再对 `Android/data/*/cache` 与 `*/files/cache` 跑第二次 find；两次都是 `-type f -print0` 输出到同一清单。
+- 第二次 find 的 `-mindepth 1` 只是为避免把名为 `cache` 的普通文件根当作候选；用 `set --` 位置参数保留第一次 find 的 glob/文件根语义，同时只为第二次的缓存根收集存在的非链接目录，即可合并为一次 find。
+
+### 改动
+
+- `Cleaner.java` `trashScript`：先 `set -- <原 findArgs>` 展开垃圾根（含无引号 glob），再用 glob 循环把存在的非符号链接 cache 目录追加到位置参数，最后用一次 `adgod_timeout 20 find "$@" -type f -print0` 扫描；同名普通文件 `cache` 仍被跳过，空目录阶段与去重逻辑不变。
+- `tools/test_cleanup_perf.py`：新增 round481 回归（静态检查合并调用；运行时 cache 内文件与 `tmp` 垃圾被删、普通文件 `cache` 保留、find 调用数 = 1 加空目录 find）；同步既有 trash1 find 次数断言（3→2、2→1）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 228（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
