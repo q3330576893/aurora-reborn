@@ -11623,3 +11623,28 @@
 ### 后续
 
 - 第 362 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `storage` 排名临时文件评估；或轮换主题 B/D/F/G。
+
+## 第 362 轮（2026-12-20）— 主题 A：dbVacuum 预估去掉临时/时钟初始化，执行版最小化临时目录
+
+### 调研
+
+- `dbVacuum(false)` 只访问 `/data/data/*/databases/*.db` 并调用 sqlite3/stat，从未读写 `$L/$R`；但沿用 `tmpInit()` 建临时目录与 `$L/$R` 两个空文件，收尾再 `rm -rf`。
+- 预估版（`dbVacuum(true)`）连预算检查都没有：不调用 `adgod_deadline_hit`/`rm_list`，却仍 `tmpInit() + deadlineInit(200)` 并 fork 一次 date、建/删临时目录与两个文件。
+- 执行版预算守卫 `adgod_deadline_hit` 与预算提示需要 `$T/stop` 路径，不能完全没有 `$T`；改为只 mkdir 的最小初始化（同 brokenlink 口径：优先 /data/local/tmp，失败回退 /tmp），省掉 `$L/$R` 创建；预估版完全去掉 `tmpInit/deadlineInit/rm`。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `dbVacuum(true)`：删除 `tmpInit()`、`deadlineInit(200)` 与两处 `rm -rf "$T"`。
+  - `dbVacuum(false)`：`tmpInit()` 改为 `T=/data/local/tmp/.adgod.$$; mkdir -p "$T" 2>/dev/null || T=/tmp/.adgod.$$; `，保留 `deadlineInit(200)` 与收尾 `rm -rf "$T"`。
+- `tools/test_cleanup_perf.py`：新增 `test_round362_dbvacuum_removes_unused_tmp_and_estimate_deadline`：静态断言预估无 T/mkdir/date/rm，执行无 L/R 文件但保留最小 T 与 rm；动态预估数据库计数正确且 date/mkdir/rm 包装调用均为 0。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 260、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留及测试意外触发的 /stop 标记；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 363 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `storage` 排名临时文件评估；或轮换主题 B/D/F/G。

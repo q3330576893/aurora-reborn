@@ -2894,14 +2894,17 @@ public final class Cleaner {
 
     /** 数据库瘦身：integrity_check 通过才 VACUUM，失败跳过，绝不删库文件。 */
     private static String dbVacuum(boolean est) {
+        // 第 362 轮：预估版只用 /data/data 通配，不建 $T 也不初始化未使用 deadline；
+        // 执行版预算守卫仍需要 $T/stop，改成只建目录的最小初始化（省 L/R 两个空文件）。
         if (est) {
-            return head("数据库瘦身") + tmpInit() + deadlineInit(200)
-                + "if ! command -v sqlite3 >/dev/null 2>&1; then echo 'sqlite3 不存在，跳过数据库瘦身'; echo 'STAT=0|0'; rm -rf \"$T\"; else "
+            return head("数据库瘦身")
+                + "if ! command -v sqlite3 >/dev/null 2>&1; then echo 'sqlite3 不存在，跳过数据库瘦身'; echo 'STAT=0|0'; else "
                 + "c=0; for db in /data/data/*/databases/*.db; do [ -f \"$db\" ] || continue; "
                 + "case \"$db\" in *com.adgod.app*) continue;; esac; c=$((c+1)); done; "
-                + "echo \"可优化数据库 $c 个（预估）\"; echo \"STAT=$c|0\"; rm -rf \"$T\"; fi";
+                + "echo \"可优化数据库 $c 个（预估）\"; echo \"STAT=$c|0\"; fi";
         }
-        return head("数据库瘦身") + tmpInit() + deadlineInit(200)
+        return head("数据库瘦身")
+            + "T=/data/local/tmp/.adgod.$$; mkdir -p \"$T\" 2>/dev/null || T=/tmp/.adgod.$$; " + deadlineInit(200)
             + "if ! command -v sqlite3 >/dev/null 2>&1; then echo 'sqlite3 不存在，跳过数据库瘦身'; echo 'STAT=0|0'; rm -rf \"$T\"; else "
             + "n=0; b=0; for db in /data/data/*/databases/*.db; do [ -f \"$db\" ] || continue; "
             + "case \"$db\" in *com.adgod.app*) continue;; esac; "

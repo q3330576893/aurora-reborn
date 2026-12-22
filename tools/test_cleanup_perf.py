@@ -8911,6 +8911,31 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 1 起始 + 1 rmdir worker 预算检查；空目录阶段末批检查复用时钟（旧实现多 1 次 date）。
         self.assertEqual(len(dates), 2, dates)
 
+    def test_round362_dbvacuum_removes_unused_tmp_and_estimate_deadline(self):
+        # 第 362 轮：dbVacuum 不读写 $T，去掉 tmpInit 与收尾 rm -rf；预估版不再初始化未使用的 deadline。
+        est = self.export("estimate", "dbvacuum")
+        self.assertNotIn("T=/data/local/tmp/.adgod.$$", est)
+        self.assertNotIn("mkdir -p", est)
+        self.assertNotIn("date +%s", est)
+        self.assertNotIn("rm -rf", est)
+        self.assertIn("可优化数据库 $c 个（预估）", est)
+        script = self.export("script", "dbvacuum")
+        self.assertIn('T=/data/local/tmp/.adgod.$$; mkdir -p "$T" 2>/dev/null || T=/tmp/.adgod.$$; ', script)
+        self.assertNotIn('L="$T/lst"', script)
+        self.assertNotIn(': > "$L"', script)
+        self.assertIn('rm -rf "$T"', script)
+        self.assertIn("ADGOD_DEADLINE", script)
+        dbdir = self.data / "data" / "com.example.app" / "databases"
+        dbdir.mkdir(parents=True)
+        (dbdir / "test.db").write_bytes(b"db")
+        bindir, log = self.wrappers("date", "mkdir", "rm")
+        r = self.run_script(est, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=1|0", r.stdout)
+        calls = log.read_text().splitlines() if log.exists() else []
+        for tool in ("date ", "mkdir ", "rm "):
+            self.assertEqual([l for l in calls if l.startswith(tool)], [], calls)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
