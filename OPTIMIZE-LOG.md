@@ -10355,3 +10355,33 @@
 ### 后续
 
 - 第 310 轮候选：主题 A —— `thumbClean` 仍为每图片缓存根 `timeout 8 find`（外加外层 `find -maxdepth 0 -exec sh` 包装，每批 1 sh + 1 外 find）；或 `storageScan` 失败项逐条 awk 转义合并为一次；或 `videoScript` 每缓存目录一次 `date` 预算检查；或轮换主题 B/D/F/G。
+
+## 第 310 轮（2026-12-20）— 主题 C：修复规则垃圾目录爬升 worker 在 wlLib 模式下丢失标记目录保护
+
+### 调研
+
+- 并发审查（第 309 轮后顺带核对 `skipCaseAsFn` / `continue` 改写点）发现 `trashDirClimbWorker` 的 wlLib 分支：
+  `guard = "d=$adgod_cur; f=$adgod_cur; " + RMDIR_SKIP_CASE.replace("continue;;", ";;") + "adgod_skipf || adgod_protected=0;"`。
+  `RMDIR_SKIP_CASE` 是 `case "$d" in ... ) continue;; esac;`，把 `continue` 删掉后整个 case 匹配分支变成空语句，等于把 `.stfolder` / `.trash-storage` / `.adgod-trash` 目录保护短路；`adgod_skipf`（白名单库）来自 `SKIP_CASE_CORE + WHITE_SKIP_CASE`，只覆盖 `.adgod-trash`，不含 `.stfolder` / `.trash-storage`。
+- 复现：黑名单根下建空目录 `custom/keep/.stfolder` 与 `custom/keep/.trash-storage`，执行 `script trash1`（`scriptFor`/`batch`/`estimate` 三条入口的 trash1 都是 `wlLib=true`）→ 两个标记目录被 rmdir 删除（`STAT=6|1`）。
+- 正确口径：与同文件非 wlLib 分支（`RMDIR_SKIP_CASE` + `WHITE_SKIP_CASE` 内联在 `for adgod_once in 1` 里）一致 —— 标记目录保护与白名单/核心规则是**并集**。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `trashDirClimbWorker`：
+  - wlLib 分支改为把 `RMDIR_SKIP_CASE` 用同一 `skipCaseAsFn` 改写为 `adgod_skipdir()`（匹配即 `return 0`，否则 `return 1`，与 `rmdirSkipFn` 同口径），worker 顶部定义一次；
+  - 保护判定改为 `adgod_skipdir || adgod_skipf || adgod_protected=0;`（两者任一命中即保持 protected=1 → break/不上爬）；非 wlLib 内联分支保持不变。
+  - 保留 287/288 轮的白名单库单份定义结构：`adgod_skipdir` 只描述 `RMDIR_SKIP_CASE`（约 200 字节），不复制 4.5KB 白名单块。
+- `tools/test_cleanup_perf.py`：
+  - 新增 `test_round310_trash1_climb_protects_marker_dirs`：静态断言 `adgod_skipdir || adgod_skipf || adgod_protected=0;`、`adgod_skipdir() { case "$d" in */.adgod-trash|...` 存在、旧的空 case 拼接 `continue;; esac; adgod_skipf` 不存在；行为夹具（黑名单根下 `.stfolder`/`.trash-storage`/`.adgod-trash` 空目录 + SD/DCIM、SD/Pictures 保护 + 普通空目录链）断言 `STAT=3|1`、标记与相册目录保留、普通空目录及父目录被清；同一断言对 `batch trash1 empty` 再验一次。
+  - round286 的 `assertNotIn("adgod_skipdir() {", t1)` 改为 `assertEqual(t1.count("adgod_skipdir() {"), 1)`（本轮起 trash1 爬升 worker 需要这份定义，条数断言仍校验「每 worker 只定义一次」，不弱化）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过（第 310 轮最终版）：cleanup_perf 209、core_logic 74、code_quality 11（含 SuArgLengthRegressionTest）、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS；`tools/bench_cleanup.py` 七项基准输出哈希一致；`git diff --check` 通过。
+- 体积无回归：script trash1（回收站=0）12174、batch trash1+empty 21658（上限 21800）、script trash1（回收站=1）31264，均在既有上限内。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 311 轮候选：主题 A —— `trashDirClimbWorker` 的逐目录 `rmdir` 也改成第 309 轮式的按轮 `xargs rmdir` 批处理（规则垃圾空目录上爬最后一个按目录 fork 的 rmdir）；或 `thumbClean` 去掉外层 `find -maxdepth 0 -exec sh` 包装；或 `dbVacuum` 的每库 `head -n 1` 管道可省；或 `videoScript` 每缓存目录一次 `date`。

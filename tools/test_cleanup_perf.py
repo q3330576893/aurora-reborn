@@ -6677,7 +6677,9 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertIn('[ -n "$adgod_w" ] || continue;', body)
             self.assertNotIn('[ -n "$adgod_w" ] || return 0;', body)
             self.assertEqual(body.count("continue"), 1, trash)
-            self.assertNotIn("adgod_skipdir() {", t1)
+            # 第 310 轮：trash1 目录爬升 worker 改用 adgod_skipdir（RMDIR_SKIP_CASE 保护）
+            # 与 adgod_skipf 取并集，因此这里恰好一份定义（之前是空 case 导致标记目录被误删）。
+            self.assertEqual(t1.count("adgod_skipdir() {"), 1, trash)
             # rmdir worker 同样只定义一次 adgod_skipdir()。
             empty = self.export("script", "empty")
             self.assertEqual(empty.count("adgod_skipdir() {"), 1, trash)
@@ -6980,6 +6982,47 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertLessEqual(invocations, 8, invocations)
         self.assertGreaterEqual(invocations, 2, invocations)
         self.assertLessEqual(text.count(str(self.sd)), 160)
+
+    def test_round310_trash1_climb_protects_marker_dirs(self):
+        # 第 310 轮：wlLib 模式下目录爬升 worker 把 RMDIR_SKIP_CASE 的 continue 去掉过，
+        # 等于空 case（配置根下的 .stfolder/.trash-storage 空目录会被误删）；
+        # 现改为与 adgod_skipf 取并集的 adgod_skipdir 函数。
+        self.write_cfg("blacklist.md", "/storage/emulated/0/custom\n")
+        root = self.sd / "custom"
+        protected = [
+            root / "keep" / ".stfolder",
+            root / "keep" / ".trash-storage",
+            root / "keep" / ".adgod-trash",
+            self.sd / "DCIM" / "Camera",
+            self.sd / "Pictures" / "empty",
+        ]
+        for p in protected:
+            p.mkdir(parents=True)
+        (root / "keep" / "x.tmp").write_text("x")
+        (root / "plain" / "empty").mkdir(parents=True)
+        script = self.export("script", "trash1")
+        self.assertIn("adgod_skipdir || adgod_skipf || adgod_protected=0;", script)
+        self.assertIn("adgod_skipdir() { case \"$d\" in */.adgod-trash|*/.adgod-trash/*", script)
+        self.assertNotIn("continue;; esac; adgod_skipf", script)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # 仅 x.tmp 与 plain/empty、plain 被清（保留项不计）。
+        self.assertIn("STAT=3|1", result.stdout)
+        self.assertFalse((root / "keep" / "x.tmp").exists())
+        self.assertFalse((root / "plain").exists())
+        for p in protected:
+            self.assertTrue(p.exists(), str(p))
+        # 批量共享前奏同样带保护（同一 climb worker）。
+        self._wipe_batch_fixture()
+        self._batch_fixture()
+        for p in protected:
+            p.mkdir(parents=True, exist_ok=True)
+        batch = self.export("batch", "trash1", "empty")
+        self.assertIn("adgod_skipdir || adgod_skipf || adgod_protected=0;", batch)
+        rb = self.run_script(batch)
+        self.assertEqual(rb.returncode, 0, rb.stderr)
+        for p in protected:
+            self.assertTrue(p.exists(), str(p))
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

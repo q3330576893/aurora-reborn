@@ -1633,13 +1633,17 @@ public final class Cleaner {
             if (i > 0) rootCase.append('|');
             rootCase.append(q(roots.get(i)));
         }
-        // wlLib 时白名单守卫来自 $ADGOD_WL_LIB 的 adgod_skipf；RMDIR_SKIP_CASE 仍内联
-        //（case 匹配即保护，否则调用 adgod_skipf，返回 1 才允许上爬删除）。
+        // 第 310 轮：wlLib 模式下原先把 RMDIR_SKIP_CASE 的 continue 直接去掉，等于把
+        // .stfolder/.trash-storage 等标记目录保护变成空 case（配置根下的空标记目录会被
+        // 删除）；改为把 RMDIR_SKIP_CASE 转成 adgod_skipdir 函数，与白名单库的 adgod_skipf
+        // 取并集后跳过，与非 wlLib 模式（RMDIR_SKIP_CASE + WHITE_SKIP_CASE）的保护集合一致。
         String guard = wlLib
-            ? "d=$adgod_cur; f=$adgod_cur; " + RMDIR_SKIP_CASE.replace("continue;;", ";;") + "adgod_skipf || adgod_protected=0; "
+            ? "d=$adgod_cur; f=$adgod_cur; adgod_skipdir || adgod_skipf || adgod_protected=0; "
             : "for adgod_once in 1; do d=$adgod_cur; f=$adgod_cur; " + RMDIR_SKIP_CASE + WHITE_SKIP_CASE
               + "adgod_protected=0; done; ";
-        return (wlLib ? ". \"$ADGOD_WL_LIB\" 2>/dev/null || exit 1; " : "")
+        return (wlLib ? ". \"$ADGOD_WL_LIB\" 2>/dev/null || exit 1; "
+                + "adgod_skipdir() { " + skipCaseAsFn(RMDIR_SKIP_CASE) + "return 1; }; "
+            : "")
             + "adgod_tdn=0; for adgod_td in \"$@\"; do adgod_cur=$adgod_td; "
             + "while :; do "
             + "adgod_protected=1; "
