@@ -2757,7 +2757,9 @@ public final class Cleaner {
             + "adgod_img_n=$((adgod_img_n+1)); if [ $((adgod_img_n % 64)) -eq 0 ] && [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_img_stop=1; break; fi; "
             + "for adgod_ic in \"$adgod_ad/image_manager_disk_cache\" \"$adgod_ad/cache/image_manager_disk_cache\" \"$adgod_ad/code_cache/image_manager_disk_cache\" \"$adgod_ad/files/cache/image_manager_disk_cache\" \"$adgod_ad/files/image_manager_disk_cache\"; do "
             + "[ -d \"$adgod_ic\" ] && [ ! -L \"$adgod_ic\" ] || continue; set -- \"$@\" \"$adgod_ic\"; done; done; "
-            + "if [ \"$adgod_img_stop\" != 1 ] && [ \"$#\" -gt 0 ] && [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; elif [ \"$adgod_img_stop\" != 1 ] && [ \"$#\" -gt 0 ]; then adgod_timeout 15 find \"$@\" -maxdepth 0 -exec sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 8 find \"$@\" -type f -print0 2>/dev/null; else find \"$@\" -type f -print0 2>/dev/null; fi' sh {} + >> \"$L\" 2>/dev/null; fi; "
+            // 第 312 轮：已知缓存目录已在位置参数里，直接一次 find "$@"（-mindepth 1 防止根位置普通文件被命中），
+            // 不再经 find -maxdepth 0 -exec sh -c 中转（旧实现每批多 1 外 find + 1 sh + 1 timeout）。
+            + "if [ \"$adgod_img_stop\" != 1 ] && [ \"$#\" -gt 0 ] && [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; elif [ \"$adgod_img_stop\" != 1 ] && [ \"$#\" -gt 0 ]; then adgod_timeout 15 find \"$@\" -mindepth 1 -type f -print0 2>/dev/null >> \"$L\"; fi; "
             + "adgod_rm_list \"$L\" \"$R\"; " + tailFiles();
     }
 

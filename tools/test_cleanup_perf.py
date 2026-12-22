@@ -1784,8 +1784,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(
             (self.sd / "Android" / "data" / "com.notdir" / "image_manager_disk_cache").read_bytes(),
             b"x")
-        # static find + outer discovery find + one batched inner find.
-        self.assertEqual(len(self.find_calls(log)), 3, self.find_calls(log))
+        # static find + one flat batched find across the known cache dirs (round 312).
+        self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
 
     # ------------------------------------------------ round 126 dbvacuum combined stat
 
@@ -3188,8 +3188,9 @@ class CleanupPerfTest(CleanerSandboxTest):
     def test_round211_thumbclean_batches_image_cache_find_via_exec_plus(self):
         script = self.export("script", "thumbclean")
         self.assertNotIn("xargs -0 -n 256 sh -c '[ $# -gt 0 ] && find", script)
-        self.assertIn("-exec sh -c 'if command -v timeout >/dev/null 2>&1; then timeout 8 find \"$@\" -type f -print0 2>/dev/null; else find \"$@\" -type f -print0 2>/dev/null; fi' sh {} +", script)
-        import shlex
+        # 第 312 轮：批量 find 不再经外层 find -maxdepth 0 -exec sh 中转，直接一次 find "$@"。
+        self.assertNotIn("-exec sh -c", script)
+        self.assertIn('adgod_timeout 15 find "$@" -mindepth 1 -type f -print0 2>/dev/null >> "$L"', script)
         names = []
         for i in range(70):
             d = self.sd / "Android" / "data" / f"com.cache{i}" / "image_manager_disk_cache"
@@ -3205,9 +3206,16 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertFalse(f.exists())
         calls = log.read_text().splitlines()
         finds = [l for l in calls if l.startswith("find ")]
-        self.assertEqual(len(finds), 3, finds)
-        find_sh = [l for l in calls if l.startswith("sh ") and 'find "$@" -type f -print0' in l]
-        self.assertEqual(len(find_sh), 1, calls)
+        self.assertEqual(len(finds), 2, finds)
+        # 70 个缓存目录全部由同一次 find 处理，不再每批额外起 sh/timeout。
+        self.assertIn(str(names[0].parent), finds[1])
+        self.assertIn(str(names[-1].parent), finds[1])
+        sh_find = [l for l in calls if l.startswith("sh ") and 'find "$@"' in l]
+        self.assertEqual(len(sh_find), 0, calls)
+        # 仅剩批处理删除 worker 的 1 次 sh，不再有 find 批处理的 sh 中转。
+        sh_calls = [l for l in calls if l.startswith("sh ")]
+        self.assertEqual(len(sh_calls), 1, calls)
+        self.assertIn("adgod_skipf()", sh_calls[0])
 
 
     def test_round212_selection_worker_creates_bare_stat_file_lazily(self):
@@ -5232,9 +5240,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "thumbclean")
         self.assertNotIn("-maxdepth 4 -type d -name 'image_manager_disk_cache'", script)
         self.assertIn("for adgod_ic in \"$adgod_ad/image_manager_disk_cache\"", script)
-        self.assertIn("-maxdepth 0 -exec sh -c", script)
+        self.assertNotIn("-maxdepth 0 -exec sh -c", script)
         self.assertIn("ADGOD_DEADLINE", script)
-        self.assertIn("timeout 8 find \"$@\" -type f -print0", script)
+        self.assertIn('adgod_timeout 15 find "$@" -mindepth 1 -type f -print0', script)
 
         thumbs = self.sd / ".thumbnails"
         thumbs.mkdir(parents=True)
@@ -5257,7 +5265,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse((std / "s1").exists())
         self.assertTrue((other / "keep.tmp").exists())
         calls = self.find_calls(log)
-        self.assertEqual(len(calls), 3, calls)
+        self.assertEqual(len(calls), 2, calls)
         self.assertFalse(any(c.startswith(f"find {self.sd}/Android/data ") for c in calls), calls)
 
 
@@ -7079,6 +7087,57 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertLessEqual(invocations, 8, invocations)
         self.assertGreaterEqual(invocations, 2, invocations)
         self.assertLessEqual(text.count(str(self.sd)), 170)
+
+    def test_round312_thumbclean_flat_batched_find_without_exec_sh_wrapper(self):
+        # 第 312 轮：thumbClean 的已知图片缓存目录已收进位置参数，直接一次
+        # `adgod_timeout 15 find "$@" -mindepth 1 -type f -print0`，去掉旧的外层
+        # find -maxdepth 0 -exec sh -c + 内层 timeout 8 中转（每次多 1 外 find + 1 sh + 1 timeout）。
+        script = self.export("script", "thumbclean")
+        self.assertNotIn("-maxdepth 0 -exec sh -c", script)
+        self.assertNotIn('timeout 8 find "$@"', script)
+        self.assertIn('adgod_timeout 15 find "$@" -mindepth 1 -type f -print0 2>/dev/null >> "$L"', script)
+        self.assertIn("ADGOD_DEADLINE", script)
+        # 根位置普通文件不被误删（-mindepth 1）；五个已知缓存位置全部命中。
+        (self.sd / ".thumbnails").mkdir()
+        (self.sd / ".thumbnails" / "s1").write_bytes(b"s" * 5)
+        files = [self.sd / ".thumbnails" / "s1"]
+        subs = ("image_manager_disk_cache", "cache/image_manager_disk_cache",
+                "code_cache/image_manager_disk_cache", "files/cache/image_manager_disk_cache",
+                "files/image_manager_disk_cache")
+        for i in range(75):
+            pkg = "com.direct%02d" % i if i >= 5 else "com.variant%d" % i
+            sub = "image_manager_disk_cache" if i >= 5 else subs[i]
+            d = self.sd / "Android" / "data" / pkg / sub
+            d.mkdir(parents=True)
+            f = d / f"c{i}"
+            f.write_bytes(b"x" * (i + 1))
+            files.append(f)
+        # 普通文件占位不是目录，不扫描也不删除。
+        notdir = self.sd / "Android" / "data" / "com.plain" / "image_manager_disk_cache"
+        notdir.parent.mkdir(parents=True)
+        notdir.write_bytes(b"keep")
+        bindir, log = self.wrappers("find", "sh", "timeout")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # 75 个缓存目录各 1 文件（大小 1..75 求和 2850）+ 静态缩略图 5 = 2855。
+        self.assertIn("STAT=76|2855", result.stdout)
+        for f in files:
+            self.assertFalse(f.exists(), str(f))
+        self.assertEqual(notdir.read_bytes(), b"keep")
+        calls = log.read_text().splitlines()
+        finds = [l for l in calls if l.startswith("find ")]
+        self.assertEqual(len(finds), 2, finds)
+        sh_find = [l for l in calls if l.startswith("sh ") and 'find "$@"' in l]
+        self.assertEqual(len(sh_find), 0, calls)
+        sh_calls = [l for l in calls if l.startswith("sh ")]
+        self.assertEqual(len(sh_calls), 1, calls)
+        self.assertIn("adgod_skipf()", sh_calls[0])
+        # 仅静态根 find 与图片缓存 find 各一次 timeout 边界，旧实现多一次 inner timeout。
+        timeouts = [l for l in calls if l.startswith("timeout ")]
+        self.assertEqual(len(timeouts), 2, timeouts)
+        self.assertIn(str(files[1].parent), finds[1])
+        self.assertIn(str(files[-1].parent), finds[1])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

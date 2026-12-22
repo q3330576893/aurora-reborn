@@ -10409,3 +10409,28 @@
 ### 后续
 
 - 第 312 轮候选：主题 A —— `thumbClean` 去掉外层 `find -maxdepth 0 -exec sh` 包装（每批 1 sh + 1 外 find）；或 `videoScript` 每缓存目录一次 `date` 预算检查改批；或 `dbVacuum` 每库 `head -n 1` 管道可省。
+
+## 第 312 轮（2026-12-20）— 主题 A：thumbClean 去掉外层 find -maxdepth 0 -exec sh 包装
+
+### 调研
+
+- 第 263 轮把 `thumbClean` 的 Android/data 图片缓存扫描改为「枚举一级应用目录 → 收集五个已知 `image_manager_disk_cache` 位置到位置参数 → 外层 `adgod_timeout 15 find "$@" -maxdepth 0 -exec sh -c '...timeout 8 find "$@"...' sh {} +`」。
+- 位置参数 `"$@"` 本身已经只包含通过 `-d && ! -L` 检查的缓存目录，再套一层 `find -maxdepth 0 -exec sh {} +` 只为批处理参数，但外层 find 同样已经接全量 `"$@"`；每次调用平白多出 1 个外层 find + 1 个 sh + 1 个内层 timeout（`adgod_timeout` 本身已带一次 timeout）。若路径数超过 ARG_MAX，两者同样在传参时受限，外层包装并无额外保护。
+- 直接 `adgod_timeout 15 find "$@" -mindepth 1 -type f -print0` 与旧实现覆盖范围一致（15 秒总上限不变，旧实现是外层 15s 套内层 8s），并补上 `-mindepth 1`，防止根位置若为普通文件被 `-type f` 命中。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `thumbClean`：删掉外层 `find "$@" -maxdepth 0 -exec sh -c ... sh {} +` 中转与内层 `timeout 8`，改为一次 `adgod_timeout 15 find "$@" -mindepth 1 -type f -print0 2>/dev/null >> "$L"`。
+- `tools/test_cleanup_perf.py`：
+  - 新增 `test_round312_thumbclean_flat_batched_find_without_exec_sh_wrapper`：静态断言无 `-maxdepth 0 -exec sh -c` / `timeout 8 find "$@"`、存在扁平 `adgod_timeout 15 find "$@" -mindepth 1 -type f -print0`；行为夹具（75 个缓存目录覆盖五个已知位置 + 静态 `.thumbnails` + 普通文件占位）断言 `STAT=76|2855`、非目录占位保留，find=2、无 find 批处理 sh、timeout=2（删前为 find=3/sh=2/timeout=3，少 3 个外进程），且 75 个目录全部进入同一次 find。
+  - 更新 round211 / round263 / 基础 thumbclean 动态用例的 find 调用数 3→2，静态断言改为校验扁平 find（保留已知位置白名单、非整棵 Android/data 扫描与 batching 断言，不弱化）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 211、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入）、core_logic 74、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 七项基准通过且输出哈希不变；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 313 轮候选：主题 A —— `videoScript` 每缓存目录一次 `date` 预算检查改按批/循环前；或 `dbVacuum` 每库 `head -n 1` 管道可省；或 `storageScan` 失败项逐条 awk 转义合并为一次；或轮换主题 B/D/F/G。
