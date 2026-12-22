@@ -22,6 +22,7 @@ import sys
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -1665,6 +1666,73 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn('entries.isEmpty() -> "空文件夹"', parser)
         self.assertIn("result.ok() && !result.truncated && lines.size == names.size + 1", parser)
         self.assertIn("kb?.times(1024L)", parser)
+
+    def test_round467_directory_sizes_measure_one_batch_with_one_du(self):
+        """第 467 轮：一批目录只起 1 个 du，行数对齐失败才回退逐项（'?' 仍表示未知）。"""
+        source = ROOT_DIRECTORY.read_text(encoding="utf-8")
+        templates = re.findall(r'\$\$"""\n(.*?)\n\s*"""', source, re.S)
+        self.assertEqual(len(templates), 2, templates)
+        sizes_tpl = templates[1]
+        self.assertIn('set -- $$args', sizes_tpl)
+        self.assertIn('timeout "$adgod_ts" du -skx -- "$@"', sizes_tpl)
+
+        sizes_dir = self.root / "sizes467"
+        sizes_dir.mkdir()
+        for name, content in (("a", b"x" * 5000), ("space dir", b"y" * 6000),
+                              ("中文", b"z" * 7000), ("quote'name", b"q" * 8000)):
+            p = sizes_dir / name
+            p.mkdir()
+            (p / "f.bin").write_bytes(content)
+
+        # du 包装器：记录每次调用，再转给真实 du；用来数进程数而不是数 shell fork。
+        real_du = shutil.which("du")
+        self.assertIsNotNone(real_du)
+        bindir = self.root / "bin467"
+        bindir.mkdir()
+        log = self.root / "du467.log"
+        shutil.copy(real_du, bindir / "du.real")
+        wrapper = bindir / "du"
+        wrapper.write_text("#!/bin/sh\nprintf 'du\\n' >> " + shlex.quote(str(log))
+                           + "\nexec " + shlex.quote(str(bindir / "du.real")) + " \"$@\"\n")
+        wrapper.chmod(0o755)
+
+        def render(names):
+            args = " ".join(shlex.quote("./" + n) for n in names)
+            return sizes_tpl.replace("$${RootShell.quote(directory.path)}",
+                                     shlex.quote(str(sizes_dir))).replace("$$args", args)
+
+        def run(names):
+            log.write_text("")
+            result = self.run_script(render(names), bindir=bindir)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout, log.read_text().count("du")
+
+        names = ["a", "space dir", "中文", "quote'name"]
+        out, calls = run(names)
+        self.assertEqual(calls, 1, "一批目录应只起 1 个 du")
+        lines = out.split("\n")
+        self.assertEqual(len(lines), len(names) + 1)
+        self.assertEqual(lines[-1], "")
+        for idx in range(len(names)):
+            self.assertRegex(lines[idx], r"^[0-9]+$", lines)
+            self.assertGreater(int(lines[idx]), 0)
+
+        # 缺失项让 du 少一行：回退逐项，批量 1 次 + 逐项 3 次，'?' 位置不变。
+        out, calls = run(["a", "missing", "space dir"])
+        self.assertEqual(calls, 4)
+        lines = out.split("\n")
+        self.assertEqual(len(lines), 4)
+        self.assertRegex(lines[0], r"^[0-9]+$")
+        self.assertEqual(lines[1], "?")
+        self.assertRegex(lines[2], r"^[0-9]+$")
+
+        # 单项没有批量收益，直接逐项 1 次 du；空清单不起 du 也不输出。
+        out, calls = run(["a"])
+        self.assertEqual(calls, 1)
+        self.assertEqual(len(out.split("\n")), 2)
+        self.assertRegex(out.split("\n")[0], r"^[0-9]+$")
+        out, calls = run([])
+        self.assertEqual((out, calls), ("", 0))
 
     def test_directory_size_range_contract_prevents_negative_or_wrapped_display(self):
         # Kotlin source contract plus arithmetic model, not host execution of Kotlin.

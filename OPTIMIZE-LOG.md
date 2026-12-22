@@ -10556,3 +10556,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 214（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py` 与 `tools/make_icon.py` 退出码 0；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 467 轮（2026-12-22）— 主题 A：文件夹大小测量由每项 1 个 du 改为整批 1 个 du
+
+### 调研
+
+- 清理引擎的批量 du/stat 已在前几轮完成（cachetop、corpse、勾选删除、回收站清空都是批处理 + 行数对齐回退）。继续审计发现一处仍是“每项一个进程”：`RootDirectory.sizes` 对界面上可见的每个子目录各起一次 `timeout 2 du -skx`，4 项一批就是 4 个 du 进程，且每目录 2 秒上限在慢存储上容易让后面的项直接超时未知。
+- 文件夹对话框每次只取一屏的可见子目录（最多 4 个，`chunked(4)`），一批一次 `du -skx -- a b c d` 可把 du 进程数从 N 降到 1；`du -s` 对多个参数按参数顺序每个参数输出一行，可与名字按位置对齐，不需要解析输出里的路径（路径可含空格/中文/换行）。
+
+### 改动
+
+- `RootDirectory.kt` `sizes`：脚本改为 `set -- <候选>`；参数多于 1 个时先一次 `timeout $(( $# * 2 )) du -skx -- "$@"`（上限 8 秒），把输出按行读入纯 shell（here-doc，无额外进程），逐行校验首字符为数字并累计行数；行数等于参数个数才输出这一批（只输出数字列），否则保持原逐项 `timeout 2 du -skx` 回退路径，缺失项仍输出 `?`。单项批与空清单不进入批量分支（无收益/无 du）。
+- `tools/test_core_logic.py`：新增 round467 回归（`du` 包装器计数进程数）：4 个正常目录只 1 次 du 且输出纯数字、缺失目录走回退（1 次批量 + 3 次逐项）且 `?` 在原位、单项 1 次 du、空清单 0 次 du 且无输出。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 214、code quality 11（含 SuArgLengthRegressionTest）、core logic 75（新增 1 项）、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收（宿主无 Android SDK）；未改版本号、未发包、未 push。
