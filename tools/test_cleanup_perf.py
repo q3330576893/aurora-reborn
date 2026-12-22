@@ -8892,6 +8892,25 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(result.stdout.count("最后修改"), 3, result.stdout)
         self.assertNotIn("最后修改 未知", result.stdout)
 
+    def test_round361_empty_dir_phase_reuses_existing_clock_without_date(self):
+        # 第 361 轮：empty 空目录阶段的 Android/data 批次复用 adgod_an，末批预算检查不再 fork date。
+        script = self.export("script", "empty")
+        self.assertGreaterEqual(script.count('if [ "$adgod_an" -ge "$ADGOD_DEADLINE" ]'), 2)
+        self.assertNotIn('if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]', script)
+        common = self.sd / ".cache" / "common_empty"
+        common.mkdir(parents=True)
+        cache_empty = self.sd / "Android" / "data" / "com.r361" / "cache" / "sub_empty"
+        cache_empty.mkdir(parents=True)
+        bindir, log = self.wrappers("date")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=2|0", r.stdout)
+        self.assertFalse(common.exists())
+        self.assertFalse(cache_empty.exists())
+        dates = [l for l in log.read_text().splitlines() if l.startswith("date +%s")]
+        # 1 起始 + 1 rmdir worker 预算检查；空目录阶段末批检查复用时钟（旧实现多 1 次 date）。
+        self.assertEqual(len(dates), 2, dates)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

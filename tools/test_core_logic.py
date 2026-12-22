@@ -3122,8 +3122,8 @@ class CoreLogicTest(unittest.TestCase):
                        'then adgod_expired=1; adgod_as=1; break; fi; set --')
         for task in ("scan", "empty", "logfiles"):
             script = self.java("script", task)
-            # 第 344 轮：logfiles 也复用 adgod_deadline_now/adgod_an，首轮与末轮预算检查不再 fork date。
-            reused = task in ("scan", "logfiles")
+            # 第 344 轮：logfiles 也复用 adgod_deadline_now/adgod_an；第 361 轮：empty 空目录阶段同样复用。
+            reused = task in ("scan", "logfiles", "empty")
             self.assertIn(scan_batch_check if reused else batch_check, script, task)
             self.assertNotIn(old_per_dir, script, task)
             final_check = ('if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else adgod_timeout 10 find')

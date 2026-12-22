@@ -11598,3 +11598,28 @@
 ### 后续
 
 - 第 361 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `storage` 排名临时文件评估；或轮换主题 B/D/F/G。
+
+## 第 361 轮（2026-12-20）— 主题 A：empty 空目录阶段复用 adgod_an，末批预算检查不再 fork date
+
+### 调研
+
+- 第 349 轮只让 `empty` 文件阶段复用起始时钟；空目录阶段第二次调用 `androidDataCacheBatches` 仍 `reuseInitialClock=false`，末批预算检查通过 `$(date +%s)` 另 fork 一次 date。文件阶段结束时 `adgod_an` 已是起始时间或最近一次批间刷新时间，可直接沿用。
+- `androidDataCacheBatches` 增加 6 参重载支持 `reuseExistingClock`：跳过 clockInit（沿用现有 `adgod_an`），nowExpr 用 `"$adgod_an"`；为守住 `script empty < 9700B` 体积上限，第二调用不写额外赋值，净省 1 字节（末批日期表达式缩短）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `androidDataCacheBatches(..., boolean reuseInitialClock, boolean reuseExistingClock)`；5 参重载委托 6 参 false；`reuseExistingClock` 时不生成 `adgod_an` 初始化。
+  - `emptyScript` 空目录阶段 Android/data 批次改传 `(String[]) null, true, true`。
+- `tools/test_cleanup_perf.py`：新增 `test_round361_empty_dir_phase_reuses_existing_clock_without_date`：静态断言两处 `if [ "$adgod_an" -ge "$ADGOD_DEADLINE" ]` 且无直接 `$(date +%s)` 比较；动态公共+缓存空目录清理计数正确，date 调用 2 次（起始+rmdir worker，旧实现 3 次）。
+- `tools/test_core_logic.py`：round297 的 `reused` 集合加入 `empty`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 259、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 362 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `storage` 排名临时文件评估；或轮换主题 B/D/F/G。

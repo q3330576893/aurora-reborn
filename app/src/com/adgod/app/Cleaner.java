@@ -1954,6 +1954,11 @@ public final class Cleaner {
      * 首轮 check 不再 fork date；一旦真正跑过一批 find 再刷新为 date +%s，后续检查语义不变。
      */
     private static String androidDataCacheBatches(String findTail, String redirect, String afterFind, String[] preRoots, boolean reuseInitialClock) {
+        return androidDataCacheBatches(findTail, redirect, afterFind, preRoots, reuseInitialClock, false);
+    }
+
+    /** 第 361 轮：同一脚本内第二次批量 find 可复用已存的 adgod_an（上次刷新后的时钟），不再重置为起始时间或 fork date。 */
+    private static String androidDataCacheBatches(String findTail, String redirect, String afterFind, String[] preRoots, boolean reuseInitialClock, boolean reuseExistingClock) {
         StringBuilder pre = new StringBuilder();
         if (preRoots != null && preRoots.length == 1) {
             pre.append("[ -d ").append(q(preRoots[0])).append(" ] && set -- \"$@\" ").append(q(preRoots[0])).append("; ");
@@ -1962,7 +1967,7 @@ public final class Cleaner {
             for (String r : preRoots) pre.append(q(r)).append(' ');
             pre.append("; do [ -d \"$adgod_pr\" ] && set -- \"$@\" \"$adgod_pr\"; done; ");
         }
-        String clockInit = reuseInitialClock ? "adgod_an=$adgod_deadline_now; " : "";
+        String clockInit = !reuseInitialClock || reuseExistingClock ? "" : "adgod_an=$adgod_deadline_now; ";
         String nowExpr = reuseInitialClock ? "\"$adgod_an\"" : "\"$(date +%s)\"";
         String afterRun = reuseInitialClock ? "adgod_an=$(date +%s); " : "";
         String expiredSh = "if [ " + nowExpr + " -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_as=1; break; fi; ";
@@ -2010,8 +2015,10 @@ public final class Cleaner {
         sb.append(": > \"$L2\"; adgod_timeout 10 find ");
         for (String d : COMMON_SCAN_DIRS) sb.append(q(d)).append(" ");
         sb.append("-depth -mindepth 1 -maxdepth 4 -type d -empty -print0 >> \"$L2\" 2>/dev/null; ");
+        // 第 361 轮：空目录阶段的 Android/data 批次复用文件阶段存下/刷新后的 adgod_an，
+        // 末批预算检查不再 fork date；批间刷新与 16 根有界分批保持原语义。
         sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 6 -depth -type d -empty -print0",
-                ">> \"$L2\" 2>/dev/null", ""));
+                ">> \"$L2\" 2>/dev/null", "", (String[]) null, true, true));
         sb.append("adgod_rmdir_list \"$L2\"; d2=$((d2+ADGOD_LIST_COUNT)); ");
         sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; ")
           .append(budgetNoticeSh("[ -e \"$T/stop\" ]") + "rm -rf \"$T\"; ");
