@@ -11503,3 +11503,26 @@
 ### 后续
 
 - 第 357 轮候选：主题 A —— `dupscan` 大小流/中转评估；或 `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批处理临时文件评估；或轮换主题 B/D/F/G。
+
+## 第 357 轮（2026-12-20）— 主题 A：storage 批量解码去掉 wc -l 预读，改由 read 边界检测
+
+### 调研
+
+- `storageScan` 批量编码后先 `adgod_eline=$(wc -l < "$T/enc.raw")`，整份预读校对各分项组数，再由还原循环逐条读同一文件；多一次 wc 外进程与一次完整文件预读。
+- 还原循环本就需要按 `adgod_enc_groups` 逐行读 FD5：组数不足时 `read <&5` 已失败并写 `$T/tfail`；只需在循环结束后再 `IFS= read -r adgod_rextra <&5`，若还能读到一行说明多出编码组，同样写 `$T/tfail`；两向校验都在 shell 内建完成，无额外外部进程。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `storageScan` 删除 `wc -l < "$T/enc.raw"` 与行数比对；`base64 -w 4` 成功即 `adgod_jok=1`，失败报原“路径编码失败”；还原子壳循环后增加 `if [ ! -e "$T/tfail" ] && IFS= read -r adgod_rextra <&5; then : > "$T/tfail"; fi`。
+- `tools/test_cleanup_perf.py`：新增 `test_round357_storage_drops_wc_linecount_and_detects_extra_base64_lines`：静态无 `wc -l`、断言成功分支与多读检测；动态正常路径 wc 调用 0、输出排名与 STAT=0|0；假 base64 -w 4 追加多余行时判“路径编码失败”且不输出排名。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 255、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 358 轮候选：主题 A —— `dupscan` 大小流/中转评估；或 `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批处理临时文件评估；或轮换主题 B/D/F/G。

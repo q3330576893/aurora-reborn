@@ -8792,6 +8792,37 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len([l for l in calls if l.startswith("find ")]), 1, calls)
         self.assertEqual(len([l for l in calls if l.startswith("stat ")]), 0, calls)
 
+    def test_round357_storage_drops_wc_linecount_and_detects_extra_base64_lines(self):
+        # 第 357 轮：storage 批量编码不再用 wc -l 预读 enc.raw；组数不足/多出均由
+        # shell 内建 read 检测并走原“路径编码失败”报错，正常路径无 wc 外进程。
+        import shlex
+        import shutil
+        script = self.export("script", "storage")
+        self.assertNotIn("wc -l", script)
+        self.assertIn('if base64 -w 4 < "$T/enc.in" > "$T/enc.raw" 2>/dev/null; then adgod_jok=1; fi', script)
+        self.assertIn('if [ ! -e "$T/tfail" ] && IFS= read -r adgod_rextra <&5; then : > "$T/tfail"; fi;', script)
+        (self.sd / "A357").mkdir()
+        (self.sd / "A357" / "f.bin").write_bytes(b"x" * 10)
+        bindir, log = self.wrappers("base64", "wc")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("A357", r.stdout)
+        self.assertIn("STAT=0|0", r.stdout)
+        calls = log.read_text().splitlines()
+        self.assertEqual([l for l in calls if l.startswith("wc ")], [], calls)
+        # 假 base64 追加一行多余编码组：必须判失败且不输出排名。
+        failbin = self.root / "bin357"
+        failbin.mkdir()
+        b64 = failbin / "base64"
+        real = shlex.quote(shutil.which("base64"))
+        b64.write_text("#!/bin/sh\ncase \"$*\" in *'-w 4'*) " + real + " \"$@\"; printf 'AAAA\\n';; *) exec " + real + " \"$@\";; esac\n")
+        b64.chmod(0o755)
+        r2 = self.run_script(script, failbin)
+        self.assertNotEqual(r2.returncode, 0)
+        self.assertIn("路径编码失败：扫描未完成", r2.stdout)
+        self.assertIn("STAT=0|0", r2.stdout)
+        self.assertNotIn(" MB ", r2.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

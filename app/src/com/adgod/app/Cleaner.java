@@ -2786,7 +2786,9 @@ public final class Cleaner {
             + "$1 ~ /^[0-9]+$/ { adgod_put($1+0, $0) } END { for(i=1;i<=n;i++) print l[i] }'; }\n"
             + "if [ \"$adgod_enc_batch\" = 1 ]; then\n"
             + "    exec 8>&-; adgod_jok=0\n"
-            + "    if base64 -w 4 < \"$T/enc.in\" > \"$T/enc.raw\" 2>/dev/null; then adgod_eline=$(wc -l < \"$T/enc.raw\" 2>/dev/null); case \"$adgod_eline\" in ''|*[!0-9]*) adgod_eline=0;; esac; [ \"$adgod_eline\" = \"$adgod_enc_groups\" ] && adgod_jok=1; fi\n"
+            // 第 357 轮：去掉 wc -l 预读 enc.raw；组数不足由循环内 read 失败触发 tfail，
+            // 组数多出则由循环后多读一行的 shell 内建检测触发 tfail，同样报路径编码失败。
+            + "    if base64 -w 4 < \"$T/enc.in\" > \"$T/enc.raw\" 2>/dev/null; then adgod_jok=1; fi\n"
             + "    if [ \"$adgod_jok\" != 1 ]; then echo '路径编码失败：扫描未完成'; echo 'STAT=0|0'; exit 1; fi\n"
             + "    exec 5< \"$T/enc.raw\"; rm -f \"$T/tfail\"\n"
             + "    { while IFS=\"$ADGOD_TAB\" read -r adgod_rsz adgod_rrem adgod_rg adgod_rtag || [ -n \"$adgod_rsz\" ]; do\n"
@@ -2794,7 +2796,7 @@ public final class Cleaner {
             + "        while [ \"$adgod_rk\" -gt 0 ]; do IFS= read -r adgod_rg4 <&5 || { : > \"$T/tfail\"; break 2; }; adgod_rb=\"$adgod_rb$adgod_rg4\"; adgod_rk=$((adgod_rk-1)); done\n"
             + "        case \"$adgod_rrem\" in 1) adgod_rb=\"${adgod_rb%??}==\";; 2) adgod_rb=\"${adgod_rb%?}=\";; esac\n"
             + "        printf '%s\\t%s\\t%s\\n' \"$adgod_rsz\" \"$adgod_rb\" \"$adgod_rtag\"\n"
-            + "    done < \"$T/sizes\"; } | adgod_storage_top > \"$T/top\" || { echo '排名生成失败：扫描未完成'; exit 1; }\n"
+            + "    done < \"$T/sizes\"; if [ ! -e \"$T/tfail\" ] && IFS= read -r adgod_rextra <&5; then : > \"$T/tfail\"; fi; } | adgod_storage_top > \"$T/top\" || { echo '排名生成失败：扫描未完成'; exit 1; }\n"
             + "    exec 5<&-\n"
             + "    [ ! -e \"$T/tfail\" ] || { echo '路径编码失败：扫描未完成'; echo 'STAT=0|0'; exit 1; }\n"
             + "else adgod_storage_top < \"$T/sizes\" > \"$T/top\" || { echo '排名生成失败：扫描未完成'; exit 1; }; fi\n"
