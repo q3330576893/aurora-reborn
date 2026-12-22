@@ -3326,9 +3326,13 @@ public final class Cleaner {
         } else if ("oldfile".equals(id)) {
             String config = cfg(c, "scan.md", cfgCache);
             int dlDays = valInt(config, "旧文件天数", 90), shotDays = valInt(config, "截图天数", 180);
-            body = selectionFind(SD + "/Download", "-type f -size +10M -mtime +" + dlDays, false)
-                    + selectionFindAny(new String[]{SD + "/DCIM/Screenshots", SD + "/Pictures/Screenshots"},
-                            "-type f -mtime +" + shotDays, true)
+            // 第 329 轮：Download 与两个截图根谓词不同也合并为一次 find（-path 分组 OR），
+            // 缺失根仍由 selectionFindAny 过滤，只剩存在的根参与；find 总数再少 1 次。
+            String oldPred = "\\( \\( -path '" + SD + "/Download/*' -type f -size +10M -mtime +" + dlDays
+                    + " \\) -o \\( \\( -path '" + SD + "/DCIM/Screenshots/*' -o -path '"
+                    + SD + "/Pictures/Screenshots/*' \\) -type f -mtime +" + shotDays + " \\) \\)";
+            body = selectionFindAny(new String[]{SD + "/Download", SD + "/DCIM/Screenshots",
+                            SD + "/Pictures/Screenshots"}, oldPred, false)
                     + selectionWorker(regular);
         } else if ("corpse".equals(id)) {
             body = packageIndexSh()

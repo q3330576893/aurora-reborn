@@ -328,11 +328,12 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(any(l.startswith("stat ") for l in lines), lines)
         finds = [l for l in lines if l.startswith("find ")]
         self.assertEqual(sum(1 for l in finds if l.startswith("find / -maxdepth 0 -printf ")), 1, finds)
-        # 第 322 轮：两个相同谓词的截图根合并为一次 find：1 次 probe + Download + 合并截图根 = 3。
-        self.assertEqual(len(finds), 3, finds)
+        # 第 322 轮合并截图根；第 329 轮再合并 Download 与截图根：1 次 probe + 1 次合并 find = 2。
+        self.assertEqual(len(finds), 2, finds)
         merged = [l for l in finds if str(self.sd / "DCIM" / "Screenshots") in l]
         self.assertEqual(len(merged), 1, finds)
         self.assertIn(str(self.sd / "Pictures" / "Screenshots"), merged[0])
+        self.assertIn(str(download), merged[0])
 
     def test_dupscan_inline_metadata_sharded_hash_agrees_with_fallback(self):
         expected = self.make_duplicate_tree(include_newline=True)
@@ -7775,6 +7776,48 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn(str(shot.parent), merged[0])
         self.assertIn("-mtime +180", merged[0])
         self.assertIn("-o", merged[0])
+
+
+    def test_round329_oldfile_selection_merges_download_and_screenshot_find(self):
+        # 第 329 轮：oldfile 勾选扫描把不同谓词的 Download 与两个截图根合并为一次 find；
+        # 缺失根过滤后仍只传存在的目录，命中文件与旧口径一致。
+        self.write_cfg("scan.md", "旧文件天数=90\n截图天数=180\n")
+        download = self.sd / "Download"
+        download.mkdir()
+        big = download / "old329.bin"
+        with big.open("wb") as f:
+            f.truncate(11 * 1024 * 1024)
+        self.age_file(big, 120)
+        shot = self.sd / "DCIM" / "Screenshots" / "s329.png"
+        shot.parent.mkdir(parents=True)
+        shot.write_bytes(b"png")
+        self.age_file(shot, 200)
+        bindir, log = self.wrappers("find")
+        result = self.run_script(self.export("scanlist", "oldfile"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(big), str(shot)})
+        finds = [l for l in log.read_text().splitlines() if l.startswith("find ")]
+        self.assertEqual(len(finds), 2, finds)  # probe + merged
+        merged = [l for l in finds if str(download) in l]
+        self.assertEqual(len(merged), 1, finds)
+        self.assertIn(str(download), merged[0])
+        self.assertIn(str(shot.parent), merged[0])
+        self.assertIn(str(self.sd / "Pictures" / "Screenshots"), merged[0])  # 缺失根在谓词中，未作起始路径
+        self.assertIn("-o", merged[0])
+        self.assertIn("-size +10M -mtime +90", merged[0])
+        self.assertIn("-mtime +180", merged[0])
+        # 只存在截图根（Download 缺失）仍命中，且不把缺失的 Download 传作起始路径。
+        big.unlink()
+        download.rmdir()
+        log.write_text("")
+        r2 = self.run_script(self.export("scanlist", "oldfile"), bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertEqual(self.parse_scan_items(r2.stdout), {str(shot)})
+        finds2 = [l for l in log.read_text().splitlines()
+                  if l.startswith("find ") and str(shot.parent) in l]
+        self.assertEqual(len(finds2), 1, finds2)
+        roots_part = finds2[0].split(" (")[0]
+        self.assertNotIn(str(download), roots_part)
 
 
 if __name__ == "__main__":

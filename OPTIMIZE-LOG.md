@@ -10824,3 +10824,28 @@
 ### 后续
 
 - 第 329 轮候选：主题 A —— oldfile 勾选扫描同样用跨谓词单次 find 合并 Download 与截图根（再少 1 次 find）；或 `dupscan` 哈希合并统计；或 `bigfiles`/`oldfile` 内建循环优化；或轮换主题 B/D/F/G。
+
+## 第 329 轮（2026-12-20）— 主题 A：oldfile 勾选扫描跨谓词三根合并为单次 find
+
+### 调研
+
+- 上一轮合并了 oldfile 报告的两次 find；勾选扫描 `scanListScript("oldfile")` 仍是 Download 一次 `selectionFind` + 截图两合并根一次 `selectionFindAny`，加探测固定 3 次 find（每段各一次 timeout 包装）。
+- 复用第 322 轮扩展的 `selectionFindAny`，把 Download 与两个截图根一起传入，用 `-path` 区分各自谓词的分组 OR，存在根筛选逻辑不变；正常路径 find 3→2（探测 + 合并 find）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `scanListScript("oldfile")`：删除单独 `selectionFind(SD/Download, ...)` 与截图 `selectionFindAny`，改为单个 `selectionFindAny`（三根 + `oldPred`：Download `-path` 分支 `-type f -size +10M -mtime +dlDays`、两截图 `-path` 分支 `-type f -mtime +shotDays`）。
+- `tools/test_cleanup_perf.py`：
+  - 更新 `test_selection_probe_is_cached_across_multiple_roots`：find 总数 3→2，合并 find 含 Download 与两截图根。
+  - 新增 `test_round329_oldfile_selection_merges_download_and_screenshot_find`：Download+一个截图根共存时正确列出两类旧文件、find 仅 2 次且合并 find 含两谓词；删除 Download 只剩截图根时仍命中且缺失 Download 不出现在起始路径。
+  - 既有第 322 轮测试继续通过（只存在/全缺失截图根跳过行为不变）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 227、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 330 轮候选：主题 A —— `bigfiles`/`oldfile` 报告与小任务内建循环优化；或 `dupscan` 哈希合并统计；或 `brokenlink` / `logfiles` find 复用评估；或轮换主题 B/D/F/G。
