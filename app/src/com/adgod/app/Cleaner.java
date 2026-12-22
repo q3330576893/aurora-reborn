@@ -1265,6 +1265,9 @@ public final class Cleaner {
             + "    adgod_mode=$1; adgod_all=$2; n=0; b=0; adgod_failure=0\n"
             + "    adgod_use_fast=${adgod_fast_select:-0}; adgod_fast_select=0\n"
             + "    adgod_lock_index || { echo '回收站索引加锁失败' >&2; return 1; }\n"
+            // 第 376 轮：索引不存在/为空时恢复/清空/勾选都无事可做，直接解锁返回 0 项，
+            // 不再创建 next/purge 临时文件或跑预扫描 awk。lock_index 已负责旧索引迁移/建空索引。
+            + "    if [ ! -s \"$ADGOD_INDEX_FILE\" ]; then adgod_unlock_index; echo '处理 0 项'; echo 'STAT=0|0'; return 0; fi\n"
             + "    adgod_next=$(mktemp \"$ADGOD_INDEX_DIR/.index.XXXXXX\") || { adgod_unlock_index; return 1; }\n"
             + "    exec 8>> \"$adgod_next\" || { rm -f \"$adgod_next\"; adgod_unlock_index; return 1; }\n"
             + (delete ? "    adgod_pw=\"$ADGOD_INDEX_DIR/.work.$$.purge\"; adgod_purge=0\n"
@@ -3962,6 +3965,9 @@ public final class Cleaner {
         String worker = purgeSizeWorker();
         return trashCoreFunctions(false, false, true)
             + "adgod_lock_index || exit 1; "
+            // 第 376 轮：空索引（含刚迁移/创建的空索引）直接解锁返回 STAT=0|0，
+            // 不再创建 .work.$$.tl.* 临时文件或跑预扫描/du 管线。
+            + "if [ ! -s \"$ADGOD_INDEX_FILE\" ]; then adgod_unlock_index; echo 'STAT=0|0'; exit 0; fi; "
             + "adgod_tl=\"$ADGOD_INDEX_DIR/.work.$$.tl\"; "
             + ": > \"$adgod_tl.d\" || { adgod_unlock_index; exit 1; }; "
             + ": > \"$adgod_tl.m\" || { adgod_unlock_index; exit 1; }; "

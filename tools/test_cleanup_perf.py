@@ -9311,5 +9311,37 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(sorted(p.name for p in dst.iterdir()), ["a.txt", "b.txt"])
 
 
+    def test_round376_empty_trash_index_short_circuits_list_restore_empty(self):
+        # 第 376 轮：索引为空（已存在空文件或刚由 lock_index 迁移/创建）时，
+        # trashlist/trashrestore/trashempty 直接解锁输出 0 项，不建临时文件、不跑 awk/xargs/du。
+        bindir, log = self.wrappers("awk", "xargs", "du", "mktemp")
+        scripts = {name: self.export(name) for name in ("trashlist", "trashrestore", "trashempty")}
+        for name, script in scripts.items():
+            self.assertIn("if [ ! -s \"$ADGOD_INDEX_FILE\" ]; then adgod_unlock_index;", script, name)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        index.write_text("")
+        for name, script in scripts.items():
+            if log.exists():
+                log.write_text("")
+            r = self.run_script(script, bindir)
+            self.assertEqual(r.returncode, 0, (name, r.stderr))
+            self.assertIn("STAT=0|0", r.stdout, name)
+            calls = log.read_text().splitlines() if log.exists() else []
+            self.assertFalse([l for l in calls if l.split()[0] in ("awk", "xargs", "du", "mktemp")], (name, calls))
+            self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+        # 索引文件缺失时 lock_index 迁移/建空索引后同样短接；不跑 awk/xargs/du。
+        index.unlink()
+        if log.exists():
+            log.write_text("")
+        r = self.run_script(scripts["trashlist"], bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=0|0", r.stdout)
+        self.assertTrue(index.exists())
+        self.assertEqual(index.stat().st_size, 0)
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse([l for l in calls if l.split()[0] in ("awk", "xargs", "du")], calls)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

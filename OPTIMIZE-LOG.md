@@ -11953,3 +11953,27 @@
 ### 后续
 
 - 第 376 轮候选：主题 A —— `scan`/`empty` 公共目录空目录阶段 find 前置存在性判断；或 brokenlink 勾选扫描去临时清单直通 xargs；或轮换主题 B/D/F/G。
+
+## 第 376 轮（2026-12-20）— 主题 A：回收站空索引时列表/恢复/清空直接短路
+
+### 调研
+
+- `trashListScript` 在索引为空时仍创建 `.work.$$.tl.d/.tl.m`、`.tl.b64` 并跑预扫描 awk / 回退循环；`adgod_consume_index`（恢复/清空/勾选消费）即使索引为空也建 `mktemp` next 文件、delete 模式建 `.purge.*` 三个临时文件并跑预扫描 awk，最后才提交替换空索引。
+- 索引缺失或 0 字节时本来没有任何条目可列出/恢复/删除：`adgod_lock_index` 已完成旧索引迁移或建立空索引，因此在 lock 之后立即判断 `[ ! -s "$ADGOD_INDEX_FILE" ]`，解锁并输出与原收尾一致的空结果（列表只输出 STAT=0|0；消费输出「处理 0 项」+ STAT=0|0）即可。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashListScript`：lock 后空索引直接 `adgod_unlock_index; echo 'STAT=0|0'; exit 0`，不再建 .work/.tl.* 或跑 awk/du/xargs。
+  - `trashConsumeCore`：lock 后空索引直接解锁输出 `处理 0 项` / `STAT=0|0` 并 return 0，不再建 next/purge 临时文件或预扫描。
+- `tools/test_cleanup_perf.py`：新增 `test_round376_empty_trash_index_short_circuits_list_restore_empty`：空索引文件下三个入口均 STAT=0|0 且无 awk/xargs/du/mktemp 调用、无 .work 残留；索引缺失时 lock_index 建空索引后同样短路且不跑 awk/xargs/du。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 274、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 377 轮候选：主题 A —— `trashList` 小索引路径（避免给大索引增加外进程）；或 `empty` 空目录阶段 find 前置存在性判断；或轮换主题 B/D/F/G。
