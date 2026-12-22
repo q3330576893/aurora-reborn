@@ -2553,13 +2553,18 @@ public final class Cleaner {
         return "'" + escape(s) + "'";
     }
 
+    /** 第 370 轮：整盘扫描时直接 prune 回收站目录，避免遍历后再按路径过滤。 */
+    private static String trashPrune() {
+        return "\\( -path '*/.adgod-trash' -type d -prune \\) -o ";
+    }
+
     // ------------------------------------------------- 分析扫描（只报告）
     // 全部 ADGOD_EST=1 强制（见 scriptFor reportOnly），只清本次扫描的临时目录，不删候选数据。
 
     /** 真重复：>1MB 先按大小分组，同大小再 SHA256，哈希同才报组；可释放=组内除排序首份外之和。 */
     private static String dupScan(Context c, java.util.Map<String, String> cfgCache) {
         int minMb = valInt(cfg(c, "scan.md", cfgCache), "重复最小MB", 1);
-        String findArgs = "'" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*'";
+        String findArgs = "'" + SD + "' " + trashPrune() + "-type f -size +" + minMb + "M";
         String onFail = "rm -rf \"$T\"; exit 1";
         return head("重复文件扫描（SHA256，只报告）") + tmpDirInit() + deadlineInit(200)
             + collectSizes(findArgs, "$T/sized")
@@ -2579,7 +2584,7 @@ public final class Cleaner {
     /** 大文件 TOP100：全盘 find 不截断，带内联大小排序，分类标注，>100MB 高亮标记。 */
     private static String bigFiles(Context c, java.util.Map<String, String> cfgCache) {
         int minMb = valInt(cfg(c, "scan.md", cfgCache), "大文件阈值MB", 50);
-        String findArgs = "'" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*'";
+        String findArgs = "'" + SD + "' " + trashPrune() + "-type f -size +" + minMb + "M";
         // 第 318 轮：TOP100 改单次 awk 100 槽插入排序，去掉 sort -rn 全量排序。
         // 第 355 轮：find -printf / 回退管道直接流入 awk，去掉 $T/sized/$T/psz 中转。
         String awkCmd = "awk -F'\\t' '" + topInsertAwkFn(100)
@@ -3278,17 +3283,14 @@ public final class Cleaner {
     private static String selectionFind(String root, String predicate, boolean append) {
         String redirect = (append ? ">>" : ">") + " \"$L\"";
         return "if [ -d " + q(root) + " ]; then "
-                + "if adgod_pf; then find " + q(root) + " " + predicate
-                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null " + redirect + " || exit 1; "
-                + "else find " + q(root) + " " + predicate
-                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null " + redirect + " || exit 1; fi; fi; ";
+                + "if adgod_pf; then find " + q(root) + " " + trashPrune() + "\\( " + predicate + " \\) -printf 'S%s\\t%p\\0' 2>/dev/null " + redirect + " || exit 1; "
+                + "else find " + q(root) + " " + trashPrune() + "\\( " + predicate + " \\) -print0 2>/dev/null " + redirect + " || exit 1; fi; fi; ";
     }
 
     /** 第 356 轮：不需要大小字段的勾选扫描直接 -print0，跳过 adgod_pf 探测与 S 前缀记录。 */
     private static String selectionFindBare(String root, String predicate, boolean append) {
         String redirect = (append ? ">>" : ">") + " \"$L\"";
-        return "if [ -d " + q(root) + " ]; then find " + q(root) + " " + predicate
-                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null " + redirect + " || exit 1; fi; ";
+        return "if [ -d " + q(root) + " ]; then find " + q(root) + " " + trashPrune() + "\\( " + predicate + " \\) -print0 2>/dev/null " + redirect + " || exit 1; fi; ";
     }
 
     /**
@@ -3301,11 +3303,11 @@ public final class Cleaner {
         for (String r : roots) sb.append(q(r)).append(' ');
         sb.append("; do [ -d \"$adgod_sfr\" ] && set -- \"$@\" \"$adgod_sfr\"; done; ")
           .append("if [ \"$#\" -gt 0 ]; then ")
-          .append("if adgod_pf; then find \"$@\" ").append(predicate)
-          .append(" ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null ")
+          .append("if adgod_pf; then find \"$@\" ").append(trashPrune()).append("\\( ").append(predicate).append(" \\)")
+          .append(" -printf 'S%s\\t%p\\0' 2>/dev/null ")
           .append(redirect).append(" || exit 1; ")
-          .append("else find \"$@\" ").append(predicate)
-          .append(" ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null ")
+          .append("else find \"$@\" ").append(trashPrune()).append("\\( ").append(predicate).append(" \\)")
+          .append(" -print0 2>/dev/null ")
           .append(redirect).append(" || exit 1; fi; fi; ");
         return sb.toString();
     }

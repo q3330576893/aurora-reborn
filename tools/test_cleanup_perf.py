@@ -9133,5 +9133,45 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=0|0", r2.stdout)
 
 
+    def test_round370_whole_tree_scans_prune_trash_subtree(self):
+        # 第 370 轮：整盘 find（dupscan/bigfiles/brokenlink/勾选扫描）直接用 -prune 跳过
+        # .adgod-trash，回收站里的大文件/重复文件/失效链接不再被遍历或产出。
+        self.write_cfg("scan.md", "重复最小MB=1\n大文件阈值MB=1\n旧文件天数=1\n截图天数=1\n")
+        for mode, task in (("script", "dupscan"), ("script", "bigfiles"),
+                           ("scanlist", "dupscan"), ("scanlist", "brokenlink"),
+                           ("scanlist", "oldfile")):
+            s = self.export(mode, task)
+            self.assertIn("\\( -path '*/.adgod-trash' -type d -prune \\) -o ", s, (mode, task))
+            self.assertNotIn("! -path '*/.adgod-trash'", s, (mode, task))
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir()
+        payload = b"t" * 1200000
+        (trash / "t1.bin").write_bytes(payload)
+        (trash / "t2.bin").write_bytes(payload)
+        (trash / "dead").symlink_to(trash / "missing")
+        outside = self.sd / "big370.bin"
+        outside.write_bytes(b"o" * 1200000)
+        live = self.sd / "dead370"
+        live.symlink_to(self.sd / "missing370")
+        bindir, log = self.wrappers("find")
+        r = self.run_script(self.export("script", "dupscan"), bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=0|0", r.stdout)
+        self.assertNotIn(".adgod-trash/t", r.stdout)
+        b = self.run_script(self.export("script", "bigfiles"), bindir)
+        self.assertEqual(b.returncode, 0, b.stderr)
+        self.assertIn("STAT=1|1200000", b.stdout)
+        self.assertIn(str(outside), b.stdout)
+        self.assertNotIn(".adgod-trash/t", b.stdout)
+        br = self.run_script(self.export("scanlist", "brokenlink"), bindir)
+        self.assertEqual(br.returncode, 0, br.stderr)
+        items = self.parse_scan_items(br.stdout)
+        self.assertIn(str(live), items)
+        self.assertFalse(any(".adgod-trash" in x for x in items), items)
+        finds = self.find_calls(log)
+        self.assertTrue(any("-prune" in l for l in finds), finds)
+        self.assertFalse(any("! -path '*/.adgod-trash'" in l for l in finds), finds)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

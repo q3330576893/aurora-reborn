@@ -11812,3 +11812,27 @@
 ### 后续
 
 - 第 370 轮候选：主题 A —— `trashList` 小索引路径跳过无用的预扫描/编码写入；或 crash 根（logcat/system）全缺失时跳过 find；或 `apptop`/`cachetop` 等主题轮换。
+
+## 第 370 轮（2026-12-20）— 主题 A：整盘扫描 find 用 -prune 跳过回收站子树
+
+### 调研
+
+- dupscan/bigfiles 报告与勾选扫描、oldfile/brokenlink 勾选扫描在整盘 find 后用 `! -path '*/.adgod-trash*'` 事后过滤，仍会深入遍历回收站目录；回收站可能存放大量待恢复文件（含大文件/重复文件），白白消耗遍历与 stat/哈希前的路径展开。
+- 新增 `trashPrune()` 片段 `\( -path '*/.adgod-trash' -type d -prune \) -o `，让 find 在回收站目录处直接停止下降（仅匹配目录且仅精确 `.adgod-trash`，保留同名普通文件旧口径）；输出集合与计数不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `trashPrune()`。
+  - `dupScan`、`bigFiles` 的 findArgs 改用 prune；`selectionFind`、`selectionFindBare`、`selectionFindAny` 改为 `trashPrune` + `\( predicate \)`，去掉旧 `! -path` 双条件。
+- `tools/test_cleanup_perf.py`：新增 `test_round370_whole_tree_scans_prune_trash_subtree`：静态断言 5 个报告/勾选脚本均含 prune 且无旧 `! -path '*/.adgod-trash'`；动态在回收站放大文件/重复文件/失效链接，dupscan 报告 STAT=0|0、bigfiles 只统计外部大文件、brokenlink 勾选不产出回收站链接，find 调用均带 `-prune`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 268、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD` 所有任务输出哈希一致；dupscan:script 宿主中位耗时 97.3ms→40.8ms。`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 371 轮候选：主题 A —— `trashList` 小索引路径跳过无用的预扫描/编码写入；或 crash 根（logcat/system）全缺失时跳过 find；或 `brokenlink`/`emptydir` 等再压缩外进程。
