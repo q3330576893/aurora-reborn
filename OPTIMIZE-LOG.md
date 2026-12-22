@@ -11836,3 +11836,27 @@
 ### 后续
 
 - 第 371 轮候选：主题 A —— `trashList` 小索引路径跳过无用的预扫描/编码写入；或 crash 根（logcat/system）全缺失时跳过 find；或 `brokenlink`/`emptydir` 等再压缩外进程。
+
+## 第 371 轮（2026-12-20）— 主题 A：brokenlink 报告 find 用 -prune 跳过回收站子树
+
+### 调研
+
+- 第 370 轮把 dupscan/bigfiles/勾选扫描的整盘 find 改为 prune 回收站，但 `brokenLinkScan`（失效链接报告）仍是 `find SD -type l -exec ...` 全盘遍历，回收站里已移入的失效链接也被 find 展开后进入 sh 批处理再丢弃（虽然 `-e` 判断为假而计入统计？实际旧实现未排除回收站，报告会把回收站里的失效链接也计数/显示）。
+- 补上 `trashPrune()`：`\( -path '*/.adgod-trash' -type d -prune \) -o -type l -exec ...`，find 在回收站目录处停止下降，后续 `-exec` 只处理非回收站路径。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`brokenLinkScan` 的 find 参数插入 `trashPrune()`。
+- `tools/test_cleanup_perf.py`：
+  - 新增 `test_round371_brokenlink_report_prunes_trash_subtree`：静态断言 prune 表达式；动态在回收站放失效链接 + 外部失效链接，报告 STAT 只计外部 1 个且 find 参数含 `-prune`。
+  - 同步 round346 假 find 测试夹具按 `-c` 参数位置动态解析 worker/state（适配新参数序列，验证口径不变）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 269、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 372 轮候选：主题 A —— logcat/system 的 crash 根全缺失时跳过 find；或 `apkClean` 缺 Download 目录跳过 find；或 `trashList` 小索引路径继续评估；或轮换主题 B/D/F/G。

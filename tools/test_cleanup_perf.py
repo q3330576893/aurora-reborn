@@ -8425,8 +8425,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         find.write_text(
             "#!/bin/sh\n"
             f"printf 'find %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
-            "shift 4\n"  # args: SD -type l -exec sh -c worker sh STATE {} +
-            "script=$3; state=$5\n"
+            "script=''; state=''\n"
+            "while [ $# -gt 0 ]; do [ \"$1\" = -c ] && { script=$2; state=$4; break; }; shift; done\n"
             f"sh -c \"$script\" sh \"$state\" {' '.join(shlex.quote(x) for x in batch1)}\n"
             f"sh -c \"$script\" sh \"$state\" {' '.join(shlex.quote(x) for x in batch2)}\n"
             "exit 0\n")
@@ -9171,6 +9171,30 @@ class CleanupPerfTest(CleanerSandboxTest):
         finds = self.find_calls(log)
         self.assertTrue(any("-prune" in l for l in finds), finds)
         self.assertFalse(any("! -path '*/.adgod-trash'" in l for l in finds), finds)
+
+
+    def test_round371_brokenlink_report_prunes_trash_subtree(self):
+        # 第 371 轮：brokenlink 报告 find 也直接用 -prune 跳过 .adgod-trash 子树，
+        # 回收站里的失效链接不再被遍历/计数；普通失效链接仍完整统计。
+        script = self.export("script", "brokenlink")
+        self.assertIn("\\( -path '*/.adgod-trash' -type d -prune \\) -o -type l -exec sh -c ", script)
+        self.assertNotIn("! -path '*/.adgod-trash", script)
+        trash = self.sd / ".adgod-trash" / "old"
+        trash.mkdir(parents=True)
+        dead_trash = trash / "dead"
+        dead_trash.symlink_to(self.sd / "missing-trash")
+        live = self.sd / "dead371"
+        live.symlink_to(self.sd / "missing371")
+        bindir, log = self.wrappers("find")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=1|0", r.stdout)
+        self.assertIn("共 1 个失效链接", r.stdout)
+        self.assertNotIn("dead-trash", r.stdout)
+        finds = self.find_calls(log)
+        self.assertEqual(len(finds), 1, finds)
+        self.assertIn("-prune", finds[0])
+        self.assertIn("-o -type l -exec sh -c ", finds[0])
 
 
 if __name__ == "__main__":

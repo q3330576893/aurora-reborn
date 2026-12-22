@@ -3086,7 +3086,7 @@ public final class Cleaner {
         // 第 353 轮：不用 tmpInit 预建未使用的 L/R；$T/state 也改为首次命中时由 worker 懒创建。
         return head("失效链接扫描")
             + tmpDirInit() + deadlineInit(70)
-            + "adgod_timeout 60 find '" + SD + "' -type l -exec sh -c " + q("ADGOD_LF='\n'; ADGOD_CR='\r'; "
+            + "adgod_timeout 60 find '" + SD + "' " + trashPrune() + "-type l -exec sh -c " + q("ADGOD_LF='\n'; ADGOD_CR='\r'; "
                 + "state=$1; shift; total=0; shown=0; "
                 + "if [ -r \"$state\" ]; then read -r total shown < \"$state\" || { total=0; shown=0; }; fi; "
                 + "case \"$total\" in ''|*[!0-9]*) total=0;; esac; "
