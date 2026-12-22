@@ -5269,7 +5269,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("adgod_sel_timeout 10 find", script)
         self.assertIn("ADGOD_SCAN_DONE", script)
         self.assertNotIn("selectionFind", script)
-        self.assertIn("adgod_sel_timeout 20 find /data/data", self.export("scanlist", "cachetop"))
+        cache_scan = self.export("scanlist", "cachetop")
+        self.assertNotIn("find /data/data", cache_scan)
+        self.assertIn("for adgod_cd in /data/data/*/cache /data/data/*/code_cache", cache_scan)
 
         download = self.sd / "Download"
         download.mkdir(parents=True)
@@ -7041,6 +7043,36 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn("deep-big.bin", visited, name)
             self.assertNotIn("hidden.apk", visited, name)
         self.assertNotIn("deep-big.bin", self.run_script(scripts["bigfiles"]).stdout)
+
+    def test_round466_cachetop_selection_enumerates_known_roots_without_find(self):
+        # 第 466 轮：勾选扫描 cachetop 也用 glob 枚举已知缓存根，不再对应用树 find；
+        # 跳过非目录与符号链接，仍然只收入 TOP30 且输出 ADGOD_SCAN_DONE。
+        script = self.export("scanlist", "cachetop")
+        self.assertNotIn("find /data/data", script)
+        self.assertIn("for adgod_cd in /data/data/*/cache /data/data/*/code_cache", script)
+        self.assertIn("printf '%s\\0' \"$adgod_cd\" >> \"$T/dirs\"", script)
+        internal = self.data / "data"
+        good = internal / "com.good" / "cache"
+        good.mkdir(parents=True)
+        (good / "blob").write_bytes(b"G" * (1200 * 1024))
+        code = internal / "com.good" / "code_cache"
+        code.mkdir(parents=True)
+        (code / "blob").write_bytes(b"C" * (1100 * 1024))
+        skip = internal / "com.good" / "files" / "cache"
+        skip.mkdir(parents=True)
+        (skip / "blob").write_bytes(b"S" * (2000 * 1024))
+        link_target = self.sd / "outside_target_cache"
+        link_target.mkdir(parents=True)
+        (link_target / "blob").write_bytes(b"L" * (3000 * 1024))
+        link = internal / "com.link" / "cache"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(link_target)
+        bindir, log = self.wrappers("du", "find")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(good), str(code)})
+        self.assertEqual(self.find_calls(log), [])
 
     def test_round465_cachetop_enumerates_known_roots_without_find(self):
         # 第 465 轮：恢复并强化缓存排行：glob 枚举已知 cache/code_cache 根，不再对

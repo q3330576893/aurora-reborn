@@ -10538,3 +10538,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 213（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py` 与 `tools/make_icon.py` 退出码 0；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 466 轮（2026-12-22）— 主题 A：缓存排行勾选扫描同样改用已知根枚举
+
+### 调研
+
+- 第 465 轮已把报告版 `cacheTopScan` 改为 glob 枚举已知缓存根；审计发现勾选扫描 `scanListScript("cachetop")` 仍用 `adgod_sel_timeout 20 find /data/data SD/Android/data -mindepth 2 -maxdepth 2 ...` 读取整棵一级应用树。
+- 勾选扫描的后续批处理已经按 NUL 清单读取 `$T/dirs`；只要枚举阶段用 `printf '%s\0'` 写入同样的 NUL 清单，就能保持含换行目录名的批量 du/回退逻辑不变，同时去掉 find 遍历。
+
+### 改动
+
+- `Cleaner.java` `scanListScript("cachetop")`：改为 glob 枚举四个 `cache`/`code_cache` 模式，跳过非目录与符号链接，用 `printf '%s\0'` 写 `$T/dirs`；后续 `xargs -0` 批量 du、TOP30、base64 候选输出与 `ADGOD_SCAN_DONE` 不变。
+- `tools/test_cleanup_perf.py`：新增 round466 回归（无 find、files/cache 不入选、指向外部目录的 cache 符号链接不跟随、只输出真实 cache/code_cache 候选）；同步 round268 静态断言为 glob 枚举形态。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 214（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py` 与 `tools/make_icon.py` 退出码 0；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
