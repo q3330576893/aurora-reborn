@@ -11047,3 +11047,27 @@
 ### 后续
 
 - 第 338 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `brokenlink` 批处理/显示评估；或 `trashListScript` 快路径临时文件继续压缩；或轮换主题 B/D/F/G。
+
+## 第 338 轮（2026-12-20）— 主题 A：empty 文件阶段把公共目录并入缓存批次单次 find
+
+### 调研
+
+- `emptyScript` 文件阶段先单独 `adgod_timeout 10 find COMMON_SCAN_DIRS -mindepth 1 -maxdepth 4 -type f -empty ...`，再调用 `androidDataCacheBatches` 扫 Android/data 缓存目录；两者谓词、深度、输出重定向完全相同，典型缓存根 <=15 时固定 2 次 find。
+- 给 `androidDataCacheBatches` 增加多静态根重载（单根沿用第 336 轮简洁形式，多根用 `for adgod_pr in ...` 循环加入存在的目录到位置参数 `$@`，保持脚本体积）；empty 文件阶段传入 `COMMON_SCAN_DIRS`，与动态缓存根合并为同一批 find（阈值 16/尾批逻辑不变），空目录阶段仍因 maxdepth 4 vs 6 分开。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `androidDataCacheBatches` 增加 `String[] preRoots` 重载（单个根保持旧单行形式，多根生成 for 循环预加载存在目录；旧 3 参委托空数组）；4 参 null 调用显式转 `(String) null` 避免重载歧义。
+  - `emptyScript` 删除公共目录单独 find，改调 `androidDataCacheBatches(..., COMMON_SCAN_DIRS)`。
+- `tools/test_cleanup_perf.py`：新增 `test_round338_empty_merges_common_dirs_into_file_batch_find`：静态断言多根预加载循环、maxdepth4 文件谓词只剩 2 处（批次阈值+尾批）；动态 fixture 命中公共 + 缓存空文件/空目录 `STAT=4|0`，总 find 4→3 且唯一文件阶段 find 同时包含公共与缓存根。第 286 轮体积上限（<9700）继续通过。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 236、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 339 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `brokenlink` 批处理/显示评估；或 `trashListScript` 快路径临时文件继续压缩；或轮换主题 B/D/F/G。

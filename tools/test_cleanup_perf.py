@@ -8084,5 +8084,35 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(any(str(self.index_dir / "index.tsv") in l for l in calls), calls)
 
 
+    def test_round338_empty_merges_common_dirs_into_file_batch_find(self):
+        # 第 338 轮：empty 文件阶段把 7 个公共目录作为初始根加入 Android/data 缓存批次，
+        # 同谓词同深度合并为一次 find（文件阶段 2→1）；空目录阶段仍分公共/缓存两次。
+        script = self.export("script", "empty")
+        self.assertIn("for adgod_pr in '/data/local/tmp' '/cache' '/data/cache' '/storage/emulated/0/.cache'", script)
+        self.assertEqual(script.count("-mindepth 1 -maxdepth 4 -type f -empty"), 2)
+        common = self.sd / ".cache"
+        (common / "sub").mkdir(parents=True)
+        empty_common = common / "e.tmp"
+        empty_common.write_bytes(b"")
+        cache = self.sd / "Android" / "data" / "com.r338" / "cache"
+        (cache / "csub").mkdir(parents=True)
+        empty_cache = cache / "c.tmp"
+        empty_cache.write_bytes(b"")
+        bindir, log = self.wrappers("find")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=4|0", result.stdout)
+        self.assertFalse(empty_common.exists())
+        self.assertFalse(empty_cache.exists())
+        self.assertFalse((common / "sub").exists())
+        self.assertFalse((cache / "csub").exists())
+        finds = self.find_calls(log)
+        file_finds = [c for c in finds if "-maxdepth 4 -type f" in c]
+        self.assertEqual(len(file_finds), 1, finds)
+        self.assertIn(str(common), file_finds[0])
+        self.assertIn(str(cache), file_finds[0])
+        self.assertEqual(len(finds), 3, finds)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

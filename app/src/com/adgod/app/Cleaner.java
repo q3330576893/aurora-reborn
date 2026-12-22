@@ -1914,12 +1914,25 @@ public final class Cleaner {
      * （至多 1/16）；两批之间若超时，剩余目录只会停在未扫描状态，输出与旧实现一致。
      */
     private static String androidDataCacheBatches(String findTail, String redirect, String afterFind) {
-        return androidDataCacheBatches(findTail, redirect, afterFind, null);
+        return androidDataCacheBatches(findTail, redirect, afterFind, (String) null);
     }
 
     /** 第 336 轮：可先把一个同谓词静态根（如 logfiles 的 Download）加入同一批位置参数，合并为一次 find。 */
     private static String androidDataCacheBatches(String findTail, String redirect, String afterFind, String preRoot) {
-        String pre = preRoot == null ? "" : "[ -d " + q(preRoot) + " ] && set -- \"$@\" " + q(preRoot) + "; ";
+        return androidDataCacheBatches(findTail, redirect, afterFind,
+                preRoot == null ? null : new String[]{preRoot});
+    }
+
+    /** 第 338 轮：可先加入多个同谓词静态根（如 empty 的公共目录）到同一批位置参数，合并为一次 find。 */
+    private static String androidDataCacheBatches(String findTail, String redirect, String afterFind, String[] preRoots) {
+        StringBuilder pre = new StringBuilder();
+        if (preRoots != null && preRoots.length == 1) {
+            pre.append("[ -d ").append(q(preRoots[0])).append(" ] && set -- \"$@\" ").append(q(preRoots[0])).append("; ");
+        } else if (preRoots != null && preRoots.length > 1) {
+            pre.append("for adgod_pr in ");
+            for (String r : preRoots) pre.append(q(r)).append(' ');
+            pre.append("; do [ -d \"$adgod_pr\" ] && set -- \"$@\" \"$adgod_pr\"; done; ");
+        }
         String expiredSh = "if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_ad_stop=1; break; fi; ";
         return "set --; " + pre + "adgod_ad_stop=0; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
             + "[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; "
@@ -1956,11 +1969,9 @@ public final class Cleaner {
         sb.append(head("空文件清理")).append(tmpInit()).append(deadlineInit(70)).append("d2=0; ");
         // 文件阶段：公共目录合并为一次 find（缺失目录报 stderr 后继续其余路径），
         // -mindepth 1 排除同名普通文件根，等价于旧 [ -d ] 过滤。
-        sb.append("adgod_timeout 10 find ");
-        for (String d : COMMON_SCAN_DIRS) sb.append(q(d)).append(" ");
-        sb.append("-mindepth 1 -maxdepth 4 -type f -empty ! -name '.nomedia' ! -path '*/.adgod.*' -print0 >> \"$L\" 2>/dev/null; ");
+        // 第 338 轮：公共目录与 Android/data 缓存目录同谓词/同深度，合并进同一批一次 find（2→1）。
         sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 4 -type f -empty ! -name '.nomedia' ! -path '*/.adgod.*' -print0",
-                ">> \"$L\" 2>/dev/null", ""));
+                ">> \"$L\" 2>/dev/null", "", COMMON_SCAN_DIRS));
         sb.append("adgod_rm_list \"$L\" \"$R\"; ");
 
         // 空目录阶段：公共目录合并为一次 find + 一次 rmdir_list（原为每目录各一次）。
