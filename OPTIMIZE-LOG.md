@@ -11168,3 +11168,28 @@
 ### 后续
 
 - 第 343 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `brokenlink` 批处理/显示评估；或 `corpse` 勾选/报告优化；或轮换主题 B/D/F/G。
+
+## 第 343 轮（2026-12-20）— 主题 A：app/dex2 的 pm 包列表流式管道解析，去掉原始临时文件
+
+### 调研
+
+- `appCacheScript` 与 `dex2Script`（执行+预估）都先 `pm list packages -3 > pkgs.raw/pmraw`，再由 `adgod_pkg_lines` 读取整个文件写 PK；多一次全量落盘写与读。
+- `adgod_pkg_lines` 只被这两个任务使用，可改为直接从管道 stdin 读取；修正为在管道右端读到 EOF，避免误用 `"$1"` 导致空输出并触发 app 的 ls 回退。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `packageLinesSh()` 改为无参数从 stdin 读取行，去掉文件参数重定向。
+  - `appCacheScript`：`adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines > "$PK"`。
+  - `dex2Script` 执行与预估：同样改为 `... | adgod_pkg_lines > "$T/pkgs"`，去掉 `pmraw` 临时文件。
+- `tools/test_cleanup_perf.py`：新增 `test_round343_package_list_streams_pm_output_without_raw_temp_files`：静态断言 app/dex2/dex2-estimate 管道且无 `pkgs.raw`/`pmraw`；动态 fake pm + ls 探针验证 app 直接由管道得到包名（未触发 ls 回退）并清理缓存，dex2 预估输出 1 个可编译应用。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 241、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 344 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `brokenlink` 批处理/显示评估；或 `corpse` 勾选/报告优化；或轮换主题 B/D/F/G。

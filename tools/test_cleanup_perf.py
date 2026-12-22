@@ -8242,6 +8242,47 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(any("-v sfile=" in l for l in log.read_text().splitlines() if l.startswith("awk ")))
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
+    def test_round343_package_list_streams_pm_output_without_raw_temp_files(self):
+        # 第 343 轮：app/dex2 的 pm list packages 输出直接管道给 adgod_pkg_lines
+        # 流式写入 PK，不再先落 pkgs.raw/pmraw 临时文件再二次读取。
+        app = self.export("script", "app")
+        self.assertIn('adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines > "$PK"', app)
+        self.assertNotIn('pkgs.raw', app)
+        self.write_cfg("dex2oat.md",
+                       "编译模式=speed-profile\n编译应用=com.test.*\n强制重新编译=1\n加速编译=0\n")
+        dex = self.export("script", "dex2")
+        dex_est = self.export("estimate", "dex2")
+        for script in (dex, dex_est):
+            self.assertIn('adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines > "$T/pkgs"', script)
+            self.assertNotIn('pmraw', script)
+        # 动态：app 仍按 pm 输出的包名清理缓存；dex2 预估仍识别包名。
+        f = self.user0 / "com.test.app" / "cache" / "f343"
+        f.parent.mkdir(parents=True)
+        f.write_bytes(b"x" * 17)
+        bindir = self.root / "bin343"
+        bindir.mkdir()
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'package:com.test.app\\r\\n'\n")
+        pm.chmod(0o755)
+        cmd = bindir / "cmd"
+        cmd.write_text("#!/bin/sh\nexit 0\n")
+        cmd.chmod(0o755)
+        import shutil
+        ls_log = bindir / "ls.log"
+        ls = bindir / "ls"
+        ls.write_text("#!/bin/sh\nprintf 'ls %s\\n' \"$*\" >> '" + str(ls_log) + "'\nexec '" + shutil.which("ls") + "' \"$@\"\n")
+        ls.chmod(0o755)
+        r = self.run_script(app, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=1|17", r.stdout)
+        self.assertFalse(f.exists())
+        # 管道解析必须直接产出 PK，不能靠空 PK 触发 ls 回退兜底。
+        self.assertFalse(ls_log.exists())
+        r2 = self.run_script(dex_est, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("预估可编译应用 1 个", r2.stdout)
+        self.assertIn("STAT=1|0", r2.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

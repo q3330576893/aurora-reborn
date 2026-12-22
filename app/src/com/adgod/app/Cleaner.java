@@ -420,9 +420,10 @@ public final class Cleaner {
     /** 解析 `pm list packages` 输出：shell 内建按行去 package: 前缀与行尾 CR，避免 sed/tr 管道。 */
     /** 第 289 轮：包名列表输出（app/dex2 用）与包名索引（corpse 用）拆开，不需要的不再携带。 */
     private static String packageLinesSh() {
+        // 第 343 轮：pm 输出由管道直接喂入，函数从 stdin 读，无需临时文件参数。
         return "adgod_pcr=$(printf '\\r'); "
             + "adgod_pkg_lines() { while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do "
-            + "adgod_pl=${adgod_pl#package:}; adgod_pl=${adgod_pl%\"$adgod_pcr\"}; printf '%s\\n' \"$adgod_pl\"; done < \"$1\"; }; ";
+            + "adgod_pl=${adgod_pl#package:}; adgod_pl=${adgod_pl%\"$adgod_pcr\"}; printf '%s\\n' \"$adgod_pl\"; done; }; ";
     }
 
     private static String packageIndexSh() {
@@ -2055,7 +2056,8 @@ public final class Cleaner {
     private static String appCacheScript() {
         StringBuilder sb = new StringBuilder();
         sb.append(head("应用缓存清理")).append(tmpInit()).append(deadlineInit(150)).append(packageLinesSh());
-        sb.append("PK=\"$T/pkgs\"; adgod_timeout 10 pm list packages -3 2>/dev/null > \"$T/pkgs.raw\"; adgod_pkg_lines \"$T/pkgs.raw\" > \"$PK\"; ");
+        // 第 343 轮：pm 输出直接管道给 shell 行解析器流式写 PK，去掉 pkgs.raw 临时文件中转与二次读取。
+        sb.append("PK=\"$T/pkgs\"; adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines > \"$PK\"; ");
         sb.append(APP_DATA_BASES);
         sb.append(": > \"$L\"; ");
         sb.append("for base in $bases; do [ -e \"$T/stop\" ] && break; [ -d \"$base\" ] || continue; ");
@@ -2195,12 +2197,13 @@ public final class Cleaner {
         sb.append(head("Dex2oat 编译 (" + mode + ")")).append(tmpInit()).append(deadlineInit(200)).append(packageLinesSh());
         sb.append("if ! command -v cmd >/dev/null 2>&1; then echo 'cmd 不存在，跳过'; echo 'STAT=0|0'; rm -rf \"$T\"; else ");
         if (est) {
-            sb.append("adgod_timeout 10 pm list packages -3 2>/dev/null > \"$T/pmraw\"; adgod_pkg_lines \"$T/pmraw\" > \"$T/pkgs\"; c=0; ");
+            // 第 343 轮：同 app，pm 输出直接管道给 adgod_pkg_lines，去掉 pmraw 临时文件。
+            sb.append("adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines > \"$T/pkgs\"; c=0; ");
             sb.append(pmListLoop).append(selfSkip).append(patternCase);
             sb.append("c=$((c+1)); done < \"$T/pkgs\"; echo \"预估可编译应用 $c 个\"; echo \"STAT=$c|0\"; rm -rf \"$T\"; fi");
             return sb.toString();
         }
-        sb.append("adgod_timeout 10 pm list packages -3 2>/dev/null > \"$T/pmraw\"; adgod_pkg_lines \"$T/pmraw\" > \"$T/pkgs\"; n=0; ");
+        sb.append("adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines > \"$T/pkgs\"; n=0; ");
         sb.append(pmListLoop).append(selfSkip).append(patternCase);
         sb.append("if adgod_deadline_hit; then break; fi; ");
         sb.append("ok=0; ");
