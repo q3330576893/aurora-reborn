@@ -6985,6 +6985,62 @@ class CleanupPerfTest(CleanerSandboxTest):
         dup_script = self.export("script", "dupscan")
         self.assertIn("$1 !~ /^[a-f0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^\\//", dup_script)
 
+    def test_round462_whole_storage_scans_prune_trash_subtree(self):
+        # 第 462 轮：全盘/大目录报告与删除任务在 find 条件前 prune 回收站目录，
+        # 不只为输出加 ! -path 过滤（旧做法仍会遍历并 stat 回收站里的大量已删文件）。
+        self.write_cfg("scan.md", "重复最小MB=1\n大文件阈值MB=1\n旧文件天数=90\n截图天数=180\n")
+        scripts = {
+            "bigfiles": self.export("script", "bigfiles"),
+            "dupscan": self.export("script", "dupscan"),
+            "oldfile": self.export("script", "oldfile"),
+            "apkclean": self.export("script", "apkclean"),
+        }
+        for name, script in scripts.items():
+            self.assertIn("\\( -path '*/.adgod-trash' -prune \\) -o -type f", script, name)
+            self.assertNotIn("! -path '*/.adgod-trash/*'", script, name)
+        # logfiles 保留 -mindepth 1 -maxdepth 6 -type f 的命令行约定（回归断言）。
+        log_script = self.export("script", "logfiles")
+        self.assertIn("-mindepth 1 -maxdepth 6 -type f", log_script)
+
+        big_a = self.sd / "dup-a.bin"
+        big_b = self.sd / "dup-b.bin"
+        payload = b"z" * 1200000
+        for p in (big_a, big_b):
+            p.write_bytes(payload)
+        trash = self.sd / ".adgod-trash"
+        deep_big = trash / "obj" / "deep-big.bin"
+        deep_big.parent.mkdir(parents=True)
+        deep_big.write_bytes(payload)
+        download = self.sd / "Download"
+        download.mkdir()
+        keep_apk = download / "keep.apk"
+        keep_apk.write_bytes(b"k")
+        deep_apk = download / ".adgod-trash" / "deep" / "hidden.apk"
+        deep_apk.parent.mkdir(parents=True)
+        deep_apk.write_bytes(b"x")
+        old_log = download / "old.log"
+        old_log.write_bytes(b"l" * 7)
+        self.age_file(old_log, 9)
+        import shlex
+        import shutil
+        bindir = self.root / "bin_prune462"
+        bindir.mkdir(exist_ok=True)
+        searchlog = self.root / "search462.log"
+        real_find = shutil.which("find")
+        wrapper = bindir / "find"
+        wrapper.write_text("#!/bin/sh\nexec " + shlex.quote(real_find)
+                           + " -D search \"$@\" 2>>" + shlex.quote(str(searchlog)) + "\n")
+        wrapper.chmod(0o755)
+
+        for name in ("bigfiles", "dupscan", "oldfile", "apkclean"):
+            searchlog.write_text("")
+            result = self.run_script(scripts[name], bindir)
+            self.assertEqual(result.returncode, 0, (name, result.stderr))
+            visited = searchlog.read_text(encoding="utf-8", errors="replace")
+            self.assertNotIn("deep-big.bin", visited, name)
+            self.assertNotIn("hidden.apk", visited, name)
+        self.assertNotIn("deep-big.bin", self.run_script(scripts["bigfiles"]).stdout)
+
     def test_round298_corpse_report_throttles_deadline_checks(self):
         # 第 298 轮：批量 stat/du 可用时报告循环每 32 条才取一次时间，不再每条 date 外进程。
         data = self.sd / "Android" / "data"

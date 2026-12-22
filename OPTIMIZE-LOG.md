@@ -10463,3 +10463,24 @@
 - 串行运行全部 `tools/*.py` 通过：UI 99（新增 1 项）、cleanup 209、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+## 第 462 轮（2026-12-22）— 主题 A：全盘/下载目录扫描在候选条件前剪枝回收站
+
+### 调研
+
+- 第 458 轮已把勾选扫描 `selectionFind` 的 `! -path '*/.adgod-trash/*'` 改为 `-prune`；继续审计发现报告/清理任务的 find 仍只在表达式末尾用 `! -path` 过滤：`dupscan`/`bigfiles` 对整张共享存储、`oldfile` 的 Download 与截图目录、`apkclean` 的 Download 都会先遍历并 stat 回收站里已移入的大量文件，再丢弃结果。
+- 沿用第 458 轮的结论（find 在目录首次访问时剪枝，后代不 stat），本轮把同一模式推广到这些根穿透面积大的扫描；`logfiles` 保留既有 `-mindepth 1 -maxdepth 6 -type f` 命令行形状（有回归断言），且其根目录在 Download 与缓存目录，回收站位于 SD 根，不重复遍历。
+
+### 改动
+
+- `Cleaner.java`：
+  - `dupScan` / `bigFiles`：`findArgs` 改为 `\( -path '*/.adgod-trash' -prune \) -o -type f -size +NM`，去掉末尾 `! -path`。
+  - `oldFile`：Download 与两个 Screenshots 根的 `collectSizes` 参数同样加入 `-prune` 分支。
+  - `apkClean`：Download 的 `find` 改为先 prune 再匹配 apk/apks/xapk。
+- `tools/test_cleanup_perf.py`：新增 round462 回归，静态检查四个脚本包含 prune 表达式且无旧 `! -path`，并用 GNU find `-D search` 包装器确认扫描进入回收站目录后不再访问其中的大文件/APK/日志；同时校验 `logfiles` 仍保留原命令行约定。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 210（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。

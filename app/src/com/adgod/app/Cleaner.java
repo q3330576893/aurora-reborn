@@ -2450,7 +2450,7 @@ public final class Cleaner {
     /** 真重复：>1MB 先按大小分组，同大小再 SHA256，哈希同才报组；可释放=组内除排序首份外之和。 */
     private static String dupScan(Context c, java.util.Map<String, String> cfgCache) {
         int minMb = valInt(cfg(c, "scan.md", cfgCache), "重复最小MB", 1);
-        String findArgs = "'" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*'";
+        String findArgs = "'" + SD + "' \\( -path '*/.adgod-trash' -prune \\) -o -type f -size +" + minMb + "M";
         String onFail = "rm -rf \"$T\"; exit 1";
         return head("重复文件扫描（SHA256，只报告）") + tmpInit() + deadlineInit(200)
             + collectSizes(findArgs, "$T/sized")
@@ -2469,7 +2469,7 @@ public final class Cleaner {
     /** 大文件 TOP100：全盘 find 不截断，带内联大小排序，分类标注，>100MB 高亮标记。 */
     private static String bigFiles(Context c, java.util.Map<String, String> cfgCache) {
         int minMb = valInt(cfg(c, "scan.md", cfgCache), "大文件阈值MB", 50);
-        String findArgs = "'" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*'";
+        String findArgs = "'" + SD + "' \\( -path '*/.adgod-trash' -prune \\) -o -type f -size +" + minMb + "M";
         return head("大文件分析 TOP100（只报告）") + tmpInit() + deadlineInit(200)
             + collectSizes(findArgs, "$T/sized")
             + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
@@ -2738,7 +2738,7 @@ public final class Cleaner {
     /** 安装包：Download 等处 apk/apks/xapk 报告大小；ADGOD_EST 只统计，执行才删。 */
     private static String apkClean() {
         return head("安装包清理") + tmpInit() + deadlineInit(70)
-            + "adgod_timeout 20 find '" + SD + "/Download' -type f ! -path '*/.adgod-trash/*' "
+            + "adgod_timeout 20 find '" + SD + "/Download' \\( -path '*/.adgod-trash' -prune \\) -o -type f "
             + "\\( -iname '*.apk' -o -iname '*.apks' -o -iname '*.xapk' \\) -print0 2>/dev/null > \"$L\"; "
             + "adgod_rm_list \"$L\" \"$R\"; "
             + budgetNoticeSh("[ -e \"$T/stop\" ]") + tailFiles();
@@ -2767,10 +2767,9 @@ public final class Cleaner {
         String scan = cfg(c, "scan.md", cfgCache);
         int dlDays = valInt(scan, "旧文件天数", 90);
         int shotDays = valInt(scan, "截图天数", 180);
-        String downloadArgs = "'" + SD + "/Download' -type f -size +10M -mtime +" + dlDays
-                + " ! -path '*/.adgod-trash/*'";
+        String downloadArgs = "'" + SD + "/Download' \\( -path '*/.adgod-trash' -prune \\) -o -type f -size +10M -mtime +" + dlDays;
         String shotArgs = "'" + SD + "/DCIM/Screenshots' '" + SD + "/Pictures/Screenshots' "
-                + "-type f -mtime +" + shotDays;
+                + "\\( -path '*/.adgod-trash' -prune \\) -o -type f -mtime +" + shotDays;
         return head("旧文件报告（只报告）") + tmpInit() + deadlineInit(200)
             + ": > \"$T/sized\"; "
             + collectSizes(downloadArgs, "$T/sized", true)
