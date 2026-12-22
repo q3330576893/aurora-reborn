@@ -852,7 +852,7 @@ public final class Cleaner {
             + "adgod_progress_flush() { if [ -s \"$R\" ]; then adgod_sumv \"$R\"; n=$((n+ADGOD_SUM_N)); b=$((b+ADGOD_SUM_B)); : > \"$R\"; fi; : > \"$L\"; }; "
             + "adgod_scan_flush() { if [ -s \"$L\" ]; then adgod_rm_list \"$L\" \"$R\"; fi; adgod_progress_flush; }; "
             + "adgod_countv() { if [ -s \"$1\" ]; then adgod_cc=$(tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c); ADGOD_COUNT=${adgod_cc##* }; else ADGOD_COUNT=0; fi; }; "
-            + "adgod_sum_count() { adgod_sc=0; if [ -r \"$1\" ]; then while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; adgod_sc=$((adgod_sc+adgod_x)); done < \"$1\"; fi; ADGOD_COUNT_SUM=$adgod_sc; }; "
+            + "adgod_sum_count() { adgod_sc=0; if [ \"$#\" -gt 0 ] && [ -n \"${1:-}\" ] && [ -r \"$1\" ]; then while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; adgod_sc=$((adgod_sc+adgod_x)); done < \"$1\"; ADGOD_COUNT_SUM=$adgod_sc; else while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; adgod_sc=$((adgod_sc+adgod_x)); done; ADGOD_COUNT_SUM=$adgod_sc; printf '%s\\n' \"$adgod_sc\"; fi; }; "
             // adgod_rm_list 按前奏变体只生成实际可达的删除分支：
             // prelude(false) 恒设 ADGOD_TRASH=0，prelude(true) 恒设 ADGOD_TRASH=1，
             // 另一个分支永不可达（回收站移动 worker 约 28KB），不再注入。
@@ -2915,7 +2915,7 @@ public final class Cleaner {
             + "-o -type d -empty -path " + q(SD + "/*/*") + " -print0 2>/dev/null > \"$L2\"; "
             + (est
                 ? "adgod_rmdir_list \"$L2\"; c=$ADGOD_LIST_COUNT; "
-                : "ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$L2\" > \"$T/cnt.$$\" 2>/dev/null; adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; ")
+                : "c=$(ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$L2\" 2>/dev/null | adgod_sum_count); ")
             + "d2=$((d2+c)); "
             + budgetNoticeSh("[ -e \"$T/stop\" ]")
             + "rm -rf \"$T\"; echo \"删除空文件夹 $d2 个\"; echo \"STAT=$d2|0\"";

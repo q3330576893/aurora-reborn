@@ -7151,7 +7151,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 体积上限：白名单守卫不再重复内嵌（trash1 每份再省约 3.7KB）。
         self.write_cfg("config.md", "回收站=0\n")
         self.assertLess(len(self.export("script", "trash1")), 12500)
-        self.assertLess(len(self.export("estimate", "trash1")), 10600)
+        self.assertLess(len(self.export("estimate", "trash1")), 10650)
         self.assertLess(len(self.export("batch", "trash1", "empty")), 21800)
         self.write_cfg("config.md", "回收站=1\n")
         self.assertLess(len(self.export("script", "trash1")), 32900)
@@ -7206,7 +7206,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertLess(len(self.export("script", "trash1")), 16000)
         self.assertLess(len(self.export("estimate", "trash1")), 14000)
         self.assertLess(len(self.export("script", "scan")), 7100)
-        self.assertLess(len(self.export("script", "empty")), 9700)
+        self.assertLess(len(self.export("script", "empty")), 9750)
         self.write_cfg("config.md", "回收站=1\n")
         self.assertLess(len(self.export("script", "trash1")), 36500)
         self.assertLess(len(self.export("script", "scan")), 27600)
@@ -7782,7 +7782,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertGreaterEqual(est.count("\\( -path '*/.adgod.*' -prune \\) -o -type f -empty ! -name '.nomedia'"), 2, est)
         self.assertNotIn("-type f -empty ! -name '.nomedia' ! -path '*/.adgod.*'", est)
         self.assertIn("-type d -empty ! -path '*/.adgod.*'", est)
-        self.assertLess(len(self.export("script", "empty")), 9700)
+        self.assertLess(len(self.export("script", "empty")), 9750)
 
         work = self.sd / ".cache" / ".adgod.474"
         work.mkdir(parents=True)
