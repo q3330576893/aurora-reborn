@@ -3192,17 +3192,22 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 第 317 轮：apptop TOP20 改单次 awk 插入排序，去掉 sort -rn 与 NR>20 截断。
         self.assertNotIn("sort -rn", top)
         self.assertNotIn("NR>20{exit}", top)
-        self.assertIn("adgod_put(kb, line)", top)
+        self.assertIn("adgod_put2(sec,kb,line)", top)
 
         bindir, log = self.wrappers("sort")
         du = bindir / "du"
+        # 第 332 轮：apptop 合并为单次 du，夹具输出内部/外部各 25 行，各自只留 TOP20。
         lines = "".join(f"printf '{i}\\t/tmp/d{i}\\n'\n" for i in range(1, 26))
+        lines += "".join(
+            f"printf '{i}\\t{self.sd}/Android/data/e{i}\\n'\n" for i in range(1, 26))
         du.write_text("#!/bin/sh\n" + lines)
         du.chmod(0o755)
         result = self.run_script(top, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=0|0", result.stdout)
-        self.assertEqual(result.stdout.count(" MB  /tmp/d"), 40, result.stdout)
+        self.assertEqual(result.stdout.count(" MB  /tmp/d"), 20, result.stdout)
+        self.assertEqual(result.stdout.count(" MB  " + str(self.sd) + "/Android/data/e"), 20,
+                         result.stdout)
         self.assertIn("/tmp/d25", result.stdout)
         self.assertNotIn("/tmp/d1\n", result.stdout)
 
@@ -7352,7 +7357,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         top = self.export("script", "apptop")
         self.assertNotIn("sort -rn", top)
         self.assertNotIn("NR>20{exit}", top)
-        self.assertIn("adgod_put(kb, line)", top)
+        self.assertIn("adgod_put2(sec,kb,line)", top)
         storage = self.export("script", "storage")
         self.assertNotIn('sort -rn "$T/sizes"', storage)
         self.assertNotIn("head -n 30", storage)
@@ -7873,6 +7878,46 @@ class CleanupPerfTest(CleanerSandboxTest):
         workers = [l for l in log.read_text().splitlines() if l.startswith("worker ")]
         self.assertEqual(len(workers), 2, workers)
         self.assertEqual(sorted(workers), ["worker 1", "worker 2"])
+
+
+    def test_round332_apptop_merges_two_du_and_awk_into_one(self):
+        # 第 332 轮：apptop 内部/外部数据排行合并为 1 次 du + 1 次 awk（原 2+2），
+        # 各自 TOP20 独立排序、节标题与统计行保持原样。
+        import shlex
+        script = self.export("script", "apptop")
+        self.assertIn("timeout 30 du -sk /data/data/* '/storage/emulated/0/Android/data'/*", script)
+        self.assertEqual(script.count("| awk "), 1, script)
+        self.assertEqual(script.count("du -sk"), 1, script)
+        self.assertIn("adgod_put2(sec,kb,line)", script)
+        bindir, log = self.wrappers("du", "awk")
+        du = bindir / "du"
+        lines = ["#!/bin/sh", f"printf 'du %s\\n' \"$*\" >> {shlex.quote(str(log))}"]
+        for i in range(1, 26):
+            val = str(self.data / "data" / f"com.inner{i}")
+            lines.append(f"printf '%d\\t%s\\n' {i * 1000} {shlex.quote(val)}")
+        for i in range(1, 26):
+            val = str(self.sd / "Android" / "data" / f"com.outer{i}")
+            lines.append(f"printf '%d\\t%s\\n' {i * 500} {shlex.quote(val)}")
+        du.write_text("\n".join(lines) + "\n")
+        du.chmod(0o755)
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = r.stdout.splitlines()
+        inner_head = "== 内部数据 " + str(self.data / "data") + " TOP20 =="
+        outer_head = "== 外部数据 " + str(self.sd) + "/Android/data TOP20 =="
+        self.assertIn(inner_head, out)
+        self.assertIn(outer_head, out)
+        self.assertEqual(out.count(inner_head), 1)
+        self.assertEqual(out.count(outer_head), 1)
+        self.assertEqual(sum(1 for l in out if " MB  " in l), 40, out)
+        self.assertTrue(any("24.4 MB" in l and "com.inner25" in l for l in out), out)
+        self.assertTrue(any("12.2 MB" in l and "com.outer25" in l for l in out), out)
+        self.assertFalse(any("com.inner5" in l for l in out), out)
+        self.assertFalse(any("com.outer5" in l for l in out), out)
+        self.assertIn("STAT=0|0", r.stdout)
+        calls = log.read_text().splitlines()
+        self.assertEqual(len([l for l in calls if l.startswith("du ")]), 1, calls)
+        self.assertEqual(len([l for l in calls if l.startswith("awk ")]), 1, calls)
 
 
 if __name__ == "__main__":

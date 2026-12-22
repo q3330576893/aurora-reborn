@@ -10895,3 +10895,27 @@
 ### 后续
 
 - 第 332 轮候选：主题 A —— `scan` 首轮预算检查复用起始时间（省一次 date）；或 `apptop` 两段 du/awk 合并评估；或 `dupscan` 最终 sort/分组评估；或轮换主题 B/D/F/G。
+
+## 第 332 轮（2026-12-20）— 主题 A：apptop 合并两段 du 与 awk 为单次命令
+
+### 调研
+
+- `appTopScan` 分别执行 `timeout 30 du -sk /data/data/*` 与 `timeout 30 du -sk "$SD/Android/data"/*`，各自接一次 awk 选 TOP20：固定 2 个 du、2 个 awk、2 个 timeout 外进程。
+- 两个根集合互不重叠且输出路径前缀可区分（内部路径不以 `$SD/Android/data/` 开头，外部路径以此为前缀）；合并为一次 `timeout 30 du -sk /data/data/* "$SD/Android/data"/*`，再用单个 awk 以 `sec` 维度的插入排序槽位分别维护内部/外部 TOP20，END 按原顺序输出两节标题、条目与 `STAT=0|0`。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `appTopScan`：单次 du 管道单次 awk；新增 `adgod_put2(sec,kb,line)` 按 sec（0 内部 / 1 外部）独立 20 槽插入排序与 `n0/n1` 计数；保留原 MB 格式、分类前缀与统计行。
+- `tools/test_cleanup_perf.py`：
+  - 更新旧静态断言：`adgod_put(kb, line)` → `adgod_put2(sec,kb,line)`；round210 夹具输出内部/外部各 25 行并断言两节各留 20、总计 40 行。
+  - 新增 `test_round332_apptop_merges_two_du_and_awk_into_one`：静态断言单 du/单 awk；假 du 输出内部 25 项与外部 25 项，断言两节标题各 1 次、共 40 行、各自 TOP20 降序保留 25 与截断 5、du=1/awk=1、`STAT=0|0`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 230、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 333 轮候选：主题 A —— `cachetop` find|xargs du|awk 管道评估；或 `scan` 首轮预算检查复用起始时间；或 `dupscan` 最终 sort/分组评估；或轮换主题 B/D/F/G。

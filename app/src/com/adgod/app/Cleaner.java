@@ -2949,16 +2949,25 @@ public final class Cleaner {
     }
 
     private static String appTopScan() {
-        // 第 317 轮：两段 du 输出各自用单次 awk 选 TOP20（去掉 sort -rn），保持原输出格式。
-        String format = "| awk '" + topInsertAwkFn(20)
-            + "$1 ~ /^[0-9]+$/ { kb=$1+0; line=$0; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, \"\", line); adgod_put(kb, line) } "
-            + "END { for(i=1;i<=n;i++) printf \"%8.1f MB  %s\\n\", v[i]/1024, l[i] }'; ";
+        // 第 332 轮：两段 du 合并为一次命令，单次 awk 用 SUBSEP 二维槽位分别维护内部/外部 TOP20，
+        // 输出与原两段标题+格式一致；du 2→1、awk 2→1、timeout 2→1。
+        String extPrefix = SD + "/Android/data/";
+        String awk = "BEGIN{nmax=20; n0=0; n1=0} "
+            + "function adgod_put2(sec,kb,line,  j,n){ n=(sec==0?n0:n1); "
+            +   "if(n<nmax){ n++; j=n; if(sec==0) n0=n; else n1=n } "
+            +   "else { if(kb<=v[sec,nmax]) return; j=nmax } "
+            +   "while(j>1 && v[sec,j-1]<kb){ v[sec,j]=v[sec,j-1]; l[sec,j]=l[sec,j-1]; j-- } "
+            +   "v[sec,j]=kb; l[sec,j]=line } "
+            + "$1 ~ /^[0-9]+$/ { kb=$1+0; line=$0; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, \"\", line); "
+            +   "sec=(index(line, \"" + extPrefix + "\")==1)?1:0; adgod_put2(sec,kb,line) } "
+            + "END { printf \"== 内部数据 /data/data TOP20 ==\\n\"; "
+            +   "for(i=1;i<=n0;i++) printf \"%8.1f MB  %s\\n\", v[0,i]/1024, l[0,i]; "
+            +   "printf \"== 外部数据 " + SD + "/Android/data TOP20 ==\\n\"; "
+            +   "for(i=1;i<=n1;i++) printf \"%8.1f MB  %s\\n\", v[1,i]/1024, l[1,i]; "
+            +   "printf \"STAT=0|0\\n\" }";
         return head("应用占用排行")
-            + "echo '== 内部数据 /data/data TOP20 =='; "
-            + "timeout 30 du -sk /data/data/* 2>/dev/null " + format
-            + "echo '== 外部数据 " + SD + "/Android/data TOP20 =='; "
-            + "timeout 30 du -sk '" + SD + "/Android/data'/* 2>/dev/null " + format
-            + "echo 'STAT=0|0'";
+            + "timeout 30 du -sk /data/data/* '" + SD + "/Android/data'/* 2>/dev/null "
+            + "| awk '" + awk + "'";
     }
 
     private static String brokenLinkScan() {
