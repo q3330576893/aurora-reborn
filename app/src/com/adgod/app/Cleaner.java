@@ -1900,13 +1900,15 @@ public final class Cleaner {
      */
     private static String androidDataCacheBatches(String findTail, String redirect, String afterFind) {
         String expiredSh = "if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_ad_stop=1; break; fi; ";
-        return "set --; adgod_ad_stop=0; for adgod_ad in " + q(SD + "/Android/data") + "/*; do "
-            + "[ -d \"$adgod_ad\" ] && [ ! -L \"$adgod_ad\" ] || continue; "
-            + "for adgod_ac in \"$adgod_ad/cache\" \"$adgod_ad/code_cache\" \"$adgod_ad/files/cache\"; do "
+        // 第 471 轮：三个固定缓存位置用 3 条 glob 直接枚举（同第 469/470 轮），
+        // 不再对每个一级应用目录做 1+3 次 [ -d ] 探测；同名普通文件仍由 [ -d ] 过滤。
+        return "set --; adgod_ad_stop=0; for adgod_ac in " + q(SD + "/Android/data") + "/*/cache "
+            + q(SD + "/Android/data") + "/*/code_cache "
+            + q(SD + "/Android/data") + "/*/files/cache; do "
             + "[ -d \"$adgod_ac\" ] && [ ! -L \"$adgod_ac\" ] || continue; "
             + "set -- \"$@\" \"$adgod_ac\"; "
             + "if [ \"$#\" -ge 16 ]; then " + expiredSh + "adgod_timeout 10 find \"$@\" " + findTail + " " + redirect + "; " + afterFind + "set --; fi; "
-            + "done; [ \"$adgod_ad_stop\" = 1 ] && break; done; "
+            + "done; "
             + "if [ \"$adgod_ad_stop\" != 1 ] && [ \"$#\" -gt 0 ]; then "
             + "if [ \"$(date +%s)\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; else adgod_timeout 10 find \"$@\" " + findTail + " " + redirect + "; " + afterFind + "fi; fi; ";
     }

@@ -10630,3 +10630,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 217（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 471 轮（2026-12-22）— 主题 A：共享缓存根枚举改用 glob（影响 scan / empty / logfiles 报告）
+
+### 调研
+
+- `androidDataCacheBatches` 是碎片清理、空文件清理、日志文件报告共用的缓存根枚举：仍在逐级循环，每个应用目录 1 次 `[ -d ]` 判断 + 3 次 `cache`/`code_cache`/`files/cache` 探测，200 个应用约 800 次 stat，只为得到候选根列表；随后才按 16 根一批 find。
+- 第 469/470 轮已证明固定后缀位置可以 3 条 glob 直接展开，且同名普通文件仍被 `[ -d ]` 过滤；批处理边界（`$# >= 16`）、批前 `date` 预算检查与 `adgod_ad_stop` 提前退出逻辑都能原样保留。
+
+### 改动
+
+- `Cleaner.java` `androidDataCacheBatches`：枚举改为 `for adgod_ac in 'SD/Android/data'/*/cache '…'/*/code_cache '…'/*/files/cache`，每个匹配只做 1 次 `[ -d ] && [ ! -L ]`；去掉外层应用目录循环。
+- `tools/test_cleanup_perf.py`：新增 round471 回归（20 个应用 × 2 个缓存目录：STAT 正确、40 个文件全部删除、同名普通文件保留、缓存根 find 恰好 3 批）；同步 round261/262/263 三处静态断言为 glob 形态。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 218（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

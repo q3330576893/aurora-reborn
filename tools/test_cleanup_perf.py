@@ -5101,8 +5101,10 @@ class CleanupPerfTest(CleanerSandboxTest):
     def test_round261_scan_avoids_whole_android_data_tree(self):
         script = self.export("script", "scan")
         self.assertNotIn("-path '*/cache/*'", script)
-        self.assertIn('for adgod_ad in ', script)
-        self.assertIn('for adgod_ac in "$adgod_ad/cache" "$adgod_ad/code_cache" "$adgod_ad/files/cache"', script)
+        # 第 471 轮起改为 3 条 glob 直接枚举缓存根，无逐应用目录循环。
+        self.assertNotIn('for adgod_ad in ', script)
+        self.assertIn('for adgod_ac in \'/storage/emulated/0/Android/data\'/*/cache ', script)
+        self.assertIn("'/storage/emulated/0/Android/data'/*/files/cache; do", script)
         self.assertIn('adgod_timeout 10 find', script)
         self.assertIn('adgod_scan_flush', script)
         self.assertIn('adgod_deadline', script.lower())
@@ -5191,8 +5193,8 @@ class CleanupPerfTest(CleanerSandboxTest):
     def test_round262_empty_avoids_whole_android_data_and_bounds_finds(self):
         script = self.export("script", "empty")
         self.assertNotIn("-path '*/cache/*'", script)
-        self.assertIn('for adgod_ac in "$adgod_ad/cache" "$adgod_ad/code_cache" "$adgod_ad/files/cache"', script)
-        self.assertIn("adgod_timeout 10 find", script)
+        self.assertIn('for adgod_ac in \'/storage/emulated/0/Android/data\'/*/cache ', script)
+        self.assertIn('adgod_timeout 10 find', script)
         self.assertIn("-mindepth 1 -maxdepth 4 -type f -empty", script)
         self.assertIn("-mindepth 1 -maxdepth 6 -depth -type d -empty", script)
 
@@ -5224,7 +5226,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "logfiles")
         self.assertNotIn("find '/storage/emulated/0/Download' '/storage/emulated/0/Android/data'", script)
         self.assertIn("-mindepth 1 -maxdepth 6 -type f", script)
-        self.assertIn('for adgod_ac in "$adgod_ad/cache" "$adgod_ad/code_cache" "$adgod_ad/files/cache"', script)
+        self.assertIn('for adgod_ac in \'/storage/emulated/0/Android/data\'/*/cache ', script)
         self.assertIn("ADGOD_DEADLINE", script)
         self.assertIn("adgod_scan_flush", script)
 
@@ -5338,6 +5340,40 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(any("Android/data/com.app/cache" in c for c in calls), calls)
         self.assertFalse(any(c.startswith(f"find {self.sd}/Android/data ") for c in calls), calls)
 
+
+    def test_round471_shared_batches_enumerate_cache_roots_by_glob(self):
+        # 第 471 轮：androidDataCacheBatches 改用 3 条 glob 枚举缓存根，
+        # 不再逐应用目录探测；多应用时仍每 16 根一批 find，全部缓存文件都被清零。
+        for task in ("scan", "empty", "logfiles"):
+            script = self.export("script", task)
+            self.assertNotIn("for adgod_ad in", script, task)
+            self.assertIn("for adgod_ac in '/storage/emulated/0/Android/data'/*/cache", script, task)
+            self.assertIn("'/storage/emulated/0/Android/data'/*/code_cache", script, task)
+            self.assertIn("'/storage/emulated/0/Android/data'/*/files/cache; do", script, task)
+            self.assertIn('if [ "$#" -ge 16 ]; then if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]', script, task)
+            self.assertIn('for adgod_ac in', script, task)
+
+        data = self.sd / "Android" / "data"
+        expected = []
+        for i in range(20):
+            for sub in ("cache", "code_cache"):
+                d = data / f"com.g{i:02d}" / sub
+                d.mkdir(parents=True)
+                f = d / "x.tmp"
+                f.write_bytes(b"x" * 2)
+                expected.append(f)
+        # 同名普通文件（非目录）不得成为扫描根。
+        (data / "com.plain").mkdir(parents=True)
+        (data / "com.plain" / "cache").write_bytes(b"plain")
+        bindir, log = self.wrappers("find")
+        result = self.run_script(self.export("script", "scan"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=40|80", result.stdout)
+        for f in expected:
+            self.assertFalse(f.exists(), str(f))
+        self.assertEqual((data / "com.plain" / "cache").read_bytes(), b"plain")
+        cache_finds = [c for c in self.find_calls(log) if "com.g" in c]
+        self.assertEqual(len(cache_finds), 3, cache_finds)
 
     def test_round470_logfiles_selection_enumerates_cache_roots_by_glob(self):
         # 第 470 轮：logfiles 勾选扫描的 Android/data 缓存根用 3 条 glob 枚举，
