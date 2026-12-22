@@ -3245,12 +3245,13 @@ class CoreLogicTest(unittest.TestCase):
 
     def test_round302_budget_notice_rm_stat_head_and_trash_move_single_source(self):
         # 第 302 轮（纯 Java 源去重，生成脚本文本与第 301 轮逐字节一致）：
-        #  - 时间预算耗尽提示文案只存于 budgetNoticeSh（为 20 处调用共用）；
+        #  - 时间预算耗尽提示文案只存于 budgetNoticeSh（第 355 轮 bigfiles/oldfile 共用
+        #    collectSizesAnalyze 后为 20 处调用）；
         #  - adgod_rm_list 估计/删除两个 body 共用 rmBatchStatHeadSh 的批量 stat 前奏；
         #  - adgod_trash_move_locked / _b64 共用 trashMoveLockedSh 模板。
         src = CLEANER.read_text(encoding="utf-8")
         self.assertEqual(src.count("已达单次时间预算，已返回部分结果，剩余项目下次继续"), 1)
-        self.assertEqual(src.count("budgetNoticeSh("), 21, src.count("budgetNoticeSh("))
+        self.assertEqual(src.count("budgetNoticeSh("), 20, src.count("budgetNoticeSh("))
         self.assertEqual(src.count("rmBatchStatHeadSh("), 3, src.count("rmBatchStatHeadSh("))
         self.assertEqual(src.count("adgod_sn=0; while IFS= read -r adgod_ln"), 1)
         self.assertEqual(src.count("trashMoveLockedSh("), 3, src.count("trashMoveLockedSh("))

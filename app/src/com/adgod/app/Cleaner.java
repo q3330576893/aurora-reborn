@@ -457,6 +457,19 @@ public final class Cleaner {
             + "xargs -0 -n 256 sh -c " + q(collectSizesBatchBody()) + " sh \"$T\" < \"$T/psz\" 2>/dev/null " + op + " \"" + outFile + "\"; fi; ";
     }
 
+    /**
+     * 第 355 轮：把 `大小<TAB>路径` 流直接管道给报告 awk（bigfiles/oldfile 专用），
+     * 不再落盘 $T/sized / $T/psz 中间文件；find 超时 124 只写入 $T/fexp 标记供收尾提示。
+     */
+    private static String collectSizesAnalyze(String findArgs, String awkCmd) {
+        String rcMark = "adgod_fcr=$?; [ \"$adgod_fcr\" = 124 ] && : > \"$T/fexp\"; ";
+        return "rm -f \"$T/fexp\"; adgod_sz_awk() { " + awkCmd + "; }\n"
+            + "if adgod_pf; then { adgod_timeout 120 find " + findArgs + " -printf '%s\\t%p\\n' 2>/dev/null; " + rcMark + "} | adgod_sz_awk || exit 1; "
+            + "else { adgod_timeout 120 find " + findArgs + " -print0 2>/dev/null; " + rcMark + "} | xargs -0 -n 256 sh -c " + q(collectSizesBatchBody()) + " sh \"$T\" 2>/dev/null | adgod_sz_awk || exit 1; fi; "
+            + budgetNoticeSh("[ -e \"$T/fexp\" ]")
+            + "rm -rf \"$T\"";
+    }
+
     /** find -printf 不可用时的回退：每批一次 `stat -c %s --` 批量取大小，行数对齐失败则逐文件 stat。 */
     private static String collectSizesBatchBody() {
         return "adgod_tmp=$1; shift; adgod_n=$#; [ \"$adgod_n\" -gt 0 ] || exit 0; "
@@ -2535,18 +2548,18 @@ public final class Cleaner {
     private static String bigFiles(Context c, java.util.Map<String, String> cfgCache) {
         int minMb = valInt(cfg(c, "scan.md", cfgCache), "大文件阈值MB", 50);
         String findArgs = "'" + SD + "' -type f -size +" + minMb + "M ! -path '*/.adgod-trash/*'";
-        return head("大文件分析 TOP100（只报告）") + tmpInit() + deadlineInit(200)
-            + collectSizes(findArgs, "$T/sized")
-            + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
-            // 第 318 轮：TOP100 改单次 awk 100 槽插入排序，去掉 sort -rn 全量排序。
-            + "awk -F'\\t' '" + topInsertAwkFn(100)
+        // 第 318 轮：TOP100 改单次 awk 100 槽插入排序，去掉 sort -rn 全量排序。
+        // 第 355 轮：find -printf / 回退管道直接流入 awk，去掉 $T/sized/$T/psz 中转。
+        String awkCmd = "awk -F'\\t' '" + topInsertAwkFn(100)
             + "$1 ~ /^[0-9]+$/ { adgod_put($1+0, $0) } "
             + "END { for(i=1;i<=n;i++){ split(l[i], a, \"\\t\"); sz=v[i]; p=a[2]; mb=sz/1048576; tag=\"其他\"; "
             + "if(p ~ /\\.(mp4|mkv|mov|avi|webm)$/) tag=\"视频\"; "
             + "else if(p ~ /\\.(apk|apks|xapk)$/) tag=\"安装包\"; "
             + "else if(p ~ /\\.(zip|rar|7z|tar|gz)$/) tag=\"压缩包\"; "
             + "printf \"%s%.1fMB [%s] %s\\n\", (mb>100?\"★\":\" \"), mb, tag, p; k++; b+=sz } "
-            + "printf \"STAT=%d|%d\\n\", k, b }' \"$T/sized\"; rm -rf \"$T\"";
+            + "printf \"STAT=%d|%d\\n\", k, b }'";
+        return head("大文件分析 TOP100（只报告）") + tmpInit() + deadlineInit(200)
+            + collectSizesAnalyze(findArgs, awkCmd);
     }
 
     /**
@@ -2861,13 +2874,11 @@ public final class Cleaner {
                 + " ! -path '*/.adgod-trash/*' \\) "
                 + "-o \\( \\( -path '" + SD + "/DCIM/Screenshots/*' -o -path '"
                 + SD + "/Pictures/Screenshots/*' \\) -type f -mtime +" + shotDays + " \\) \\)";
+        // 第 306 轮：数量/字节在 awk 内一次累计，不再为每个文件再写一行到 $R 并在 Shell 里循环求和。
+        // 第 355 轮：扫描输出直接管道入该 awk，去掉 $T/sized/$T/psz 中转。
+        String awkCmd = "awk -F'\\t' 'BEGIN{n=0; b=0} {printf \"%s 字节  %s\\n\", $1, $2; n++; b+=$1} END{printf \"旧文件 %s 个，共 %s 字节（只报告，点「处理」可勾选删除）\\nSTAT=%s|%s\\n\", n, b, n, b}'";
         return head("旧文件报告（只报告）") + tmpInit() + deadlineInit(200)
-            + ": > \"$T/sized\"; "
-            + collectSizes(mergedArgs, "$T/sized", true)
-            + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
-            // 第 306 轮：数量/字节在 awk 内一次累计，不再为每个文件再写一行到 $R 并在 Shell 里循环求和。
-            + "awk -F'\\t' 'BEGIN{n=0; b=0} {printf \"%s 字节  %s\\n\", $1, $2; n++; b+=$1} END{printf \"旧文件 %s 个，共 %s 字节（只报告，点「处理」可勾选删除）\\nSTAT=%s|%s\\n\", n, b, n, b}' \"$T/sized\" || exit 1; "
-            + "rm -rf \"$T\"";
+            + collectSizesAnalyze(mergedArgs, awkCmd);
     }
 
     /** 数据库瘦身：integrity_check 通过才 VACUUM，失败跳过，绝不删库文件。 */

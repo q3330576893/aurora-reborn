@@ -11452,3 +11452,28 @@
 ### 后续
 
 - 第 355 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `storage` 余下临时文件评估；或 `emptyDir` 批处理临时文件评估；或轮换主题 B/D/F/G。
+
+## 第 355 轮（2026-12-20）— 主题 A：bigfiles/oldfile 大小流直通 awk，去掉 sized/psz 中转
+
+### 调研
+
+- `bigFiles` 与 `oldFile` 报告都经 `collectSizes(..., "$T/sized")` 先落盘大小清单，再由最终 awk 读取；find 无 `-printf` 时还先写 `$T/psz` 再交给 stat worker。两个报告都不再需要清单文件，多出一次（或两次）全量写+读。
+- 新增 `collectSizesAnalyze(findArgs, awkCmd)`：把最终 awk 包成 shell 函数 `adgod_sz_awk()`，`-printf` 路径 `{ find -printf; rcMark; } | adgod_sz_awk`，回退路径 `{ find -print0; rcMark; } | xargs stat worker | adgod_sz_awk`；find 超时 124 写入 `$T/fexp` 标记，管道结束后统一预算提示并清 `$T`，不再生成 `$T/sized`/`$T/psz`。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `collectSizesAnalyze`，复用 `collectSizesBatchBody` 回退 worker，find 超时标记 `$T/fexp`。
+  - `bigFiles` 与 `oldFile` 改用 `collectSizesAnalyze`；删除 oldFile 的 `: > "$T/sized"`、两处按文件读取的 awk 输入及各自预算提示（helper 内统一一次）。
+- `tools/test_cleanup_perf.py`：新增 `test_round355_bigfiles_oldfile_stream_sizes_into_awk_without_sized_temp`：静态无 `$T/sized`/`$T/psz`、断言 `adgod_sz_awk` 管道与 `$T/fexp`；动态 bigfiles 快/回退输出逐字节一致，oldfile 正常，假 timeout 124 仍输出预算提示与 STAT=0|0 且无临时残留。
+- `tools/test_core_logic.py`：round302 的 `budgetNoticeSh(` 调用数断言由 21 调整为 20（两报告合并到 helper 后净少一处）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 253、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 356 轮候选：主题 A —— `dupscan` 大小流/中转评估；或 `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批处理临时文件评估；或轮换主题 B/D/F/G。

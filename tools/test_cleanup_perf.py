@@ -8722,6 +8722,48 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotEqual(s2.returncode, 0)
         self.assertNotIn("ADGOD_SCAN_DONE", s2.stdout)
 
+    def test_round355_bigfiles_oldfile_stream_sizes_into_awk_without_sized_temp(self):
+        # 第 355 轮：bigfiles/oldfile 报告直接管道把 find -printf 或回退 stat 批处理输出送入
+        # 最终 awk，不再写 $T/sized/$T/psz；find 超时经 $T/fexp 标记仍输出预算提示。
+        self.write_cfg("scan.md", "大文件阈值MB=1\n旧文件天数=1\n截图天数=1\n")
+        big = self.sd / "big355.bin"
+        big.write_bytes(b"x" * 1100000)
+        shot = self.sd / "DCIM" / "Screenshots" / "s355.png"
+        shot.parent.mkdir(parents=True)
+        shot.write_bytes(b"s" * 15)
+        self.age_file(shot, 10)
+        for task in ("bigfiles", "oldfile"):
+            script = self.export("script", task)
+            self.assertNotIn("$T/sized", script)
+            self.assertNotIn("$T/psz", script)
+            self.assertIn("adgod_sz_awk() { awk -F'\\t' '", script)
+            self.assertIn("} | adgod_sz_awk || exit 1;", script)
+            self.assertIn("| adgod_sz_awk || exit 1; fi; ", script)
+            self.assertIn('if [ -e "$T/fexp" ]', script)
+        bindir, log = self.wrappers("find")
+        b = self.export("script", "bigfiles")
+        fast = self.run_script(b, bindir)
+        self.assertEqual(fast.returncode, 0, fast.stderr)
+        self.assertIn("STAT=1|1100000", fast.stdout)
+        fb = self.run_script("ADGOD_PF=0; " + b, bindir)
+        self.assertEqual(fb.returncode, 0, fb.stderr)
+        self.assertEqual(fast.stdout, fb.stdout)
+        o = self.export("script", "oldfile")
+        of = self.run_script(o, bindir)
+        self.assertEqual(of.returncode, 0, of.stderr)
+        self.assertIn("STAT=1|15", of.stdout)
+        # 假 timeout 返回 124：find 输出为空，仍输出预算提示与 STAT=0|0，无临时残留。
+        failbin = self.root / "bin355"
+        failbin.mkdir()
+        timeout = failbin / "timeout"
+        timeout.write_text("#!/bin/sh\nexit 124\n")
+        timeout.chmod(0o755)
+        rt = self.run_script(b, failbin)
+        self.assertEqual(rt.returncode, 0, rt.stderr)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", rt.stdout)
+        self.assertIn("STAT=0|0", rt.stdout)
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
