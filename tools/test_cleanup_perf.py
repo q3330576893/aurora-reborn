@@ -3601,7 +3601,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "corpse")
         scanlist = self.export("scanlist", "corpse")
         self.assertIn('exec 6>> "$T/found";', script)
-        self.assertIn('printf \'%s\\n\' "$d" >&6 || exit 1; done; done; exec 6>&-;', script)
+        self.assertIn('printf \'%s\\n\' "$d" >&6 || exit 1; adgod_nf=$((adgod_nf+1)); done; done; exec 6>&-;', script)
         self.assertNotIn('>> "$T/found" ||', script)
         self.assertIn('exec 6>> "$T/dirs";', scanlist)
         self.assertIn('printf \'%s\\n\' "$f" >&6 || exit 1; done; done; exec 6>&-;', scanlist)
@@ -3933,13 +3933,15 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 静态断言：辅助函数与各调用点，旧逐行计数循环已移除
         corpse_script = self.export("script", "corpse")
         self.assertIn(helper, corpse_script)
+        # 第 360 轮：found 计数改为写入时自增，mt/szs 仍用单次 wc。
+        self.assertIn('adgod_nf=$((adgod_nf+1))', corpse_script)
+        self.assertNotIn('adgod_line_count "$T/found"', corpse_script)
         for needle in (
-            'adgod_line_count "$T/found"; adgod_nf=$ADGOD_LINE_COUNT;',
             'adgod_line_count "$T/mt"; adgod_nm=$ADGOD_LINE_COUNT;',
             'adgod_line_count "$T/szs"; adgod_ns=$ADGOD_LINE_COUNT;',
         ):
             self.assertIn(needle, corpse_script)
-        for old in ('adgod_nf=$((adgod_nf+1))', 'adgod_nm=$((adgod_nm+1))', 'adgod_ns=$((adgod_ns+1))'):
+        for old in ('adgod_nm=$((adgod_nm+1))', 'adgod_ns=$((adgod_ns+1))'):
             self.assertNotIn(old, corpse_script)
         self.write_cfg("config.md", "回收站=1\n")
         trash_script = self.export("script", "trash1")
@@ -4051,7 +4053,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         wc_l = [l for l in log.read_text().splitlines() if l.startswith("wc -l")]
         self.assertGreaterEqual(len(wc_l), 1, wc_l)
 
-        # 残留报告：found/mt/szs 行数用 wc -l，统计与体积输出不变
+        # 残留报告：第 360 轮起 found 写入时自增，只有 mt/szs 行数用 wc -l（2 次），统计与体积输出不变
         bindir, log = self._corpse_fixture()
         self.wrappers("wc")
         log.write_text("")
@@ -4060,7 +4062,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("疑似残留 3 处", result.stdout)
         self.assertIn("大小未知 0 处", result.stdout)
         wc_l = [l for l in log.read_text().splitlines() if l.startswith("wc -l")]
-        self.assertEqual(len(wc_l), 3, wc_l)
+        self.assertEqual(len(wc_l), 2, wc_l)
 
 
     def test_round242_selection_allowed_lookup_uses_single_awk_pass(self):
@@ -8875,6 +8877,20 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(root.exists())
         self.assertFalse((root / "w0").exists())
         self.assertFalse((root / "sub").exists())
+
+    def test_round360_corpse_report_counts_found_dirs_while_writing(self):
+        # 第 360 轮：corpse 报告写 $T/found 时同步自增 adgod_nf，不再事后用
+        # adgod_line_count 把整个 found 清单再读一遍；后续 stat/du 行数仍按外部输出校验。
+        script = self.export("script", "corpse")
+        self.assertIn('adgod_nf=0; : > "$T/found"', script)
+        self.assertIn('printf \'%s\\n\' "$d" >&6 || exit 1; adgod_nf=$((adgod_nf+1)); done; done; exec 6>&-;', script)
+        self.assertNotIn('adgod_line_count "$T/found"', script)
+        bindir, log = self._corpse_fixture()
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("疑似残留 3 处", result.stdout)
+        self.assertEqual(result.stdout.count("最后修改"), 3, result.stdout)
+        self.assertNotIn("最后修改 未知", result.stdout)
 
 
 if __name__ == "__main__":

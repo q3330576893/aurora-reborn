@@ -11576,3 +11576,25 @@
 ### 后续
 
 - 第 360 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次输出/去重评估；或 `dupscan` 哈希合并/大小暂存评估；或轮换主题 B/D/F/G。
+
+## 第 360 轮（2026-12-20）— 主题 A：corpse 报告 finding 时自增计数，去掉 found 全量再读
+
+### 调研
+
+- `corpseScan` 报告路径先把未匹配目录逐行写入 `$T/found`，写完后再执行 `adgod_line_count "$T/found"`（内部 `wc -l < found`）统计目录数；found 清单在残留较多时是整份重复读取。
+- found 的每条记录都来自同一层 shell 循环且每次写入成功后才继续，直接在写成功分支 `adgod_nf=$((adgod_nf+1))` 即可，去掉一次全量读与 wc 外进程；`mt`/`szs` 来自外部批量 stat/du 输出，行数无法在写入时得知，保留原单次 wc 校验。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`corpseScan` 初始化 `adgod_nf=0`，写 `$T/found` 成功后自增，删除 `adgod_line_count "$T/found"; adgod_nf=$ADGOD_LINE_COUNT;`。
+- `tools/test_cleanup_perf.py`：新增 `test_round360_corpse_report_counts_found_dirs_while_writing`：静态断言增量计数与无 found 计数调用，动态 fixture 结果与最后修改显示不变；同步 round229 写入行断言、round241（wc 调用 3→2 并断言 found 不再计数）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 258、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 361 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `storage` 排名临时文件评估；或轮换主题 B/D/F/G。
