@@ -8283,6 +8283,52 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("预估可编译应用 1 个", r2.stdout)
         self.assertIn("STAT=1|0", r2.stdout)
 
+    def test_round344_logfiles_reuses_initial_clock_and_refreshes_after_batch(self):
+        # 第 344 轮：logfiles 起始时钟存入 adgod_deadline_now，androidDataCacheBatches
+        # 首轮/末轮预算检查复用 $adgod_ad_now，跑过一批 find 后才刷新时间；
+        # 预算内单批/末批不再 fork date（旧实现固定多一次末轮 date）。
+        download = self.sd / "Download"
+        download.mkdir()
+        old_dl = download / "old344.log"
+        old_dl.write_bytes(b"d" * 10)
+        self.age_file(old_dl, 9)
+        caches = []
+        for i in range(3):
+            d = self.sd / "Android" / "data" / f"com.r344{i}" / "cache"
+            d.mkdir(parents=True)
+            f = d / f"old{i}.tmp"
+            f.write_bytes(b"c" * (11 + i))
+            self.age_file(f, 9)
+            caches.append(str(f))
+        script = self.export("script", "logfiles")
+        self.assertIn("adgod_deadline_now=$(date +%s); ADGOD_DEADLINE=${ADGOD_DEADLINE:-$((adgod_deadline_now+180))}", script)
+        self.assertIn("adgod_ad_now=${adgod_deadline_now:-$(date +%s)};", script)
+        self.assertIn("adgod_ad_now=$(date +%s); set --; fi;", script)
+        self.assertNotIn('if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else', script)
+        bindir, log = self.wrappers("date", "find")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=4|46", result.stdout)
+        dates = [l for l in log.read_text().splitlines() if l.startswith("date +%s")]
+        # 1 次起始时间 + 1 次 xargs worker 预算守卫；清单层末轮预算检查复用起始时钟（旧实现 3 次）。
+        self.assertEqual(len(dates), 2, dates)
+        self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
+        # 超过 16 根触发一批后续根：批后刷新一次时间，末批复用刷新后的时间；共 2 次 date。
+        for i in range(15):
+            extra = self.sd / "Android" / "data" / f"com.batch344{i}" / "cache"
+            extra.mkdir(parents=True)
+            f = extra / "b.tmp"
+            f.write_bytes(b"e")
+            self.age_file(f, 9)
+        log.write_text("")
+        result2 = self.run_script(script, bindir)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        self.assertIn("STAT=19|61", result2.stdout)
+        dates2 = [l for l in log.read_text().splitlines() if l.startswith("date +%s")]
+        # 1 次起始 + 1 次首批后刷新 + 2 批 xargs worker 守卫；旧实现多一次末轮检查（5 次）。
+        self.assertEqual(len(dates2), 4, dates2)
+        self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

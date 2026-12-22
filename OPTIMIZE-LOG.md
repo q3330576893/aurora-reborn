@@ -11193,3 +11193,27 @@
 ### 后续
 
 - 第 344 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `brokenlink` 批处理/显示评估；或 `corpse` 勾选/报告优化；或轮换主题 B/D/F/G。
+
+## 第 344 轮（2026-12-20）— 主题 A：logfiles 预算检查复用起始时钟，去掉末轮 date 外进程
+
+### 调研
+
+- `logFilesScript` 原先使用 `deadlineInit(180)`，起始时间只用于计算 `ADGOD_DEADLINE`，未留存；`androidDataCacheBatches` 未启用第 339 轮的 `reuseInitialClock`，每次批前/末批检查都直接 fork `date +%s`，单批场景固定比 scan 多一次末轮 date。
+- `deadlineInitWithClock` 与 `androidDataCacheBatches(..., boolean reuseInitialClock)` 已在前轮落地；logfiles 与 scan 同为单个 helper 调用，可安全复用起始时钟，跑过一批 find 后刷新，预算口径不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `logFilesScript` 由 `deadlineInit(180)` 改为 `deadlineInitWithClock(180)`；`androidDataCacheBatches` 传入 `new String[]{SD + "/Download"}` 与 `reuseInitialClock=true`，首轮/末批复用 `$adgod_ad_now`，跑过批后刷新 `adgod_ad_now=$(date +%s)`。
+- `tools/test_cleanup_perf.py`：新增 `test_round344_logfiles_reuses_initial_clock_and_refreshes_after_batch`，静态断言起始时钟/复用/批后刷新、不再有 `$(date +%s)` 末轮检查；动态 4 根单批与 19 根两批场景验证 STAT（4|46、19|61）、find 1/2 次、date 2/4 次（含 worker 守卫，旧实现分别 3/5 次）。
+- `tools/test_core_logic.py`：更新 round297 静态断言，logfiles 与 scan 一样使用 `$adgod_ad_now` 批检查与末轮检查，并断言起始时钟与批后刷新；empty 保持原 `$(date +%s)`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 242、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 345 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `brokenlink` 批处理/显示评估；或 `corpse` 勾选/报告优化；或轮换主题 B/D/F/G。

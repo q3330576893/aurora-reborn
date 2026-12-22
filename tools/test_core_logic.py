@@ -3122,10 +3122,12 @@ class CoreLogicTest(unittest.TestCase):
                        'then adgod_expired=1; adgod_ad_stop=1; break; fi; set --')
         for task in ("scan", "empty", "logfiles"):
             script = self.java("script", task)
-            self.assertIn(scan_batch_check if task == "scan" else batch_check, script, task)
+            # 第 344 轮：logfiles 也复用 adgod_deadline_now/adgod_ad_now，首轮与末轮预算检查不再 fork date。
+            reused = task in ("scan", "logfiles")
+            self.assertIn(scan_batch_check if reused else batch_check, script, task)
             self.assertNotIn(old_per_dir, script, task)
             final_check = ('if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else adgod_timeout 10 find')
-            if task == "scan":
+            if reused:
                 final_check = final_check.replace('"$(date +%s)"', '"$adgod_ad_now"')
             self.assertIn(final_check, script, task)
         # 每 16 目录一批：循环体内只在批次边界前查时间，收集目录的 `set --` 后紧跟批次判断。
@@ -3133,6 +3135,11 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn('set -- "$@" "$adgod_ac"; if [ "$#" -ge 16 ]; then if [ "$adgod_ad_now" -ge "$ADGOD_DEADLINE" ]; then '
                       'adgod_expired=1; adgod_ad_stop=1; break; fi; adgod_timeout 10 find', scan)
         self.assertIn('adgod_scan_flush; adgod_ad_now=$(date +%s); set --; fi;', scan)
+        logfiles = self.java("script", "logfiles")
+        self.assertIn("adgod_deadline_now=$(date +%s); ADGOD_DEADLINE=${ADGOD_DEADLINE:-$((adgod_deadline_now+180))}", logfiles)
+        self.assertIn('adgod_ad_now=${adgod_deadline_now:-$(date +%s)};', logfiles)
+        self.assertIn('adgod_scan_flush; adgod_ad_now=$(date +%s); set --; fi;', logfiles)
+        self.assertIn('if [ "$adgod_ad_now" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else adgod_timeout 10 find', logfiles)
         self.assertEqual(scan.count('if [ "$adgod_ad_stop" != 1 ] && [ "$#" -gt 0 ]; then if [ "$adgod_ad_now" -ge "$ADGOD_DEADLINE" ]; '
                                   'then adgod_expired=1; else adgod_timeout 10 find'), 1, scan)
         self.assertNotIn('continue; if [ "$(date +%s)"', scan)

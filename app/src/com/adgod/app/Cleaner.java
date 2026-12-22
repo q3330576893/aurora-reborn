@@ -2950,8 +2950,11 @@ public final class Cleaner {
     /** 7 天前的日志/临时/备份文件（Download + Android/data 缓存子树），通用入口只预估，删除必须走单项勾选。 */
     private static String logFilesScript() {
         String expr = "\\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7 ! -path '*/.adgod-trash/*' -print0";
-        return head("日志/临时文件清理") + tmpInit() + deadlineInit(180)
-            + androidDataCacheBatches("-mindepth 1 -maxdepth 6 -type f " + expr, ">> \"$L\" 2>/dev/null", "adgod_scan_flush; ", SD + "/Download")
+        // 第 344 轮：起始时钟存入 adgod_deadline_now，首轮/末轮预算检查复用 $adgod_ad_now，
+        // 跑过批后刷新时间；单 helper 场景省一次最终 date 外进程。
+        return head("日志/临时文件清理") + tmpInit() + deadlineInitWithClock(180)
+            + androidDataCacheBatches("-mindepth 1 -maxdepth 6 -type f " + expr,
+                    ">> \"$L\" 2>/dev/null", "adgod_scan_flush; ", new String[]{SD + "/Download"}, true)
             + budgetNoticeSh("[ \"$adgod_expired\" = 1 ]")
             + tailFilesAccum();
     }
