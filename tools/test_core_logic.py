@@ -3167,8 +3167,12 @@ class CoreLogicTest(unittest.TestCase):
             self.assertIn("h=$(sha256sum < \"$f\" 2>/dev/null) || { [ -f \"$f\" ] && [ -r \"$f\" ] && exit 1; continue; }; ", script)
             self.assertIn("h=${h%% *}; [ \"${#h}\" -eq 64 ] || continue; ", script)
             self.assertIn("printf \"%s\\t%s\\t%s\\n\" \"$h\" \"$sz\" \"" + third + "\" >&6 || exit 1; ", script)
-        self.assertIn('"$T/sized.n" > "$T/cand" || { rm -rf "$T"; exit 1; }; ', report)
-        self.assertIn('"$T/sized" > "$T/cand" || exit 1; ', scan)
+        # 第 492 轮：sort 直接管道进分组 awk，不再生成 sized.n / sorted sized 中间文件。
+        self.assertIn('{ sort -n "$T/sized" || : > "$T/sortfail"; } | awk -v d="$T"', report)
+        self.assertIn('{ sort -n "$T/sized.raw" || : > "$T/sortfail"; } | awk -v d="$T"', scan)
+        self.assertIn('> "$T/cand" || { rm -rf "$T"; exit 1; }; [ ! -e "$T/sortfail" ] || { rm -rf "$T"; exit 1; }; ', report)
+        self.assertIn('> "$T/cand" || exit 1; [ ! -e "$T/sortfail" ] || exit 1; ', scan)
+        self.assertNotIn('"$T/sized.n"', report)
 
     def test_round300_cachetop_and_corpse_du_batch_bodies_single_source(self):
         # 第 300 轮：勾选候选的 du 批处理骨架（一次 du -sk 批、行数对齐判定、回退循环、

@@ -11018,3 +11018,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 238（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致（bigfiles awk 2→1）；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 492 轮（2026-12-22）— 主题 A：重复扫描 sort 直入分组 awk、去掉中间排序文件
+
+### 调研
+
+- `dupCandidateGroupSh` 调用前，报告版先 `sort -n $T/sized > $T/sized.n`，勾选版先 `sort -n $T/sized.raw > $T/sized`，随后分组 awk 再读取排序文件；多一份中间文件写入与读取。
+- 改为 `{ sort -n <源文件> || : > "$T/sortfail"; } | awk -v d="$T" ... > "$T/cand"`，管道结束后检查 sort 失败标记；任一失败仍走原 failClause，不误报扫描完成。
+
+### 改动
+
+- `Cleaner.java` `dupCandidateGroupSh`：内部执行排序管道并检查 `$T/sortfail`；`dupScan` 传 `$T/sized`，勾选 `dupscan` 传 `$T/sized.raw`，删除两处显式 sort 中间文件。
+- `tools/test_cleanup_perf.py`：新增 round492 回归（无中间排序文件、正常扫描输出正确、sort 失败两侧都非零且不报完成）；同步 round299 的生成脚本文本断言。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 239（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出与工具计数一致；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

@@ -7854,6 +7854,41 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=0|0", result.stdout)
         self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
 
+    def test_round492_dupscan_sorts_into_group_awk_without_temp(self):
+        # 第 492 轮：dupscan 报告/勾选都把 sort 直接管道进分组 awk，不落中间排序文件；
+        # sort 失败仍让整次扫描失败，不误报完成。
+        self.write_cfg("scan.md", "重复最小MB=1\n")
+        a = self.sd / "d492a.bin"
+        b = self.sd / "d492b.bin"
+        payload = b"z" * 1200000
+        a.write_bytes(payload)
+        b.write_bytes(payload)
+        report = self.export("script", "dupscan")
+        scan = self.export("scanlist", "dupscan")
+        for script, src in ((report, "$T/sized"), (scan, "$T/sized.raw")):
+            self.assertIn('{ sort -n "' + src + '" || : > "$T/sortfail"; } | awk', script)
+            self.assertIn('[ ! -e "$T/sortfail" ] ||', script)
+        self.assertNotIn("$T/sized.n", report)
+        self.assertNotIn('sort -n "$T/sized.raw" > "$T/sized"', scan)
+        result = self.run_script(scan)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        self.assertEqual(len(self.parse_scan_items(result.stdout)), 1)
+        rep = self.run_script(report)
+        self.assertEqual(rep.returncode, 0, rep.stderr)
+        self.assertIn("STAT=1|1200000", rep.stdout)
+        # sort 失败：两侧扫描都必须非零退出且不输出完成/成功标记。
+        bindir, _log = self.wrappers("sort")
+        wrapper = bindir / "sort"
+        wrapper.write_text("#!/bin/sh\nexit 1\n")
+        wrapper.chmod(0o755)
+        bad_scan = self.run_script(scan, bindir)
+        self.assertNotEqual(bad_scan.returncode, 0)
+        self.assertNotIn("ADGOD_SCAN_DONE", bad_scan.stdout)
+        bad_report = self.run_script(report, bindir)
+        self.assertNotEqual(bad_report.returncode, 0)
+        self.assertNotIn("STAT=", bad_report.stdout)
+
     def test_round491_bigfiles_filters_in_single_post_sort_awk(self):
         # 第 491 轮：bigfiles 的报告 awk 由排序前过滤 + 排序后输出两个合并为一个，
         # 非法续行在唯一 awk 里 next，不占 TOP100 名额；排序与 STAT 口径不变。

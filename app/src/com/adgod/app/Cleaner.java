@@ -570,9 +570,13 @@ public final class Cleaner {
     /**
      * 第 299 轮：dupscan 候选分组调用 —— 一次 awk 同时写 $T/cand 与 4 个分片；
      * failClause 为失败分支（报告版整段失败清理，勾选版直接 exit 1）。
+     * 第 492 轮：sort 直接管道进分组 awk，不再落盘中间排序文件；sort 失败写
+     * $T/sortfail 标记，管道结束后检查并走 failClause，保持原失败口径。
      */
     private static String dupCandidateGroupSh(String sizedFile, String failClause) {
-        return "awk -v d=\"$T\" -F'\\t' '" + dupCandidateAwk() + "' \"" + sizedFile + "\" > \"$T/cand\" || " + failClause + "; ";
+        return "{ sort -n \"" + sizedFile + "\" || : > \"$T/sortfail\"; } | awk -v d=\"$T\" -F'\\t' '"
+            + dupCandidateAwk() + "' > \"$T/cand\" || " + failClause + "; "
+            + "[ ! -e \"$T/sortfail\" ] || " + failClause + "; ";
     }
 
     /**
@@ -2493,8 +2497,7 @@ public final class Cleaner {
         return head("重复文件扫描（SHA256，只报告）") + tmpInit() + deadlineInit(200)
             + collectSizes(findArgs, "$T/sized")
             + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
-            + "sort -n \"$T/sized\" > \"$T/sized.n\" || { " + onFail + "; }; "
-            + dupCandidateGroupSh("$T/sized.n", "{ " + onFail + "; }")
+            + dupCandidateGroupSh("$T/sized", "{ " + onFail + "; }")
             + hashShards("$T/cand", false, onFail)
             + "awk -F'\\t' '$1 !~ /^[a-f0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^\\// {next} "
             + "{if($1==ph){if(!shown){print \"组 \"substr(ph,1,12)\"… 首份保留: \"pf; shown=1} "
@@ -3389,8 +3392,7 @@ public final class Cleaner {
                         + "adgod_path_b64 \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
                         + "printf '%s\\t%s\\n' \"$sz\" \"$e\" || exit 1; ")
                     + "} > \"$T/sized.raw\" || exit 1; "
-                    + "sort -n \"$T/sized.raw\" > \"$T/sized\" || exit 1; "
-                    + dupCandidateGroupSh("$T/sized", "exit 1")
+                    + dupCandidateGroupSh("$T/sized.raw", "exit 1")
                     + hashShards("$T/cand", true, "exit 1")
                     + "awk -F'\\t' '{if($1==ph){printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $2, $3} else {ph=$1}}' \"$T/hsorted\"; ";
         } else if ("logfiles".equals(id)) {
