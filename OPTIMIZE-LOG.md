@@ -10747,3 +10747,22 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 223（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`tools/make_icon.py` 通过；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 477 轮（2026-12-22）— 主题 A：缩略图清理内层 find 去掉 sh 外壳与多余外层 timeout
+
+### 调研
+
+- 第 475 轮后 `thumbClean` 仍用 `adgod_timeout 15 sh -c '… timeout 8 find "$@" …' sh "$@"` 启动动态缓存根扫描：每个任务多起一个 `sh` 进程与一层外层 `timeout 15`；而内层 `timeout 8` 已短于 15 秒，外层 15 秒在 timeout 可用时永不先触发，在 timeout 不可用时也不生效。
+- 前奏已有 `adgod_timeout` shell 函数（内部判断 `command -v timeout` 并自动退化为直接执行），顶层 shell 可直接调用，无需 `sh -c` 中转。
+
+### 改动
+
+- `Cleaner.java` `thumbClean`：动态缓存根分支改为 `elif [ "$#" -gt 0 ]; then adgod_timeout 8 find "$@" -type f -print0 >> "$L" 2>/dev/null; fi;`，去掉 `sh -c` 与 `adgod_timeout 15` 外壳；预算检查、glob 枚举与删除流程不变。
+- `tools/test_cleanup_perf.py`：新增 round477 回归（脚本无 `adgod_timeout 15`、含直接 `adgod_timeout 8 find "$@"`；运行时仅一次 `timeout 8 find`、无 timeout 15、无通过 sh 启动 find 调用）；同步 round211/263/475 断言。
+- `tools/test_core_logic.py`：同步 round297 的 thumbclean 启动断言。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 224（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
