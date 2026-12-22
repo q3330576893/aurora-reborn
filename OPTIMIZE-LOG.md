@@ -11697,3 +11697,28 @@
 ### 后续
 
 - 第 365 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `app`/`sort`/`emptydir` 预估分支临时文件评估；或轮换主题 B/D/F/G。
+
+## 第 365 轮（2026-12-20）— 主题 A：guilei/mover 预估版流式计数，去掉临时文件/deadline 与 mv_list 注入
+
+### 调研
+
+- `sortScript(..., est=true)`（guilei/mover 预估）只统计每条规则源目录文件数/源单文件是否存在，却沿用执行版 `tmpInit + deadlineInit(150)`，每条目录规则 `find -print0 > $L2` 再调用 `adgod_mv_list`（预估版内部 `adgod_countv` 读 L2），结尾还检查 `$T/stop` 并 `rm -rf "$T"`；预估版从不触发预算/stop，也没有移动 worker，临时文件与 mv 辅助定义都无必要。
+- 改为预估版：不初始化临时目录/deadline/stop 检查/rm；规则目录直接 `adgod_fcnt ns`（find -print0 管道 `tr -cd ' ' | wc -c`，`${##* }` 与数字校验兜底）累加，单文件仍 `[ -f ns ] && moved++`；执行版路径与预算/移动逻辑保持不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `sortScript` 起始按 est 分支：预估版 `head + adgod_fcnt() + moved=0`（无 tmpInit/deadlineInit）；执行版维持原 `tmpInit + deadlineInit(150) + moved=0`。
+  - 规则循环：预估版直接输出 `if [ -e ns ]; then if [ -d ns ]; then adgod_fcnt ns; moved=$((moved+adgod_fc)); else [ -f ns ] && moved=$((moved+1)); fi; fi;`；执行版原字符串序列保持。
+  - 收尾：预估版直接输出归档/STAT 并返回；执行版保留 budgetNoticeSh + rm -rf。
+- `tools/test_cleanup_perf.py`：新增 `test_round365_guilei_mover_estimate_streams_find_count_without_tmp_or_clock`（静态无 T/stop/date/mkdir/rm/mv_list/countv 且含 fcnt 管道；动态 3 文件计数正确、不移动、date/mkdir/rm 调用 0）；同步 round278 对 mv_tasks 预估脚本断言（不再含 est_mv，改为含 adgod_fcnt 且无 mv_list 定义）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 263、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 366 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次去重评估；或 `empty`/`emptydir` 预估版临时文件/时钟评估；或轮换主题 B/D/F/G。

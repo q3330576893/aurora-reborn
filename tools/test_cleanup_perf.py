@@ -6176,7 +6176,10 @@ class CleanupPerfTest(CleanerSandboxTest):
                 est = self.export("estimate", task)
                 self.assertNotIn(est_rm, est, f"{task}:{trash}")
                 self.assertNotIn(est_rmdir, est, f"{task}:{trash}")
-                self.assertIn(est_mv, est, f"{task}:{trash}")
+                # 第 365 轮：预估版直接 find 管道 NUL 计数，不再调用 adgod_mv_list/est_mv。
+                self.assertNotIn(est_mv, est, f"{task}:{trash}")
+                self.assertNotIn("adgod_mv_list() {", est, f"{task}:{trash}")
+                self.assertIn("adgod_fcnt() {", est, f"{task}:{trash}")
             # 批处理与勾选删除固定 ADGOD_EST=0，不带预估分支。
             batch_all = self.export("batch", "scan", "empty", "guilei", "trash1")
             self.assertNotIn(est_rm, batch_all)
@@ -8987,6 +8990,38 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("预估可优化数据库 2 个", r.stdout)
         self.assertIn("STAT=2|0", r.stdout)
+        calls = log.read_text().splitlines() if log.exists() else []
+        for tool in ("date ", "mkdir ", "rm "):
+            self.assertEqual([l for l in calls if l.startswith(tool)], [], calls)
+
+    def test_round365_guilei_mover_estimate_streams_find_count_without_tmp_or_clock(self):
+        # 第 365 轮：guilei/mover 预估版去掉 tmpInit/deadline/rm 与 adgod_mv_list，
+        # 目录规则用 find -print0 管道 NUL 计数；date/mkdir/rm 包装调用为 0。
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/g_src|/storage/emulated/0/Download/g_dst\n")
+        self.write_cfg("mounter_mover.md",
+                       "/storage/emulated/0/Download/j_src|/storage/emulated/0/Download/j_dst\n")
+        for task in ("guilei", "mover"):
+            est = self.export("estimate", task)
+            self.assertNotIn("T=/data/local/tmp/.adgod.$$", est)
+            self.assertNotIn('$T/stop', est)
+            self.assertNotIn("date +%s", est)
+            self.assertNotIn("mkdir -p", est)
+            self.assertNotIn("rm -rf", est)
+            self.assertNotIn("adgod_mv_list", est)
+            self.assertNotIn("adgod_countv", est)
+            self.assertIn('adgod_fcnt() { adgod_fc=$(adgod_timeout 15 find "$@" -maxdepth 1 -type f -print0 2>/dev/null | tr -cd \'\\000\' | wc -c); adgod_fc=${adgod_fc##* }; case "$adgod_fc" in \'\'|*[!0-9]*) adgod_fc=0;; esac; }; ', est)
+            self.assertIn("then adgod_fcnt '", est)
+        src = self.sd / "Download" / "g_src"
+        src.mkdir(parents=True)
+        for i in range(3):
+            (src / f"g{i}.txt").write_text(f"g{i}")
+        bindir, log = self.wrappers("date", "mkdir", "rm")
+        r = self.run_script(self.export("estimate", "guilei"), bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=3|0", r.stdout)
+        self.assertEqual(len(list(src.iterdir())), 3)
+        self.assertFalse((self.sd / "Download" / "g_dst").exists())
         calls = log.read_text().splitlines() if log.exists() else []
         for tool in ("date ", "mkdir ", "rm "):
             self.assertEqual([l for l in calls if l.startswith(tool)], [], calls)

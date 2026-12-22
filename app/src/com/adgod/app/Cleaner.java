@@ -2288,7 +2288,14 @@ public final class Cleaner {
     private static String sortScript(Context c, String confName, String label, java.util.Map<String, String> cfgCache, boolean est) {
         String rules = cfg(c, confName, cfgCache);
         StringBuilder sb = new StringBuilder();
-        sb.append(head(label)).append(tmpInit()).append(deadlineInit(150)).append("moved=0; ");
+        // 第 365 轮：预估版只统计规则源文件数，不需要 $T/deadline/rm，也不注入 adgod_mv_list；
+        // 目录规则直接用 find -print0 | tr | wc 计数（同 NUL 口径），单文件规则仍按 -f 计 1。
+        if (est) {
+            sb.append(head(label));
+            sb.append("adgod_fcnt() { adgod_fc=$(adgod_timeout 15 find \"$@\" -maxdepth 1 -type f -print0 2>/dev/null | tr -cd '\\000' | wc -c); adgod_fc=${adgod_fc##* }; case \"$adgod_fc\" in ''|*[!0-9]*) adgod_fc=0;; esac; }; moved=0; ");
+        } else {
+            sb.append(head(label)).append(tmpInit()).append(deadlineInit(150)).append("moved=0; ");
+        }
         for (String raw : configLines(rules)) {
             String line = raw.trim();
             if (line.length() == 0 || line.startsWith("#")) continue;
@@ -2313,22 +2320,28 @@ public final class Cleaner {
             String ns = norm(src), nd = norm(dst);
             if (nd.equals(ns) || nd.startsWith(ns + "/")) continue;
 
+            if (est) {
+                sb.append("if [ -e ").append(q(ns)).append(" ]; then ");
+                sb.append("if [ -d ").append(q(ns)).append(" ]; then adgod_fcnt ").append(q(ns)).append("; moved=$((moved+adgod_fc)); ");
+                sb.append("else [ -f ").append(q(ns)).append(" ] && moved=$((moved+1)); fi; fi; ");
+                continue;
+            }
             sb.append("if [ ! -e \"$T/stop\" ]; then ");
             sb.append("if [ -e ").append(q(ns)).append(" ]; then ");
-            if (!est) sb.append("mkdir -p ").append(q(nd)).append(" 2>/dev/null; ");
+            sb.append("mkdir -p ").append(q(nd)).append(" 2>/dev/null; ");
             sb.append("if [ -d ").append(q(ns)).append(" ]; then ");
             sb.append("adgod_timeout 15 find ").append(q(ns)).append(" -maxdepth 1 -type f -print0 > \"$L2\" 2>/dev/null; ");
             sb.append("adgod_mv_list \"$L2\" ").append(q(nd)).append("; moved=$((moved+ADGOD_LIST_COUNT)); ");
             sb.append("else ");
-            if (est) {
-                sb.append("[ -f ").append(q(ns)).append(" ] && moved=$((moved+1)); ");
-            } else {
-                sb.append("if [ -f ").append(q(ns)).append(" ]; then adgod_unique_dest ").append(q(nd)).append(" ").append(q(ns)).append("; ");
-                sb.append("[ -n \"$ADGOD_MV_DEST\" ] && mv -n ").append(q(ns)).append(" \"$ADGOD_MV_DEST\" 2>/dev/null ");
-                sb.append("&& [ ! -e ").append(q(ns)).append(" ] && [ ! -L ").append(q(ns)).append(" ] ");
-                sb.append("&& { [ -e \"$ADGOD_MV_DEST\" ] || [ -L \"$ADGOD_MV_DEST\" ]; } && moved=$((moved+1)); fi; ");
-            }
+            sb.append("if [ -f ").append(q(ns)).append(" ]; then adgod_unique_dest ").append(q(nd)).append(" ").append(q(ns)).append("; ");
+            sb.append("[ -n \"$ADGOD_MV_DEST\" ] && mv -n ").append(q(ns)).append(" \"$ADGOD_MV_DEST\" 2>/dev/null ");
+            sb.append("&& [ ! -e ").append(q(ns)).append(" ] && [ ! -L ").append(q(ns)).append(" ] ");
+            sb.append("&& { [ -e \"$ADGOD_MV_DEST\" ] || [ -L \"$ADGOD_MV_DEST\" ]; } && moved=$((moved+1)); fi; ");
             sb.append("fi; fi; fi; ");
+        }
+        if (est) {
+            sb.append("echo \"归档 $moved 个文件\"; echo \"STAT=$moved|0\"");
+            return sb.toString();
         }
         sb.append(budgetNoticeSh("[ -e \"$T/stop\" ]"));
         sb.append("rm -rf \"$T\"; echo \"归档 $moved 个文件\"; echo \"STAT=$moved|0\"");
