@@ -3119,9 +3119,11 @@ public final class Cleaner {
 
     /** 拆分一条候选记录：`S大小<TAB>路径`（find -printf）或裸路径（回退）：得到 $sz 与 $f。 */
     private static String selectionRecordSplit() {
+        // 第 356 轮：ADGOD_REC_NOSZ=1（brokenlink 等不使用大小字段的任务）时裸路径直接 sz=0，
+        // 不调用 stat；其他任务保持原逐条 stat 回退口径。
         return "adgod_rec() { case \"$1\" in S*) adgod_rs=${1#S}; sz=${adgod_rs%%\"$ADGOD_TAB\"*}; "
             + "case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; f=${adgod_rs#*\"$ADGOD_TAB\"};; "
-            + "*) f=$1; sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=0; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac;; esac; }; ";
+            + "*) f=$1; if [ \"${ADGOD_REC_NOSZ:-}\" = 1 ]; then sz=0; else sz=$(stat -c %s \"$f\" 2>/dev/null) || sz=0; fi; case \"$sz\" in ''|*[!0-9]*) sz=0;; esac;; esac; }; ";
     }
 
     /** prelude 已定义 adgod_pf 时直接复用，避免 deleteSelectedScript 重复定义。 */
@@ -3239,6 +3241,13 @@ public final class Cleaner {
                 + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null " + redirect + " || exit 1; fi; fi; ";
     }
 
+    /** 第 356 轮：不需要大小字段的勾选扫描直接 -print0，跳过 adgod_pf 探测与 S 前缀记录。 */
+    private static String selectionFindBare(String root, String predicate, boolean append) {
+        String redirect = (append ? ">>" : ">") + " \"$L\"";
+        return "if [ -d " + q(root) + " ]; then find " + q(root) + " " + predicate
+                + " ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null " + redirect + " || exit 1; fi; ";
+    }
+
     /**
      * 第 322 轮：同谓词的多个勾选根合并为一次 find（只传入存在的目录），
      * 去掉逐根 find 外进程；缺失根按旧选择跳过而不报错。
@@ -3307,7 +3316,7 @@ public final class Cleaner {
                 + "adgod_enc_in=\"$adgod_rec_szf.b64in\"; adgod_enc_raw=\"$adgod_rec_szf.b64raw\"; "
                 + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && [ \"$#\" -gt 1 ] && [ \"${ADGOD_B64W:-0}\" = 1 ] && [ \"${ADGOD_BYTELEN:-0}\" = 1 ] "
                 +   "&& : > \"$adgod_enc_in\" 2>/dev/null; then exec 6>> \"$adgod_enc_in\"; adgod_enc_wfd=1; adgod_enc_on=1; fi; "
-                + "if [ -n \"${ADGOD_SEL_TMP:-}\" ]; then adgod_rec_bare=\"$adgod_rec_szf.bare\"; adgod_rec_bok=1; adgod_rec_fd=0; "
+                + "if [ -n \"${ADGOD_SEL_TMP:-}\" ]; then adgod_rec_bare=\"$adgod_rec_szf.bare\"; adgod_rec_bok=1; if [ \"${ADGOD_REC_NOSZ:-}\" = 1 ]; then adgod_rec_bok=0; fi; adgod_rec_fd=0; "
                 +   "for adgod_record in \"$@\"; do "
                 +     "case \"$adgod_record\" in S*) adgod_rp=${adgod_record#S}; adgod_rp=${adgod_rp#*\"$ADGOD_TAB\"};; "
                 +     "*) adgod_rp=$adgod_record; if [ \"$adgod_rec_bok\" = 1 ]; then "
@@ -3459,10 +3468,12 @@ public final class Cleaner {
                     + "END { for(i=1;i<=n;i++){ split(l[i], a, \"\\t\"); printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", v[i], a[2] } }'; "
                     + "[ ! -e \"$T/tfail\" ] || exit 1; fi; ";
         } else {
-            body = selectionFind(SD, "-type l", false)
+            // 第 356 轮：失效链接勾选扫描固定输出大小 0，直接用裸路径 find，免 adgod_pf 探测 find。
+            body = "ADGOD_REC_NOSZ=1; export ADGOD_REC_NOSZ; "
+                    + selectionFindBare(SD, "-type l", false)
                     + selectionWorker("[ -L \"$f\" ] && [ ! -e \"$f\" ] || continue; adgod_emit_item 0 \"$f\" || exit 1; ");
         }
-        return selectionTmpInit() + (ensureProbe ? ensureSizeProbe() : "") + tabVar()
+        return selectionTmpInit() + (ensureProbe && !"brokenlink".equals(id) ? ensureSizeProbe() : "") + tabVar()
             + selectionLibPrelude() + body + "printf 'ADGOD_SCAN_DONE\\n'; ";
     }
 

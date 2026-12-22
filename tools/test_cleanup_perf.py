@@ -8764,6 +8764,34 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=0|0", rt.stdout)
         self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
 
+    def test_round356_brokenlink_selection_skips_size_probe_and_stat(self):
+        # 第 356 轮：brokenlink 勾选扫描不需要大小字段：直接用 -print0 裸路径 find，
+        # 去掉 adgod_pf 探测 find 与裸路径 stat；有效链接仍被过滤，只输出失效链接。
+        script = self.export("scanlist", "brokenlink")
+        self.assertNotIn("find / -maxdepth 0 -printf", script)
+        self.assertNotIn("adgod_pf() {", script)
+        self.assertIn("ADGOD_REC_NOSZ=1; export ADGOD_REC_NOSZ; ", script)
+        self.assertIn('if [ "${ADGOD_REC_NOSZ:-}" = 1 ]; then sz=0; else sz=$(stat -c %s', script)
+        self.assertIn('if [ "${ADGOD_REC_NOSZ:-}" = 1 ]; then adgod_rec_bok=0; fi;', script)
+        links = self.sd / "links"
+        links.mkdir()
+        broken = []
+        for i in range(3):
+            p = links / f"broken{i}"
+            p.symlink_to(self.sd / f"missing{i}")
+            broken.append(str(p))
+        real = links / "real.txt"
+        real.write_text("ok")
+        (links / "good").symlink_to(real)
+        bindir, log = self.wrappers("find", "stat")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", r.stdout)
+        self.assertEqual(self.parse_scan_items(r.stdout), set(broken))
+        calls = log.read_text().splitlines()
+        self.assertEqual(len([l for l in calls if l.startswith("find ")]), 1, calls)
+        self.assertEqual(len([l for l in calls if l.startswith("stat ")]), 0, calls)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

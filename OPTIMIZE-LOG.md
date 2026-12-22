@@ -11477,3 +11477,29 @@
 ### 后续
 
 - 第 356 轮候选：主题 A —— `dupscan` 大小流/中转评估；或 `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批处理临时文件评估；或轮换主题 B/D/F/G。
+
+## 第 356 轮（2026-12-20）— 主题 A：brokenlink 勾选扫描跳过大小探测与裸路径 stat
+
+### 调研
+
+- `scanListScript("brokenlink")` 走通用 `selectionFind(SD, "-type l")`：先 `adgod_pf` 探测一次 `find / -maxdepth 0 -printf`，支持时输出 `S大小	路径`；但 brokenlink 的 body 固定输出大小 0，完全不需要大小字段。快路径多 1 次探测 find；不回退 `-printf` 设备还会走裸路径，通用 worker 再批量 `xargs stat`（同样大小无用）。
+- 新增 `selectionFindBare()`：直接对根 `find -type l -print0` 写 `$L`，不探测 `-printf`；`selectionRecordSplit` 增加 `ADGOD_REC_NOSZ=1` 分支使裸路径 `sz=0` 且不调用 stat；`selectionWorker` 在 NOSZ 时关掉裸记录收集/批量 stat；`scanListScript` 对 brokenlink 不再注入 `ensureSizeProbe` 的 `adgod_pf` 定义。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 新增 `selectionFindBare(root, predicate, append)`。
+  - `selectionRecordSplit()`：`ADGOD_REC_NOSZ=1` 时裸路径直接 `sz=0`；否则保留逐条 stat 回退。
+  - `selectionWorker()`：`ADGOD_REC_NOSZ=1` 时 `adgod_rec_bok=0`，跳过裸路径收集与 `xargs stat` 批处理。
+  - `scanListScript` brokenlink 分支：导出 `ADGOD_REC_NOSZ=1`、使用 `selectionFindBare`；返回处 brokenlink 不再注入 `ensureSizeProbe`。
+- `tools/test_cleanup_perf.py`：新增 `test_round356_brokenlink_selection_skips_size_probe_and_stat`：静态无探测 find/`adgod_pf()`，含 NOSZ 分支；动态 3 条失效链接+1 条有效链接，仅输出 3 条失效链接，find 1 次、stat 0 次。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 254、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过（bench brokenlink:scanlist find 2→1）；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 357 轮候选：主题 A —— `dupscan` 大小流/中转评估；或 `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批处理临时文件评估；或轮换主题 B/D/F/G。
