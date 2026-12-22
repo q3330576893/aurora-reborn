@@ -9423,9 +9423,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("$T/sized", script)
         self.assertIn("} | awk -v d=\"$T\" '", script)
         self.assertIn("lines[++n]=$0;split($0,a,\"\\t\");cnt[a[1]]++", script)
-        self.assertIn("sh < \"$L\" 2>/dev/null || { : > \"$T/cf\"; exit 1; };", script)
+        self.assertIn("sh 2>/dev/null || { : > \"$T/cf\"; exit 1; };", script)
         self.assertIn("} | awk -v d=\"$T\" '", script)
-        self.assertIn("' || exit 1; [ ! -e \"$T/cf\" ]||exit 1; ", script)
+        self.assertIn("' || exit 1; [ ! -e \"$T/ff\" ]&&[ ! -e \"$T/cf\" ]||exit 1; ", script)
         payload = b"S" * 1200000
         paths = []
         for name in ("s1.bin", "s2.bin", "s3.bin"):
@@ -9453,9 +9453,13 @@ class CleanupPerfTest(CleanerSandboxTest):
         # trashlist 不再在起始多预建一次 .tl.m（快路径 awk 与回退分支都会重新创建/截断）。
         for task in ("apkclean", "oldfile", "corpse", "dupscan", "cachetop", "logfiles", "brokenlink"):
             scan = self.export("scanlist", task)
-            self.assertIn('L="$T/lst"; : > "$L" || exit 1; ', scan, task)
             self.assertNotIn('R="$T/res"', scan, task)
             self.assertNotIn(': > "$R"', scan, task)
+            if task == "logfiles":
+                self.assertIn('L="$T/lst"; : > "$L" || exit 1; ', scan, task)
+            else:
+                self.assertNotIn('L="$T/lst"', scan, task)
+                self.assertNotIn(': > "$L"', scan, task)
         tl = self.export("trashlist")
         self.assertEqual(tl.count(': > "$adgod_tl.m" || { adgod_unlock_index; exit 1; }; '), 1, tl)
         self.assertEqual(tl.count(': > "$adgod_tl.d" || { adgod_unlock_index; exit 1; }; '), 2, tl)
@@ -9491,6 +9495,40 @@ class CleanupPerfTest(CleanerSandboxTest):
                    for l in r.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
         self.assertEqual(decoded, expected)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
+    def test_382_stream_selection_find_directly_into_worker(self):
+        # 第 382 轮：单次 find 的勾选扫描（apkclean/oldfile/dupscan/brokenlink）直接流式管道入 worker，
+        # 不再预建/写入 $L 中转；find 失败写 $T/ff 标记，管道后非零退出且不输出完成标记。
+        for task in ("apkclean", "oldfile", "dupscan", "brokenlink"):
+            scan = self.export("scanlist", task)
+            self.assertNotIn('L="$T/lst"', scan, task)
+            self.assertNotIn('sh < "$L"', scan, task)
+            self.assertIn("} | ", scan, task)
+            self.assertIn("sh 2>/dev/null ", scan, task)
+            self.assertIn('[ ! -e "$T/ff" ]', scan, task)
+        # 正常路径：apkclean 流式扫描仍产出全部候选与完成标记。
+        dl = self.sd / "Download"
+        dl.mkdir()
+        apk = dl / "stream.apk"
+        apk.write_bytes(b"apk")
+        r = self.run_script(self.export("scanlist", "apkclean"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", r.stdout)
+        self.assertEqual(self.parse_scan_items(r.stdout), {str(apk)})
+        # find 失败（真实扫描失败，非 -printf 探测）：ff 标记让脚本失败且不输出 ADGOD_SCAN_DONE。
+        import shlex
+        import shutil
+        bindir, _log = self.wrappers("find")
+        real = shlex.quote(shutil.which("find"))
+        wrapper = bindir / "find"
+        wrapper.write_text("#!/bin/sh\n"
+                           "case \"$*\" in *-iname*) exit 1;; esac\n"
+                           f"exec {real} \"$@\"\n")
+        wrapper.chmod(0o755)
+        fail = self.run_script(self.export("scanlist", "apkclean"), bindir)
+        self.assertNotEqual(fail.returncode, 0, fail.stdout)
+        self.assertNotIn("ADGOD_SCAN_DONE", fail.stdout)
 
 
 if __name__ == "__main__":

@@ -12099,3 +12099,29 @@
 ### 后续
 
 - 第 382 轮候选：主题 A —— `empty` 空目录阶段 find 存在性/范围压缩；或还原/清空快速路径小项阈值与非临时文件 IO；或轮换主题 B/D/F/G。
+
+## 第 382 轮（2026-12-20）— 主题 A：勾选扫描 find 直接管道入 worker，去掉 $L 中转与预建
+
+### 调研
+
+- 单次 find 的勾选扫描（apkclean / oldfile / dupscan / brokenlink）此前都先把 NUL/`S大小<TAB>路径` 候选完整写入 `$L` 临时文件，再启动 `xargs ... < "$L"` worker 二次读取；find 与 worker 串行且多一次全量磁盘写入/读取，大目录下首项处理要等 find 结束。
+- 改为 find 组直接管道入 worker（dupscan 为 find→worker→分组 awk 三级管道），find 失败写 `$T/ff` 标记、worker 失败沿用 `$T/cf` 标记，管道结束后统一校验并 `exit 1`，不把不完整结果当成功；只有仍需多批 find 的 logfiles 保留 `$L`，`selectionTmpInit(boolean needL)` 对其它任务不再预建空 `$L`。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `selectionFind`/`selectionFindBare`/`selectionFindAny` 去掉 `$L` 重定向与 append 参数，find 失败写 `$T/ff` 标记并退出上游子壳。
+  - `selectionWorker` 增加 `piped` 内部重载与 `selectionWorkerPiped(...)` 包装；管道版去掉 `< "$L"`，直接读取上游 stdout；dupscan 用 `{ find } | { worker } | awk ... || exit 1; [ ! -e "$T/ff" ]&&[ ! -e "$T/cf" ]||exit 1;`。
+  - apkclean/oldfile/brokenlink 改为 `{ find } | worker; [ ! -e "$T/ff" ]||exit 1;`。
+  - `selectionTmpInit(boolean needL)` 仅 logfiles 创建 `L="$T/lst"`；其余 scanlist 任务不再预建空 `$L`。
+- `tools/test_cleanup_perf.py`：新增 `test_382_stream_selection_find_directly_into_worker`（静态断言 4 个单 find 任务无 `$L`/有管道与 `$T/ff` 校验；动态 apkclean 流式正常输出；注入 find 扫描失败时非零退出且无 `ADGOD_SCAN_DONE`）；同步 round379/380 断言。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 280、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`--repeat 3 --baseline-ref HEAD` 对比 dupscan:scanlist median 111.0→101.1ms、best 101.5→90.6ms，brokenlink:scanlist best 18.0→16.8ms，输出哈希逐轮一致；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 383 轮候选：主题 A —— `selectionAndroidDataCacheScan`/cachetop/corpse 的 dirs/$L 中转进一步流式化；或 `empty` 空目录 find/worker 临时文件；或轮换主题 B/D/F/G。

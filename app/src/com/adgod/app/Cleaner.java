@@ -3141,15 +3141,17 @@ public final class Cleaner {
             + "ADGOD_DECODED=${ADGOD_DECODED%.}; [ -n \"$ADGOD_DECODED\" ]; }; ";
     }
 
-    private static String selectionTmpInit() {
+    private static String selectionTmpInit(boolean needL) {
         return "command -v base64 >/dev/null 2>&1 && command -v readlink >/dev/null 2>&1 || exit 1; "
             + base64Probe()
             + "T=$(mktemp -d /data/local/tmp/.adgod-selection.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-selection.XXXXXX) || exit 1; "
             + "ADGOD_SEL_TMP=\"$T\"; export ADGOD_SEL_TMP; "
             + "adgod_bl='中'; if [ \"${#adgod_bl}\" = 3 ]; then ADGOD_BYTELEN=1; else ADGOD_BYTELEN=0; fi; export ADGOD_BYTELEN; "
             + "adgod_sel_timeout() { adgod_st=$1; shift; if command -v timeout >/dev/null 2>&1; then timeout \"$adgod_st\" \"$@\"; else \"$@\"; fi; }; "
-            // 第 380 轮：scanlist 各入口只用 $L，不再定义/预建未使用的 $R 空文件。
-            + "trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; L=\"$T/lst\"; : > \"$L\" || exit 1; ";
+            // 第 380 轮：scanlist 不再定义/预建未使用的 $R 空文件；第 382 轮只有 logfiles 批次扫描仍需 $L，
+            // 其余任务 find 结果直接管道入 worker，不再预建 $L。
+            + "trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; "
+            + (needL ? "L=\"$T/lst\"; : > \"$L\" || exit 1; " : "");
     }
 
     /** 拆分一条候选记录：`S大小<TAB>路径`（find -printf）或裸路径（回退）：得到 $sz 与 $f。 */
@@ -3266,36 +3268,34 @@ public final class Cleaner {
         return selectionRoot(id, path) != null;
     }
 
-    /** 勾选扫描候选：支持 -printf 时每条记录自带大小（`S大小<TAB>路径\0`），省掉逐文件 stat。 */
-    private static String selectionFind(String root, String predicate, boolean append) {
-        String redirect = (append ? ">>" : ">") + " \"$L\"";
+    /**
+     * 第 382 轮：勾选扫描候选 find 直接写 stdout（由调用方管道入 worker），不再落盘 $L 中转；
+     * find 失败写 $T/ff 标记后退出上游子壳，管道结束后由调用方统一校验并 exit 1。
+     */
+    private static String selectionFind(String root, String predicate) {
         return "if [ -d " + q(root) + " ]; then "
-                + "if adgod_pf; then find " + q(root) + " " + trashPrune() + "\\( " + predicate + " \\) -printf 'S%s\\t%p\\0' 2>/dev/null " + redirect + " || exit 1; "
-                + "else find " + q(root) + " " + trashPrune() + "\\( " + predicate + " \\) -print0 2>/dev/null " + redirect + " || exit 1; fi; fi; ";
+                + "if adgod_pf; then find " + q(root) + " " + trashPrune() + "\\( " + predicate + " \\) -printf 'S%s\\t%p\\0' 2>/dev/null || { : > \"$T/ff\"; exit 1; }; "
+                + "else find " + q(root) + " " + trashPrune() + "\\( " + predicate + " \\) -print0 2>/dev/null || { : > \"$T/ff\"; exit 1; }; fi; fi; ";
     }
 
     /** 第 356 轮：不需要大小字段的勾选扫描直接 -print0，跳过 adgod_pf 探测与 S 前缀记录。 */
-    private static String selectionFindBare(String root, String predicate, boolean append) {
-        String redirect = (append ? ">>" : ">") + " \"$L\"";
-        return "if [ -d " + q(root) + " ]; then find " + q(root) + " " + trashPrune() + "\\( " + predicate + " \\) -print0 2>/dev/null " + redirect + " || exit 1; fi; ";
+    private static String selectionFindBare(String root, String predicate) {
+        return "if [ -d " + q(root) + " ]; then find " + q(root) + " " + trashPrune() + "\\( " + predicate + " \\) -print0 2>/dev/null || { : > \"$T/ff\"; exit 1; }; fi; ";
     }
 
     /**
      * 第 322 轮：同谓词的多个勾选根合并为一次 find（只传入存在的目录），
      * 去掉逐根 find 外进程；缺失根按旧选择跳过而不报错。
      */
-    private static String selectionFindAny(String[] roots, String predicate, boolean append) {
-        String redirect = (append ? ">>" : ">") + " \"$L\"";
+    private static String selectionFindAny(String[] roots, String predicate) {
         StringBuilder sb = new StringBuilder("set --; for adgod_sfr in ");
         for (String r : roots) sb.append(q(r)).append(' ');
         sb.append("; do [ -d \"$adgod_sfr\" ] && set -- \"$@\" \"$adgod_sfr\"; done; ")
           .append("if [ \"$#\" -gt 0 ]; then ")
           .append("if adgod_pf; then find \"$@\" ").append(trashPrune()).append("\\( ").append(predicate).append(" \\)")
-          .append(" -printf 'S%s\\t%p\\0' 2>/dev/null ")
-          .append(redirect).append(" || exit 1; ")
+          .append(" -printf 'S%s\\t%p\\0' 2>/dev/null || { : > \"$T/ff\"; exit 1; }; ")
           .append("else find \"$@\" ").append(trashPrune()).append("\\( ").append(predicate).append(" \\)")
-          .append(" -print0 2>/dev/null ")
-          .append(redirect).append(" || exit 1; fi; fi; ");
+          .append(" -print0 2>/dev/null || { : > \"$T/ff\"; exit 1; }; fi; fi; ");
         return sb.toString();
     }
 
@@ -3341,11 +3341,25 @@ public final class Cleaner {
 
     /** 逐记录处理候选（NUL 分隔，路径中的 TAB/换行不拆记录）；body 里可用 $f 与 $sz。 */
     private static String selectionWorker(String body) {
-        return selectionWorker(body, null);
+        return selectionWorker(body, null, false);
     }
 
     /** failCmd 非空时 worker 失败改为执行该分支（用于管道中写失败标记，避免丢退出码）。 */
     private static String selectionWorker(String body, String failCmd) {
+        return selectionWorker(body, failCmd, false);
+    }
+
+    /** 第 382 轮：管道版本不重定向 `< "$L"`，直接消费上游 find 的标准输出。 */
+    private static String selectionWorkerPiped(String body) {
+        return selectionWorker(body, null, true);
+    }
+
+    /** 第 382 轮：管道版本 worker，failCmd 标记失败供多级管道末段校验。 */
+    private static String selectionWorkerPiped(String body, String failCmd) {
+        return selectionWorker(body, failCmd, true);
+    }
+
+    private static String selectionWorker(String body, String failCmd, boolean piped) {
         // 不支持 find -printf 的设备走裸路径兜底：先对整批裸记录做一次 xargs stat -c %s --，
         // 行数与裸记录数对齐时按顺序消费，否则回退逐记录 stat（与原口径一致）。
         return "xargs -0 -n 256 sh -c " + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + selectionRecordSplit()
@@ -3390,7 +3404,7 @@ public final class Cleaner {
                 + "if [ \"$adgod_rec_open\" = 1 ]; then exec 3<&-; fi; "
                 + "if [ \"$adgod_enc_fd\" = 1 ]; then exec 4<&-; fi; "
                 + "rm -f \"$adgod_rec_szf\" \"$adgod_rec_szf.bare\" \"$adgod_enc_in\" \"$adgod_enc_raw\" 2>/dev/null; ")
-                + " sh < \"$L\" 2>/dev/null "
+                + (piped ? " sh 2>/dev/null " : " sh < \"$L\" 2>/dev/null ")
                 + (failCmd == null ? "|| exit 1; " : "|| { " + failCmd + "; }; ");
     }
 
@@ -3452,8 +3466,8 @@ public final class Cleaner {
         String regular = "[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; " + item;
         String body;
         if ("apkclean".equals(id)) {
-            body = selectionFind(SD + "/Download", "-type f \\( -iname '*.apk' -o -iname '*.apks' -o -iname '*.xapk' \\)", false)
-                    + selectionWorker(regular);
+            body = "{ " + selectionFind(SD + "/Download", "-type f \\( -iname '*.apk' -o -iname '*.apks' -o -iname '*.xapk' \\)")
+                    + " } | " + selectionWorkerPiped(regular) + "[ ! -e \"$T/ff\" ]||exit 1; ";
         } else if ("oldfile".equals(id)) {
             String config = cfg(c, "scan.md", cfgCache);
             int dlDays = valInt(config, "旧文件天数", 90), shotDays = valInt(config, "截图天数", 180);
@@ -3462,9 +3476,9 @@ public final class Cleaner {
             String oldPred = "\\( \\( -path '" + SD + "/Download/*' -type f -size +10M -mtime +" + dlDays
                     + " \\) -o \\( \\( -path '" + SD + "/DCIM/Screenshots/*' -o -path '"
                     + SD + "/Pictures/Screenshots/*' \\) -type f -mtime +" + shotDays + " \\) \\)";
-            body = selectionFindAny(new String[]{SD + "/Download", SD + "/DCIM/Screenshots",
-                            SD + "/Pictures/Screenshots"}, oldPred, false)
-                    + selectionWorker(regular);
+            body = "{ " + selectionFindAny(new String[]{SD + "/Download", SD + "/DCIM/Screenshots",
+                            SD + "/Pictures/Screenshots"}, oldPred)
+                    + " } | " + selectionWorkerPiped(regular) + "[ ! -e \"$T/ff\" ]||exit 1; ";
         } else if ("corpse".equals(id)) {
             body = packageIndexSh()
                     + "adgod_praw=$(pm list packages --user 0 2>/dev/null); adgod_pmrc=$?; [ \"$adgod_pmrc\" = 0 ] || exit 1; "
@@ -3483,12 +3497,12 @@ public final class Cleaner {
             int minMb = valInt(cfg(c, "scan.md", cfgCache), "重复最小MB", 1);
             // 第 379 轮：勾选版也把 worker 输出直接管道入流式分组 awk，去掉 $T/sized 临时文件；
             // worker 失败在管道子壳写 $T/candfail 标记，管道后再校验避免丢失失败状态。
-            body = selectionFind(SD, "-type f -size +" + minMb + "M", false)
-                    + "{ " + selectionWorker("[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
+            body = "{ " + selectionFind(SD, "-type f -size +" + minMb + "M")
+                    + " } | { " + selectionWorkerPiped("[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue; "
                         + "adgod_path_b64 \"$f\" || exit 1; e=$ADGOD_B64_RESULT; [ -n \"$e\" ] || exit 1; "
                         + "printf '%s\\t%s\\n' \"$sz\" \"$e\" || exit 1; ", ": > \"$T/cf\"; exit 1")
                     + " } | awk -v d=\"$T\" '" + dupCandidateStreamAwk() + "' || exit 1; "
-                    + "[ ! -e \"$T/cf\" ]||exit 1; "
+                    + "[ ! -e \"$T/ff\" ]&&[ ! -e \"$T/cf\" ]||exit 1; "
                     + hashShards("$T/cand", true, "exit 1")
                     // 第 334 轮：直读 4 个 hashed 分片两遍分组（第一遍计数、第二遍跳过每组首个），去掉外部 sort。
                     + "awk -v dir=\"$T\" 'BEGIN{ for(p=1;p<=2;p++){ for(k=0;k<4;k++){ f=dir \"/hashed.\" k; while((getline line < f)>0){ split(line,a,\"\\t\"); h=a[1]; "
@@ -3510,10 +3524,11 @@ public final class Cleaner {
         } else {
             // 第 356 轮：失效链接勾选扫描固定输出大小 0，直接用裸路径 find，免 adgod_pf 探测 find。
             body = "ADGOD_REC_NOSZ=1; export ADGOD_REC_NOSZ; "
-                    + selectionFindBare(SD, "-type l", false)
-                    + selectionWorker("[ -L \"$f\" ] && [ ! -e \"$f\" ] || continue; adgod_emit_item 0 \"$f\" || exit 1; ");
+                    + "{ " + selectionFindBare(SD, "-type l") + " } | "
+                    + selectionWorkerPiped("[ -L \"$f\" ] && [ ! -e \"$f\" ] || continue; adgod_emit_item 0 \"$f\" || exit 1; ")
+                    + "[ ! -e \"$T/ff\" ]||exit 1; ";
         }
-        return selectionTmpInit() + (ensureProbe && !"brokenlink".equals(id) ? ensureSizeProbe() : "") + tabVar()
+        return selectionTmpInit("logfiles".equals(id)) + (ensureProbe && !"brokenlink".equals(id) ? ensureSizeProbe() : "") + tabVar()
             + selectionLibPrelude() + body + "printf 'ADGOD_SCAN_DONE\\n'; ";
     }
 
