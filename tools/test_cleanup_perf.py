@@ -8843,6 +8843,39 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(items), 1, items)
         self.assertIn("dup1.bin", items.pop())
 
+    def test_round359_emptydir_and_trash1_accumulate_worker_counts_without_cnt_file(self):
+        # 第 359 轮：emptydir / trash1 的空目录爬升 worker 每批只输出计数，
+        # 父脚本用命令替换直接累加，不再创建/重定向/读取 $T/cnt.$$ 计数文件。
+        for task, var in (("emptydir", "adgod_rout"), ("trash1", "adgod_tout")):
+            script = self.export("script", task)
+            self.assertIn(var + '=$(ADGOD_RM_TMP="$T" xargs -0 -n 256 sh -c ', script)
+            self.assertIn('for adgod_' + ("rx" if task == "emptydir" else "tx") + ' in $' + var +
+                          '; do case "$adgod_' + ("rx" if task == "emptydir" else "tx") +
+                          '" in \'\'|*[!0-9]*) continue;; esac; ', script)
+            self.assertNotIn('sh < "$L2" >> "$T/cnt.$$"', script)
+            self.assertNotIn(': > "$T/cnt.$$"; adgod_', script)
+        (self.sd / "a" / "b" / "c").mkdir(parents=True)
+        (self.sd / "w0" / "leaf").mkdir(parents=True)
+        (self.sd / "w1" / "leaf").mkdir(parents=True)
+        (self.sd / "DCIM" / "Camera").mkdir(parents=True)
+        r = self.run_script(self.export("script", "emptydir"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=4|0", r.stdout)
+        self.assertTrue((self.sd / "DCIM" / "Camera").exists())
+        self.assertTrue((self.sd / "a").exists())
+        self.assertTrue((self.sd / "w0").exists())
+        self.write_cfg("blacklist.md", "/storage/emulated/0/custom\n")
+        root = self.sd / "custom"
+        for i in range(2):
+            (root / f"w{i}" / "leaf").mkdir(parents=True)
+        (root / "sub" / "leaf").mkdir(parents=True)
+        r2 = self.run_script(self.export("script", "trash1"))
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("STAT=6|0", r2.stdout)
+        self.assertTrue(root.exists())
+        self.assertFalse((root / "w0").exists())
+        self.assertFalse((root / "sub").exists())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

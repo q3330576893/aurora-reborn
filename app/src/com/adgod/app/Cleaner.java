@@ -1703,7 +1703,7 @@ public final class Cleaner {
             +   "adgod_tdn=$((adgod_tdn+1)); adgod_tp=${adgod_td%/*}; adgod_tok \"$adgod_tp\" || continue; "
             +   "printf '%s\\000' \"$adgod_tp\" >> \"${ADGOD_EB_NEXT:-/dev/null}\" 2>/dev/null; done; "
             +   "rm -f \"$adgod_eb\" 2>/dev/null; fi; "
-            + "if [ \"$adgod_tdn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_tdn\"; fi";
+            + "if [ \"$adgod_tdn\" -gt 0 ]; then printf \"%s\\n\" \"$adgod_tdn\"; fi";
     }
 
     private static String head(String label) {
@@ -1899,12 +1899,14 @@ public final class Cleaner {
                 sb.append("adgod_rmdir_list \"$L2\"; c=$ADGOD_LIST_COUNT; ");
             } else {
                 // 第 311 轮：每轮一次批处理 rmdir，父目录作为下一轮候选（sort -zu 去重保持 NUL 记录）。
-                sb.append(": > \"$T/cnt.$$\"; adgod_tr=0; ADGOD_EB_NEXT=\"$T/e.next\"; export ADGOD_EB_NEXT; ")
+                // 第 359 轮：xargs 输出的批次计数用命令替换直接累加，去掉 $T/cnt.$$ 中转文件。
+                sb.append("adgod_tr=0; adgod_tc=0; ADGOD_EB_NEXT=\"$T/e.next\"; export ADGOD_EB_NEXT; ")
                   .append("while [ -s \"$L2\" ] && [ \"$adgod_tr\" -lt 64 ]; do adgod_tr=$((adgod_tr+1)); : > \"$T/e.next\"; ")
-                  .append("ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c ").append(q(trashDirClimbWorker(roots, wlLib)))
-                  .append(" sh < \"$L2\" >> \"$T/cnt.$$\" 2>/dev/null; ")
+                  .append("adgod_tout=$(ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c ").append(q(trashDirClimbWorker(roots, wlLib)))
+                  .append(" sh < \"$L2\" 2>/dev/null); ")
+                  .append("for adgod_tx in $adgod_tout; do case \"$adgod_tx\" in ''|*[!0-9]*) continue;; esac; adgod_tc=$((adgod_tc+adgod_tx)); done; ")
                   .append("if [ -s \"$T/e.next\" ]; then LC_ALL=C sort -zu \"$T/e.next\" > \"$L2.n\" 2>/dev/null && mv -f \"$L2.n\" \"$L2\" || break; else break; fi; done; ")
-                  .append("adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; ");
+                  .append("c=$adgod_tc; ");
             }
             sb.append("fi; ");
             sb.append("d2=$((d2+c)); ");
@@ -2951,7 +2953,7 @@ public final class Cleaner {
             +   "adgod_edn=$((adgod_edn+1)); adgod_ec=${adgod_ed%/*}; adgod_ep \"$adgod_ec\" || continue; "
             +   "printf '%s\\000' \"$adgod_ec\" >> \"${ADGOD_EB_NEXT:-/dev/null}\" 2>/dev/null; done; "
             +   "rm -f \"$adgod_eb\" 2>/dev/null; fi; "
-            + "if [ \"$adgod_edn\" -gt 0 ]; then printf \"%s 0\\n\" \"$adgod_edn\"; fi";
+            + "if [ \"$adgod_edn\" -gt 0 ]; then printf \"%s\\n\" \"$adgod_edn\"; fi";
     }
 
     /** 全存储空文件夹深度清理：多轮 rmdir 处理嵌套空目录，保护相册类目录、Android 子树与回收站。 */
@@ -2967,11 +2969,13 @@ public final class Cleaner {
             + "! -path '*/Movies*' ! -path '*/Music*' -print0 2>/dev/null > \"$L2\"; "
             + (est
                 ? "adgod_rmdir_list \"$L2\"; c=$ADGOD_LIST_COUNT; "
-                : ": > \"$T/cnt.$$\"; adgod_er=0; ADGOD_EB_NEXT=\"$T/e.next\"; export ADGOD_EB_NEXT; "
+                // 第 359 轮：同 trash1，批次计数用命令替换直接累加，去掉 $T/cnt.$$ 中转文件。
+                : "adgod_er=0; adgod_ecnt=0; ADGOD_EB_NEXT=\"$T/e.next\"; export ADGOD_EB_NEXT; "
                   + "while [ -s \"$L2\" ] && [ \"$adgod_er\" -lt 64 ] && [ ! -e \"$T/stop\" ]; do adgod_er=$((adgod_er+1)); : > \"$T/e.next\"; "
-                  + "ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$L2\" >> \"$T/cnt.$$\" 2>/dev/null; "
+                  + "adgod_rout=$(ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$L2\" 2>/dev/null); "
+                  + "for adgod_rx in $adgod_rout; do case \"$adgod_rx\" in ''|*[!0-9]*) continue;; esac; adgod_ecnt=$((adgod_ecnt+adgod_rx)); done; "
                   + "if [ -s \"$T/e.next\" ]; then LC_ALL=C sort -zu \"$T/e.next\" > \"$L2.n\" 2>/dev/null && mv -f \"$L2.n\" \"$L2\" || break; else break; fi; done; "
-                  + "adgod_sum_count \"$T/cnt.$$\"; c=$ADGOD_COUNT_SUM; ")
+                  + "c=$adgod_ecnt; ")
             + "d2=$((d2+c)); "
             + budgetNoticeSh("[ -e \"$T/stop\" ]")
             + "rm -rf \"$T\"; echo \"删除空文件夹 $d2 个\"; echo \"STAT=$d2|0\"";

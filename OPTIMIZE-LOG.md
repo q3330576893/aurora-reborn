@@ -11552,3 +11552,27 @@
 ### 后续
 
 - 第 359 轮候选：主题 A —— `dupscan` 大小流/暂存评估；或 `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批处理临时文件评估；或轮换主题 B/D/F/G。
+
+## 第 359 轮（2026-12-20）— 主题 A：emptyDir/trash1 批次计数改命令替换累加，去掉 cnt 临时文件
+
+### 调研
+
+- `emptyDirScript` 执行版与 `trash1` 空目录爬升版每轮把 xargs worker 输出重定向到 `$T/cnt.$$`，循环结束后再 `adgod_sum_count "$T/cnt.$$"` 读取求和；worker 每批实际只输出“删除数 0”两列，批次数量很少，落盘临时文件没有收益。
+- 改为让 worker 只输出批次删除数，父脚本用命令替换捕获本轮 xargs 输出到变量，再用纯 Shell `for` + `case` 数字校验直接累加；去掉计数临时文件的创建、重定向与结束读取，保留原有轮数上限、父目录爬升与汇总口径。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashDirClimbWorker()` / `emptyDirWorkerSh()` 计数行由 `"%s 0"` 改为只输出 `"%s"`。
+  - `trash1` 执行段与 `emptyDirScript` 执行段去掉 `: > "$T/cnt.$$"`、`>> "$T/cnt.$$"` 与 `adgod_sum_count`，改为 `adgod_tout=$(...)` / `adgod_rout=$(...)` + `for ... in $var` 内建累加。
+- `tools/test_cleanup_perf.py`：新增 `test_round359_emptydir_and_trash1_accumulate_worker_counts_without_cnt_file`：静态断言两入口都使用命令替换捕获且无计数临时重定向；动态验证 emptydir 嵌套上爬/保护目录与 trash1 根下空目录计数正确。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 257、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 360 轮候选：主题 A —— `trashlist` 慢速回退/格式 awk 继续压缩；或 `emptyDir` 批次输出/去重评估；或 `dupscan` 哈希合并/大小暂存评估；或轮换主题 B/D/F/G。
