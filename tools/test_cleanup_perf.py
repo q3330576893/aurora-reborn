@@ -7184,5 +7184,48 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(all("-v dir=" in l for l in awk_calls), awk_calls)
 
 
+    def test_round314_dbvacuum_trims_integrity_output_without_head_pipeline(self):
+        # 第 314 轮：dbVacuum 每库 `sqlite3 ... | head -n 1` 改为命令替换 + Shell 内截断首个换行，
+        # 去掉每库一次 head 外进程；首行非 ok 仍跳过，首行 ok 后带多行输出仍视为校验通过。
+        import shlex
+        base = self.data / "data"
+        specs = [("com.okmulti", "ok\nnoise\n", True),
+                 ("com.badfirst", "bad\nerror detail\n", False),
+                 ("com.okplain", "ok\n", True)]
+        for pkg, _, _ in specs:
+            d = base / pkg / "databases"
+            d.mkdir(parents=True)
+            (d / "main.db").write_bytes(b"sqlite-data")
+        script = self.export("script", "dbvacuum")
+        self.assertNotIn("head -n 1", script)
+        self.assertNotIn("| head -n 1", script)
+        self.assertIn("case \"$ok\" in *'\n'*) ok=${ok%%'\n'*}; esac; ", script)
+        bindir, log = self.wrappers("stat", "head")
+        sqlite = bindir / "sqlite3"
+        sqlite.write_text(
+            "#!/bin/sh\n"
+            f"printf 'sqlite3 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \"$2\" in\n"
+            "  *integrity_check*)\n"
+            "    case \"$1\" in\n"
+            "      */com.okmulti/*) printf 'ok\\nnoise\\n';;\n"
+            "      */com.badfirst/*) printf 'bad\\nerror detail\\n';;\n"
+            "      *) printf 'ok\\n';;\n"
+            "    esac;;\n"
+            "esac\n"
+            "exit 0\n")
+        sqlite.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|0", result.stdout)
+        self.assertIn("跳过(校验失败)", result.stdout)
+        self.assertIn("com.badfirst", result.stdout)
+        calls = log.read_text().splitlines()
+        self.assertEqual([l for l in calls if l.startswith("head ")], [], calls)
+        sq = [l for l in calls if l.startswith("sqlite3 ")]
+        self.assertEqual(sum("integrity_check" in l for l in sq), 3, sq)
+        self.assertEqual(sum("wal_checkpoint" in l for l in sq), 2, sq)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

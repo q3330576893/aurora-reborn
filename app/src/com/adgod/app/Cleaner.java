@@ -2796,7 +2796,9 @@ public final class Cleaner {
             + "n=0; b=0; for db in /data/data/*/databases/*.db; do [ -f \"$db\" ] || continue; "
             + "case \"$db\" in *com.adgod.app*) continue;; esac; "
             + "if adgod_deadline_hit; then break; fi; "
-            + "ok=$(adgod_timeout 30 sqlite3 \"$db\" 'PRAGMA integrity_check;' 2>/dev/null | head -n 1); "
+            // 第 314 轮：去掉每库一次 `head -n 1` 管道，改在 Shell 内按首个换行截断。
+            + "ok=$(adgod_timeout 30 sqlite3 \"$db\" 'PRAGMA integrity_check;' 2>/dev/null); "
+            + "case \"$ok\" in *'\n'*) ok=${ok%%'\n'*}; esac; "
             + "[ \"$ok\" = ok ] || { echo \"  跳过(校验失败) $db\"; continue; }; "
             + "adgod_meta=$(stat -c '%s %u:%g' \"$db\" 2>/dev/null); before=${adgod_meta%% *}; own=${adgod_meta#* }; "
             + "adgod_timeout 120 sqlite3 \"$db\" 'PRAGMA wal_checkpoint(TRUNCATE); VACUUM;' >/dev/null 2>&1 || continue; "

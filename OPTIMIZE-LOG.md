@@ -10462,3 +10462,25 @@
 ### 后续
 
 - 第 314 轮候选：主题 A —— `videoScript` 每缓存根一次 `date` 预算检查（最多 20 个缓存根 × date 外进程）可改读 `/proc/uptime` 或按批；或 `dbVacuum` 每库 `head -n 1` 管道可省；或 `storageScan` 的 `du`/`df` 循环热路径；或轮换主题 B/D/F/G。
+
+## 第 314 轮（2026-12-20）— 主题 A：dbVacuum 去掉每库 head -n 1 管道
+
+### 调研
+
+- `dbVacuum` 执行版对每个 `/data/data/*/databases/*.db` 的完整性校验写成 `ok=$(adgod_timeout 30 sqlite3 "$db" 'PRAGMA integrity_check;' 2>/dev/null | head -n 1)`：每库固定多一个 `head` 外进程（sqlite3 管道右侧），数据库多时线性增长；且 `head` 被脚本里的工具依赖检查不需要，dbVacuum 自身也未检查 head。
+- 语义上只需要取 `PRAGMA integrity_check` 输出的第一行并与 `ok` 比较：可用 Shell 命令替换捕获全部输出，再用 POSIX 参数展开按首个换行截断（`case "$ok" in *'<换行>'*) ok=${ok%%'<换行>'*}; esac`），纯内建无 fork；首行非 ok 仍跳过、首行 ok 后跟多余行（如异常附加输出）仍按旧 `head -n 1` 判为通过。管道退出码原本就是 head 的 0，改后命令替换同样不因 sqlite 退出码中断（旧行为保持一致）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `dbVacuum`：`sqlite3 ... | head -n 1` 改为 `ok=$(adgod_timeout 30 sqlite3 ... 2>/dev/null); case "$ok" in *'\n'*) ok=${ok%%'\n'*}; esac;`（脚本中为真实换行字面量）。
+- `tools/test_cleanup_perf.py`：新增 `test_round314_dbvacuum_trims_integrity_output_without_head_pipeline`：静态断言无 `head -n 1`、含首换行截断；行为夹具 3 库（`ok\nnoise`、`bad\nerror`、`ok`），断言 `STAT=2|0`、bad 被跳过、sqlite integrity 3 次 + VACUUM 2 次、head 外进程 0 次（旧实现每库 1 次共 3 次）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 213、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入）、core_logic 74、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 315 轮候选：主题 A —— `videoScript` 每缓存根一次 `date +%s` 预算检查（可改按批或用内置时钟）；或 `sjk` 的 `dbWorker` 逐库 sqlite3 前预算 date 检查；或 `storageScan` 主循环每项 `adgod_storage_now` 读 /proc/uptime（已纯内置，无外进程）；或轮换主题 B/D/F/G。
