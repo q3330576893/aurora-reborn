@@ -3147,6 +3147,25 @@ public final class Cleaner {
     }
 
     /**
+     * 第 322 轮：同谓词的多个勾选根合并为一次 find（只传入存在的目录），
+     * 去掉逐根 find 外进程；缺失根按旧选择跳过而不报错。
+     */
+    private static String selectionFindAny(String[] roots, String predicate, boolean append) {
+        String redirect = (append ? ">>" : ">") + " \"$L\"";
+        StringBuilder sb = new StringBuilder("set --; for adgod_sfr in ");
+        for (String r : roots) sb.append(q(r)).append(' ');
+        sb.append("; do [ -d \"$adgod_sfr\" ] && set -- \"$@\" \"$adgod_sfr\"; done; ")
+          .append("if [ \"$#\" -gt 0 ]; then ")
+          .append("if adgod_pf; then find \"$@\" ").append(predicate)
+          .append(" ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -printf 'S%s\\t%p\\0' 2>/dev/null ")
+          .append(redirect).append(" || exit 1; ")
+          .append("else find \"$@\" ").append(predicate)
+          .append(" ! -path '*/.adgod-trash' ! -path '*/.adgod-trash/*' -print0 2>/dev/null ")
+          .append(redirect).append(" || exit 1; fi; fi; ");
+        return sb.toString();
+    }
+
+    /**
      * 勾选扫描版 Android/data 缓存子树：只枚举一级应用目录下的 cache/code_cache/files/cache，
      * 每 16 根一批带超时 find，输出格式与 selectionFind 一致（支持 -printf 时自带大小）。
      * 避免整棵 Android/data 的 -path 全树遍历在大存储/FUSE 上卡死。
@@ -3293,8 +3312,8 @@ public final class Cleaner {
             String config = cfg(c, "scan.md", cfgCache);
             int dlDays = valInt(config, "旧文件天数", 90), shotDays = valInt(config, "截图天数", 180);
             body = selectionFind(SD + "/Download", "-type f -size +10M -mtime +" + dlDays, false)
-                    + selectionFind(SD + "/DCIM/Screenshots", "-type f -mtime +" + shotDays, true)
-                    + selectionFind(SD + "/Pictures/Screenshots", "-type f -mtime +" + shotDays, true)
+                    + selectionFindAny(new String[]{SD + "/DCIM/Screenshots", SD + "/Pictures/Screenshots"},
+                            "-type f -mtime +" + shotDays, true)
                     + selectionWorker(regular);
         } else if ("corpse".equals(id)) {
             body = packageIndexSh()

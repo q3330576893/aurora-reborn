@@ -328,7 +328,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(any(l.startswith("stat ") for l in lines), lines)
         finds = [l for l in lines if l.startswith("find ")]
         self.assertEqual(sum(1 for l in finds if l.startswith("find / -maxdepth 0 -printf ")), 1, finds)
-        self.assertEqual(len(finds), 4, finds)  # one cached probe + three roots
+        # 第 322 轮：两个相同谓词的截图根合并为一次 find：1 次 probe + Download + 合并截图根 = 3。
+        self.assertEqual(len(finds), 3, finds)
+        merged = [l for l in finds if str(self.sd / "DCIM" / "Screenshots") in l]
+        self.assertEqual(len(merged), 1, finds)
+        self.assertIn(str(self.sd / "Pictures" / "Screenshots"), merged[0])
 
     def test_dupscan_inline_metadata_sharded_hash_agrees_with_fallback(self):
         expected = self.make_duplicate_tree(include_newline=True)
@@ -7512,6 +7516,37 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines() if log.exists() else []
         self.assertEqual([l for l in calls if l.startswith("awk ")], [], calls)
         self.assertEqual([l for l in calls if l.startswith("cat ")], [], calls)
+
+
+    def test_round322_oldfile_merges_screenshot_roots_and_skips_missing(self):
+        # 第 322 轮：oldfile 勾选扫描把同谓词的两个截图根合并为一次 find；缺失其中一根
+        # 只传存在的目录、不报错，仍能扫到另一根。
+        self.write_cfg("scan.md", "旧文件天数=90\n截图天数=180\n")
+        dcim = self.sd / "DCIM" / "Screenshots"
+        dcim.mkdir(parents=True)
+        hit = dcim / "old.png"
+        hit.write_bytes(b"png")
+        self.age_file(hit, 200)
+        script = self.export("scanlist", "oldfile")
+        self.assertIn("adgod_sfr", script)
+        bindir, log = self.wrappers("find")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.parse_scan_items(r.stdout), {str(hit)})
+        finds = [l for l in log.read_text().splitlines()
+                 if l.startswith("find ") and str(dcim) in l]
+        self.assertEqual(len(finds), 1, finds)
+        self.assertIn("Screenshots", finds[0])
+        # 两个截图根都不存在时也不执行截图 find（只留 Download 可能的一次 + probe）。
+        hit.unlink()
+        dcim.rmdir()
+        log.write_text("")
+        r2 = self.run_script(script, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertEqual(self.parse_scan_items(r2.stdout), set())
+        finds2 = [l for l in log.read_text().splitlines()
+                  if l.startswith("find ") and "Screenshots" in l]
+        self.assertEqual(finds2, [])
 
 
 if __name__ == "__main__":

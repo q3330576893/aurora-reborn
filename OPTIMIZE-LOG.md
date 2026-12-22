@@ -10664,3 +10664,27 @@
 ### 后续
 
 - 第 322 轮候选：主题 A —— `storageScan` `df` 两分区命令评估合并；或 `corpseScan` / `oldfiles` 根合并；或 `logcatScript` 清空缓冲区；或轮换主题 B/D/F/G。
+
+## 第 322 轮（2026-12-20）— 主题 A：oldfile 勾选扫描合并两个同谓词截图根为单次 find
+
+### 调研
+
+- `scanListScript("oldfile")` 对 `Download`（`-size +10M -mtime +dlDays`）与 `DCIM/Screenshots`、`Pictures/Screenshots`（均为 `-mtime +shotDays`）分别调用 `selectionFind`，固定 3 次 find（若根存在）。两张截图根谓词完全相同，只是根路径不同，却各起一次 find；文件多时多一次遍历启动与参数装配。
+- 新增 `selectionFindAny(roots, predicate, append)`：Shell 先筛选存在目录到位置参数，再 `find "$@" <predicate> ...` 一次执行；缺失根不传入、不报错，与旧 `if [ -d root ]` 跳过等价；支持 `-printf` 快路径与 `-print0` 回退、沿用 trash 排除与 `|| exit 1` 错误口径。oldfile 勾选扫描用其合并两个截图根，Download 谓词不同仍单独扫描。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：新增 `selectionFindAny`；`scanListScript("oldfile")` 的 `DCIM/Screenshots` 与 `Pictures/Screenshots` 两处 `selectionFind` 合并为一次 `selectionFindAny`。
+- `tools/test_cleanup_perf.py`：
+  - 更新 `test_selection_probe_is_cached_across_multiple_roots`：find 总数 4→3（1 probe + Download + 合并截图根），并断言合并 find 同时包含两个截图根。
+  - 新增 `test_round322_oldfile_merges_screenshot_roots_and_skips_missing`：只存在 DCIM 截图根时仍扫到旧截图且只 1 次截图 find；删除该根后无 Screenshots find（单根缺失/全缺失均跳过不报错）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 221、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入）、core_logic 74、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 323 轮候选：主题 A —— `storageScan` df 两分区命令评估合并；或 `corpseScan`/`logfiles` 剩余 find 合并；或 `logcatScript` 清空缓冲区命令评估；或轮换主题 B/D/F/G。
