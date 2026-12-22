@@ -1696,6 +1696,7 @@ public final class Cleaner {
     }
 
     private static int firstWildcard(String s) {
+        if (s == null || s.length() == 0) return -1;
         int star = s.indexOf('*'), question = s.indexOf('?');
         if (star < 0) return question;
         if (question < 0) return star;
@@ -2271,7 +2272,7 @@ public final class Cleaner {
     }
 
     private static String val(String text, String key) {
-        if (text == null) return "";
+        if (text == null || text.length() == 0) return "";
         for (String raw : configLines(text)) {
             String line = raw.trim();
             if (line.startsWith("#")) continue;
@@ -2284,6 +2285,7 @@ public final class Cleaner {
     }
 
     private static int valInt(String text, String key, int def) {
+        if (text == null || text.length() == 0) return def;
         try {
             int v = Integer.parseInt(val(text, key).trim());
             return v > 0 ? v : def;
@@ -2294,7 +2296,7 @@ public final class Cleaner {
 
     private static List<String> readList(String text) {
         List<String> l = new ArrayList<String>();
-        if (text == null) return l;
+        if (text == null || text.length() == 0) return l;
         for (String raw : configLines(text)) {
             String s = raw.trim();
             if (s.length() == 0 || s.startsWith("#") || s.startsWith("=")) continue;
@@ -2333,6 +2335,7 @@ public final class Cleaner {
 
     /** 已预计算小写白名单与带 "/" 前缀的版本，候选只需 lowercase 一次。 */
     private static boolean isWhitePrepared(String[] lower, String[] prefix, String path) {
+        if (path == null || path.length() == 0) return false;
         String p = path.toLowerCase(java.util.Locale.US);
         for (int i = 0; i < lower.length; i++) {
             String x = lower[i];
@@ -2343,6 +2346,7 @@ public final class Cleaner {
     }
 
     private static boolean hasUnsafePathComponents(String s) {
+        if (s == null || s.length() == 0) return true;
         if (s.indexOf("//") >= 0) return true;
         int len = s.length();
         int start = 0;
@@ -2404,16 +2408,19 @@ public final class Cleaner {
     }
 
     private static String norm(String p) {
+        if (p == null || p.length() == 0) return "";
         String s = p.trim();
         while (s.endsWith("/") && s.length() > 1) s = s.substring(0, s.length() - 1);
         return s;
     }
 
     private static String escape(String s) {
+        if (s == null || s.length() == 0) return "";
         return s.replace("'", "'\\''");
     }
 
     private static String q(String s) {
+        if (s == null || s.length() == 0) return "''";
         return "'" + escape(s) + "'";
     }
 

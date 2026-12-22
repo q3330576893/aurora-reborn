@@ -10327,3 +10327,20 @@
 ### 后续
 
 - 第 282 轮候选：继续审计规则垃圾扫描的根匹配门控和任务预算交互，优先找仍会重复读取大树或在预算耗尽后启动昂贵后处理的路径；也可轮转到 storage/appTop 的预算与部分结果提示。
+
+## 第 453 轮（2026-12-22）— 主题 E：合并后丢失的空输入快速返回恢复
+
+### 改动
+
+- `Cleaner.firstWildcard`：空串/null 直接返回 -1。
+- `Cleaner.val` / `valInt`：空配置文本直接返回空串/默认值。
+- `Cleaner.hasUnsafePathComponents`：空串/null 视为不安全（与 round 449 一致）。
+- `Cleaner.norm` / `escape` / `q`：空串/null 直接返回，避免后续 trim/replace/拼接。
+- `Cleaner.readList`：空配置文本直接返回空列表。
+- `Cleaner.isWhitePrepared`：空路径直接返回 false。
+
+
+### 验证
+
+- 串行全部 `tools/*.py` 通过：cleanup 207、code quality 11、core logic 74、security 12、UI 98、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `git diff --check` 通过。
