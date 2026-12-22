@@ -10377,3 +10377,13 @@
 ### 验证
 
 - 串行运行全部 `tools/*.py`、`bench_cleanup.py`、`make_icon.py` 通过；`git diff --check` 通过。
+
+## 第 457 轮（2026-12-22）— 主题 C：配置读取按文件长度一次分配
+
+### 改动
+
+- `RootEnv.readFileBytes`：先用 `File.length()` 预分配字节数组并直接读满，常规配置读取不再走 `ByteArrayOutputStream` 扩容与 `toByteArray()` 双份拷贝；超过 8MB 直接返回 null。并发缩小返回实际长度（不补零），并发变大则回退续读并维持 8MB 上限。
+
+### 验证
+
+- 串行运行全部 `tools/*.py`、`bench_cleanup.py`、`make_icon.py` 通过；`git diff --check` 通过。

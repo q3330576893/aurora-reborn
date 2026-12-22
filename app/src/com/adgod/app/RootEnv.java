@@ -325,8 +325,37 @@ public final class RootEnv {
         if (!f.isFile()) return null;
         FileInputStream in = null;
         try {
+            long flen = f.length();
+            if (flen > MAX_FILE_BYTES) return null;
             in = new FileInputStream(f);
-            return readAll(in);
+            if (flen == 0L) return readAll(in);
+            // 按文件长度一次分配，常规路径零拷贝；并发缩小/变大时仍保持原语义与 8MB 上限。
+            byte[] data = new byte[(int) flen];
+            int off = 0;
+            while (off < data.length) {
+                int n = in.read(data, off, data.length - off);
+                if (n < 0) break;
+                if (n == 0) continue;
+                off += n;
+            }
+            if (off < data.length) return java.util.Arrays.copyOf(data, off);
+            int extra = in.read();
+            if (extra < 0) return data;
+            int cap = (int) Math.min((long) MAX_FILE_BYTES, (long) data.length + 8192L);
+            ByteArrayOutputStream bo = new ByteArrayOutputStream(cap);
+            bo.write(data, 0, data.length);
+            int total = data.length;
+            bo.write(extra);
+            total++;
+            if (total > MAX_FILE_BYTES) throw new java.io.IOException("配置文件过大");
+            int n;
+            while ((n = in.read(data)) >= 0) {
+                if (n == 0) continue;
+                total += n;
+                if (total > MAX_FILE_BYTES) throw new java.io.IOException("配置文件过大");
+                bo.write(data, 0, n);
+            }
+            return bo.toByteArray();
         } catch (Throwable t) {
             return null;
         } finally {
