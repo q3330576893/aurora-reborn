@@ -10874,3 +10874,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 230（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 484 轮（2026-12-22）— 主题 A：重复文件哈希跳过空分片 worker
+
+### 调研
+
+- `hashShards` 启动 4 个分片 worker 前只检查整份候选清单非空，即使某个 `cand.$k` 分片没有候选也会创建子 shell、临时文件并打开 fd，随后空跑退出。
+- 候选数少或重复组集中在少数分片时，空分片 worker 都是纯开销；`hashed.$k` 已在循环前全部建好，直接跳过空分片不影响后续 `sort`。
+
+### 改动
+
+- `Cleaner.java` `hashShards`：worker 启动循环先检查 `[ -s "$T/cand.$k" ] || continue;`，只为非空分片建子 shell 与临时文件，分片归属、错误处理和 `sort` 参数不变。
+- `tools/test_cleanup_perf.py`：新增 round484 回归（静态检查空分片跳过语句与 4 个 `hashed.$k` 初始化；仅一对重复文件的场景仍正确输出候选并完成扫描）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 231（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

@@ -586,7 +586,8 @@ public final class Cleaner {
             + "else for k in 0 1 2 3; do : > \"$T/hashed.$k\" || { " + onFail + "; }; done; "
             + "adgod_pids=''; "
             + "trap 'kill $adgod_pids 2>/dev/null; wait; " + onFail + ";' HUP INT TERM; "
-            + "for k in 0 1 2 3; do ( trap 'exit 1' HUP INT TERM; exec 6>> \"$T/hashed.$k\" || exit 1; ADGOD_SEL_WORK=$k; export ADGOD_SEL_WORK; "
+            // 第 484 轮：空分片不再启动 worker（省去空分片的子 shell 与临时文件创建）。
+            + "for k in 0 1 2 3; do [ -s \"" + candFile + ".$k\" ] || continue; ( trap 'exit 1' HUP INT TERM; exec 6>> \"$T/hashed.$k\" || exit 1; ADGOD_SEL_WORK=$k; export ADGOD_SEL_WORK; "
             + dupHashWorkerSh(candFile, encoded)
             + "exec 6>&-; exit 0 ) & adgod_pids=\"$adgod_pids $!\"; done; "
             + "adgod_hash_failed=0; for adgod_pid in $adgod_pids; do wait \"$adgod_pid\" || adgod_hash_failed=1; done; "

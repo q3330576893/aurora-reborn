@@ -727,6 +727,27 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertEqual(fast.stdout, fallback.stdout)
 
+    def test_round484_dupscan_skips_empty_hash_shards(self):
+        # 第 484 轮：空哈希分片不启动 worker，只对非空分片建子 shell 与临时文件。
+        script = self.export("scanlist", "dupscan")
+        self.assertIn('[ -s "$T/cand.$k" ] || continue;', script)
+        self.assertIn('for k in 0 1 2 3; do [ -s "$T/cand.$k" ] || continue; ( trap', script)
+        self.assertEqual(script.count(': > "$T/hashed.$k"'), 1, script)
+        pair_a = self.sd / "pair484a.bin"
+        pair_b = self.sd / "pair484b.bin"
+        payload = b"q" * 1200000
+        pair_a.write_bytes(payload)
+        pair_b.write_bytes(payload)
+        bindir, log = self.wrappers("sha256sum")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        items = self.parse_scan_items(result.stdout)
+        self.assertEqual(len(items), 1, items)
+        self.assertTrue(items.issubset({str(pair_a), str(pair_b)}), items)
+        calls = [l for l in log.read_text().splitlines() if l.startswith("sha256sum")]
+        self.assertEqual(len(calls), 2, calls)  # both files of the pair are hashed
+
     def test_round483_cachetop_selection_uses_one_fd_and_no_head(self):
         # 第 483 轮：cachetop 勾选扫描的根清单共用一次打开的 fd；TOP30 由 awk NR>30 截断，
         # 不再启动 head 进程。
