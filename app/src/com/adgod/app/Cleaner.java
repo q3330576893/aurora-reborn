@@ -1999,8 +1999,10 @@ public final class Cleaner {
         int dirtyLimit = valInt(cfg, "脏段完成阈值", 100);
         StringBuilder sb = new StringBuilder();
         sb.append(head("脏块整理"));
-        // 脏段低于阈值时跳过 GC，避免无意义的写放大；读不到 sysfs 则照常执行
-        sb.append("dirty=''; for f in /sys/fs/f2fs/*/dirty_segments; do [ -r \"$f\" ] && dirty=$(cat \"$f\" 2>/dev/null) && break; done; ");
+        // 第 482 轮：dirty_segments 用 shell 内建 read 读取，去掉每次探测的 cat 子进程。
+        // 脏段低于阈值时跳过 GC，避免无意义的写放大；读不到 sysfs 则照常执行。
+        sb.append("dirty=''; for f in /sys/fs/f2fs/*/dirty_segments; do "
+                + "[ -r \"$f\" ] && IFS= read -r dirty 2>/dev/null < \"$f\" && break; done; ");
         sb.append("case \"$dirty\" in ''|*[!0-9]*) dirty='';; esac; ");
         sb.append("if [ -n \"$dirty\" ] && [ \"$dirty\" -lt ").append(dirtyLimit)
           .append(" ]; then echo \"脏段 $dirty 低于阈值 ").append(dirtyLimit)

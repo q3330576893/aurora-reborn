@@ -727,6 +727,35 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertEqual(fast.stdout, fallback.stdout)
 
+    def test_round482_fstrim_reads_dirty_segments_without_cat(self):
+        # 第 482 轮：脏块整理读 dirty_segments 改用 shell 内建 read，不再启动 cat。
+        script = self.export("script", "f2fs")
+        self.assertNotIn("$(cat ", script)
+        self.assertIn("IFS= read -r dirty 2>/dev/null < \"$f\" && break", script)
+        sysfs = self.root / "sysfs482" / "f2fs"
+        (sysfs / "sda12").mkdir(parents=True)
+        (sysfs / "sda12" / "dirty_segments").write_text("50\n")
+        tuned = script.replace("/sys/fs/f2fs", str(sysfs))
+        bindir, log = self.wrappers("cat")
+        fake_io = bindir / "f2fs_io"
+        fake_io.write_text("#!/bin/sh\nprintf 'f2fs_io %s\\n' \"$*\" >> '" + str(log) + "'\nexit 0\n")
+        fake_io.chmod(0o755)
+        skipped = self.run_script(tuned, bindir)
+        self.assertEqual(skipped.returncode, 0, skipped.stderr)
+        self.assertIn("脏段 50 低于阈值 100，跳过 GC", skipped.stdout)
+        self.assertIn("STAT=0|0", skipped.stdout)
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse(any(l.startswith("cat ") for l in calls), calls)
+        self.assertFalse(any(l.startswith("f2fs_io ") for l in calls), calls)
+        (sysfs / "sda12" / "dirty_segments").write_text("200\n")
+        log.unlink(missing_ok=True)
+        ran = self.run_script(tuned, bindir)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertIn("已触发 F2FS GC/TRIM", ran.stdout)
+        calls = log.read_text().splitlines()
+        self.assertFalse(any(l.startswith("cat ") for l in calls), calls)
+        self.assertTrue(any(l.startswith("f2fs_io gc ") for l in calls), calls)
+
     def test_round479_oldfile_merges_download_and_screenshot_finds(self):
         # 第 479 轮：旧文件报告的 Download 与两个截图目录合并为一次 find，
         # 按路径谓词保留 Download 的大小+天数条件与截图目录的天数条件。

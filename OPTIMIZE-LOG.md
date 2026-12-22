@@ -10838,3 +10838,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 228（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 482 轮（2026-12-22）— 主题 A：脏块整理用 shell 内建 read 读取 dirty_segments
+
+### 调研
+
+- `fstrimScript`（脏块整理）在 `/sys/fs/f2fs/*/dirty_segments` 探测循环里对首个可读文件调用 `dirty=$(cat "$f")`，每次任务多一个 `cat` 子进程。
+- 该文件只有一行数字，可直接用 shell 内建 `IFS= read -r dirty < "$f"` 读取，失败继续下一个候选，语义与 `[ -r ] && cat && break` 一致。
+
+### 改动
+
+- `Cleaner.java` `fstrimScript`：改为 `[ -r "$f" ] && IFS= read -r dirty 2>/dev/null < "$f" && break;`，删除 `cat` 子进程；阈值判断、GC/TRIM 降级链与输出不变。
+- `tools/test_cleanup_perf.py`：新增 round482 回归（静态检查无 `$(cat ` 且使用内建 read；用临时 sysfs 与记录的 `cat`/假 `f2fs_io` 包装器验证低于阈值跳过 GC、高于阈值调用 `f2fs_io gc` 且全程无 `cat`）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 229（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
