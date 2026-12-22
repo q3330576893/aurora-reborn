@@ -7018,7 +7018,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 第 309 轮：emptydir 执行版每轮把候选整批交给一次 xargs rmdir，父目录写入下一轮候选表，
         # 不再为每个空目录各起一个 rmdir 进程；保护边界、嵌套上爬与计数口径不变。
         script = self.export("script", "emptydir")
-        self.assertIn('xargs -0 -n 256 rmdir -- < "$adgod_eb"', script)
+        self.assertIn('| xargs -r -0 -n 256 rmdir -- 2>/dev/null; ', script)
+        self.assertNotIn('$adgod_eb', script)
         self.assertIn("ADGOD_EB_NEXT", script)
         self.assertIn('sort -zu "$T/e.next"', script)
         self.assertNotIn('rmdir "$adgod_cur"', script)
@@ -9606,6 +9607,27 @@ class CleanupPerfTest(CleanerSandboxTest):
         fail = self.run_script(script, bad)
         self.assertNotEqual(fail.returncode, 0, fail.stdout)
         self.assertNotIn("ADGOD_SCAN_DONE", fail.stdout)
+
+
+    def test_386_emptydir_worker_streams_filtered_candidates_without_eb_temp(self):
+        # 第 386 轮：emptydir 执行 worker 第一趟把通过保护判定且存在的目录直接管道给
+        # xargs -r rmdir，不再创建/写入/回读 .eb.$$ NUL 临时清单；嵌套空目录仍逐轮上爬删除。
+        script = self.export("script", "emptydir")
+        self.assertNotIn("$adgod_eb", script)
+        self.assertNotIn(".eb.$$", script)
+        self.assertIn('{ for adgod_ed in "$@"; do adgod_ep "$adgod_ed" || continue; [ -d "$adgod_ed" ] || continue; ', script)
+        self.assertIn('} | xargs -r -0 -n 256 rmdir -- 2>/dev/null; ', script)
+        root = self.sd / "a386" / "b" / "c"
+        root.mkdir(parents=True)
+        protected = self.sd / "DCIM" / "empty386"
+        protected.mkdir(parents=True)
+        r = self.run_script(script)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=2|0", r.stdout)
+        self.assertFalse((self.sd / "a386" / "b").exists())
+        self.assertTrue((self.sd / "a386").exists())
+        self.assertTrue(protected.exists())
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
 
 
 if __name__ == "__main__":

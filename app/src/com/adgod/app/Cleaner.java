@@ -2957,25 +2957,21 @@ public final class Cleaner {
 
     /**
      * 第 309 轮：空文件夹深度清理 worker —— 一轮只做一次 `xargs -0 -n 256 rmdir --` 批处理。
-     * 第一趟把通过保护判定且仍存在的候选写入 NUL 清单，整批删除；第二趟按「清单内已不存在」
-     * 累计本轮删除数，并把刚删除目录的父目录（同样通过保护判定）写入下一轮候选表
-     * （$ADGOD_EB_NEXT，NUL 分隔，外层按轮次喂回）。逐级上爬改由外层轮次完成，
-     * 每个目录不再各起一个 rmdir 进程；保护边界（回收站/Android/相册/同步标记/根深度）不变。
+     * 第 386 轮：第一趟保护判定通过后直接管道输出 NUL 候选给 `xargs -r`（空输入不启动 rmdir），
+     * 不再为每批 256 项创建/写入/回读/删除 `.eb.$$` 临时清单；第二趟仍按已不存在统计本轮
+     * 删除数并把父目录写入下一轮候选表（$ADGOD_EB_NEXT，NUL 分隔，外层按轮次喂回）。
+     * 保护边界（回收站/Android/相册/同步标记/根深度）不变。
      */
     private static String emptyDirWorkerSh() {
         return rmDeadlineGuardSh()
             + "adgod_edn=0; adgod_ep() { case \"$1\" in \"$ADGOD_EMPTY_ROOT\"/*/*) ;; *) return 1;; esac; "
             + "case \"$1\" in */.adgod-trash*|*/.stfolder|*/.stfolder/*|*/.trash-storage|*/.trash-storage/*"
             + "|\"$ADGOD_EMPTY_ROOT\"/Android|\"$ADGOD_EMPTY_ROOT\"/Android/*|*/DCIM*|*/Pictures*|*/Movies*|*/Music*) return 1;; esac; return 0; }; "
-            + "adgod_eb=\"$ADGOD_RM_TMP/.eb.$$\"; "
-            + "if : > \"$adgod_eb\" 2>/dev/null && exec 6>> \"$adgod_eb\"; then "
-            +   "for adgod_ed in \"$@\"; do adgod_ep \"$adgod_ed\" || continue; [ -d \"$adgod_ed\" ] || continue; "
-            +   "printf '%s\\000' \"$adgod_ed\" >&6 2>/dev/null || break; done; exec 6>&-; "
-            +   "if [ -s \"$adgod_eb\" ]; then xargs -0 -n 256 rmdir -- < \"$adgod_eb\" 2>/dev/null; fi; "
-            +   "for adgod_ed in \"$@\"; do adgod_ep \"$adgod_ed\" || continue; [ ! -e \"$adgod_ed\" ] || continue; "
-            +   "adgod_edn=$((adgod_edn+1)); adgod_ec=${adgod_ed%/*}; adgod_ep \"$adgod_ec\" || continue; "
-            +   "printf '%s\\000' \"$adgod_ec\" >> \"${ADGOD_EB_NEXT:-/dev/null}\" 2>/dev/null; done; "
-            +   "rm -f \"$adgod_eb\" 2>/dev/null; fi; "
+            + "{ for adgod_ed in \"$@\"; do adgod_ep \"$adgod_ed\" || continue; [ -d \"$adgod_ed\" ] || continue; "
+            + "printf '%s\\000' \"$adgod_ed\"; done; } | xargs -r -0 -n 256 rmdir -- 2>/dev/null; "
+            + "for adgod_ed in \"$@\"; do adgod_ep \"$adgod_ed\" || continue; [ ! -e \"$adgod_ed\" ] || continue; "
+            + "adgod_edn=$((adgod_edn+1)); adgod_ec=${adgod_ed%/*}; adgod_ep \"$adgod_ec\" || continue; "
+            + "printf '%s\\000' \"$adgod_ec\" >> \"${ADGOD_EB_NEXT:-/dev/null}\" 2>/dev/null; done; "
             + "if [ \"$adgod_edn\" -gt 0 ]; then printf \"%s\\n\" \"$adgod_edn\"; fi";
     }
 

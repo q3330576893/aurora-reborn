@@ -12194,3 +12194,25 @@
 ### 后续
 
 - 第 386 轮候选：主题 A —— `empty` 空目录 worker 临时文件或 `trashList` 小索引；或轮换主题 B/D/F/G。
+
+## 第 386 轮（2026-12-20）— 主题 A：emptydir worker 去 .eb 临时清单，过滤后直接管道 xargs -r rmdir
+
+### 调研
+
+- 空文件夹执行 worker 每批（最多 256 项）先创建 `.eb.$$`、FD 6 写入通过保护判定且仍存在的 NUL 候选，再 `xargs rmdir < .eb` 回读删除并 `rm -f`；大目录树会产生大量临时文件写入/回读/删除。
+- 改为第一趟过滤循环直接作为上游组输出 NUL 到 `xargs -r -0 -n 256 rmdir --`（`-r` 保证空输入不启动 rmdir，GNU/toybox 均支持）；不再创建 `.eb.$$`、不再需要写失败保护分支；第二趟仍按已不存在统计本轮删除数并写父目录到 `$ADGOD_EB_NEXT`，嵌套上爬/保护边界不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`emptyDirWorkerSh` 去掉 `adgod_eb` 创建/FD 6 写入/`if [ -s ]`/`rm`，改为过滤循环组管道到 `xargs -r -0 -n 256 rmdir -- 2>/dev/null;`。
+- `tools/test_cleanup_perf.py`：新增 `test_386_emptydir_worker_streams_filtered_candidates_without_eb_temp`（静态无 `$adgod_eb`/`.eb.$$`、含管道与 `xargs -r`；动态嵌套空目录逐级删除且 DCIM 受保护、临时目录无残留）；同步 round309 emptydir 断言（trash1 独立 climb worker 暂保持旧口径）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 284、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 387 轮候选：主题 A —— 把同一 `.eb` 流式化用于 trash1 的 `trashDirClimbWorker`（复用 xargs -r rmdir）；或轮换主题 B/D/F/G。
