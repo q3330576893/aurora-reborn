@@ -3418,13 +3418,16 @@ public final class Cleaner {
             String predicate = "-maxdepth 6 -type f \\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7";
             body = selectionAndroidDataCacheScan(predicate, SD + "/Download") + selectionWorker(regular);
         } else if ("cachetop".equals(id)) {
+            // 第 345 轮：候选 worker 输出直接管道给 TOP30 awk，去掉 $T/top 全量中转文件；
+            // xargs 任一 worker 失败时只在 $T/tfail 落空标记，管道结束后仍以 exit 1 终止扫描。
             body = "adgod_sel_timeout 20 find /data/data '" + SD + "/Android/data' -mindepth 2 -maxdepth 2 -type d "
                     + "\\( -name cache -o -name code_cache \\) -print0 2>/dev/null > \"$T/dirs\"; "
-                    + "if [ -s \"$T/dirs\" ]; then : > \"$T/top\" || exit 1; "
-                    + "xargs -0 -n 256 sh -c " + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + cacheTopBatchBody()) + " sh \"$T\" < \"$T/dirs\" >> \"$T/top\" || exit 1; "
+                    + "if [ -s \"$T/dirs\" ]; then "
+                    + "{ xargs -0 -n 256 sh -c " + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + cacheTopBatchBody()) + " sh \"$T\" < \"$T/dirs\" || : > \"$T/tfail\"; } | "
                     + "awk -F'\\t' '" + topInsertAwkFn(30)
                     + "NF >= 2 { adgod_put($1+0, $0) } "
-                    + "END { for(i=1;i<=n;i++){ split(l[i], a, \"\\t\"); printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", v[i], a[2] } }' \"$T/top\"; fi; ";
+                    + "END { for(i=1;i<=n;i++){ split(l[i], a, \"\\t\"); printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", v[i], a[2] } }'; "
+                    + "[ ! -e \"$T/tfail\" ] || exit 1; fi; ";
         } else {
             body = selectionFind(SD, "-type l", false)
                     + selectionWorker("[ -L \"$f\" ] && [ ! -e \"$f\" ] || continue; adgod_emit_item 0 \"$f\" || exit 1; ");

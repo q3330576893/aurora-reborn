@@ -11217,3 +11217,26 @@
 ### 后续
 
 - 第 345 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `brokenlink` 批处理/显示评估；或 `corpse` 勾选/报告优化；或轮换主题 B/D/F/G。
+
+## 第 345 轮（2026-12-20）— 主题 A：cachetop 勾选扫描 worker 输出直通 TOP30 awk，去掉 .top 中转
+
+### 调研
+
+- `scanListScript("cachetop")` 在找到 cache 目录后先 `: > "$T/top"`，把 xargs worker 产出的全部 `大小<TAB>base64路径` 行落盘，再启动 awk 读取 `$T/top` 做 30 槽插入排序；每个 cache 目录多一次全量写与读及一个中转文件。
+- 报告版 `cacheTopScan` 已是 `find | xargs du | awk` 直通管道；勾选扫描可把 `xargs sh -c worker` 的 stdout 直接管道给同一个 TOP30 awk。管道中 xargs 退出码会被 awk 掩盖，失败时在 `$T/tfail` 落标记，管道结束后检查并 `exit 1`，保持失败不完整语义。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `scanListScript("cachetop")` 去掉 `: > "$T/top"` 与 `>> "$T/top"`；改为 `{ xargs ... sh "$T" < "$T/dirs" || : > "$T/tfail"; } | awk ...`，awk 直接输出 `ADGOD_ITEM_B64`；结束后 `[ ! -e "$T/tfail" ] || exit 1`。
+- `tools/test_cleanup_perf.py`：新增 `test_round345_cachetop_scan_streams_worker_output_into_top_awk_without_top_temp`：静态断言无 `$T/top`、worker→awk 直通管道与 tfail 协议；动态 35 个 cache 目录验证 TOP30 输出、access/awк 次数 1；base64 probe 后全部失败 + du 假值触发 worker 失败，验证非 0 退出、无 `ADGOD_SCAN_DONE`、临时目录清理干净。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 243、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 346 轮候选：主题 A —— `brokenlink` 批处理/显示优化；或 `corpse` 勾选/报告优化；或 `cachetop` 报告/勾选剩余外进程评估；或轮换主题 B/D/F/G。

@@ -8329,6 +8329,60 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(dates2), 4, dates2)
         self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
 
+    def test_round345_cachetop_scan_streams_worker_output_into_top_awk_without_top_temp(self):
+        # 第 345 轮：cachetop 勾选扫描的 du/base64 worker 输出直接管道给 TOP30 awk，
+        # 不再写入 $T/top 再二次读取；xargs 任一 worker 失败时经 $T/tfail 标记仍 exit 1。
+        import shlex
+        import shutil
+        data = self.data / "data"
+        dirs = {}
+        for i in range(1, 36):
+            d = data / f"com.r345app{i}" / "cache"
+            d.mkdir(parents=True)
+            dirs[i] = d
+        script = self.export("scanlist", "cachetop")
+        self.assertNotIn("$T/top", script)
+        self.assertNotIn("> \"$T/top\"", script)
+        self.assertIn("{ xargs -0 -n 256 sh -c ", script)
+        self.assertIn("sh \"$T\" < \"$T/dirs\" || : > \"$T/tfail\"; } | awk -F'\\t' ", script)
+        self.assertIn('[ ! -e "$T/tfail" ] || exit 1; fi;', script)
+        bindir, log = self.wrappers("du", "awk")
+        du = bindir / "du"
+        du.write_text(
+            "#!/bin/sh\n"
+            f"printf 'du %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "for a do case \"$a\" in -*) continue;; esac; "
+            "case \"$a\" in */com.r345app*) idx=${a#*/com.r345app}; idx=${idx%%/*}; sz=$((2000 + idx*10));; *) sz=500;; esac; "
+            "printf '%s\\t%s\\n' \"$sz\" \"$a\"; done\n")
+        du.chmod(0o755)
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", r.stdout)
+        items = self.parse_scan_items(r.stdout)
+        self.assertEqual(items, {str(dirs[i]) for i in range(6, 36)})
+        sizes = [int(l.split("\t")[1]) for l in r.stdout.splitlines()
+                 if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(sizes, sorted(sizes, reverse=True))
+        self.assertEqual(sizes[0], 2350 * 1024)
+        self.assertEqual(sizes[-1], 2060 * 1024)
+        awks = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
+        self.assertEqual(len(awks), 1, awks)
+        self.assertNotIn("$T/top", awks[0])
+        # worker 失败（base64 -w 4 不可用）：xargs 失败标记让扫描以非 0 退出且不输出完成标记。
+        failbin = self.root / "bin345fail"
+        failbin.mkdir()
+        b64 = failbin / "base64"
+        mark = failbin / "probe.done"
+        b64.write_text("#!/bin/sh\nif [ -e '" + str(mark) + "' ]; then exit 1; fi\n: > '" + str(mark) + "'\nexec '" + shlex.quote(shutil.which("base64")) + "' \"$@\"\n")
+        b64.chmod(0o755)
+        du2 = failbin / "du"
+        du2.write_text("#!/bin/sh\nfor a do case \"$a\" in -*) continue;; esac; printf '2048\\t%s\\n' \"$a\"; done\n")
+        du2.chmod(0o755)
+        r2 = self.run_script(script, failbin)
+        self.assertNotEqual(r2.returncode, 0, (r2.returncode, r2.stdout[-500:], r2.stderr[-500:]))
+        self.assertNotIn("ADGOD_SCAN_DONE", r2.stdout)
+        self.assertEqual(list(Path(self.restricted).glob(".adgod-selection.*")), [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
