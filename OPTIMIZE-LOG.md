@@ -10784,3 +10784,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 225（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 479 轮（2026-12-22）— 主题 A：旧文件报告合并 Download 与截图目录 find
+
+### 调研
+
+- `oldFile`（旧文件报告）先对 `Download` 跑一次 `collectSizes`，再对 `DCIM/Screenshots`、`Pictures/Screenshots` 跑第二次；两个 find 进程，且 `Download` 与截图根互不重叠但共用同一输出文件与时间预算。
+- 两个根的候选条件不同（`Download` 需 `>10MB` 且超过旧文件天数，截图目录只需超过截图天数），但可用路径谓词在同一 find 内区分，与第 476 轮合并扫描条件同思路。
+
+### 改动
+
+- `Cleaner.java` `oldFile`：合并为一次 `collectSizes`，根列表为 `Download` 与两个截图目录；`-path 'DOWNLOAD/*'` 分支保留 `-size +10M -mtime +dlDays`，非该路径分支保留 `-mtime +shotDays`；裁剪回收站与 `-printf`/fallback 口径不变，输出顺序与原两段 find 一致。
+- `tools/test_cleanup_perf.py`：新增 round479 回归（静态检查只保留一次 `-printf` 与合并根/谓词；运行时 find 调用数 = 1 加缓存探测、无 stat，`Download` 旧大文件与截图旧文件命中，小/新文件排除）；同步既有 round89 报告 find 次数断言（3→2）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 226（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致，oldfile find 调用 3→2；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

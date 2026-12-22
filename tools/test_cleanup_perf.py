@@ -689,10 +689,52 @@ class CleanupPerfTest(CleanerSandboxTest):
         lines = log.read_text().splitlines()
         self.assertFalse(any(l.startswith("stat ") for l in lines), lines)
         finds = [l for l in lines if l.startswith("find ")]
-        self.assertEqual(len(finds), 3, finds)  # cached probe + Download + screenshots
+        self.assertEqual(len(finds), 2, finds)  # 第 479 轮：cached probe + merged roots find
         fallback = self.run_script("ADGOD_PF=0; " + script, bindir)
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertEqual(fast.stdout, fallback.stdout)
+
+    def test_round479_oldfile_merges_download_and_screenshot_finds(self):
+        # 第 479 轮：旧文件报告的 Download 与两个截图目录合并为一次 find，
+        # 按路径谓词保留 Download 的大小+天数条件与截图目录的天数条件。
+        self.write_cfg("scan.md", "旧文件天数=90\n截图天数=180\n")
+        script = self.export("script", "oldfile")
+        self.assertEqual(script.count("-printf '%s\\t%p\\n'"), 1, script)
+        self.assertEqual(script.count("adgod_timeout 120 find '/storage/emulated/0/Download' '/storage/emulated/0/DCIM/Screenshots'"), 2, script)  # fast + fallback of same merged find
+        self.assertIn("-path '/storage/emulated/0/Download/*' -size +10M -mtime +90", script)
+        self.assertIn("! -path '/storage/emulated/0/Download/*' -mtime +180", script)
+        download = self.sd / "Download"
+        download.mkdir()
+        old_big = download / "old479.bin"
+        with old_big.open("wb") as f:
+            f.truncate(11 * 1024 * 1024)
+        self.age_file(old_big, 120)
+        old_small = download / "small479.bin"
+        old_small.write_bytes(b"s" * 64)
+        self.age_file(old_small, 120)
+        recent_big = download / "recent479.bin"
+        with recent_big.open("wb") as f:
+            f.truncate(11 * 1024 * 1024)
+        shot_old = self.sd / "Pictures" / "Screenshots" / "shot479.png"
+        shot_old.parent.mkdir(parents=True)
+        shot_old.write_bytes(b"p" * 23)
+        self.age_file(shot_old, 200)
+        shot_recent = self.sd / "DCIM" / "Screenshots" / "new479.png"
+        shot_recent.parent.mkdir(parents=True)
+        shot_recent.write_bytes(b"n" * 19)
+        bindir, log = self.wrappers("find", "stat")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        total = 11 * 1024 * 1024 + 23
+        self.assertIn(f"STAT=2|{total}", result.stdout)
+        self.assertIn(str(old_big), result.stdout)
+        self.assertIn(str(shot_old), result.stdout)
+        for excluded in (old_small, recent_big, shot_recent):
+            self.assertNotIn(str(excluded), result.stdout)
+        calls = log.read_text().splitlines()
+        finds = [l for l in calls if l.startswith("find ")]
+        self.assertEqual(len(finds), 2, finds)
+        self.assertFalse(any(l.startswith("stat ") for l in calls), calls)
 
     def test_round306_oldfile_report_sums_inside_awk(self):
         # 第 306 轮：oldfile 报告的个数/字节在单次 awk 内累计并直接输出，不再每文件写 $R 再 Shell 求和；

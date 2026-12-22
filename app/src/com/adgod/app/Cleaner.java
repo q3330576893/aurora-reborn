@@ -2797,13 +2797,15 @@ public final class Cleaner {
         String scan = cfg(c, "scan.md", cfgCache);
         int dlDays = valInt(scan, "旧文件天数", 90);
         int shotDays = valInt(scan, "截图天数", 180);
-        String downloadArgs = "'" + SD + "/Download' \\( -path '*/.adgod-trash' -prune \\) -o -type f -size +10M -mtime +" + dlDays;
-        String shotArgs = "'" + SD + "/DCIM/Screenshots' '" + SD + "/Pictures/Screenshots' "
-                + "\\( -path '*/.adgod-trash' -prune \\) -o -type f -mtime +" + shotDays;
+        // 第 479 轮：Download 与截图目录合并为一次 find 的多个根，按路径谓词保留各自条件
+        //（Download：>10MB 且超旧文件天数；截图目录：超截图天数），省掉一次 find 进程。
+        String findArgs = "'" + SD + "/Download' '" + SD + "/DCIM/Screenshots' '" + SD + "/Pictures/Screenshots' "
+                + "\\( -path '*/.adgod-trash' -prune \\) -o -type f \\( "
+                + "\\( -path '" + SD + "/Download/*' -size +10M -mtime +" + dlDays + " \\) -o "
+                + "\\( ! -path '" + SD + "/Download/*' -mtime +" + shotDays + " \\) \\)";
         return head("旧文件报告（只报告）") + tmpInit() + deadlineInit(200)
             + ": > \"$T/sized\"; "
-            + collectSizes(downloadArgs, "$T/sized", true)
-            + collectSizes(shotArgs, "$T/sized", true)
+            + collectSizes(findArgs, "$T/sized", true)
             + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
             // 第 306 轮：数量/字节在 awk 内一次累计，不再为每个文件再写一行到 $R 并在 Shell 里循环求和。
             + "awk -F'\\t' 'BEGIN{n=0; b=0} {if($1 !~ /^[0-9]+$/ || $2 !~ /^\\//) next; "
