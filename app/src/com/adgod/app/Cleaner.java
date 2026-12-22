@@ -2998,12 +2998,13 @@ public final class Cleaner {
     private static String selectionProtocolFunctions() {
         return "ADGOD_CR='\r'; " + base64CanonOnlyFunction() + base64DecodeFunction() + "adgod_read_var() { adgod_rv=''; { if IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; then adgod_rv=$adgod_rl; "
             + "while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do adgod_rv=\"$adgod_rv\n$adgod_rl\"; done; fi; } < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }; "
+            // 第 496 轮：支持 `base64 -w 0` 时直接用命令替换管道取编码结果，
+            // 不再为每条候选路径写/读 .b64.in 与 .b64.out；老 base64 仍走原临时文件回退。
             + "adgod_b64_enc_fill() { ADGOD_B64_RESULT=''; adgod_sw=${ADGOD_SEL_WORK:-$$}; "
-            + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && printf '%s' \"$1\" > \"$ADGOD_SEL_TMP/.b64.$adgod_sw.in\" 2>/dev/null; then "
+            + "if [ \"${ADGOD_B64W:-0}\" = 1 ]; then adgod_encoded=$(printf '%s' \"$1\" | base64 -w 0 2>/dev/null) || return 1; "
+            + "else if [ -n \"${ADGOD_SEL_TMP:-}\" ] && printf '%s' \"$1\" > \"$ADGOD_SEL_TMP/.b64.$adgod_sw.in\" 2>/dev/null; then "
             + "adgod_sbin=\"$ADGOD_SEL_TMP/.b64.$adgod_sw.in\"; adgod_sbout=\"$ADGOD_SEL_TMP/.b64.$adgod_sw.out\"; "
-            + "if [ \"${ADGOD_B64W:-0}\" = 1 ]; then base64 -w 0 < \"$adgod_sbin\" > \"$adgod_sbout\" 2>/dev/null || return 1; adgod_encoded=''; IFS= read -r adgod_encoded < \"$adgod_sbout\" || [ -n \"$adgod_encoded\" ] || adgod_encoded=''; "
-            + "else base64 < \"$adgod_sbin\" > \"$adgod_sbout\" 2>/dev/null || return 1; adgod_encoded=''; while IFS= read -r adgod_sln || [ -n \"$adgod_sln\" ]; do adgod_sln=${adgod_sln%\"$ADGOD_CR\"}; adgod_encoded=\"$adgod_encoded$adgod_sln\"; done < \"$adgod_sbout\"; fi; "
-            + "else if [ \"${ADGOD_B64W:-0}\" = 1 ]; then adgod_encoded=$(printf '%s' \"$1\" | base64 -w 0 2>/dev/null) || return 1; "
+            + "base64 < \"$adgod_sbin\" > \"$adgod_sbout\" 2>/dev/null || return 1; adgod_encoded=''; while IFS= read -r adgod_sln || [ -n \"$adgod_sln\" ]; do adgod_sln=${adgod_sln%\"$ADGOD_CR\"}; adgod_encoded=\"$adgod_encoded$adgod_sln\"; done < \"$adgod_sbout\"; "
             + "else adgod_encoded=$(printf '%s' \"$1\" | base64 2>/dev/null) || return 1; adgod_encoded=$(printf '%s' \"$adgod_encoded\" | tr -d '\\r\\n'); fi; fi; "
             + "ADGOD_B64_RESULT=$adgod_encoded; }; "
             + "adgod_b64_enc() { adgod_b64_enc_fill \"$1\" || return 1; printf '%s' \"$ADGOD_B64_RESULT\"; }; "

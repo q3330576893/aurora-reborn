@@ -1247,7 +1247,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         p.write_bytes(b"apk" * 4)
         script = self.export("scanlist", "apkclean")
         self.assertIn('ADGOD_SEL_TMP="$T"; export ADGOD_SEL_TMP;', script)
-        self.assertIn('base64 -w 0 < "$adgod_sbin"', script)
+        # 第 496 轮：`-w 0` 直入变量，不再写 .b64.in/.out；老 base64 回退仍用临时文件。
+        self.assertIn("adgod_encoded=$(printf '%s' \"$1\" | base64 -w 0 2>/dev/null) || return 1;", script.replace("'\\''", "'"))
+        self.assertIn('base64 < "$adgod_sbin" > "$adgod_sbout"', script)
         self.assertIn("adgod_b64_dec", script)
         self.assertNotIn('base64 -d < "$adgod_sdin"', script)
         self.assertIn("adgod_b64_enc_fill", script)
@@ -4266,7 +4268,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         scan_script = self.export("scanlist", "apkclean")
         # 第 282 轮起勾选协议函数写入单引号库串，静态断言前还原。
         sview = scan_script.replace("'\\''", "'")
-        self.assertIn('IFS= read -r adgod_encoded < "$adgod_sbout" || [ -n "$adgod_encoded" ] || adgod_encoded=\'\'', sview)
+        # 第 496 轮：`-w 0` 直入变量，老 base64 回退逐行去 CR 拼接。
+        self.assertIn("if [ \"${ADGOD_B64W:-0}\" = 1 ]; then adgod_encoded=$(printf '%s' \"$1\" | base64 -w 0 2>/dev/null) || return 1;", sview)
+        self.assertIn('while IFS= read -r adgod_sln || [ -n "$adgod_sln" ]; do adgod_sln=${adgod_sln%"$ADGOD_CR"};', sview)
         download = self.sd / "Download"
         download.mkdir()
         names = set()
@@ -7852,6 +7856,42 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("MB -> ", result.stdout)
         self.assertIn("STAT=0|0", result.stdout)
         self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
+
+    def test_round496_selection_b64_nowrap_direct_without_in_out_temp(self):
+        # 第 496 轮：勾选扫描单路径 Base64 编码在支持 -w 0 时直接命令替换取值，
+        # 不再写/读 .b64.$sw.in/.out；特殊字符路径仍正确编码，老 base64 回退保持临时文件。
+        download = self.sd / "Download"
+        download.mkdir()
+        p = download / ("中文 空格\t换行\n" + "长" * 30 + ".apk")
+        p.write_bytes(b"apk")
+        script = self.export("scanlist", "apkclean")
+        view = script.replace("'\\''", "'")
+        self.assertIn("if [ \"${ADGOD_B64W:-0}\" = 1 ]; then adgod_encoded=$(printf '%s' \"$1\" | base64 -w 0 2>/dev/null) || return 1;", view)
+        self.assertIn('.b64.$adgod_sw.in', view)
+        bindir, log = self.wrappers("base64", "tr")
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), {str(p)})
+        calls = log.read_text().splitlines()
+        self.assertFalse(any(l.startswith("tr ") for l in calls), calls)
+        self.assertEqual(calls.count("base64 -w 0"), 2, calls)  # probe + direct encode
+        self.assertEqual([q.name for q in self.restricted.glob(".adgod-selection.*")], [])
+        # 老 base64（不支持 -w）仍走私有临时文件回退并清理。
+        import shutil
+        import shlex
+        real_base64 = shutil.which("base64")
+        wrapper = bindir / "base64"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'base64 %s\\n' \"$*\" >> {shlex.quote(str(self.root / 'b64wrap.log'))}\n"
+            "for a do [ \"$a\" != \"-w\" ] || exit 1; done\n"
+            f"exec {shlex.quote(real_base64)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        fallback = self.run_script(script, bindir)
+        self.assertEqual(fallback.returncode, 0, fallback.stderr)
+        self.assertEqual(self.parse_scan_items(fallback.stdout), {str(p)})
+        self.assertEqual([q.name for q in self.restricted.glob(".adgod-selection.*")], [])
 
     def test_round495_trash_b64_nowrap_direct_without_output_temp(self):
         self.write_cfg("config.md", "回收站=1\n")

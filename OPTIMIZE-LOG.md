@@ -11091,3 +11091,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 242（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出与工具计数一致；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 496 轮（2026-12-22）— 主题 A：勾选扫描单路径编码 `-w 0` 直入变量、去掉 `.b64.in/.out` 临时文件
+
+### 调研
+
+- 勾选协议 `adgod_b64_enc_fill` 在支持 `base64 -w 0` 的现代 toybox 上仍先把候选路径写到 `$ADGOD_SEL_TMP/.b64.$sw.in`，再把编码输出写到 `.b64.$sw.out` 后由 shell 读回变量；每条单路径候选（单文件扫描、批编码回退路径）多两次临时文件读写。
+- 与第 495 轮回收站路径编码同源：`-w 0` 输出无换行、无 NUL，命令替换可安全取得同一编码字符串。改为 `-w 0` 主路径直接管道取值；老 base64 仍走原临时文件分行去 CR 回退。
+
+### 改动
+
+- `Cleaner.java` `selectionProtocolFunctions`：`adgod_b64_enc_fill` 的 `ADGOD_B64W=1` 分支改为 `$(printf '%s' "$1" | base64 -w 0 ...)`；`ADGOD_B64W=0` 分支保留 `.b64.in/.out` 与逐行去 CR 拼接。
+- `tools/test_cleanup_perf.py`：新增 round496 回归（静态直管断言 + 含中文/空格/TAB/换行路径单文件扫描编码正确、无私有临时目录残留、老 base64 回退仍可用）；同步 round240 与文件回退静态断言。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 243（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出与工具计数一致（单次观测，耗时有波动，不据此宣称提速）；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
