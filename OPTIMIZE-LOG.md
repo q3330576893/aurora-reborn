@@ -11977,3 +11977,25 @@
 ### 后续
 
 - 第 377 轮候选：主题 A —— `trashList` 小索引路径（避免给大索引增加外进程）；或 `empty` 空目录阶段 find 前置存在性判断；或轮换主题 B/D/F/G。
+
+## 第 377 轮（2026-12-20）— 主题 A：emptydir find 额外 prune .stfolder / .trash-storage
+
+### 调研
+
+- `emptyDirWorkerSh` 的 `adgod_ep` 与预估版 `rmdir_list` 的 `RMDIR_SKIP_CASE` 都保护 Syncthing 标记 `.stfolder` 与 `.trash-storage` 目录，但 `emptyDirScript` 初始 find 只 prune 了回收站/Android/相册类目录，仍会深入遍历这两个受保护子树后再被 worker 丢弃。
+- 在第 369 轮的 prune 表达式追加 `-path '*/.stfolder'` 与 `-path '*/.trash-storage'`；find 在匹配目录处停止下降，候选集合等价（两者本就不允许删除），计数/预估口径不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`emptyDirScript` 的 find prune 条件增加 `.stfolder` 与 `.trash-storage`。
+- `tools/test_cleanup_perf.py`：新增 `test_round377_emptydir_prunes_syncthing_stfolder_and_trash_storage`：静态断言执行/预估脚本均含两个新 prune；动态在 `.stfolder`/`.trash-storage` 内建深层空目录并保留，普通嵌套空目录照常清理（STAT=2|0），find 参数含两个模式且仅 1 次调用，再跑预估 STAT=0|0。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 275、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 378 轮候选：主题 A —— `empty` 空目录阶段 find 存在性/范围压缩；或 `trashList` 小索引路径（避免给大索引加外进程）；或轮换主题 B/D/F/G。

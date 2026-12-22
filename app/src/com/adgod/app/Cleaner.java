@@ -3019,8 +3019,11 @@ public final class Cleaner {
         return head("空文件夹深度清理")
             + tmpDirInit() + "L2=\"$T/lst2\"; " + deadlineInit(180) + "d2=0; "
             + "ADGOD_EMPTY_ROOT=" + q(SD) + "; export ADGOD_EMPTY_ROOT; "
+            // 第 377 轮：worker/rmdir_list 本就保护 .stfolder 与 .trash-storage（Syncthing 标记/回收站），
+            // find 也直接 prune 这两个子树，不再深入遍历后再丢弃。
             + "adgod_timeout 60 find '" + SD + "' \\( -path '*/.adgod-trash*' -o -path " + q(SD + "/Android")
-            + " -o -path '*/DCIM*' -o -path '*/Pictures*' -o -path '*/Movies*' -o -path '*/Music*' \\) -prune "
+            + " -o -path '*/DCIM*' -o -path '*/Pictures*' -o -path '*/Movies*' -o -path '*/Music*' "
+            + "-o -path '*/.stfolder' -o -path '*/.trash-storage' \\) -prune "
             + "-o -path " + q(SD + "/*/*") + " -type d -empty -print0 2>/dev/null > \"$L2\"; "
             + (est
                 ? "adgod_rmdir_list \"$L2\"; c=$ADGOD_LIST_COUNT; "

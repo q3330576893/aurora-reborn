@@ -9343,5 +9343,33 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse([l for l in calls if l.split()[0] in ("awk", "xargs", "du")], calls)
 
 
+    def test_round377_emptydir_prunes_syncthing_stfolder_and_trash_storage(self):
+        # 第 377 轮：emptyDir find 额外 prune .stfolder 与 .trash-storage 子树（worker/预估本就跳过），
+        # 不深入遍历 Syncthing 标记/回收站目录，清理计数与保护行为不变。
+        for mode in ("script", "estimate"):
+            s = self.export(mode, "emptydir")
+            self.assertIn("-o -path '*/.stfolder' -o -path '*/.trash-storage' \\) -prune ", s)
+        st = self.sd / "Documents" / ".stfolder" / "deep" / "empty"
+        st.mkdir(parents=True)
+        tr = self.sd / "Download" / ".trash-storage" / "deep" / "empty"
+        tr.mkdir(parents=True)
+        work = self.sd / "Download" / "norm377" / "sub"
+        work.mkdir(parents=True)
+        bindir, log = self.wrappers("find")
+        r = self.run_script(self.export("script", "emptydir"), bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=2|0", r.stdout)
+        self.assertFalse((self.sd / "Download" / "norm377").exists())
+        self.assertTrue(st.exists())
+        self.assertTrue(tr.exists())
+        finds = self.find_calls(log)
+        self.assertEqual(len(finds), 1, finds)
+        self.assertIn("*/.stfolder", finds[0])
+        self.assertIn("*/.trash-storage", finds[0])
+        r2 = self.run_script(self.export("estimate", "emptydir"))
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("STAT=0|0", r2.stdout)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
