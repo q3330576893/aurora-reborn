@@ -1378,6 +1378,29 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("Fail\\nName\\tX", result.stdout)
         self.assertIn("不可读或测量失败（du退出码 1）", result.stdout)
 
+    def test_round499_corpse_pm_output_piped_into_package_index_without_temp_file(self):
+        # 第 499 轮：corpse 报告/勾选把 `pm list packages --user 0` 输出直接送入
+        # adgod_pkg_index（stdin 模式），不再落 $T/packages 或 grep 临时文件。
+        for task in ("corpse",):
+            script = self.export("script", task)
+            self.assertIn('adgod_pm_out=$(pm list packages --user 0 2>/dev/null)', script)
+            self.assertIn("installed=$(printf '%s\\n' \"$adgod_pm_out\" | adgod_pkg_index -)", script)
+            self.assertNotIn('pm list packages --user 0 > \"$T/packages\"', script)
+            self.assertNotIn('$T/packages', script)
+        import shlex
+        data = self.sd / "Android" / "data"
+        for i in range(3):
+            d = data / f"com.stale{i:02d}"
+            d.mkdir(parents=True)
+            (d / "payload").write_bytes(b"x" * 16)
+        bindir, log = self.wrappers("stat", "du")
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'package:com.keep.app\\n'\n")
+        pm.chmod(0o755)
+        result = self.run_script(self.export("script", "corpse"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("疑似残留 3 处", result.stdout)
+
     def test_round498_storage_du_output_captured_without_temp_file(self):
         # 第 498 轮：storageScan 单项 du 输出直接命令替换取值，stderr 丢弃，
         # 不再写/读 $T/du / $T/duerr 临时文件；失败仍按 du 退出码报告。
