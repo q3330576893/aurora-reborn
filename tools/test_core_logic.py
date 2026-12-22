@@ -3126,13 +3126,12 @@ class CoreLogicTest(unittest.TestCase):
         src = CLEANER.read_text(encoding="utf-8")
         self.assertEqual(src.count("storageAwkEscapeFn()"), 3, src.count("storageAwkEscapeFn()"))
         script = self.java("script", "storage")
-        # 两份自包含 awk 程序（失败列表 + 排名）各带一份函数定义与一处调用。
+        # 两份自包含 awk 程序（第 313 轮起失败列表也批处理为一次 awk + 排名）各带一份函数定义与一处调用。
         self.assertEqual(script.count("adgod_esc("), 4, script.count("adgod_esc("))
         self.assertIn("function adgod_esc(s,  i,c,e)", script)
-        # 失败列表仍用 adgod_storage_show + 共用转义体。
-        self.assertIn("NR>1{printf \"\\\\n\"} {printf \"%s\", adgod_esc($0)}", script)
-        # 排名只跑一次 awk，参数为 dir=$T，读 $T/top 与 $T/p.<FNR>，输出与旧格式一致。
-        self.assertEqual(script.count('LC_ALL=C awk -v dir="$T"'), 1, script)
+        # 失败列表与排名各自只跑一次 awk，共用转义体；均带 dir=$T 读取每项路径文件。
+        self.assertIn('f=dir "/failp." FNR', script)
+        self.assertEqual(script.count('LC_ALL=C awk -v dir="$T"'), 2, script)
         self.assertNotIn("awk -v size=", script)
         self.assertNotIn('> "$T/fmt"', script)
         self.assertNotIn('> "$T/shown"', script)

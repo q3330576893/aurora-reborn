@@ -10434,3 +10434,31 @@
 ### 后续
 
 - 第 313 轮候选：主题 A —— `videoScript` 每缓存目录一次 `date` 预算检查改按批/循环前；或 `dbVacuum` 每库 `head -n 1` 管道可省；或 `storageScan` 失败项逐条 awk 转义合并为一次；或轮换主题 B/D/F/G。
+
+## 第 313 轮（2026-12-20）— 主题 A：storageScan 失败项改为扫描后单次 awk 批量转义输出
+
+### 调研
+
+- 第 301 轮把 storageScan 的 TOP30 排名合并为单次 awk，但失败列表仍保留 `adgod_storage_show`（每条失败项调用一次外部 `LC_ALL=C awk` 对路径转义）。一级目录大量不可读/du 失败时，外部 awk 进程数随失败项线性增长，是 storageScan 剩余最明显的按项 fork 点。
+- 失败原因文本均为固定短语（不含换行），路径唯一可能含任意字符但不可能含 NUL；循环内只需用 Shell 内建 `printf` 重定向把「原因一行 + 原始路径一文件」落盘，无外进程。扫描结束后用一次 awk 读取原因文件行号 `FNR`，打开对应 `$T/failp.<FNR>`（与排名 awk 读 `$T/p.<FNR>` 同法，保留路径内换行），复用 `storageAwkEscapeFn` 转义并输出 `原因：转义路径`。
+- 兼容旧的 `$(...)` 命令替换禁忌与输出格式：`adgod_storage_show` 删除；最终 awk 失败时报「未完成路径记录输出失败：扫描未完成」并退出 1（旧实现逐条写失败即退出 1）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `storageScan`：
+  - 删除 `adgod_storage_show()` 定义；主循环失败分支只保留 `printf '%s\n' "$adgod_reason" >&7` 与 `printf '%s' "$d" > "$T/failp.$adgod_failed"`（均带失败即退 1 守卫），不再逐条 spawn awk。
+  - 结尾 `[ ! -s "$T/fail" ] || { echo ...; cat "$T/fail"; }` 改为 `if [ -s "$T/fail" ]; then ... LC_ALL=C awk -v dir="$T" '... f=dir "/failp." FNR ... printf "%s：%s\n", $0, adgod_esc(path)' "$T/fail"; fi`，失败时退出 1。
+- `tools/test_cleanup_perf.py`：
+  - 新增 `test_round313_storage_failures_single_awk_batch`：1 个成功目录 + 6 个失败目录（空格/换行/制表/反斜杠/回车/控制字符），断言输出 `一级项目 1/7；未完成 6 项` 与各转义形式、awk 调用数 2（旧实现 7：6 失败 + 1 排名），且两次 awk 均带 `-v dir=`。
+  - 更新 `test_storage_scan_failure_paths_escape_without_command_substitution` 与 round235 静态断言到「写原因/路径文件 + 单次 awk」结构（保留不弱化：仍校验无命令替换、append FD 复用、失败输出转义）。
+- `tools/test_core_logic.py`：round301 测试更新为失败列表与排名共两份 awk 程序（`LC_ALL=C awk -v dir="$T"` 计数 1→2），断言失败批处理读 `failp.<FNR>` 且 `adgod_esc(` 定义/调用总数仍为 4。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 212、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入）、core_logic 74、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 七项基准通过（工具计数稳定）；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 314 轮候选：主题 A —— `videoScript` 每缓存根一次 `date` 预算检查（最多 20 个缓存根 × date 外进程）可改读 `/proc/uptime` 或按批；或 `dbVacuum` 每库 `head -n 1` 管道可省；或 `storageScan` 的 `du`/`df` 循环热路径；或轮换主题 B/D/F/G。

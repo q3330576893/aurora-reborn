@@ -1126,8 +1126,9 @@ class CleanupPerfTest(CleanerSandboxTest):
                            f"exec {shlex.quote(real_du)} \"$@\"\n")
         wrapper.chmod(0o755)
         script = self.export("script", "storage")
-        self.assertNotIn("$(adgod_storage_show", script)
-        self.assertIn('adgod_storage_show "$T/failpath" >&7', script)
+        self.assertNotIn("adgod_storage_show", script)
+        self.assertIn('printf \'%s\' "$d" > "$T/failp.$adgod_failed"', script)
+        self.assertIn('f=dir "/failp." FNR', script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("部分结果", result.stdout)
@@ -3705,7 +3706,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "storage")
         self.assertIn('exec 6>> "$T/sizes"; exec 7>> "$T/fail"', script)
         self.assertIn('printf \'%s\\t%s\\t%s\\n\' "$sz" "$ADGOD_STORAGE_ENC" "$adgod_tag" >&6; then', script)
-        self.assertIn("adgod_storage_show \"$T/failpath\" >&7", script)
+        self.assertIn('printf \'%s\\n\' "$adgod_reason" >&7', script)
+        self.assertIn('printf \'%s\' "$d" > "$T/failp.$adgod_failed"', script)
+        self.assertIn('f=dir "/failp." FNR', script)
         self.assertIn("done\nexec 6>&- 7>&-", script)
         self.assertEqual(script.count('>> "$T/sizes"'), 1, script)
         self.assertEqual(script.count('>> "$T/fail"'), 1, script)
@@ -7137,6 +7140,48 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(timeouts), 2, timeouts)
         self.assertIn(str(files[1].parent), finds[1])
         self.assertIn(str(files[-1].parent), finds[1])
+
+
+    def test_round313_storage_failures_single_awk_batch(self):
+        # 第 313 轮：storageScan 失败项不再每条调用一次 awk 转义（原 adgod_storage_show），
+        # 改为循环内只写原因行与原始路径文件，扫描结束后单次 awk 统一转义输出。
+        ok = self.sd / "Ok"
+        ok.mkdir()
+        (ok / "f.bin").write_bytes(b"x" * 10)
+        names = [
+            "Fail 空格",
+            "Fail\n换行",
+            "Fail\t制表",
+            "Fail\\反斜杠",
+            "Fail\r回车",
+            "Fail\x01ctrl",
+        ]
+        for name in names:
+            (self.sd / name).mkdir()
+        real_du = __import__("shutil").which("du")
+        bindir, log = self.wrappers("du", "awk")
+        wrapper = bindir / "du"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'du %s\\n' \"$*\" >> {__import__('shlex').quote(str(log))}\n"
+            "for a in \"$@\"; do case \"$a\" in */Fail*) exit 1;; esac; done\n"
+            f"exec {__import__('shlex').quote(real_du)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        script = self.export("script", "storage")
+        self.assertNotIn("adgod_storage_show", script)
+        self.assertIn('printf \'%s\' "$d" > "$T/failp.$adgod_failed"', script)
+        self.assertIn('LC_ALL=C awk -v dir="$T"', script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("部分结果：一级项目 1/7；未完成 6 项", result.stdout)
+        self.assertIn("未完成路径及原因", result.stdout)
+        for escaped in ("Fail 空格", "Fail\\n换行", "Fail\\t制表",
+                        "Fail\\\\反斜杠", "Fail\\r回车", "Fail?ctrl"):
+            self.assertIn(escaped, result.stdout)
+        awk_calls = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
+        # 旧实现 6 个失败各一次 + 排名一次 = 7；现为失败批一次 + 排名一次 = 2。
+        self.assertEqual(len(awk_calls), 2, awk_calls)
+        self.assertTrue(all("-v dir=" in l for l in awk_calls), awk_calls)
 
 
 if __name__ == "__main__":
