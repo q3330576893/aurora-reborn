@@ -3561,7 +3561,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         big = self.export("script", "bigfiles")
         self.assertNotIn("head -n 100", big)
         self.assertNotIn("$T/top", big)
-        self.assertIn("NR>100{exit}", big)
+        self.assertIn("n>=100{exit}", big)
         top = self.export("script", "apptop")
         self.assertNotIn("head -20", top)
         self.assertIn("NR>20{exit}", top)
@@ -7433,7 +7433,7 @@ class CleanupPerfTest(CleanerSandboxTest):
             (big_dir / name).write_bytes(b"x" * size)
         big_script = self.export("script", "bigfiles")
         self.assertIn("$1 !~ /^[0-9]+$/ || $2 !~ /^\\//", big_script)
-        self.assertIn("$1 ~ /^[0-9]+$/ && $2 ~ /^\\//", big_script)
+        self.assertNotIn("$1 ~ /^[0-9]+$/ && $2 ~ /^\\//", big_script)
         result = self.run_script(big_script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=3|3700000", result.stdout)
@@ -7853,6 +7853,29 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("MB -> ", result.stdout)
         self.assertIn("STAT=0|0", result.stdout)
         self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
+
+    def test_round491_bigfiles_filters_in_single_post_sort_awk(self):
+        # 第 491 轮：bigfiles 的报告 awk 由排序前过滤 + 排序后输出两个合并为一个，
+        # 非法续行在唯一 awk 里 next，不占 TOP100 名额；排序与 STAT 口径不变。
+        self.write_cfg("scan.md", "大文件阈值MB=1\n")
+        big_dir = self.sd / "bigs491"
+        big_dir.mkdir()
+        for i in range(3):
+            (big_dir / f"ok{i}.bin").write_bytes(b"x" * (1200000 + i * 100000))
+        (big_dir / "w\n9\tevil.bin").write_bytes(b"x" * 1200000)
+        script = self.export("script", "bigfiles")
+        self.assertIn("sort -rn \"$T/sized\" | awk -F'\\t'", script)
+        self.assertIn("n>=100{exit}", script)
+        bindir, log = self.wrappers("awk")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=4|5100000", result.stdout)
+        self.assertNotIn("evil.bin", result.stdout)
+        awk_calls = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
+        self.assertEqual(len(awk_calls), 1, awk_calls)
+        fallback = self.run_script("ADGOD_PF=0; " + script)
+        self.assertEqual(fallback.returncode, 0, fallback.stderr)
+        self.assertEqual(result.stdout, fallback.stdout)
 
     def test_round490_logfiles_selection_merges_download_into_cache_batch(self):
         # 第 490 轮：logfiles 勾选扫描的 Download 作为初始根并入 Android/data 缓存批次 find，

@@ -2511,14 +2511,14 @@ public final class Cleaner {
         return head("大文件分析 TOP100（只报告）") + tmpInit() + deadlineInit(200)
             + collectSizes(findArgs, "$T/sized")
             + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
-            // 文件名可含换行，raw `%p\n` 会把一条记录拆成两行；只认“数字大小 + 绝对路径”的完整行，
-            // 在排序前过滤，避免续行占用 TOP100 名额或混入 STAT。
-            + "awk -F'\\t' '$1 ~ /^[0-9]+$/ && $2 ~ /^\\//' \"$T/sized\" | sort -rn | awk -F'\\t' "
-            + "'NR>100{exit} {if($1 !~ /^[0-9]+$/ || $2 !~ /^\\//) next; mb=$1/1048576; tag=\"其他\"; "
+            // 文件名可含换行，raw `%p\n` 会把一条记录拆成两行；第 491 轮把过滤并入排序后的
+            // 唯一 awk：非“数字大小 + 绝对路径”的行直接 next，不占 TOP100 名额也不混入 STAT。
+            + "sort -rn \"$T/sized\" | awk -F'\\t' "
+            + "'$1 !~ /^[0-9]+$/ || $2 !~ /^\\// {next} n>=100{exit} {++n; mb=$1/1048576; tag=\"其他\"; "
             + "if($2 ~ /\\.(mp4|mkv|mov|avi|webm)$/) tag=\"视频\"; "
             + "else if($2 ~ /\\.(apk|apks|xapk)$/) tag=\"安装包\"; "
             + "else if($2 ~ /\\.(zip|rar|7z|tar|gz)$/) tag=\"压缩包\"; "
-            + "printf \"%s%.1fMB [%s] %s\\n\", (mb>100?\"★\":\" \"), mb, tag, $2; n++; b+=$1} "
+            + "printf \"%s%.1fMB [%s] %s\\n\", (mb>100?\"★\":\" \"), mb, tag, $2; b+=$1} "
             + "END{printf \"STAT=%d|%d\\n\", n, b}'; rm -rf \"$T\"";
     }
 

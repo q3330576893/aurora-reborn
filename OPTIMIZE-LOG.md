@@ -11000,3 +11000,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 237（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出与工具计数一致；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 491 轮（2026-12-22）— 主题 A：大文件分析合并排序前后 awk
+
+### 调研
+
+- `bigFiles` 当前流水线为 `awk(过滤非法行) | sort -rn | awk(NR>100 截断 + 分类 + STAT)`，共 2 个 awk 进程。
+- 过滤条件可并入排序后的唯一 awk：非法行直接 `next` 不占 TOP100 名额，排序对合法行（大小正数）结果不变；减少一次 awk 进程与管道阶段。
+
+### 改动
+
+- `Cleaner.java` `bigFiles`：去掉排序前过滤 awk，改为 `sort -rn "$T/sized" | awk -F'\t'`，唯一 awk 先过滤非法行、以 `n>=100{exit}` 截断并计数；去掉重复的 `n++`。
+- `tools/test_cleanup_perf.py`：新增 round491 回归（唯一 awk 静态检查与运行时输出/回退一致）；同步 round210 截断断言（`NR>100`→`n>=100`）与 round460 单 awk 过滤断言。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 238（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致（bigfiles awk 2→1）；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
