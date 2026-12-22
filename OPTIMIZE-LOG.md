@@ -10892,3 +10892,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 231（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 485 轮（2026-12-22）— 主题 A：存储分析直接读排序结果、去掉 head 与中间文件
+
+### 调研
+
+- `storageScan` 排序后先写 `$T/sorted`，再用 `head -n 30` 生成 `$T/top`；随后解码循环与排名 awk 都读 `$T/top`。多一个 `head` 进程和一份中间文件。
+- 解码循环本身只处理前 30 条，排名 awk 可用 `NR>30{exit}` 同口径截断；直接读 `$T/sorted` 可省掉 `head` 与 `$T/top`，且工具检查不再需要 `head`。
+
+### 改动
+
+- `Cleaner.java` `storageScan`/`storageRankAwkScript`：排序失败即报错，不再生成 `$T/top`；解码循环读 `$T/sorted` 并在第 30 条后 `break`（解码失败分支同样停止）；排名 awk 读 `$T/sorted` 且以 `NR>30{exit}` 截断；工具检查去掉 `head`。
+- `tools/test_cleanup_perf.py`：新增 round485 回归（静态检查无 `$T/top`、无 `head -n 30`、含 `NR>30{exit}`、读 `$T/sorted`、工具列表无 head；运行时无 `head` 调用且 TOP 排行正确）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 232（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出一致；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

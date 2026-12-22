@@ -727,6 +727,30 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(fallback.returncode, 0, fallback.stderr)
         self.assertEqual(fast.stdout, fallback.stdout)
 
+    def test_round485_storage_rank_reads_sorted_without_head(self):
+        # 第 485 轮：存储分析直接读排序后的 $T/sorted，TOP30 由解码循环与排名 awk 截断，
+        # 去掉中间 $T/top 与 head 进程。
+        script = self.export("script", "storage")
+        self.assertNotIn("$T/top", script)
+        self.assertNotIn("head -n 30", script)
+        self.assertIn("NR>30{exit}", script)
+        self.assertIn('done < "$T/sorted"', script)
+        self.assertIn("' \"$T/sorted\"", script)
+        self.assertNotIn("sort head awk", script)
+        for name, size in (("Alpha", 10), ("Beta", 30), ("Gamma", 20)):
+            d = self.sd / name
+            d.mkdir()
+            (d / "f.bin").write_bytes(b"x" * size)
+        bindir, log = self.wrappers("head", "awk")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ranked = [l for l in result.stdout.splitlines() if " MB " in l]
+        self.assertEqual(len(ranked), 3, result.stdout)
+        self.assertIn(str(self.sd / "Beta"), ranked[0])
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse(any(l.startswith("head ") for l in calls), calls)
+        self.assertEqual(len([l for l in calls if l.startswith("awk ")]), 1, calls)
+
     def test_round484_dupscan_skips_empty_hash_shards(self):
         # 第 484 轮：空哈希分片不启动 worker，只对非空分片建子 shell 与临时文件。
         script = self.export("scanlist", "dupscan")

@@ -2614,7 +2614,7 @@ public final class Cleaner {
      */
     private static String storageRankAwkScript() {
         return storageAwkEscapeFn()
-            + "{ f=dir \"/p.\" FNR; path=\"\"; nl=0; "
+            + "NR>30{exit} { f=dir \"/p.\" FNR; path=\"\"; nl=0; "
             + "while((getline line < f) > 0){ path=(nl?path \"\\n\" line:line); nl=1 } close(f); "
             + "if(nl==0) next; "
             + "if(substr(path,length(path),1)==\".\") path=substr(path,1,length(path)-1); "
@@ -2641,7 +2641,7 @@ public final class Cleaner {
             + "    ADGOD_STORAGE_NOW=${adgod_up%%.*}\n"
             + "    case \"$ADGOD_STORAGE_NOW\" in ''|*[!0-9]*) return 1;; esac\n"
             + "}\n"
-            + "for adgod_tool in timeout du base64 sort head awk; do\n"
+            + "for adgod_tool in timeout du base64 sort awk; do\n"
             + "    command -v \"$adgod_tool\" >/dev/null 2>&1 || { printf '分析工具不可用：%s；未完成扫描\\n' \"$adgod_tool\"; echo 'STAT=0|0'; exit 1; }\n"
             + "done\n"
             + base64Probe() + "\n"
@@ -2739,7 +2739,9 @@ public final class Cleaner {
             + "    if [ \"$adgod_jok\" = 1 ] && mv -f \"$T/sizes.joined\" \"$T/sizes\" 2>/dev/null; then :; else echo '路径编码失败：扫描未完成'; echo 'STAT=0|0'; exit 1; fi\n"
             + "fi\n"
             + "printf '== 已测量项目 TOP30（相对最大项条形，非全盘占比）==\\n'\n"
-            + "sort -rn \"$T/sizes\" > \"$T/sorted\" && head -n 30 \"$T/sorted\" > \"$T/top\" || { echo '排名生成失败：扫描未完成'; exit 1; }\n"
+            // 第 485 轮：排序结果直接作为解码与排名输入，TOP30 由循环/awk 截断，
+            // 去掉中间 $T/top 文件与单独 head 进程。
+            + "sort -rn \"$T/sizes\" > \"$T/sorted\" || { echo '排名生成失败：扫描未完成'; exit 1; }\n"
             // 第 301 轮：逐项解码仍走纯 Shell（无 fork），结果写 $T/p.<行号>（带 '.' 标记，
             // 含换行路径可无损还原）；条形/转义/标签输出合并为最后一次 awk，
             // 不再每条一个 awk 进程与 $T/shown、$T/fmt 临时文件。
@@ -2747,10 +2749,11 @@ public final class Cleaner {
             + "while IFS=\"$ADGOD_TAB\" read -r sz adgod_encoded adgod_tag; do\n"
             + "    adgod_i=$((adgod_i+1))\n"
             + "    [ -n \"$sz\" ] || continue\n"
-            + "    adgod_b64_dec \"$adgod_encoded\" \"$T/p.$adgod_i\" 1 || { echo '排名路径解码失败：结果不完整'; adgod_failed=$((adgod_failed+1)); rm -f \"$T/p.$adgod_i\" 2>/dev/null; continue; }\n"
-            + "done < \"$T/top\"\n"
+            + "    adgod_b64_dec \"$adgod_encoded\" \"$T/p.$adgod_i\" 1 || { echo '排名路径解码失败：结果不完整'; adgod_failed=$((adgod_failed+1)); rm -f \"$T/p.$adgod_i\" 2>/dev/null; [ \"$adgod_i\" -ge 30 ] && break; continue; }\n"
+            + "    [ \"$adgod_i\" -ge 30 ] && break\n"
+            + "done < \"$T/sorted\"\n"
             + "if [ \"$adgod_i\" -gt 0 ]; then\n"
-            + "    if ! LC_ALL=C awk -v dir=\"$T\" '" + storageRankAwkScript() + "' \"$T/top\"; then echo '排名生成失败：结果不完整'; adgod_failed=$((adgod_failed+1)); fi\n"
+            + "    if ! LC_ALL=C awk -v dir=\"$T\" '" + storageRankAwkScript() + "' \"$T/sorted\"; then echo '排名生成失败：结果不完整'; adgod_failed=$((adgod_failed+1)); fi\n"
             + "fi\n"
             + "if [ \"$adgod_failed\" = 0 ] && [ \"$adgod_df_failed\" = 0 ]; then\n"
             + "    printf '扫描完成：一级项目 %s/%s；已测量总量 %s 字节。\\n' \"$adgod_done\" \"$adgod_total\" \"$adgod_sum_bytes\"\n"
