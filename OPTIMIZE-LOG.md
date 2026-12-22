@@ -10754,3 +10754,25 @@
 ### 后续
 
 - 第 326 轮候选：主题 A —— `storageScan` df 两分区合并评估；或 `trashSelectedScript` 非快路径勾选检查去外部 grep；或 `dupscan` 哈希合并统计 evaluate；或轮换主题 B/D/F/G。
+
+## 第 326 轮（2026-12-20）— 主题 A：storageScan 两分区 df 合并单次外进程并保留回退
+
+### 调研
+
+- `storageScan` 对共享存储根与 `/data` 分别执行一次 `timeout 5 df -h "$adgod_partition"`，正常路径固定 2 个 df 外进程（每次还各带一次 timeout 包装），输出两遍表头。
+- 改为先执行一次 `timeout 5 df -h "$adgod_storage_root" /data`：成功则只 1 个 df 外进程、输出一次表头两行；失败（任一参数不可读/超时等）则丢弃合并输出，回退旧的逐分区循环重跑，保留逐分区 `adgod_df_failed` 计数与原失败提示，兼容性不降级。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `storageScan`：df 段改为「合并两分区单次命令 → rc=0 直接输出；否则逐分区回退重跑并逐项计数」。
+- `tools/test_cleanup_perf.py`：新增 `test_round326_storage_df_merges_partitions_with_fallback`：静态断言合并命令与回退循环存在；合并成功路径断言仅 1 次 df 调用（参数为共享存储根与 `/data`）且输出两行结果；合并失败回退路径断言 3 次 df 调用（1 合并失败 + 2 逐分区）且无失败提示；回退中 `/data` 失败时断言原失败提示、`部分结果`、`分区容量失败 1 处` 与 `STAT=0|0`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 225、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 74、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 327 轮候选：主题 A —— `trashSelectedScript` 非快路径勾选检查去外部 grep；或 `dupscan` 哈希合并统计 evaluate；或 `selectionFind`/其余任务 find 合并；或轮换主题 B/D/F/G。

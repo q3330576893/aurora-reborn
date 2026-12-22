@@ -7671,5 +7671,74 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([l for l in calls if l.startswith("readlink ")], [], calls)
 
 
+
+    def test_round326_storage_df_merges_partitions_with_fallback(self):
+        # 第 326 轮：storageScan 两个分区 df 合并为一次外进程（输出一次表头两行）；
+        # 合并失败时回退逐分区重跑，保留逐分区失败计数与原失败提示。
+        import shlex
+        (self.sd / "One").mkdir()
+        (self.sd / "One" / "f.bin").write_bytes(b"x" * 10)
+        script = self.export("script", "storage")
+        self.assertIn('timeout 5 df -h "$adgod_storage_root" /data', script)
+        self.assertIn('for adgod_partition in "$adgod_storage_root" /data; do', script)
+        bindir, log = self.wrappers("df")
+        wrapper = bindir / "df"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'df %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "if [ \"$#\" -ge 3 ]; then exit 1; fi\n"
+            "printf 'Filesystem Size Used Avail Use%% Mounted on\\n'\n"
+            "printf 'fake %s\\n' \"$2\"\n")
+        wrapper.chmod(0o755)
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=0|0", r.stdout)
+        self.assertNotIn("分区容量读取失败", r.stdout)
+        calls = log.read_text().splitlines()
+        df_calls = [l for l in calls if l.startswith("df ")]
+        # 合并调用失败 1 次 + 逐分区回退各 1 次。
+        self.assertEqual(len(df_calls), 3, df_calls)
+        self.assertEqual(df_calls[0], f"df -h {self.sd} /data")
+        self.assertIn(f"df -h {self.sd}", df_calls[1:])
+        self.assertIn("df -h /data", df_calls[1:])
+
+        # 合并成功路径只调用一次 df，输出包含两行结果且无回退。
+        log.write_text("")
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'df %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "printf 'Filesystem Size Used Avail Use%% Mounted on\\n'\n"
+            "printf 'fake %s\\n' \"$2\"\n"
+            "printf 'fake %s\\n' \"$3\"\n")
+        wrapper.chmod(0o755)
+        r2 = self.run_script(script, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("STAT=0|0", r2.stdout)
+        self.assertNotIn("分区容量读取失败", r2.stdout)
+        calls2 = log.read_text().splitlines()
+        df_calls2 = [l for l in calls2 if l.startswith("df ")]
+        self.assertEqual(df_calls2, [f"df -h {self.sd} /data"])
+        self.assertIn(f"fake {self.sd}", r2.stdout)
+        self.assertIn("fake /data", r2.stdout)
+
+        # 回退时单个分区失败仍逐项计数并输出原失败提示。
+        log.write_text("")
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'df %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "if [ \"$#\" -ge 3 ]; then exit 1; fi\n"
+            "if [ \"$2\" = /data ]; then exit 1; fi\n"
+            "printf 'Filesystem Size Used Avail Use%% Mounted on\\n'\n"
+            "printf 'fake %s\\n' \"$2\"\n")
+        wrapper.chmod(0o755)
+        r3 = self.run_script(script, bindir)
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        self.assertIn("分区容量读取失败（退出码 1）：/data", r3.stdout)
+        self.assertIn("部分结果", r3.stdout)
+        self.assertIn("分区容量失败 1 处", r3.stdout)
+        self.assertIn("STAT=0|0", r3.stdout)
+        calls3 = log.read_text().splitlines()
+        self.assertEqual(len([l for l in calls3 if l.startswith("df ")]), 3, calls3)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
