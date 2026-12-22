@@ -2766,5 +2766,17 @@ class UiDetailsTest(unittest.TestCase):
         self.assertIn('else "共 $totalItems 项 · 已勾选 $count 项 · ${AppState.human(rolledTotal)}"', note)
 
 
+    def test_round461_ui_context_strings_skipped_when_recording_disabled(self):
+        main = MAIN.read_text()
+        app = extract_fun_body(main, "AdgodApp")
+        self.assertIn("val performanceRecordingEnabled = state.performanceRecordingEnabled", app)
+        self.assertIn("if (!performanceRecordingEnabled) return@SideEffect", app)
+        guard = app.index("if (!performanceRecordingEnabled) return@SideEffect")
+        self.assertLess(guard, app.index("val page = when (state.tab)"))
+        self.assertLess(guard, app.index("val overlay = when"))
+        self.assertLess(guard, app.index("val surfaces = when"))
+        self.assertGreater(app.index("state.updatePerformanceUiContext(surfaces"), guard)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

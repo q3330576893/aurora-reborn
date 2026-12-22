@@ -10445,3 +10445,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 209（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、UI 98、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+## 第 461 轮（2026-12-22）— 主题 D：未开启帧记录时跳过热路径上下文拼接
+
+### 调研
+
+- 审计 `AdgodApp` 的 `SideEffect`：每次重组都会为性能记录器拼接页面/弹窗/表面描述字符串（多个 `when` 与字符串模板），但帧记录是默认关闭的可选项（`performance_recording_enabled` 默认 false），这些分配在常态下完全无用。
+- `FrameMetricsRecorder.updateUiContext` 虽已跳过重复清洗，但字符串尚未传入前已在 Compose 侧构造完成；需要在组合阶段读取开关作为状态依赖，保证开关切换时有一次重组来刷新上下文。
+
+### 改动
+
+- `MainActivity.kt` `AdgodApp`：在组合体读取 `val performanceRecordingEnabled = state.performanceRecordingEnabled`（使开关切换触发重组），`SideEffect` 开头 `if (!performanceRecordingEnabled) return@SideEffect`，未开启时不再构造 page/overlay/surfaces 字符串；开启后仍照常调用 `state.updatePerformanceUiContext(...)`。
+- `tools/test_ui_details.py`：新增 round461 回归，断言开关在组合中读取、提前返回位于三个 `when` 字符串构造之前，且 `updatePerformanceUiContext` 仍在 guard 之后。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：UI 99（新增 1 项）、cleanup 209、code quality 11（含 SuArgLengthRegressionTest）、core logic 74、security 12、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
