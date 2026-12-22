@@ -2914,12 +2914,16 @@ public final class Cleaner {
 
     private static String appTopScan() {
         String format = "| awk 'NR>20{exit} {kb=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, \"\"); printf \"%8.1f MB  %s\\n\", kb/1024, $0}'; ";
-        return head("应用占用排行")
+        // 第 472 轮：与其它任务一致改用 adgod_timeout，并把 du 输出先落盘再排序：
+        // 管道里的 timeout 退出码拿不到，超时也会静默输出半截排行；落盘后能判断 124 并提示预算。
+        String top = "adgod_rc=$?; [ \"$adgod_rc\" != 124 ] || adgod_expired=1; sort -rn \"$T/in\" " + format;
+        return head("应用占用排行") + tmpInit() + deadlineInit(70)
             + "echo '== 内部数据 /data/data TOP20 =='; "
-            + "timeout 30 du -sk /data/data/* 2>/dev/null | sort -rn " + format
+            + "adgod_timeout 30 du -sk /data/data/* 2>/dev/null > \"$T/in\"; " + top
             + "echo '== 外部数据 " + SD + "/Android/data TOP20 =='; "
-            + "timeout 30 du -sk '" + SD + "/Android/data'/* 2>/dev/null | sort -rn " + format
-            + "echo 'STAT=0|0'";
+            + "adgod_timeout 30 du -sk '" + SD + "/Android/data'/* 2>/dev/null > \"$T/in\"; " + top
+            + budgetNoticeSh("[ \"$adgod_expired\" = 1 ]")
+            + "rm -rf \"$T\"; echo 'STAT=0|0'";
     }
 
     private static String brokenLinkScan() {

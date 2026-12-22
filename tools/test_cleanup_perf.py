@@ -3195,6 +3195,33 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(all("VACUUM;" in l for l in combined), combined)
 
 
+    def test_round472_apptop_reports_timeout_instead_of_silent_partial_rank(self):
+        # 第 472 轮：apptop 改用 adgod_timeout 并把 du 输出写盘，gemit 124 时给出预算提示。
+        top = self.export("script", "apptop")
+        self.assertIn("adgod_timeout 30 du -sk /data/data/* 2>/dev/null > \"$T/in\"; adgod_rc=$?; "
+                      "[ \"$adgod_rc\" != 124 ] || adgod_expired=1", top)
+        self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", top)
+        self.assertNotIn("2>/dev/null | sort -rn", top)
+
+        bindir = self.root / "bin_apptop472"
+        bindir.mkdir(exist_ok=True)
+        du = bindir / "du"
+        du.write_text("#!/bin/sh\nprintf '1024\\t/tmp/part\\n'\nexit 124\n")
+        du.chmod(0o755)
+        result = self.run_script(top, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("已达单次时间预算", result.stdout)
+        self.assertIn("/tmp/part", result.stdout)
+        self.assertIn("STAT=0|0", result.stdout)
+
+        # 正常退出（0）不提示预算。
+        du.write_text("#!/bin/sh\nprintf '2048\\t/tmp/ok\\n'\nexit 0\n")
+        du.chmod(0o755)
+        result = self.run_script(top, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("已达单次时间预算", result.stdout)
+        self.assertIn("/tmp/ok", result.stdout)
+
     def test_round210_bigfiles_and_apptop_limit_inside_awk_without_head(self):
         big = self.export("script", "bigfiles")
         self.assertNotIn("head -n 100", big)

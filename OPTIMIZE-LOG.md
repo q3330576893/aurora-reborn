@@ -10648,3 +10648,22 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 218（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 472 轮（2026-12-22）— 主题 A：应用占用排行超时可提示、改用统一超时封装
+
+### 调研
+
+- `appTopScan`（应用占用排行）是唯一还用裸 `timeout 30 du … | sort` 的报告任务：`timeout` 在管道左侧，退出码被管道吞掉，du 被 30 秒杀掉时排行只剩半截内容，界面上没有任何提示；而其它任务都通过 `adgod_timeout` + `budgetNoticeSh` 给出同一句预算提示。
+- `du -sk /data/data/*` 与 `Android/data/*` 在应用多的设备上很容易超过 30 秒，静默截断比直接看空更误导。把 du 输出先写进任务临时文件再 `sort`，就能拿到退出码 124 并提示预算，输出格式不变。
+
+### 改动
+
+- `Cleaner.java` `appTopScan`：改为 `head + tmpInit + deadlineInit(70)`，两段 `adgod_timeout 30 du -sk … 2>/dev/null > "$T/in"`，随后 `adgod_rc=$?; [ "$adgod_rc" != 124 ] || adgod_expired=1; sort -rn "$T/in" | awk 'NR>20{exit} …'`；结尾走 `budgetNoticeSh("[ "$adgod_expired" = 1 ]")` 并清理 `$T`。TOP20 截断与格式化逻辑不变。
+- `tools/test_cleanup_perf.py`：新增 round472 回归（静态检查改用 adgod_timeout + 落盘 + 提示，且不再有 `2>/dev/null | sort -rn`；用返回 124 的 du 包装器确认提示出现、部分结果仍展示；退出码 0 时不提示）。
+- `tools/test_core_logic.py`：同步 round302 的 `budgetNoticeSh(` 调用计数（23）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 219（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
