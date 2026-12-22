@@ -4603,8 +4603,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         from test_common import record as _record
         script = self.export("trashlist")
         for needle in (
-            'if adgod_fast_n=$(awk -F"$ADGOD_TAB" -v b64="$adgod_tl.b64" -v all="$adgod_tl.all"',
-            'printf "%s\\t%s\\n", d, o > all',
+            'if adgod_fast_n=$(awk -F"$ADGOD_TAB" -v b64="$adgod_tl.b64"',
             '[ "$adgod_fast_n" -ge 64 ]',
             '{ base64 -d < "$adgod_tl.b64" 2>/dev/null || : > "$adgod_tl.b64fail"; }',
             "tr -s '\\000' '\\000' | xargs -0 -n 256 \"$adgod_self\" -c",
@@ -4789,9 +4788,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         import shlex
         import shutil
         script = self.export("trashlist")
-        self.assertIn('.work.$$.tl.all', script)
-        self.assertIn('printf "%s\\t%s\\n", d, o > all', script)
-        self.assertIn('awk -v nrec="$adgod_fast_n"', script)
+        self.assertNotIn('tl.all', script)
+        self.assertIn('awk -F"$ADGOD_TAB" -v nrec="$adgod_fast_n"', script)
+        self.assertIn('print $2 "\\t" $3', script)
         self.assertIn('s[na]=="1"', script)
         self.assertNotIn('adgod_fast_seen', script)
 
@@ -4991,8 +4990,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         from test_common import record as _record
         script = self.export("trashlist")
         for needle in (
-            'if adgod_fast_n=$(awk -F"$ADGOD_TAB" -v b64="$adgod_tl.b64" -v all="$adgod_tl.all"',
-            'printf "%s\\t%s\\n", d, o > all',
+            'if adgod_fast_n=$(awk -F"$ADGOD_TAB" -v b64="$adgod_tl.b64"',
             'printf "%sAAAA%sAAAA", d, o > b64',
             'END { if (bad) exit 1; print n }',
         ):
@@ -7854,6 +7852,35 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("MB -> ", result.stdout)
         self.assertIn("STAT=0|0", result.stdout)
         self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
+
+    def test_round494_trash_list_reads_index_directly_without_all_temp(self):
+        import base64 as _b64
+        from test_common import record as _record
+        script = self.export("trashlist")
+        self.assertNotIn('tl.all', script)
+        self.assertIn('print $2 "\\t" $3', script)
+        self.assertIn('"$adgod_tl.st" "$ADGOD_INDEX_FILE"', script)
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        records, expected = [], []
+        for i in range(70):
+            dest = trash / f"all-{i}"
+            orig = self.sd / f"all-orig-{i}\t名.txt"
+            records.append(_record(dest, orig))
+            if i != 5:
+                dest.write_bytes(b"z" * (i + 2))
+                expected.append((str(dest), i + 2))
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        bindir, log = self.wrappers("base64", "awk")
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in items]
+        self.assertEqual(decoded, expected)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
     def test_round493_trash_list_pipes_base64_decode_without_bin_temp(self):
         # 第 493 轮：trashlist 大索引快路径 base64 -d 直接管道进 tr/xargs，去掉 tl.bin 临时文件；

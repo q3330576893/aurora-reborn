@@ -989,7 +989,7 @@ public final class Cleaner {
         if (list) {
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b64fail\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.tl.all\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" ");
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" ");
         }
         return "adgod_cleanup_work() { rm -f " + names + "2>/dev/null; "
              + "[ -n \"${ADGOD_TRASH_WORKER:-}\" ] || { rm -f \"$ADGOD_TRASH_LIB\" 2>/dev/null; "
@@ -3815,7 +3815,6 @@ public final class Cleaner {
             + "  if (" + awkV2LineBadCond() + ") { bad=1; exit 1 }\n"
             + "  d=$2; o=$3\n"
             + "  if (" + awkV2CanonBadCond() + ") { bad=1; exit 1 }\n"
-            + "  printf \"%s\\t%s\\n\", d, o > all\n"
             + awkPadFixPair()
             + "  " + awkV2EmitB64("b64") + "\n"
             + "  n++\n"
@@ -3855,8 +3854,10 @@ public final class Cleaner {
             + ": > \"$adgod_tl.m\" || { adgod_unlock_index; exit 1; }; "
             + "adgod_fast_ok=1; adgod_fast_n=0; "
             + "adgod_self=$(readlink -f \"/proc/$$/exe\" 2>/dev/null); "
-            + "if [ -n \"$adgod_self\" ] && [ -x \"$adgod_self\" ] && [ -r \"$ADGOD_INDEX_FILE\" ] && : > \"$adgod_tl.b64\" 2>/dev/null && : > \"$adgod_tl.all\" 2>/dev/null; then "
-            + "if adgod_fast_n=$(awk -F\"$ADGOD_TAB\" -v b64=\"$adgod_tl.b64\" -v all=\"$adgod_tl.all\" " + q(trashListPreAwkScript()) + " \"$ADGOD_INDEX_FILE\"); then case \"$adgod_fast_n\" in ''|*[!0-9]*) adgod_fast_ok=0;; esac; else adgod_fast_ok=0; fi; "
+            // 第 494 轮：预扫描不再另写 tl.all 元数据副本；快路径成功时最终 awk 直接回读
+            // 已通过校验的索引行，只输出 st=1 对应的 dest64/orig64，少一次临时文件写读。
+            + "if [ -n \"$adgod_self\" ] && [ -x \"$adgod_self\" ] && [ -r \"$ADGOD_INDEX_FILE\" ] && : > \"$adgod_tl.b64\" 2>/dev/null; then "
+            + "if adgod_fast_n=$(awk -F\"$ADGOD_TAB\" -v b64=\"$adgod_tl.b64\" " + q(trashListPreAwkScript()) + " \"$ADGOD_INDEX_FILE\"); then case \"$adgod_fast_n\" in ''|*[!0-9]*) adgod_fast_ok=0;; esac; else adgod_fast_ok=0; fi; "
             + "else adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ] && [ \"$adgod_fast_n\" -ge 64 ]; then "
             // 第 493 轮：base64 -d 直接管道进 tr/xargs，去掉 $adgod_tl.bin 临时文件；
@@ -3870,7 +3871,7 @@ public final class Cleaner {
             + "case \"$adgod_c\" in ''|*[!0-9]*) adgod_fast_ok=0; break;; esac; adgod_fast_sum=$((adgod_fast_sum+adgod_c)); "
             + "done < \"$adgod_tl.cnt\"; [ \"$adgod_fast_sum\" = \"$((adgod_fast_n*2))\" ] || adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then "
-            + "awk -v nrec=\"$adgod_fast_n\" 'FILENAME==ARGV[1]{if($0!=\"0\" && $0!=\"1\") bad=1; s[++ns]=$0; next}{if(++na<=ns && s[na]==\"1\") print} END{if(bad||ns!=nrec||na!=nrec) exit 1}' \"$adgod_tl.st\" \"$adgod_tl.all\" > \"$adgod_tl.m\" || adgod_fast_ok=0; "
+            + "awk -F\"$ADGOD_TAB\" -v nrec=\"$adgod_fast_n\" 'FILENAME==ARGV[1]{if($0!=\"0\" && $0!=\"1\") bad=1; s[++ns]=$0; next}{if(++na<=ns && s[na]==\"1\") print $2 \"\\t\" $3} END{if(bad||ns!=nrec||na!=nrec) exit 1}' \"$adgod_tl.st\" \"$ADGOD_INDEX_FILE\" > \"$adgod_tl.m\" || adgod_fast_ok=0; "
             + "fi; "
             + "else adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then :; else "

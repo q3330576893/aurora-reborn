@@ -11054,3 +11054,21 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 240（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出与工具计数一致；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 494 轮（2026-12-22）— 主题 A：回收站列表快路径直接回读索引、去掉 tl.all 临时副本
+
+### 调研
+
+- `trashListPreAwkScript` 在写解码流 `tl.b64` 的同时，把所有 V2 行的 `dest64<TAB>orig64` 另写成 `tl.all`，随后仅用于快路径最终 awk 筛出 `st=1` 的元数据行。
+- 快路径预扫描已校验索引全部行均为规范 V2；最终 awk 可直接读取同一把索引锁下的 `$ADGOD_INDEX_FILE`，按字段 `$2/$3` 输出选中行，去掉 `tl.all` 的整份写盘、读取与清理。
+
+### 改动
+
+- `Cleaner.java` `trashListScript`：移除 `$adgod_tl.all` 创建、预扫描 `-v all` 与 `printf ... > all`；最终 awk 改为 `-F"$ADGOD_TAB"` 读取 `$ADGOD_INDEX_FILE` 并输出 `$2\t$3`；`cleanupWorkFn` 工作清单移除 `tl.all`。
+- `tools/test_cleanup_perf.py`：新增 round494 回归（无 `tl.all`、70 条含特殊字符条目列表正确、无工作残留）；同步 round245/250/255 静态断言。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 241（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py --repeat 1 --baseline-ref HEAD`：九项基准通过且 baseline/current 输出与工具计数一致（本轮 trashlist 实测 baseline 71.2ms、current 36.2ms，仅单次观测）；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
