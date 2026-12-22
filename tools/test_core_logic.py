@@ -2565,8 +2565,9 @@ class CoreLogicTest(unittest.TestCase):
         script = self.java(*args)
         self.assertIn("ADGOD_SEL_CHOSEN=\"$ADGOD_INDEX_DIR/.work.$$.chosen\"", script)
         self.assertIn("printf '%s\\n'", script)
-        self.assertIn("grep -Fxq --", script)
-        self.assertNotIn("adgod_selected() { case", script)
+        self.assertNotIn("grep -Fxq --", script)
+        self.assertIn("ADGOD_SEL_KEYS='';", script)
+        self.assertIn('adgod_selected() { case "$ADGOD_SEL_KEYS$ADGOD_LF" in *"$ADGOD_LF$1$ADGOD_LF"*) return 0;; esac; return 1; };', script)
         self.assertIn("adgod_marks=1", script)
         self.assertIn("FILENAME==ARGV[1]{m[$0]=1;next}", script)
         script = self.sandbox(script)
@@ -2581,6 +2582,65 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(index.read_text(encoding="utf-8"), "".join(expected_remaining))
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
+
+    def test_round327_trashselected_fallback_matches_keys_without_grep(self):
+        # 第 327 轮：勾选键一次读入 ADGOD_SEL_KEYS，慢速回退用换行界定 case 精确匹配，
+        # 去掉逐条外部 grep；仅完全相等的键命中，前缀/子串不算。
+        import shlex
+        import shutil
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        records, pairs, selected = [], [], []
+        for i in range(30):
+            dest = trash / f"g327-{i}"
+            dest.write_bytes(b"z")
+            orig = self.sd / f"g327-{i}.txt"
+            records.append(record(dest, orig))
+            pairs.append((dest, orig))
+            if i % 3 == 0:
+                selected.append((dest, orig))
+        index.write_text("".join(records), encoding="utf-8")
+        args = ["trashselected", "true"]
+        for dest, orig in selected:
+            args.append(b64(self.device_path(dest) + "\u001f" + self.device_path(orig)))
+        script = self.sandbox(self.java(*args))
+        self.assertNotIn("grep -Fxq --", script)
+        self.assertIn("ADGOD_SEL_KEYS='';", script)
+        self.assertIn('adgod_selected() { case "$ADGOD_SEL_KEYS$ADGOD_LF" in *"$ADGOD_LF$1$ADGOD_LF"*) return 0;; esac; return 1; };', script)
+        for dest, orig in pairs:
+            script = script.replace(b64(self.device_path(dest)), b64(str(dest)))
+            script = script.replace(b64(self.device_path(orig)), b64(str(orig)))
+        bindir = self.root / "bin"
+        bindir.mkdir(exist_ok=True)
+        log = self.root / "calls.log"
+        for tool in ("grep", "awk"):
+            real = shutil.which(tool)
+            wrapper = bindir / tool
+            body = ("#!/bin/sh\n"
+                    f"printf '%s %s\\n' {shlex.quote(tool)} \"$*\" >> {shlex.quote(str(log))}\n")
+            if tool == "awk":
+                # 让合并预扫描（带 marksf=）失败，强制走慢速逐条回退路径触发 adgod_selected。
+                body += 'for a in "$@"; do case "$a" in *marksf=*) exit 1;; esac; done\n'
+            body += f"exec {shlex.quote(real)} \"$@\"\n"
+            wrapper.write_text(body)
+            wrapper.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT={len(selected)}|0", result.stdout)
+        for i, (dest, orig) in enumerate(pairs):
+            if i % 3 == 0:
+                self.assertFalse(dest.exists(), i)
+                self.assertTrue(orig.exists(), i)
+            else:
+                self.assertTrue(dest.exists(), i)
+                self.assertFalse(orig.exists(), i)
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertEqual([l for l in calls if l.startswith("grep ")], [], calls)
+        self.assertEqual(index.read_text(encoding="utf-8"),
+                         "".join(records[i] for i in range(30) if i % 3 != 0))
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
     def test_round252_delete_batches_index_decode_and_worker_validation(self):
         import shlex

@@ -3870,7 +3870,9 @@ public final class Cleaner {
         if (keys.length() > 0) {
             sb.append("ADGOD_SEL_CHOSEN=\"$ADGOD_INDEX_DIR/.work.$$.chosen\"; ");
             sb.append("printf '%s\\n'").append(keys).append(" > \"$ADGOD_SEL_CHOSEN\" 2>/dev/null || { rm -f \"$ADGOD_SEL_CHOSEN\"; ADGOD_SEL_CHOSEN=''; }; ");
-            sb.append("adgod_selected() { [ -n \"${ADGOD_SEL_CHOSEN:-}\" ] && grep -Fxq -- \"$1\" \"$ADGOD_SEL_CHOSEN\"; }; ");
+            // 第 327 轮：勾选键一次读入 Shell 变量，adgod_selected 用换行界定精确匹配，去掉逐条 grep 外进程。
+            sb.append("ADGOD_SEL_KEYS=''; if [ -n \"${ADGOD_SEL_CHOSEN:-}\" ] && [ -r \"$ADGOD_SEL_CHOSEN\" ]; then while IFS= read -r adgod_ks || [ -n \"$adgod_ks\" ]; do ADGOD_SEL_KEYS=\"$ADGOD_SEL_KEYS$ADGOD_LF$adgod_ks\"; done < \"$ADGOD_SEL_CHOSEN\"; fi; ");
+            sb.append("adgod_selected() { case \"$ADGOD_SEL_KEYS$ADGOD_LF\" in *\"$ADGOD_LF$1$ADGOD_LF\"*) return 0;; esac; return 1; }; ");
         } else {
             sb.append("ADGOD_SEL_CHOSEN=''; adgod_selected() { return 1; }; ");
         }

@@ -10776,3 +10776,27 @@
 ### 后续
 
 - 第 327 轮候选：主题 A —— `trashSelectedScript` 非快路径勾选检查去外部 grep；或 `dupscan` 哈希合并统计 evaluate；或 `selectionFind`/其余任务 find 合并；或轮换主题 B/D/F/G。
+
+## 第 327 轮（2026-12-20）— 主题 A：勾选键一次载入 Shell 变量，回退匹配去外部 grep
+
+### 调研
+
+- `trashSelectedScript` 生成的 `adgod_selected` 每次调用都执行外部 `grep -Fxq -- "$1" "$ADGOD_SEL_CHOSEN"`；正常快路径由 awk 预扫描处理，但预扫描失败/回退慢路径时索引每条记录都要 fork 多次 grep（勾选早退检查 + 解析后键检查）。
+- 勾选键文件已经由同一脚本写出，改为写完后用纯 Shell `while read` 一次载入 `ADGOD_SEL_KEYS`（以 `ADGOD_LF` 换行分隔），`adgod_selected` 用 `case "$ADGOD_SEL_KEYS$ADGOD_LF" in *"$ADGOD_LF$1$ADGOD_LF"*)` 做整行精确匹配，无外进程且保持旧的前缀/子串不命中语义。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `trashSelectedScript`：写入 chosen 后一次读取键表到 `ADGOD_SEL_KEYS`；`adgod_selected` 改为换行界定 case 精确匹配，删除 `grep -Fxq --`。
+- `tools/test_core_logic.py`：
+  - 更新 `test_round248_trash_selected_precomputes_awk_index_marks` 断言：无 `grep -Fxq --`，含 `ADGOD_SEL_KEYS='';` 与纯 Shell case 匹配函数。
+  - 新增 `test_round327_trashselected_fallback_matches_keys_without_grep`：让带 `marksf=` 的预扫描 awk 主动失败强制慢速回退，30 条记录勾选 10 条恢复，断言结果/索引保留正确、逐条匹配只命中勾选键、grep 调用 0 次、无 `.work.*` 残留。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 225、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 328 轮候选：主题 A —— `dupscan` 哈希合并统计 evaluate；或 `selectionFind`/其余任务 find 合并；或 `oldfile`/`bigfiles` 报告内建循环优化；或轮换主题 B/D/F/G。
