@@ -11120,3 +11120,27 @@
 ### 后续
 
 - 第 341 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `brokenlink` 批处理/显示评估；或 `trashListScript` 快路径 `.tl.out`/`cat` 中转继续压缩；或轮换主题 B/D/F/G。
+
+## 第 341 轮（2026-12-20）— 主题 A：trashlist 行数比对并入格式 awk，去掉 .tl.s wc -l
+
+### 调研
+
+- `trashListScript` 列表阶段先用 `xargs du -sb > .tl.s`，再 `adgod_line_count`（fork `wc -l` 全量读 .tl.s）比对行数；若不一致跑逐项 du worker 再 awk 格式输出；最后输出时格式 awk 又把 .tl.s 全量读入 `sz` 数组，.tl.s 实际被读了两遍。
+- `.tl.n` 缺失时的兜底也调用 `adgod_line_count`，导致列表脚本一直携带 `adgod_line_count` 辅助函数。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashListScript` 不再前置 `lineCountSh()`（全脚本无 `adgod_line_count`/`wc -l`）；`.tl.n` 缺失时用 shell read 循环统计 `.tl.m` 行数。
+  - 定义 `adgod_tl_fmt()` 包装最终格式 awk，新增 `-v nrec="$1"`，BEGIN 读 `.tl.s` 时比较 `ns != nrec` 并以 exit 3 报告行数不齐；首次 `adgod_tl_fmt "$adgod_tn"` 成功直接 `cat .tl.out`，exit 3 时跑逐项 du worker 后 `adgod_tl_fmt 0` 重试（不做行数闸门），其他失败仍走旧 shell 格式化回退。
+- `tools/test_cleanup_perf.py`：更新 round205/round241/round257/round290/round335 静态与动态断言（无 `adgod_line_count`、无 `wc -l` 调用、awk nrec/exit 3 协议）；新增 `test_round341_trashlist_checks_du_line_count_inside_format_awk_without_wc` 验证 70 项正常路径 0 次 wc、awk 带 `-v nrec=` 输出一致且工作文件清理干净。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 239、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、ui_details 98、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、module_installer `--check` 通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 342 轮候选：主题 A —— `cachetop` 管道/并行 du 评估；或 `brokenlink` 批处理/显示评估；或 `trashListScript` 快路径 `.tl.out`/`cat` 中转继续压缩；或轮换主题 B/D/F/G。

@@ -3854,7 +3854,7 @@ public final class Cleaner {
         // 一批交给 shell worker 校验 pair_safe 与存在性；非 V2/非法行或任一校验失败回退旧逐条循环。
         // 第 303 轮：与回收站永久删除回退共用同一 du 回退 worker 模板。
         String worker = purgeSizeWorker();
-        return lineCountSh() + trashCoreFunctions(false, false, true)
+        return trashCoreFunctions(false, false, true)
             + "adgod_lock_index || exit 1; "
             + "adgod_tl=\"$ADGOD_INDEX_DIR/.work.$$.tl\"; "
             + ": > \"$adgod_tl.d\" || { adgod_unlock_index; exit 1; }; "
@@ -3896,17 +3896,20 @@ public final class Cleaner {
             + "fi; "
             + "if [ -s \"$adgod_tl.m\" ]; then "
             +   "adgod_tl_n=''; IFS= read -r adgod_tl_n < \"$adgod_tl.n\" 2>/dev/null || adgod_tl_n=''; "
-            +   "case \"$adgod_tl_n\" in ''|*[!0-9]*) adgod_line_count \"$adgod_tl.m\"; adgod_tn=$ADGOD_LINE_COUNT;; *) adgod_tn=$adgod_tl_n;; esac; "
+            +   "case \"$adgod_tl_n\" in ''|*[!0-9]*) adgod_tl_n=0; while IFS= read -r adgod_x || [ -n \"$adgod_x\" ]; do adgod_tl_n=$((adgod_tl_n+1)); done < \"$adgod_tl.m\";; esac; adgod_tn=$adgod_tl_n; "
             +   "xargs -0 -n 256 du -sb < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; "
-            +   "adgod_line_count \"$adgod_tl.s\"; adgod_tsn=$ADGOD_LINE_COUNT; "
-            +   "if [ \"$adgod_tsn\" != \"$adgod_tn\" ]; then xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; fi; "
-            +   "if awk -F\"$ADGOD_TAB\" -v sfile=\"$adgod_tl.s\" '"
-            +     "BEGIN { while ((getline line < sfile) > 0) sz[++ns]=line; close(sfile) } "
+            // 第 341 轮：去掉 .tl.s 的 wc -l 全量再读；最终 awk 读大小文件时顺便比对行数（nrec>0），
+            // 行数不一致 exit 3 才回退逐项 du worker 并重试格式；其它 awk 失败仍走旧 shell 格式化回退。
+            +   "adgod_tl_fmt() { awk -F\"$ADGOD_TAB\" -v sfile=\"$adgod_tl.s\" -v nrec=\"$1\" '"
+            +     "BEGIN { while ((getline line < sfile) > 0) sz[++ns]=line; close(sfile); if (nrec > 0 && ns != nrec) exit 3 } "
             +     "{ s=sz[FNR]; if (s == \"\") s=0; else { sub(/[^0-9].*/, \"\", s); if (s == \"\") s=0 } "
             +     "d=$0; i=index(d, FS); "
             +     "if (i == 0) printf \"ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n\", s, d, d; "
             +     "else printf \"ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n\", s, substr(d,1,i-1), substr(d,i+1) }' "
-            +     "\"$adgod_tl.m\" > \"$adgod_tl.out\" 2>/dev/null; then cat \"$adgod_tl.out\"; else "
+            +     "\"$adgod_tl.m\" > \"$adgod_tl.out\" 2>/dev/null; }; "
+            +   "adgod_tl_fmt \"$adgod_tn\"; adgod_frc=$?; "
+            +   "if [ \"$adgod_frc\" = 3 ]; then xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; adgod_tl_fmt 0; adgod_frc=$?; fi; "
+            +   "if [ \"$adgod_frc\" = 0 ]; then cat \"$adgod_tl.out\"; else "
             +   "exec 4< \"$adgod_tl.s\"; "
             +   "while IFS= read -r adgod_meta || [ -n \"$adgod_meta\" ]; do "
             +     "adgod_sz=''; IFS= read -r adgod_sz <&4 || adgod_sz=0; adgod_sz=${adgod_sz%%[!0-9]*}; case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "
