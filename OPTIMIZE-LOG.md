@@ -10667,3 +10667,23 @@
 - 串行运行全部 `tools/*.py` 通过：cleanup 219（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 473 轮（2026-12-22）— 主题 A：数据库任务去掉逐项进程、合并数据基目录
+
+### 调研
+
+- `dbVacuum`（数据库瘦身）对每个库调用 `sqlite3 … | head -n 1` 取校验首行，每库多一个 `head` 进程；设备上 20~60 个库就是 20~60 次多余 fork。只需首行的语义可以用 Shell 内建参数展开实现（与预置变量 `ADGOD_LF` 一致）。
+- `dbScript`（数据库优化）按 `$bases`（`/data/user/0` 与 `/data/user_de/0`，或 `/data/data`）各跑一次 `find`，两个根无重叠，可合并为一次 find 的多个根参数（共享区域只走一遍），与第 462/471 轮同思路。
+
+### 改动
+
+- `Cleaner.java` `dbVacuum`：`ok=$(… sqlite3 "$db" 'PRAGMA integrity_check;' 2>/dev/null); ok=${ok%%"$ADGOD_LF"*};`，去掉 `| head -n 1`；校验失败跳过、VACUUM、chown 恢复等口径不变。
+- `Cleaner.java` `dbScript`：先用 `set --; for base in $bases; do [ -d "$base" ] && set -- "$@" "$base"; done` 收根，再 `adgod_timeout 30 find "$@" -maxdepth 4 -type f \( -name '*.db' -o -name '*.sqlite' \) -print0` 一次扫描；没有可用根时不起 find。
+- `tools/test_cleanup_perf.py`：新增 round473 回归（dbvacuum 首行取 ok 才 VACUUM、首行异常库被跳过、无 `head` 调用；sjk 两个数据基目录下的库由同一次 find 找到，find 调用数 = 1）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 220（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- `tools/bench_cleanup.py` 七项基准通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 宿主 `/tmp` 已满（其他任务的临时目录），本轮回归统一用 `TMPDIR=~/workspace/tmp-adgod` 跑，未删除任何非本任务文件。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

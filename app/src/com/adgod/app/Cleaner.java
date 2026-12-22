@@ -2186,7 +2186,9 @@ public final class Cleaner {
         sb.append("if [ -z \"$SQLITE\" ]; then echo 'sqlite3 不存在，跳过'; echo 'STAT=0|0'; else ");
         sb.append("T=/data/local/tmp/.adgod.$$; mkdir -p \"$T\" 2>/dev/null || T=/tmp/.adgod.$$; L=\"$T/db\"; : > \"$L\"; ");
         sb.append(APP_DATA_BASES);
-        sb.append("for base in $bases; do [ -d \"$base\" ] || continue; adgod_timeout 30 find \"$base\" -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 >> \"$L\" 2>/dev/null; done; ");
+        // 第 473 轮：两个数据基目录合并为一次 find 的多个根（共享区域只走一遍）。
+        sb.append("set --; for base in $bases; do [ -d \"$base\" ] || continue; set -- \"$@\" \"$base\"; done; ");
+        sb.append("if [ \"$#\" -gt 0 ]; then adgod_timeout 30 find \"$@\" -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 >> \"$L\" 2>/dev/null; fi; ");
         sb.append("adgod_countv \"$L\"; total=$ADGOD_COUNT; ");
         if (est) {
             sb.append("rm -rf \"$T\"; echo \"预估可优化数据库 $total 个\"; echo \"STAT=$total|0\"; fi");
@@ -2817,7 +2819,8 @@ public final class Cleaner {
             + "n=0; b=0; for db in /data/data/*/databases/*.db; do [ -f \"$db\" ] || continue; "
             + "case \"$db\" in *com.adgod.app*) continue;; esac; "
             + "if adgod_deadline_hit; then break; fi; "
-            + "ok=$(adgod_timeout 30 sqlite3 \"$db\" 'PRAGMA integrity_check;' 2>/dev/null | head -n 1); "
+            // 第 473 轮：去掉每库一次 `| head -n 1` 的额外进程，改用 Shell 内建取首行（与 ADGOD_LF 一致）。
+            + "ok=$(adgod_timeout 30 sqlite3 \"$db\" 'PRAGMA integrity_check;' 2>/dev/null); ok=${ok%%\"$ADGOD_LF\"*}; "
             + "[ \"$ok\" = ok ] || { echo \"  跳过(校验失败) $db\"; continue; }; "
             + "adgod_meta=$(stat -c '%s %u:%g' \"$db\" 2>/dev/null); before=${adgod_meta%% *}; own=${adgod_meta#* }; "
             + "adgod_timeout 120 sqlite3 \"$db\" 'PRAGMA wal_checkpoint(TRUNCATE); VACUUM;' >/dev/null 2>&1 || continue; "

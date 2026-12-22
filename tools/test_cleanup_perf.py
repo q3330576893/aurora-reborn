@@ -3222,6 +3222,61 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("已达单次时间预算", result.stdout)
         self.assertIn("/tmp/ok", result.stdout)
 
+    def test_round473_dbvacuum_and_sjk_drop_per_item_processes(self):
+        # 第 473 轮：dbvacuum 去揉每库一次 `| head -n 1`（改 Shell 内建取首行）；
+        # sjk 的两个数据基目录合并为一次 find 的多个根。
+        vac = self.export("script", "dbvacuum")
+        self.assertNotIn("| head -n 1", vac)
+        self.assertIn('ok=${ok%%"$ADGOD_LF"*}; ', vac)
+        sjk = self.export("script", "sjk")
+        self.assertIn('set --; for base in $bases; do [ -d "$base" ] || continue; set -- "$@" "$base"; done; ', sjk)
+        self.assertIn('if [ "$#" -gt 0 ]; then adgod_timeout 30 find "$@" -maxdepth 4 -type f', sjk)
+        self.assertNotIn('adgod_timeout 30 find "$base"', sjk)
+
+        # dbvacuum：首行 ok 的库才 VACUUM，首行不是 ok 的库跳过。
+        import shlex
+        base = self.data / "data"
+        good = base / "com.good.app" / "databases"
+        bad = base / "com.bad.app" / "databases"
+        good.mkdir(parents=True)
+        bad.mkdir(parents=True)
+        (good / "main.db").write_bytes(b"SQLite format 3\x00" + b"g" * 20)
+        (bad / "main.db").write_bytes(b"SQLite format 3\x00" + b"b" * 20)
+        bindir, log = self.wrappers("stat", "chown", "sh")
+        sqlite = bindir / "sqlite3"
+        sqlite.write_text(
+            "#!/bin/sh\n"
+            f"printf 'sqlite3 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \"$2\" in\n"
+            "  *integrity_check*) case \"$1\" in\n"
+            "    *com.bad.app*) printf 'row 1 missing from index i\\n';;\n"
+            "    *) printf 'ok\\n*** in database main ***\\n';;\n"
+            "  esac;;\n"
+            "  *) :;;\n"
+            "esac\n"
+            "exit 0\n")
+        sqlite.chmod(0o755)
+        result = self.run_script(vac, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("VACUUM 1 个数据库", result.stdout)
+        self.assertIn("STAT=1|0", result.stdout)
+        self.assertIn("跳过(校验失败)", result.stdout)
+        calls = log.read_text().splitlines()
+        self.assertEqual(sum("integrity_check" in c for c in calls), 2, calls)
+        self.assertEqual(sum("VACUUM" in c for c in calls), 1, calls)
+        self.assertFalse(any(c.startswith("head ") for c in calls), calls)
+
+        # sjk：两个基目录下的库都被同一次 find 找到。
+        for dirpath in (self.user0, self.user_de):
+            d = dirpath / "com.two.app" / "databases"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "t.db").write_bytes(b"db")
+        bindir2, log2 = self.wrappers("find", "sqlite3", "sh")
+        result2 = self.run_script(sjk, bindir2)
+        self.assertEqual(result2.returncode, 0, result2.stderr)
+        self.assertIn("扫描 2 个库", result2.stdout)
+        self.assertEqual(len(self.find_calls(log2)), 1, self.find_calls(log2))
+
     def test_round210_bigfiles_and_apptop_limit_inside_awk_without_head(self):
         big = self.export("script", "bigfiles")
         self.assertNotIn("head -n 100", big)
