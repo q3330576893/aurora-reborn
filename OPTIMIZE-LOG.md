@@ -13415,3 +13415,27 @@
 ### 后续
 
 - 第 435 轮：继续审查清理脚本中只依赖任务固定能力的探测/初始化，验证多任务批量脚本能否复用结果，同时检查探测失败和环境覆盖边界。
+
+
+## Round 435：一键批量清理跨任务复用 xargs 能力探测
+
+### 调研
+
+- 复核 Toybox（0BSD，提交 `887dc65`）`toys/posix/xargs.c`：`-0` 使用 NUL 参数边界、`-n` 限定每个执行块参数数量，`-P` 明确设置并行进程数且默认值为 1；与 adgod 继续使用 NUL 输入和 `-n 256`、只缓存 `-P` 支持性探测的方案一致。
+- 检查 `batchScriptFor`/`runAllScript` 的共享前奏和每任务子 shell：共享前奏导出的 `ADGOD_XARGS_P` 会传给 `scan`、`logcat` 等各任务，而在 worker 内探测会因每个任务各自运行在子 shell 中而重复。
+- 为 `scan` 与 `logcat` 建立各自命中的隔离文件树。当前合并脚本确认两个任务都完成文件删除、全批只调用一次 `xargs -P 1 true`；原先按每次 `adgod_rm_list` 探测时，这两个任务分别触发探测。
+
+### 改动
+
+- 无生产代码变更。本轮在 `tools/test_cleanup_perf.py` 增加第 435 轮批量脚本动态回归，固定跨任务共享探测和两个任务清理结果。
+- 调研参考 Toybox 上游实现，不复制代码。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 332、code_quality 11（含 `SuArgLengthRegressionTest`，脚本经 stdin 喂入 su 且参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1` 和 `tools/make_icon.py` 通过；Toybox 调研克隆与 Python 缓存已清理。
+- 未做 Android/真机验证，未改版本、不发包、不 push。
+
+### 后续
+
+- 第 436 轮：基于真实脚本审查 stat/find 工具能力探测的调用边界，优先评估可跨任务复用但不会掩盖运行时工具变化的探测结果。

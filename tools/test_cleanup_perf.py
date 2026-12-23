@@ -8516,6 +8516,32 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(any(line.startswith("xargs -P 1 true") for line in calls), calls)
         self.assertFalse(any(" -P 4 " in line for line in calls if line.startswith("xargs ")), calls)
 
+    def test_round435_batch_scan_and_logcat_share_xargs_probe(self):
+        # 第 435 轮：共享前奏把缓存结果传给两个任务子 shell，整批只探测一次。
+        batch = self.export("batch", "scan", "logcat")
+        self.assertGreaterEqual(batch.count('adgod_rm_list - "$R"'), 2)
+
+        cache = self.sd / "Android" / "data" / "com.r435" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "scan.tmp").write_bytes(b"scan")
+        log_root = self.data / "log"
+        log_root.mkdir(parents=True)
+        log_file = log_root / "old.tmp"
+        log_file.write_bytes(b"log")
+        self.age_file(log_file, 2)
+        bindir, log = self.wrappers("find", "xargs")
+        logcat = bindir / "logcat"
+        logcat.write_text("#!/bin/sh\nexit 0\n")
+        logcat.chmod(0o755)
+
+        result = self.run_script(batch, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((cache / "scan.tmp").exists())
+        self.assertFalse(log_file.exists())
+        calls = log.read_text().splitlines()
+        probes = [line for line in calls if line.startswith("xargs -P 1 true")]
+        self.assertEqual(len(probes), 1, probes)
+
     def test_round345_cachetop_scan_streams_worker_output_into_top_awk_without_top_temp(self):
         # 第 345 轮：cachetop 勾选扫描的 du/base64 worker 输出直接管道给 TOP30 awk，
         # 不再写入 $T/top 再二次读取；xargs 任一 worker 失败时经 $T/tfail 标记仍 exit 1。
