@@ -8459,6 +8459,29 @@ class CleanupPerfTest(CleanerSandboxTest):
         xargs_calls = [line for line in log.read_text().splitlines() if line.startswith("xargs ")]
         self.assertEqual(len(xargs_calls), 21, xargs_calls)
 
+    def test_round433_logfiles_selection_batches_32_cache_roots_per_find(self):
+        # 第 433 轮：logfiles 勾选扫描 192 个缓存根按 32 根一批遍历，完整保留 192 个候选。
+        script = self.export("scanlist", "logfiles")
+        self.assertIn('if [ "$#" -ge 32 ]; then if [ "$adgod_pf_ok" = 1 ]; then adgod_sel_timeout 10', script)
+        expected = set()
+        for app in range(64):
+            for rel in ("cache", "code_cache", "files/cache"):
+                cache = self.sd / "Android" / "data" / f"com.r433.{app:03d}" / rel
+                cache.mkdir(parents=True, exist_ok=True)
+                path = cache / "old.tmp"
+                path.write_bytes(b"x")
+                self.age_file(path, 9)
+                expected.add(str(path))
+        bindir, log = self.wrappers("find", "xargs")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.parse_scan_items(result.stdout), expected)
+        finds = self.find_calls(log)
+        self.assertEqual(sum("-maxdepth 0 -printf" in call for call in finds), 1, finds)
+        self.assertEqual(len(finds), 7, finds)  # 1 probe + 6 find batches
+        xargs_calls = [line for line in log.read_text().splitlines() if line.startswith("xargs ")]
+        self.assertEqual(len(xargs_calls), 1, xargs_calls)  # one downstream bounded record worker
+
     def test_round345_cachetop_scan_streams_worker_output_into_top_awk_without_top_temp(self):
         # 第 345 轮：cachetop 勾选扫描的 du/base64 worker 输出直接管道给 TOP30 awk，
         # 不再写入 $T/top 再二次读取；xargs 任一 worker 失败时经 $T/tfail 标记仍 exit 1。

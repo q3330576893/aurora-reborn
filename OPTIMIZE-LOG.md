@@ -13366,3 +13366,27 @@
 ### 后续
 
 - 第 433 轮：继续用真实生成脚本的基准审查清理引擎批处理边界，优先寻找能降低调用数且保持单批响应上限的热点。
+
+
+## Round 433：勾选 logfiles 扫描的缓存根批次由 16 调至 32
+
+### 调研
+
+- 复核 Toybox 上游（MIT，提交 887dc65）的 find/xargs 实现：find 对多个起始路径逐个遍历；xargs 的 -0 保留 NUL 路径边界，-n 限制每次 worker 收到的参数数目。现有下游 xargs 仍保持单次 -n 256 worker 输入，本轮只减少上游 find 批次数。
+- 用 128 个应用、每个 3 个缓存根（384 个匹配文件，另有 Download 起始根）构造勾选 logfiles 基准，16 与 32 两种上限交替各 7 次。16 根中位数 237.2 ms、26 次 find（含一次能力探测）；32 根中位数 211.4 ms、14 次 find；两者 xargs 均一次，归一化候选输出摘要均为 079fd4bef50d。
+- 32 根批次中位数降低约 11%；批后继续沿同一条记录管道进入一个 bounded xargs worker。保留每次 find 10 秒超时，避免更大批次加重单批延迟。
+
+### 改动
+
+- app/src/com/adgod/app/Cleaner.java：selectionAndroidDataCacheScan 每 32 个缓存根启动带超时 find；其它选择扫描和 xargs -n 256 均不变。
+- tools/test_cleanup_perf.py：新增第 433 轮勾选 logfiles 回归，以 192 个缓存根验证 6 批扫描、1 次能力探测、单个下游 xargs 和完整候选输出。
+
+### 验证
+
+- 串行全部 tools/test_*.py 通过：battery_background 14、cleanup_perf 330、code_quality 11（含 SuArgLengthRegressionTest 与 su 参数长度检查）、core_logic 75、glass_render ALL PASS、module_installer 7（--check）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；test_common.py 正常退出。
+- tools/bench_cleanup.py --repeat 1、tools/make_icon.py、git diff --check 通过。
+- Toybox 研究克隆和 Python 缓存已清理；未做 Android/真机验证，未改版本、不发包、不 push。
+
+### 后续
+
+- 第 434 轮：继续检查清理引擎分批扫描的截止时间与临时状态开销，先量化热点，再决定是否复用或删减状态文件。

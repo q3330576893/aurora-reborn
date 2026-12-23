@@ -3304,7 +3304,7 @@ public final class Cleaner {
 
     /**
      * 勾选扫描版 Android/data 缓存子树：只枚举一级应用目录下的 cache/code_cache/files/cache，
-     * 每 16 根一批带超时 find，输出格式与 selectionFind 一致（支持 -printf 时自带大小）。
+     * 每 32 根一批带超时 find，输出格式与 selectionFind 一致（支持 -printf 时自带大小）。
      * 避免整棵 Android/data 的 -path 全树遍历在大存储/FUSE 上卡死。
      */
     private static String selectionAndroidDataCacheScan(String predicate) {
@@ -3324,7 +3324,7 @@ public final class Cleaner {
             + "for adgod_ac in \"$adgod_ad/cache\" \"$adgod_ad/code_cache\" \"$adgod_ad/files/cache\"; do "
             + "[ -d \"$adgod_ac\" ] && [ ! -L \"$adgod_ac\" ] || continue; "
             + "set -- \"$@\" \"$adgod_ac\"; "
-            + "if [ \"$#\" -ge 16 ]; then if [ \"$adgod_pf_ok\" = 1 ]; then adgod_sel_timeout 10" + tail + pfTail
+            + "if [ \"$#\" -ge 32 ]; then if [ \"$adgod_pf_ok\" = 1 ]; then adgod_sel_timeout 10" + tail + pfTail
             + "else adgod_sel_timeout 10" + tail + bareTail + "fi; set --; fi; "
             + "done; done; "
             + "if [ \"$#\" -gt 0 ]; then if [ \"$adgod_pf_ok\" = 1 ]; then adgod_sel_timeout 10" + tail + pfTail
