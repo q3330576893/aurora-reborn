@@ -13113,3 +13113,28 @@
 ### 后续
 
 - 第 423 轮候选：主题 A —— dy/video 缓存多 find 循环直通 rm_list stdin 去 L；或 wheel/scan/empty 等仍用 L 的脚本；trashList `.tl.brc`、dupscan `.hmk/.hlst`、rm_list `meta.$$` 压缩；或轮换主题 B/D/F/G。
+
+
+## Round 423：dy 短视频缓存每根 find 直通 adgod_rm_list stdin，去掉 L 清单与 scan_flush 中转
+
+### 调研
+
+- `videoScript` 每个存在的缓存根执行一次有界 find，先 `>> "$L"` 写 L 清单，再 `adgod_scan_flush` 内 `adgod_rm_list "$L" "$R"` 并 `adgod_progress_flush`（额外清空 L）；每次运行多一次 L 文件创建/写入/读取/重置，且单根 find 与 rm_list 串行等待。
+- 第 420 轮引入 rm_list stdin 模式（`adgod_rm_list - "$R"`，FD3 接管道 + `xargs -r` 空流不启 worker）：dy 每根 find 直接管道入 rm_list，紧接 `adgod_progress_flush`（stdin 模式下该函数不再 `: > "$L"`，只结算 R 累加 n/b）；改用 `tmpDirInit + R="$T/res"` 不再创建 L，分根预算/首根时钟复用/PARTIAL 进度口径不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `preludeCore`：`adgod_progress_flush` 末尾的 `: > "$L"` 仅在非 rmStdin 模式生成，rmStdin 脚本不再隐式创建 L。
+  - `videoScript`：`tmpInit` 改 `tmpDirInit + R="$T/res"; : > "$R";`；每根 find 改 `-type f -print0 2>/dev/null | adgod_rm_list - "$R"; adgod_progress_flush;`，去掉 L 清单与 `adgod_scan_flush` 调用。
+- `tools/test_cleanup_perf.py`：新增 `test_423_video_streams_each_root_find_into_rm_list_stdin_without_l_temp`：静态确认无 L 赋值/创建/重定向、含每根 stdin 管道与 rm_list stdin 分支、不含 `adgod_scan_flush`；动态两根缓存流式删除 STAT=2|30、PARTIAL 累计 2、无 `.adgod.*` 残留。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 321、code_quality 11（含 SuArgLengthRegressionTest，su 脚本 stdin 喂入、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 424 轮候选：主题 A —— scan/logfiles 每批 find 直通 rm_list stdin 去 L/scan_flush；empty 文件阶段直通 stdin；junk 清理（含 sort 去重）改流式；或 trashList `.tl.brc`、dupscan `.hmk/.hlst`、rm_list `meta.$$` 压缩；或轮换主题 B/D/F/G。

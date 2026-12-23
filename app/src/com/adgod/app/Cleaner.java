@@ -822,7 +822,7 @@ public final class Cleaner {
             + "adgod_sumv() { adgod_n=0; adgod_b=0; while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; case \"$adgod_y\" in ''|*[!0-9]*) adgod_y=0;; esac; adgod_n=$((adgod_n+adgod_x)); adgod_b=$((adgod_b+adgod_y)); done < \"$1\" 2>/dev/null; ADGOD_SUM_N=$adgod_n; ADGOD_SUM_B=$adgod_b; }; "
             + "adgod_timeout() { adgod_ts=$1; shift; if command -v timeout >/dev/null 2>&1; then timeout \"$adgod_ts\" \"$@\"; else \"$@\"; fi; }; "
             + "adgod_deadline_hit() { [ -n \"${ADGOD_DEADLINE:-}\" ] || return 1; if [ -e \"$T/stop\" ]; then return 0; fi; adgod_dh_now=$(date +%s); if [ \"$adgod_dh_now\" -ge \"$ADGOD_DEADLINE\" ]; then : > \"$T/stop\" 2>/dev/null; return 0; fi; return 1; }; "
-            + "adgod_progress_flush() { if [ -s \"$R\" ]; then adgod_sumv \"$R\"; n=$((n+ADGOD_SUM_N)); b=$((b+ADGOD_SUM_B)); : > \"$R\"; fi; : > \"$L\"; }; "
+            + "adgod_progress_flush() { if [ -s \"$R\" ]; then adgod_sumv \"$R\"; n=$((n+ADGOD_SUM_N)); b=$((b+ADGOD_SUM_B)); : > \"$R\"; fi;" + (rmStdin ? " " : " : > \"$L\"; ") + "}; "
             + "adgod_scan_flush() { if [ -s \"$L\" ]; then adgod_rm_list \"$L\" \"$R\"; fi; adgod_progress_flush; }; "
             + "adgod_countv() { if [ -s \"$1\" ]; then adgod_cc=$(tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c); ADGOD_COUNT=${adgod_cc##* }; else ADGOD_COUNT=0; fi; }; "
             + "adgod_sum_count() { adgod_sc=0; if [ -r \"$1\" ]; then while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; adgod_sc=$((adgod_sc+adgod_x)); done < \"$1\"; fi; ADGOD_COUNT_SUM=$adgod_sc; }; "
@@ -2183,7 +2183,8 @@ public final class Cleaner {
                 "com.xingin.xhs"
         };
         StringBuilder sb = new StringBuilder();
-        sb.append(head("短视频缓存清理")).append(tmpInit()).append(deadlineInitWithClock(70));
+        // 第 423 轮：每根 find 输出直通 rm_list -（stdin 模式），去掉 L 临时清单与 scan_flush 中转。
+        sb.append(head("短视频缓存清理")).append(tmpDirInit()).append("R=\"$T/res\"; : > \"$R\"; ").append(deadlineInitWithClock(70));
         sb.append(APP_DATA_BASES);
         appendPackageCacheDirs(sb, pkgs, false);
         // 分根增量扫描：每个缓存根单独 find（限深度+超时）并立即处理，边扫边删边出进度。
@@ -2191,8 +2192,8 @@ public final class Cleaner {
         sb.append("adgod_vstop=0; adgod_vfirst=1; for adgod_vd in $adgod_dirs; do [ -d \"$adgod_vd\" ] || continue; ");
         sb.append("if [ \"$adgod_vfirst\" = 1 ]; then adgod_vfirst=0; else adgod_deadline_now=$(date +%s); fi; ");
         sb.append("if [ \"$adgod_deadline_now\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; adgod_vstop=1; break; fi; ");
-        sb.append("adgod_timeout 10 find \"$adgod_vd\" -mindepth 1 -maxdepth 8 -type f -print0 >> \"$L\" 2>/dev/null; ");
-        sb.append("adgod_scan_flush; done; ");
+        sb.append("adgod_timeout 10 find \"$adgod_vd\" -mindepth 1 -maxdepth 8 -type f -print0 2>/dev/null | adgod_rm_list - \"$R\"; ");
+        sb.append("adgod_progress_flush; done; ");
         sb.append(budgetNoticeSh("[ \"$adgod_expired\" = 1 ]"));
         sb.append(tailFilesAccum());
         return sb.toString();

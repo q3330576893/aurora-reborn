@@ -11208,5 +11208,36 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
 
 
+    def test_423_video_streams_each_root_find_into_rm_list_stdin_without_l_temp(self):
+        # 第 423 轮：短视频缓存每个根的 find 直通 adgod_rm_list -（stdin 模式），
+        # 去掉 L 临时清单；progress_flush 在 stdin 模式不再重置/创建 L。
+        script = self.export("script", "dy")
+        self.assertNotIn('L="$T/lst"', script)
+        self.assertNotIn(': > "$L"', script)
+        self.assertNotIn('>> "$L"', script)
+        self.assertIn('-type f -print0 2>/dev/null | adgod_rm_list - "$R"; adgod_progress_flush; ', script)
+        self.assertIn("if [ \"$adgod_l\" = - ]; then adgod_xr='-r'; exec 3<&0 || return 0;", script)
+        self.assertIn('R="$T/res"; : > "$R"; ', script)
+        self.assertNotIn('adgod_scan_flush', script)
+        self.assertNotIn('adgod_lst', script)
+
+        pkg = "com.ss.android.ugc.aweme"
+        ext = self.sd / "Android" / "data" / pkg / "cache"
+        ext.mkdir(parents=True)
+        (ext / "v1").write_bytes(b"1" * 10)
+        (self.user0 / pkg / "cache").mkdir(parents=True)
+        (self.user0 / pkg / "cache" / "v2").write_bytes(b"2" * 20)
+        bindir, log = self.wrappers("find", "sh")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=2|30", r.stdout)
+        partials = sum(int(l.split("=", 1)[1].split("|")[0])
+                       for l in r.stdout.splitlines() if l.startswith("PARTIAL="))
+        self.assertEqual(partials, 2)
+        self.assertFalse((ext / "v1").exists())
+        self.assertFalse((self.user0 / pkg / "cache" / "v2").exists())
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
