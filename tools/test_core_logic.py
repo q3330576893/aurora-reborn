@@ -3295,7 +3295,7 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn('case "$adgod_rrem" in 1) adgod_rb="${adgod_rb%??}==";; 2) adgod_rb="${adgod_rb%?}=";; esac', script)
         # 批量分支写入组数与余数，逐条回退分支仍保留。
         self.assertIn('printf \'%s\\t%s\\t%s\\t%s\\n\' "$sz" "$adgod_trem" "$adgod_tg" "$adgod_tag"', script)
-        self.assertIn('adgod_storage_enc "$T/dpath"', script)
+        self.assertIn('adgod_storage_enc "$d"', script)
         self.assertNotIn('adgod_storage_enc "$T/dpath" "$T/enc"', script)
         self.assertIn("路径编码失败：扫描未完成", script)
 

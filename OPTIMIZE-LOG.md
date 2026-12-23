@@ -11126,3 +11126,21 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 244（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 508 轮（2026-12-23）— 主题 A：存储分析回退编码与失败路径转义直连管道、去掉 dpath/failpath 临时文件
+
+### 调研
+
+- `storageScan` 逐条编码回退分支先把路径写到 `$T/dpath` 再让 `adgod_storage_enc` 读取，失败路径先把路径写到 `$T/failpath` 再由 `adgod_storage_show` 读文件；每条非批量/失败项目多一次临时文件写盘与读取。
+- 与第 495/496/507 轮同源：改用 `printf '%s' "$1" | base64`（及 `printf '%s\n' "$1" | awk`）在函数内直接管道读取，路径直接作为参数传入，无需落盘；回退分支与失败输出语义不变。
+
+### 改动
+
+- `Cleaner.java` `storageScan`：`adgod_storage_show` 改为对 `$1` 走 printf 管道、`adgod_storage_enc` 改为对 `$1` 走 printf | base64；移除 `$T/dpath` 写入与 `$T/failpath` 写入，调用点改为 `adgod_storage_enc "$d"` 与 `adgod_storage_show "$d" >&7`。
+- `tools/test_cleanup_perf.py`：新增 round508 回归（无 dpath/failpath、-w 回退编码正常、失败路径转义与部分结果输出不变）；同步 round235 与 storage 静态断言。
+- `tools/test_core_logic.py`：同步 round304 逐条回退编码断言。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 247（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

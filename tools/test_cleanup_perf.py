@@ -1370,7 +1370,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         wrapper.chmod(0o755)
         script = self.export("script", "storage")
         self.assertNotIn("$(adgod_storage_show", script)
-        self.assertIn('adgod_storage_show "$T/failpath" >&7', script)
+        self.assertIn('adgod_storage_show "$d" >&7', script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("部分结果", result.stdout)
@@ -1401,6 +1401,41 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("疑似残留 3 处", result.stdout)
 
+    def test_round508_storage_path_encoding_and_fail_show_without_temp_files(self):
+        # 第 508 轮：storage 回退逐条编码与未完成路径转义都直接经 printf 管道，
+        # 不再写/读 $T/dpath 与 $T/failpath 临时文件；-w 回退与失败路径输出不变。
+        import shlex
+        import shutil
+        ok_dir = self.sd / "Ok508"
+        ok_dir.mkdir()
+        (ok_dir / "f.bin").write_bytes(b"x" * 12)
+        bad = self.sd / "Bad\nName\tX508"
+        bad.mkdir()
+        script = self.export("script", "storage")
+        self.assertNotIn('"$T/dpath"', script)
+        self.assertNotIn('"$T/failpath"', script)
+        self.assertIn('adgod_storage_enc "$d"', script)
+        self.assertIn('adgod_storage_show "$d" >&7', script)
+        self.assertNotIn("$(adgod_storage_show", script)
+        real_base64 = shutil.which("base64")
+        real_du = shutil.which("du")
+        bindir, log = self.wrappers("base64", "du")
+        bw = bindir / "base64"
+        bw.write_text("#!/bin/sh\nfor a do [ \"$a\" != \"-w\" ] || exit 1; done\n"
+                      f"exec {shlex.quote(real_base64)} \"$@\"\n")
+        bw.chmod(0o755)
+        dw = bindir / "du"
+        dw.write_text("#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in *Bad*) exit 1;; esac; done\n"
+                      f"exec {shlex.quote(real_du)} \"$@\"\n")
+        dw.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("部分结果", result.stdout)
+        self.assertIn("Bad\\nName\\tX508", result.stdout)
+        self.assertIn("不可读或测量失败（du退出码 1）", result.stdout)
+        self.assertIn(str(ok_dir), result.stdout)
+        self.assertNotIn("路径编码失败", result.stdout)
+
     def test_round498_storage_du_output_captured_without_temp_file(self):
         # 第 498 轮：storageScan 单项 du 输出直接命令替换取值，stderr 丢弃，
         # 不再写/读 $T/du / $T/duerr 临时文件；失败仍按 du 退出码报告。
@@ -1428,7 +1463,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         bindir, log = self.wrappers("base64", "tr")
         script = self.export("script", "storage")
         self.assertNotIn("adgod_storage_b64", script)
-        self.assertIn('adgod_storage_enc "$T/dpath"', script)
+        self.assertIn('adgod_storage_enc "$d"', script)
         self.assertNotIn('adgod_storage_enc "$T/dpath" "$T/enc"', script)
         self.assertNotIn("| base64 -d", script)
         self.assertNotIn("| awk -v size", script)
@@ -4138,7 +4173,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "storage")
         self.assertIn('exec 6>> "$T/sizes"; exec 7>> "$T/fail"', script)
         self.assertIn('printf \'%s\\t%s\\t%s\\n\' "$sz" "$ADGOD_STORAGE_ENC" "$adgod_tag" >&6; then', script)
-        self.assertIn("adgod_storage_show \"$T/failpath\" >&7", script)
+        self.assertIn("adgod_storage_show \"$d\" >&7", script)
         self.assertIn("done\nexec 6>&- 7>&-", script)
         self.assertEqual(script.count('>> "$T/sizes"'), 1, script)
         self.assertEqual(script.count('>> "$T/fail"'), 1, script)
