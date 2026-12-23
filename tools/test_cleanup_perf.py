@@ -4316,10 +4316,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("trashlist")
         for needle in (
             'if [ "$adgod_tl_small" != 1 ] && [ -x "$adgod_self" ] && [ -r "$ADGOD_INDEX_FILE" ]; then ',
-            ': > "$adgod_tl.d" && : > "$adgod_tl.brc" && exec 9>> "$adgod_tl.brc"',
+            ': > "$adgod_tl.d" && : > "$adgod_tl.brc" && exec 5>> "$adgod_tl.brc"',
             '{ awk -F"$ADGOD_TAB" ',
-            '{ base64 -d; printf \'%s\\n\' "$?" >&9; } 2>/dev/null | tr -s \'\\000\' \'\\000\' | xargs -0 -n 256 "$adgod_self" -c',
-            'exec 9>&-; adgod_bcnt=0; adgod_brc=\'\'; while IFS= read -r adgod_brc || [ -n "$adgod_brc" ]; do adgod_bcnt=$((adgod_bcnt+1)); [ "$adgod_brc" = 0 ] || adgod_fast_ok=0; done < "$adgod_tl.brc"; [ "$adgod_bcnt" = 2 ] || adgod_fast_ok=0;',
+            '{ base64 -d; printf \'%s\\n\' "$?" >&5; } 2>/dev/null | tr -s \'\\000\' \'\\000\' | xargs -0 -n 256 "$adgod_self" -c',
+            'exec 5>&-; adgod_bcnt=0; adgod_brc=\'\'; while IFS= read -r adgod_brc || [ -n "$adgod_brc" ]; do adgod_bcnt=$((adgod_bcnt+1)); [ "$adgod_brc" = 0 ] || adgod_fast_ok=0; done < "$adgod_tl.brc"; [ "$adgod_bcnt" = 2 ] || adgod_fast_ok=0;',
             'adgod_pair_safe \"$adgod_pd\" \"$adgod_po\" && adgod_path_present \"$adgod_pd\"',
             '.work.$$.tl.brc',
         ):
@@ -4507,7 +4507,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn('| awk -F"$ADGOD_TAB" -v idx="$ADGOD_INDEX_FILE" ', script)
         self.assertIn('"$ADGOD_INDEX_FILE"; printf', script)
         self.assertIn('print (f[2] "\\t" f[3]); c++', script)
-        self.assertIn('s[na]=="1"', script)
+        self.assertIn('if($0=="1"){ if(split(line,f,FS)!=3 || f[1]!="ADGOD_TRASH_V2")bad=1; else { print (f[2] "\\t" f[3]); c++ } }', script)
+        self.assertNotIn('s[na]=="1"', script)
         self.assertNotIn('adgod_fast_seen', script)
 
         expected = self._trash_list_fixture(70)
@@ -4712,7 +4713,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         for needle in (
             '{ awk -F"$ADGOD_TAB" ',
             'printf "%sAAAA%sAAAA", d, o',
-            '{ base64 -d; printf \'%s\\n\' "$?" >&9; }',
+            '{ base64 -d; printf \'%s\\n\' "$?" >&5; }',
         ):
             self.assertIn(needle, script)
 
@@ -8284,15 +8285,15 @@ class CleanupPerfTest(CleanerSandboxTest):
 
     def test_round340_trashlist_streams_base64_without_tl_bin_and_falls_back_on_failure(self):
         # 第 340 轮：trashlist 快路径去掉 .tl.bin 全量中转文件，base64 -d 经管道直供
-        # tr/xargs，退出码走 FD 9 的 .tl.brc；失败时仍回退旧逐条路径并清理工作文件。
+        # tr/xargs，退出码走 FD5 的 .tl.brc（FD9 保持索引锁）；失败时仍回退旧逐条路径并清理工作文件。
         import shlex
         import shutil
         from test_common import record as _record
         script = self.export("trashlist")
         self.assertNotIn("$adgod_tl.bin", script)
         self.assertNotIn(".work.$$.tl.bin", script)
-        self.assertIn("exec 9>> \"$adgod_tl.brc\"", script)
-        self.assertIn("exec 9>&-; adgod_bcnt=0; adgod_brc=''; while IFS= read -r adgod_brc || [ -n \"$adgod_brc\" ]; do adgod_bcnt=$((adgod_bcnt+1)); [ \"$adgod_brc\" = 0 ] || adgod_fast_ok=0; done < \"$adgod_tl.brc\"; [ \"$adgod_bcnt\" = 2 ] || adgod_fast_ok=0;", script)
+        self.assertIn("exec 5>> \"$adgod_tl.brc\"", script)
+        self.assertIn("exec 5>&-; adgod_bcnt=0; adgod_brc=''; while IFS= read -r adgod_brc || [ -n \"$adgod_brc\" ]; do adgod_bcnt=$((adgod_bcnt+1)); [ \"$adgod_brc\" = 0 ] || adgod_fast_ok=0; done < \"$adgod_tl.brc\"; [ \"$adgod_bcnt\" = 2 ] || adgod_fast_ok=0;", script)
         trash = self.sd / ".adgod-trash"
         trash.mkdir(parents=True)
         self.index_dir.mkdir(parents=True)
@@ -8802,9 +8803,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("trashlist")
         self.assertNotIn(".tl.cnt", script)
         self.assertNotIn("adgod_fast_sum", script)
-        self.assertIn(': > "$adgod_tl.d" && : > "$adgod_tl.brc" && exec 9>> "$adgod_tl.brc"', script)
+        self.assertIn(': > "$adgod_tl.d" && : > "$adgod_tl.brc" && exec 5>> "$adgod_tl.brc"', script)
         self.assertIn('adgod "$adgod_tl.d" 2>/dev/null', script)
-        self.assertIn('if(bad||na!=ns||na<64) exit 1;', script)
+        self.assertIn('if(bad||na!=ni||na<64) exit 1;', script)
         expected = self._trash_list_fixture(70)
         bindir, log = self.wrappers("xargs")
         real = shutil.which("xargs")
@@ -9679,7 +9680,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn('.work.$$.tl.m', tl)
         # 第 388 轮：起始不再预建 .tl.d（快路径分支内按需截断，回退分支保留唯一一处兜底创建）。
         self.assertEqual(tl.count(': > "$adgod_tl.d" || { adgod_unlock_index; exit 1; }; '), 1, tl)
-        self.assertIn(': > "$adgod_tl.d" && : > "$adgod_tl.brc" && exec 9>> "$adgod_tl.brc" || adgod_fast_ok=0; ', tl)
+        self.assertIn(': > "$adgod_tl.d" && : > "$adgod_tl.brc" && exec 5>> "$adgod_tl.brc" || adgod_fast_ok=0; ', tl)
         self.assertIn("adgod_tl=\"$ADGOD_INDEX_DIR/.work.$$.tl\"; adgod_fast_ok=1; adgod_tn=0; adgod_tl_meta=''; adgod_tl_small=0;", tl)
         # 小索引回退路径仍正常构建 .tl.m 并输出列表。
         import base64
@@ -9703,7 +9704,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn('adgod_fast_c=$({ awk -F"$ADGOD_TAB" ', script)
         self.assertIn('| awk -F"$ADGOD_TAB" -v idx="$ADGOD_INDEX_FILE" ', script)
         self.assertIn('print (f[2] "\\t" f[3]); c++', script)
-        self.assertIn('if(bad||na!=ns||na<64) exit 1; print c+0', script)
+        self.assertIn('if(bad||na!=ni||na<64) exit 1; print c+0', script)
         self.assertIn('adgod_fast_n=${adgod_fast_c##*"$ADGOD_LF"}; case "$adgod_fast_n" in', script)
         self.assertIn('adgod_tn=$adgod_fast_n', script)
         self.assertIn('done < "$ADGOD_INDEX_FILE"; exec 3>&-; adgod_tn=$adgod_tl_n; ', script)
@@ -9874,7 +9875,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("adgod_fast_ok=1; adgod_tn=0; adgod_tl_meta=''; adgod_tl_small=0; ", script)
         self.assertIn('while [ "$adgod_tl_ln" -lt 64 ]; do ', script)
         self.assertIn('if [ "$adgod_tl_small" != 1 ] && [ -x "$adgod_self" ]', script)
-        self.assertIn(': > "$adgod_tl.d" && : > "$adgod_tl.brc" && exec 9>> "$adgod_tl.brc" || adgod_fast_ok=0; ', script)
+        self.assertIn(': > "$adgod_tl.d" && : > "$adgod_tl.brc" && exec 5>> "$adgod_tl.brc" || adgod_fast_ok=0; ', script)
         # 63 条小索引：只剩最终格式 awk 一次，无 .tl.b64 预扫描/解码，输出与清理正确。
         expected = self._trash_list_fixture(63)
         bindir, log = self.wrappers("awk", "base64")
@@ -10491,16 +10492,16 @@ class CleanupPerfTest(CleanerSandboxTest):
 
     def test_403_trash_list_pipes_prescan_directly_without_tl_b64(self):
         # 第 403 轮：回收站列表快路径去掉 .tl.b64 中转；预扫描 awk 直接 stdout 流入 base64 -d，
-        # awk 与 base64 各写一行退出码到 .tl.brc（两行都为 0 才继续），状态 awk 改比 ns==na。
+        # awk 与 base64 各写一行退出码到 .tl.brc（两行都为 0 才继续），状态 awk 第 447 轮改锁步读索引比 na==ni。
         import base64
         script = self.export("trashlist")
         self.assertNotIn(".work.$$.tl.b64", script)
         self.assertNotIn("$adgod_tl.b64", script)
         self.assertNotIn("-v b64=", script)
         self.assertIn("{ awk -F\"$ADGOD_TAB\" ", script)
-        self.assertIn("printf \'%s\\n\' \"$?\" >&9; } 2>/dev/null | { base64 -d; printf \'%s\\n\' \"$?\" >&9; }", script)
+        self.assertIn("printf \'%s\\n\' \"$?\" >&5; } 2>/dev/null | { base64 -d; printf \'%s\\n\' \"$?\" >&5; }", script)
         self.assertIn("printf \"%sAAAA%sAAAA\", d, o\n", script)
-        self.assertIn("if(bad||na!=ns||na<64) exit 1; print c+0", script)
+        self.assertIn("if(bad||na!=ni||na<64) exit 1; print c+0", script)
         self.assertIn("adgod_bcnt=0; adgod_brc=\'\'; while IFS= read -r adgod_brc || [ -n \"$adgod_brc\" ]; do adgod_bcnt=$((adgod_bcnt+1)); [ \"$adgod_brc\" = 0 ] || adgod_fast_ok=0; done < \"$adgod_tl.brc\"; [ \"$adgod_bcnt\" = 2 ] || adgod_fast_ok=0;", script)
         expected = self._trash_list_fixture(70)
         bindir, log = self.wrappers("base64", "awk")
@@ -10616,8 +10617,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn(".work.$$.tl.st", script)
         self.assertNotIn("$adgod_tl.st", script)
         self.assertIn('adgod "$adgod_tl.d" 2>/dev/null | awk -F"$ADGOD_TAB" -v idx="$ADGOD_INDEX_FILE" ', script)
-        self.assertIn("BEGIN{c=0;bad=0} { if($0!=\"0\" && $0!=\"1\")bad=1; s[++ns]=$0 } END{ na=0;", script)
-        self.assertIn('if(bad||na!=ns||na<64) exit 1; print c+0', script)
+        self.assertIn("BEGIN{c=0;bad=0;na=0;ni=0} { na++; if($0!=\"0\" && $0!=\"1\")bad=1; if(!bad){ if((getline line < idx)>0){ ni++;", script)
+        self.assertIn('if(bad||na!=ni||na<64) exit 1; print c+0', script)
+        self.assertNotIn('s[++ns]', script)
         self.assertIn('adgod_dl=$1; shift; exec 7>> "$adgod_dl" || exit 1;', script)
         self.assertNotIn("> &6", script)
         expected = self._trash_list_fixture(70)
@@ -12284,6 +12286,51 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(r4.stdout.splitlines(), expected_out)
         self.assertEqual(r4.stderr.splitlines(), expected_err)
         check(kept, expected_out, expected_err)
+
+    def test_round447_trashlist_status_fd_keeps_lock_and_lockstep_status_awk(self):
+        # 第 447 轮：trashList 快路径 .tl.brc 退出码从 FD9 改到 FD5，避免覆盖索引 flock；
+        # 状态 awk 锁步 getline 读索引并核验状态行数/多余索引行，去掉状态数组缓存与二次扫描。
+        import base64
+        import shlex
+        import shutil as _shutil
+        script = self.export("trashlist")
+        self.assertIn(': > "$adgod_tl.d" && : > "$adgod_tl.brc" && exec 5>> "$adgod_tl.brc"', script)
+        self.assertNotIn('exec 9>> "$adgod_tl.brc"', script)
+        self.assertIn('>&5; } 2>/dev/null | { base64 -d;', script)
+        self.assertIn('>&5; } 2>/dev/null | tr -s', script)
+        self.assertIn('exec 5>&-; adgod_bcnt=0;', script)
+        self.assertIn("BEGIN{c=0;bad=0;na=0;ni=0} { na++; if($0!=\"0\" && $0!=\"1\")bad=1;", script)
+        self.assertNotIn('s[++ns]', script)
+        self.assertIn("if((getline line < idx)>0)bad=1; close(idx)", script)
+        self.assertIn("if(bad||na!=ni||na<64) exit 1; print c+0", script)
+
+        expected = self._trash_list_fixture(70)
+        bindir, log = self.wrappers("base64")
+        real_base64 = _shutil.which("base64")
+        real_flock = _shutil.which("flock")
+        wrapper = bindir / "base64"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'base64 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \"$*\" in *-d*)\n"
+            f"  if '{real_flock}' -n {shlex.quote(str(self.index_dir / 'lock'))} true 2>/dev/null; then "
+            f"printf 'lock unlocked\\n' >> {shlex.quote(str(log))}; "
+            f"else printf 'lock locked\\n' >> {shlex.quote(str(log))}; fi;;\n"
+            "esac\n"
+            f"exec {shlex.quote(real_base64)} \"$@\"\n"
+        )
+        wrapper.chmod(0o755)
+        log.write_text("")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in r.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(decoded, expected)
+        calls = log.read_text().splitlines()
+        self.assertEqual(sum(1 for l in calls if l.startswith("base64 -d")), 1, calls)
+        self.assertIn("lock locked", calls)
+        self.assertNotIn("lock unlocked", calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
 if __name__ == "__main__":

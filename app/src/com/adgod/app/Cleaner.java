@@ -4049,12 +4049,12 @@ public final class Cleaner {
             + "adgod_self=/proc/$$/exe; "
             + "if [ \"$adgod_tl_small\" != 1 ] && [ -x \"$adgod_self\" ] && [ -r \"$ADGOD_INDEX_FILE\" ]; then "
             // 第 403 轮：去掉 .tl.b64 中转；预扫描 awk 直接 stdout 流出解码串，经 base64 -d/tr/xargs
-            // 管道消费。预扫描与 base64 -d 各自把退出码写入 FD 9 的 .tl.brc（两行都须为 0），
-            // 失败或行数短缺回退旧逐条路径。
-            + ": > \"$adgod_tl.d\" && : > \"$adgod_tl.brc\" && exec 9>> \"$adgod_tl.brc\" || adgod_fast_ok=0; "
-            + "if [ \"$adgod_fast_ok\" = 1 ]; then adgod_fast_c=$({ awk -F\"$ADGOD_TAB\" " + q(trashListPreAwkScript()) + " \"$ADGOD_INDEX_FILE\"; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | { base64 -d; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 256 \"$adgod_self\" -c " + q(trashListWorkerSh()) + " adgod \"$adgod_tl.d\" 2>/dev/null | awk -F\"$ADGOD_TAB\" -v idx=\"$ADGOD_INDEX_FILE\" '"
-            + "BEGIN{c=0;bad=0} { if($0!=\"0\" && $0!=\"1\")bad=1; s[++ns]=$0 } END{ na=0; if(!bad){ while((getline line < idx)>0){ na++; if(na>ns){bad=1;break} if(s[na]==\"1\"){ if(split(line,f,FS)!=3 || f[1]!=\"ADGOD_TRASH_V2\"){bad=1;break} print (f[2] \"\\t\" f[3]); c++ } } close(idx) } if(bad||na!=ns||na<64) exit 1; print c+0 }'"
-            + " ) || adgod_fast_ok=0; exec 9>&-; adgod_bcnt=0; adgod_brc=''; while IFS= read -r adgod_brc || [ -n \"$adgod_brc\" ]; do adgod_bcnt=$((adgod_bcnt+1)); [ \"$adgod_brc\" = 0 ] || adgod_fast_ok=0; done < \"$adgod_tl.brc\"; [ \"$adgod_bcnt\" = 2 ] || adgod_fast_ok=0; fi; "
+            // 管道消费。第 447 轮：退出码状态文件改走 FD5，避免覆盖索引锁 FD9；状态 awk 锁步
+            // getline 读索引，不再缓存全部状态数组并二次扫描。
+            + ": > \"$adgod_tl.d\" && : > \"$adgod_tl.brc\" && exec 5>> \"$adgod_tl.brc\" || adgod_fast_ok=0; "
+            + "if [ \"$adgod_fast_ok\" = 1 ]; then adgod_fast_c=$({ awk -F\"$ADGOD_TAB\" " + q(trashListPreAwkScript()) + " \"$ADGOD_INDEX_FILE\"; printf '%s\\n' \"$?\" >&5; } 2>/dev/null | { base64 -d; printf '%s\\n' \"$?\" >&5; } 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 256 \"$adgod_self\" -c " + q(trashListWorkerSh()) + " adgod \"$adgod_tl.d\" 2>/dev/null | awk -F\"$ADGOD_TAB\" -v idx=\"$ADGOD_INDEX_FILE\" '"
+            + "BEGIN{c=0;bad=0;na=0;ni=0} { na++; if($0!=\"0\" && $0!=\"1\")bad=1; if(!bad){ if((getline line < idx)>0){ ni++; if($0==\"1\"){ if(split(line,f,FS)!=3 || f[1]!=\"ADGOD_TRASH_V2\")bad=1; else { print (f[2] \"\\t\" f[3]); c++ } } } else bad=1 } } END{ if(!bad){ if((getline line < idx)>0)bad=1; close(idx) } if(bad||na!=ni||na<64) exit 1; print c+0 }'"
+            + " ) || adgod_fast_ok=0; exec 5>&-; adgod_bcnt=0; adgod_brc=''; while IFS= read -r adgod_brc || [ -n \"$adgod_brc\" ]; do adgod_bcnt=$((adgod_bcnt+1)); [ \"$adgod_brc\" = 0 ] || adgod_fast_ok=0; done < \"$adgod_tl.brc\"; [ \"$adgod_bcnt\" = 2 ] || adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then adgod_fast_n=${adgod_fast_c##*\"$ADGOD_LF\"}; case \"$adgod_fast_n\" in ''|*[!0-9]*) adgod_fast_ok=0;; *) if [ \"$adgod_fast_c\" = \"$adgod_fast_n\" ]; then adgod_tl_meta=''; else adgod_tl_meta=${adgod_fast_c%\"$ADGOD_LF\"*}; fi; adgod_tn=$adgod_fast_n;; esac; fi; "
             + "else adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then :; else "

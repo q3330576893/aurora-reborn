@@ -13738,3 +13738,30 @@
 ### 后续
 
 - 第 447 轮：先修 `trashListScript` 快路径状态文件 `exec 9>> "$adgod_tl.brc"` 覆盖索引锁 FD9 的缺陷（改走空闲 FD 并加锁保持回归），再评估其状态 awk 锁步读取索引或为 `trashempty` 压缩体积余量后处理删除路径 `.ferr` 固定 cat。
+
+## Round 447：trashList 状态文件改走 FD5 保住索引锁，状态 awk 锁步读索引
+
+### 调研
+
+- 审查 `trashListScript` 时发现：`adgod_lock_index` 在 FD9 上打开并持有 `flock`，快路径随后执行 `exec 9>> "$adgod_tl.brc"` 把 FD9 重定向到状态文件，会关闭原锁描述符并提前释放索引锁；之后整个列表扫描、du 与提交期间均处于无锁状态。FD5 在该脚本中空闲，可直接接管 `.tl.brc` 退出码状态文件。
+- 同一路径的状态 awk 先把所有状态行缓存到 `s[++ns]`，END 再打开索引逐行读取并在 `s[na]=="1"` 时输出元数据；改为主循环对每个状态行使用 `getline line < idx` 锁步读取（`na` 状态数 / `ni` 索引行数），END 再用一次 `getline` 确认索引无多余行，去掉状态数组与第二遍循环；任何状态值非法、状态/索引行数不等或少于 64 条仍 exit 1 回退。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `trashListScript`：`.tl.brc` 的 `exec 5>>`、awk/base64 `printf '%s\n' "$?" >&5`、`exec 5>&-` 全部改走 FD5，保留 FD9 索引锁；状态 awk 改为 `BEGIN{c=0;bad=0;na=0;ni=0}` 锁步 `getline line < idx`，只对 `$0=="1"` 的行做 V2 结构校验并输出 `f[2]\tf[3]`，END 检查多余索引行并输出 `c+0`。
+- `tools/test_cleanup_perf.py`：
+  - 更新第 245/250/255/340/351/388/403/407/416 等轮静态断言为 `exec 5>>`、`>&5`、新状态 awk 与 `na!=ni`。
+  - 新增 `test_round447_trashlist_status_fd_keeps_lock_and_lockstep_status_awk`：静态断言 FD5 与锁步 getline、无 `s[++ns]`；动态用 `flock -n lock` 包装器验证 base64 -d 阶段锁被父 shell 持有（`lock locked` 且无 `unlocked`），并验证 70 项列表输出与 .work 清理。
+
+### 验证
+
+- 目标回归：第 447、245、250、255、340、351、388、403、407 轮测试通过（共 9 项）。
+- 交错 A/B（`HEAD` 第 446 轮基线 vs 当前，120/300 项回收站列表）：120 项中位数 39.7 -> 45.0 ms，300 项 47.0 -> 45.1 ms，输出摘要一致（`4e9940c272` / `7ed2173e99`）；宿主负载波动，墙钟差异在噪声内，确定性收益是锁在快路径全程不再被提前释放且状态数组/二次扫描已删除。
+- `trashlist` 脚本体积 20076 -> 20104 字节。
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 340、code_quality 11（含 `SuArgLengthRegressionTest`，su 只经 stdin 喂脚本、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过；临时基准脚本、回归日志与 Python 缓存已清理。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+### 后续
+
+- 第 448 轮：优先处理 `trashempty` 仅剩 10 字节的脚本体积余量（提取/合并共用壳片段或精简解析），或转向 `corpseScan` 的 `$T/found`/`$T/mt`/`$T/szs` 与两次 `wc -l` 的变量化/流式改造。
