@@ -1427,6 +1427,30 @@ class CleanupPerfTest(CleanerSandboxTest):
         if log.exists():
             self.assertFalse([l for l in log.read_text().splitlines() if l.startswith("wc ")])
 
+    def test_round511_mv_list_fast_count_captured_without_fast_c_temp(self):
+        # 第 511 轮：guilei/mover 批量移动快速路径的计数输出直接命令替换取值，
+        # 不再写/读 $adgod_fast.c；大量文件仍整批一次 mv 并统计正确。
+        src = self.sd / "Download" / "src511"
+        dst = self.sd / "Download" / "dst511"
+        src.mkdir(parents=True)
+        dst.mkdir(parents=True)
+        for i in range(12):
+            (src / f"f{i:02d}.txt").write_text(f"v{i}")
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/src511|/storage/emulated/0/Download/dst511\n")
+        script = self.export("script", "guilei")
+        self.assertNotIn("$adgod_fast.c", script)
+        self.assertIn('adgod_fco=$(xargs -0 -n 256 sh -c', script)
+        self.assertIn('done <<ADGOD_FCS_EOF', script)
+        bindir, log = self.wrappers("mv")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=12|0", result.stdout)
+        self.assertEqual(list(src.iterdir()), [])
+        self.assertEqual(len(list(dst.iterdir())), 12)
+        mv_calls = [l for l in log.read_text().splitlines() if l.startswith("mv ")]
+        self.assertEqual(len(mv_calls), 1, mv_calls)
+
     def test_round510_storage_decode_pipes_into_sort_without_joined_temp(self):
         # 第 510 轮：storage 整批解码输出直接管道进 sort 写 $T/sorted，去掉 sizes.joined 与 mv；
         # 解码失败与排序失败错误文案（与退出码）各自保留。

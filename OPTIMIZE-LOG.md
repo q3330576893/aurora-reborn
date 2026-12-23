@@ -11179,3 +11179,20 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 249（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 511 轮（2026-12-23）— 主题 A：批量移动快路径计数直入变量、去掉 mvfast.c 临时文件
+
+### 调研
+
+- `adgod_mv_list` 批量移动快路径把 `xargs ... mv -n` 的计数输出写到 `$T/mvfast.$$.c`，再由 shell 循环读回累加；每批（256 项）多一次临时文件写盘与读取，收尾还要删除。
+- 快路径输出只有少量计数行，改为命令替换 `adgod_fco=$(xargs ...)` 取回，经 here-doc 喂给 `while read` 累加；不再生成/读取/删除 `.c` 文件，超时提示与回退逻辑不变。
+
+### 改动
+
+- `Cleaner.java` `adgod_mv_list` worker：删除 `> "$adgod_fast.c"` 与对应读取，改为 `adgod_fco=$(...)` + `<<ADGOD_FCS_EOF` 循环；两处清理只删 `$adgod_fast`。
+- `tools/test_cleanup_perf.py`：新增 round511 回归（无 `$adgod_fast.c`、12 文件整批一次 mv 且 STAT 正确）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 250（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
