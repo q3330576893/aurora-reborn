@@ -1411,7 +1411,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "storage")
         self.assertNotIn("wc -l", script)
         self.assertIn("adgod_jok=1; fi", script)
-        self.assertIn('IFS= read -r adgod_rextra <&5 && adgod_jok=0;', script)
+        self.assertIn('IFS= read -r adgod_rextra <&5 && printf \'1\' > "$T/dec.fail";', script)
+        self.assertIn('} | sort -rn > "$T/sorted"', script)
         real_base64 = shutil.which("base64")
         bindir, log = self.wrappers("wc")
         bw = bindir / "base64"
@@ -1425,6 +1426,30 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn(" MB ", result.stdout)
         if log.exists():
             self.assertFalse([l for l in log.read_text().splitlines() if l.startswith("wc ")])
+
+    def test_round510_storage_decode_pipes_into_sort_without_joined_temp(self):
+        # 第 510 轮：storage 整批解码输出直接管道进 sort 写 $T/sorted，去掉 sizes.joined 与 mv；
+        # 解码失败与排序失败错误文案（与退出码）各自保留。
+        d = self.sd / "Dir510"
+        d.mkdir()
+        (d / "f.bin").write_bytes(b"x" * 16)
+        script = self.export("script", "storage")
+        self.assertNotIn("sizes.joined", script)
+        self.assertIn('} | sort -rn > "$T/sorted"', script)
+        self.assertIn("[ -s \"$T/dec.fail\" ]", script)
+        self.assertIn('sort -rn "$T/sizes" > "$T/sorted" || { echo \'排名生成失败：扫描未完成\'; exit 1; }', script)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(str(d), result.stdout)
+        self.assertIn(" MB ", result.stdout)
+        bindir, _log = self.wrappers("sort")
+        sw = bindir / "sort"
+        sw.write_text("#!/bin/sh\nexit 1\n")
+        sw.chmod(0o755)
+        bad = self.run_script(script, bindir)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("排名生成失败：扫描未完成", bad.stdout)
+        self.assertNotIn(" MB ", bad.stdout)
 
     def test_round508_storage_path_encoding_and_fail_show_without_temp_files(self):
         # 第 508 轮：storage 回退逐条编码与未完成路径转义都直接经 printf 管道，

@@ -11162,3 +11162,20 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 248（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 510 轮（2026-12-23）— 主题 A：存储解码输出直入 sort、去掉 sizes.joined 中间文件与 mv
+
+### 调研
+
+- `storageScan` 整批解码循环先把还原后的 `大小\t路径Base64\t标签` 写到 `$T/sizes.joined`，随后 `mv` 覆盖 `$T/sizes`，再单独启动 `sort -rn "$T/sizes" > "$T/sorted"`；整份解码结果多一次写盘、读盘和重命名。
+- 解码循环在管道子壳中无法直接用变量回传失败（子壳内变量不影响父壳），改为写 `$T/dec.fail` 标记；正常输出直接 `| sort -rn > "$T/sorted"`，排序失败由管道末段状态单独判定。
+
+### 改动
+
+- `Cleaner.java` `storageScan`：`adgod_enc_batch=1` 分支改为解码循环管道进 `sort -rn > "$T/sorted"`；解码缺组/多余组写 `$T/dec.fail`，管道后检查标记报「路径编码失败」、由 `adgod_srtrc` 报「排名生成失败」；删除 `$T/sizes.joined` 与 `mv`；非批量路径仍保留原 `sort -rn "$T/sizes" > "$T/sorted"`。
+- `tools/test_cleanup_perf.py`：新增 round510 回归（无 `sizes.joined`、正常排名输出、sort 失败仍报排名失败且不输出排名）；同步 round509 的标记断言。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 249（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

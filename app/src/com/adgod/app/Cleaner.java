@@ -2742,23 +2742,27 @@ public final class Cleaner {
             // 组数不全对齐即按扫描未完成报错（不输出可能错位的排名）。
             + "if [ \"$adgod_enc_batch\" = 1 ]; then\n"
             + "    exec 8>&-; adgod_jok=0\n"
-            // 第 509 轮：不再用 wc -l 另起进程核对 enc.raw 行数；循环读完后额外 read 一次，
-            // 仍有剩余组即视为不对齐。
+            // 第 509/510 轮：不再用 wc -l 另起进程核对行数，解码循环后额外 read 一次检测多余组；
+            // 解码输出直接管道给 sort 写 $T/sorted，去掉 sizes.joined 中间文件与 mv；
+            // 解码失败写 dec.fail 标记（子壳内可回传），排序失败仍单独报错。
             + "    if base64 -w 4 < \"$T/enc.in\" > \"$T/enc.raw\" 2>/dev/null; then adgod_jok=1; fi\n"
-            + "    if [ \"$adgod_jok\" = 1 ]; then exec 5< \"$T/enc.raw\";\n"
+            + "    if [ \"$adgod_jok\" = 1 ] && : > \"$T/dec.fail\" 2>/dev/null; then exec 5< \"$T/enc.raw\";\n"
             + "        { while IFS=\"$ADGOD_TAB\" read -r adgod_rsz adgod_rrem adgod_rg adgod_rtag || [ -n \"$adgod_rsz\" ]; do\n"
             + "            adgod_rb=''; adgod_rk=$adgod_rg\n"
-            + "            while [ \"$adgod_rk\" -gt 0 ]; do IFS= read -r adgod_rg4 <&5 || { adgod_jok=0; break 2; }; adgod_rb=\"$adgod_rb$adgod_rg4\"; adgod_rk=$((adgod_rk-1)); done\n"
+            + "            while [ \"$adgod_rk\" -gt 0 ]; do IFS= read -r adgod_rg4 <&5 || { printf '1' > \"$T/dec.fail\"; break 2; }; adgod_rb=\"$adgod_rb$adgod_rg4\"; adgod_rk=$((adgod_rk-1)); done\n"
             + "            case \"$adgod_rrem\" in 1) adgod_rb=\"${adgod_rb%??}==\";; 2) adgod_rb=\"${adgod_rb%?}=\";; esac\n"
             + "            printf '%s\\t%s\\t%s\\n' \"$adgod_rsz\" \"$adgod_rb\" \"$adgod_rtag\"\n"
-            + "        done < \"$T/sizes\"; IFS= read -r adgod_rextra <&5 && adgod_jok=0; } > \"$T/sizes.joined\" 2>/dev/null\n"
-            + "        exec 5<&-; fi\n"
-            + "    if [ \"$adgod_jok\" = 1 ] && mv -f \"$T/sizes.joined\" \"$T/sizes\" 2>/dev/null; then :; else echo '路径编码失败：扫描未完成'; echo 'STAT=0|0'; exit 1; fi\n"
-            + "fi\n"
-            + "printf '== 已测量项目 TOP30（相对最大项条形，非全盘占比）==\\n'\n"
+            + "        done < \"$T/sizes\"; IFS= read -r adgod_rextra <&5 && printf '1' > \"$T/dec.fail\"; } | sort -rn > \"$T/sorted\"\n"
+            + "        adgod_srtrc=$?; exec 5<&-;\n"
+            + "        if [ -s \"$T/dec.fail\" ]; then echo '路径编码失败：扫描未完成'; echo 'STAT=0|0'; exit 1; fi\n"
+            + "        [ \"$adgod_srtrc\" = 0 ] || { echo '排名生成失败：扫描未完成'; exit 1; }\n"
+            + "    else echo '路径编码失败：扫描未完成'; echo 'STAT=0|0'; exit 1; fi\n"
+            + "else\n"
             // 第 485 轮：排序结果直接作为解码与排名输入，TOP30 由循环/awk 截断，
             // 去掉中间 $T/top 文件与单独 head 进程。
-            + "sort -rn \"$T/sizes\" > \"$T/sorted\" || { echo '排名生成失败：扫描未完成'; exit 1; }\n"
+            + "    sort -rn \"$T/sizes\" > \"$T/sorted\" || { echo '排名生成失败：扫描未完成'; exit 1; }\n"
+            + "fi\n"
+            + "printf '== 已测量项目 TOP30（相对最大项条形，非全盘占比）==\\n'\n"
             // 第 301 轮：逐项解码仍走纯 Shell（无 fork），结果写 $T/p.<行号>（带 '.' 标记，
             // 含换行路径可无损还原）；条形/转义/标签输出合并为最后一次 awk，
             // 不再每条一个 awk 进程与 $T/shown、$T/fmt 临时文件。
