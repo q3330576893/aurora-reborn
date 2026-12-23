@@ -1303,7 +1303,7 @@ public final class Cleaner {
             + "            else adgod_arc=$?; adgod_awk_ok=0; if [ \"$adgod_arc\" = 3 ]; then adgod_ftry=0; fi; fi\n"
             + "        else adgod_awk_ok=0; fi\n"
             + "        if [ \"$adgod_awk_ok\" = 1 ]; then\n"
-            + "            n=$adgod_sn; [ \"$adgod_sf\" = 1 ] && adgod_failure=1; cat \"$adgod_fout\" 2>/dev/null; cat \"$adgod_ferr\" >&2 2>/dev/null\n"
+            + "            n=$adgod_sn; [ \"$adgod_sf\" = 1 ] && adgod_failure=1; cat \"$adgod_fout\" 2>/dev/null; if [ -s \"$adgod_ferr\" ]; then cat \"$adgod_ferr\" >&2 2>/dev/null; fi\n"
             + "        fi\n"
             + "        rm -f \"$adgod_fout\" \"$adgod_ferr\" 2>/dev/null\n"
             + "        if [ \"$adgod_ftry\" = 1 ]; then\n"

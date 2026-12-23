@@ -11765,6 +11765,60 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(list(trash.iterdir()), [])
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
+    def test_round442_restore_skips_cat_for_empty_stderr_buffer(self):
+        # 第 442 轮：无警告恢复不再启动一次空 ferr 的 cat；有缺失对象时仍输出完整 stderr。
+        import shutil
+        from test_common import record as _record
+        script = self.export("trashrestore")
+        self.assertIn('if [ -s "$adgod_ferr" ]; then cat "$adgod_ferr" >&2 2>/dev/null; fi', script)
+
+        def build(count, missing=None):
+            shutil.rmtree(self.sd, ignore_errors=True)
+            self.sd.mkdir(parents=True)
+            shutil.rmtree(self.index_dir, ignore_errors=True)
+            self.index_dir.mkdir(parents=True)
+            trash = self.sd / ".adgod-trash"
+            trash.mkdir()
+            records = []
+            names = []
+            for i in range(count):
+                dest = trash / f"r442-{i:04}"
+                orig = self.sd / "restored" / f"r442-{i:04}.txt"
+                records.append(_record(dest, orig))
+                names.append(str(orig))
+                if i != missing:
+                    dest.write_bytes(b"x")
+            (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+            return trash, records, names
+
+        bindir, log = self.wrappers("cat")
+        trash, records, names = build(512)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([line for line in result.stdout.splitlines() if line.startswith("已恢复 ")],
+                         [f"已恢复 {name}" for name in names])
+        self.assertIn("STAT=512|0", result.stdout)
+        self.assertEqual(result.stderr, "")
+        cat_calls = [line for line in log.read_text().splitlines() if line.startswith("cat ")]
+        self.assertEqual(len(cat_calls), 5, cat_calls)  # 4 worker chunks + nonempty stdout buffer; skip empty ferr.
+        self.assertFalse(any(".ferr" in line for line in cat_calls), cat_calls)
+        self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), "")
+        self.assertEqual(list(trash.iterdir()), [])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        trash, records, names = build(40, missing=0)
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([line for line in result.stdout.splitlines() if line.startswith("已恢复 ")],
+                         [f"已恢复 {name}" for name in names[1:]])
+        self.assertEqual(result.stderr.splitlines(), [f"跳过（回收站对象不存在）{names[0]}"])
+        self.assertIn("STAT=39|0", result.stdout)
+        cat_calls = [line for line in log.read_text().splitlines() if line.startswith("cat ")]
+        self.assertEqual(sum(".ferr" in line for line in cat_calls), 1, cat_calls)
+        self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), records[0])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

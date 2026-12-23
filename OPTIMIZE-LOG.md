@@ -13589,3 +13589,28 @@
 ### 后续
 
 - 第 442 轮：量化 restore 快路径输出缓冲的内存与临时 I/O 成本；保留 awk 校验失败后不泄漏/不重复输出并完整逐项回退的语义。
+
+
+## Round 442：恢复无警告快路径跳过空 ferr 的 cat
+
+### 调研
+
+- 检查 rclone（MIT，HEAD `8c7410122f23cd2f6e4681e5b5a3891a264b9b0a`）`fs/sync` 和 `fs/accounting`：固定数量 worker 处理队列，聚合计数与错误状态独立维护，已完成明细有上限。adgod restore 的 fres 仍承载索引事务必需的逐项结果，不能套用有界展示历史去丢弃状态。
+- 审查 restore 第二遍 AWK 输出缓冲：`.fout/.ferr` 让脚本在 AWK 完成且统计校验通过后才显示结果；直接流出或捕获无界文案到 shell 变量会破坏失败回退语义或增加峰值内存。本轮保留两个缓冲文件与延迟输出，只跳过空 `.ferr` 的 cat 进程。
+- 基线生成 `trashrestore` 对 512 条无警告记录（4 个 128 项 worker chunk）输出正确，包装器记录 6 次 cat：4 个 chunk 合并、fout、空 ferr；单次墙钟 785.52 ms，仅作基线观察。新增测试确认相同场景 cat 数降为 5，并验证有一条缺失对象时仍输出 stderr 警告。
+
+### 改动
+
+- `Cleaner.java`：只有 `-s "$adgod_ferr"` 时才调用 cat，fout 与 ferr 的事务缓冲和 AWK 失败回退保持不变。
+- `tools/test_cleanup_perf.py`：增加 Round 442 的 512 项无警告四 chunk 测试，确认 stdout 顺序、统计、索引和 work 清理，并检查只产生 5 次 cat；再跑 40 项含缺失对象样本确认 ferr 非空时仍 cat 并输出准确警告。
+
+### 验证
+
+- Round 442 新测试及 Round 258/260/412/414 restore 定向回归通过。
+- 串行执行全部 `tools/*.py` 通过：battery_background 14、cleanup_perf 335、code_quality 11（含 `SuArgLengthRegressionTest` 2 项）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过；bench/测试临时目录已自动清理，Python 缓存已删除。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+### 后续
+
+- 第 443 轮：继续量化 restore 4 路 worker 与 `.fres`/分块状态文件的写入和合并成本；在状态不完整时保留慢速回退。
