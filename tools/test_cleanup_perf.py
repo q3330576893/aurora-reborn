@@ -1018,7 +1018,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         p.write_bytes(b"apk" * 4)
         script = self.export("scanlist", "apkclean")
         self.assertIn('ADGOD_SEL_TMP="$T"; export ADGOD_SEL_TMP;', script)
-        self.assertIn('base64 -w 0 < "$adgod_sbin"', script)
+        self.assertIn("adgod_encoded=$(printf", script)
+        self.assertIn("| base64 -w 0 2>/dev/null) || return 1;", script)
+        self.assertNotIn("adgod_sbin", script)
+        self.assertNotIn("adgod_sbout", script)
         self.assertIn("adgod_b64_dec", script)
         self.assertNotIn('base64 -d < "$adgod_sdin"', script)
         self.assertIn("adgod_b64_enc_fill", script)
@@ -3916,7 +3919,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         scan_script = self.export("scanlist", "apkclean")
         # 第 282 轮起勾选协议函数写入单引号库串，静态断言前还原。
         sview = scan_script.replace("'\\''", "'")
-        self.assertIn('IFS= read -r adgod_encoded < "$adgod_sbout" || [ -n "$adgod_encoded" ] || adgod_encoded=\'\'', sview)
+        self.assertIn('while IFS= read -r adgod_sln || [ -n "$adgod_sln" ]; do adgod_sln=${adgod_sln%"$ADGOD_CR"}; adgod_encoded="$adgod_encoded$adgod_sln"; done <<EOF', sview)
         download = self.sd / "Download"
         download.mkdir()
         names = set()
@@ -10007,6 +10010,33 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("ADGOD_SCAN_DONE", r.stdout)
         self.assertEqual(self.parse_scan_items(r.stdout), {str(cache)})
+        self.assertEqual(list(Path(self.restricted).glob(".adgod-selection.*")), [])
+
+    def test_397_selection_base64_enc_fill_pipes_without_private_tmp_files(self):
+        # 第 397 轮：selectionProtocolFunctions 的 adgod_b64_enc_fill 去掉 .b64.$sw.in/.out
+        # 私有临时文件，改为 printf 管道入 base64 + 命令替换，非 -w 输出用 here-doc 聚合去换行。
+        import shlex
+        import shutil
+        for task in ("apkclean", "cachetop", "corpse"):
+            script = self.export("scanlist", task)
+            self.assertNotIn(".b64.$adgod_sw", script)
+            self.assertNotIn("adgod_sbin", script)
+            self.assertNotIn("adgod_sbout", script)
+            self.assertIn("adgod_encoded=$(printf", script)
+            self.assertIn("| base64 -w 0 2>/dev/null) || return 1;", script)
+            self.assertIn('while IFS= read -r adgod_sln || [ -n "$adgod_sln" ]; do adgod_sln=${adgod_sln%"$ADGOD_CR"}; adgod_encoded="$adgod_encoded$adgod_sln"; done <<EOF', script)
+        # 单文件触发逐项编码路径（批预编码 $# -gt 1 不启用）：含 TAB/换行路径仍正确输出。
+        download = self.sd / "Download"
+        download.mkdir()
+        p = download / "长路径\t换行\n397.apk"
+        p.write_bytes(b"apk" * 3)
+        bindir, log = self.wrappers("base64", "tr")
+        r = self.run_script(self.export("scanlist", "apkclean"), bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", r.stdout)
+        self.assertEqual(self.parse_scan_items(r.stdout), {str(p)})
+        calls = log.read_text().splitlines()
+        self.assertFalse(any(l.startswith("tr ") for l in calls), calls)
         self.assertEqual(list(Path(self.restricted).glob(".adgod-selection.*")), [])
 
 

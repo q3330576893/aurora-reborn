@@ -12442,3 +12442,25 @@
 ### 后续
 
 - 第 397 轮候选：主题 A —— trashList `.tl.d`/`.tl.m` 合并或 trashList 回退流式 du；或回收站 worker 临时文件压缩；或轮换主题 B/D/F/G。
+
+## Round 397：selection `adgod_b64_enc_fill` 管道化并去掉 `.b64.$sw.in/.out` 临时文件
+
+### 调研
+
+- `selectionProtocolFunctions` 的 `adgod_b64_enc_fill` 在每个 worker 私有目录写 `.b64.$adgod_sw.in` 和 `.b64.$adgod_sw.out`，再调用 `base64` 读文件；单文件/逐项编码路径（批预编码未启用或回退）每次编码都产生两次文件写入、回读与残留风险。
+- 原分支为避开 `tr` 去换行在 shell 内逐行读 `.out`，但 `-w 0` 分支其实只需命令替换，非 `-w` 分支可用 here-doc 在当前 shell 聚合去换行。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`adgod_b64_enc_fill` 去掉 `ADGOD_SEL_TMP` 文件分支、`adgod_sbin`/`adgod_sbout` 与 `.b64.$adgod_sw.in/.out`；`ADGOD_B64W=1` 直接 `printf '%s' "$1" | base64 -w 0` 命令替换，否则 `printf '%s' "$1" | base64` 捕获到变量后用 here-doc `while IFS= read -r adgod_sln` 聚合去 `\r`/换行，不再调用 `tr`。
+- `tools/test_cleanup_perf.py`：更新 file-backed 与 round240 静态断言；新增 `test_397_selection_base64_enc_fill_pipes_without_private_tmp_files`（apkclean/cachetop/corpse 无 `.b64.$adgod_sw`/`adgod_sbin`/`adgod_sbout`；含 TAB/换行路径单文件逐项编码动态通过、无 `tr` 调用、无 `.adgod-selection.*` 残留）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 295、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 398 轮候选：主题 A —— trashList `.tl.d`/`.tl.m` 合并或 trashList 回退流式 du；或回收站 worker 临时文件压缩；或轮换主题 B/D/F/G。
