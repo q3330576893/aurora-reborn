@@ -1467,6 +1467,40 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn("while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_lines=$((adgod_lines+1))", sel)
             self.assertIn('adgod_line_count "$adgod_dup"; adgod_lines=$ADGOD_LINE_COUNT;', sel)
 
+    def test_round520_trash1_skips_explicit_android_cache_duplicate_root(self):
+        # 第 520 轮：显式 Android/data 一级 cache 根由宽扫循环覆盖，文件阶段不再
+        # 重复传入，默认黑名单不再产生重复遍历与整份候选 sort；空目录阶段保留原根。
+        self.write_cfg("blacklist.md", "/storage/emulated/0/Android/data/com.tencent.mm/cache\n")
+        cache = self.sd / "Android" / "data" / "com.tencent.mm" / "cache"
+        (cache / "empty").mkdir(parents=True)
+        (cache / "f1").write_bytes(b"1" * 5)
+        script = self.export("script", "trash1")
+        self.assertIn("for adgod_fr in '/storage/emulated/0/Android/data/com.tencent.mm/cache'", script)
+        self.assertEqual(script.count("LC_ALL=C sort -z -u"), 1, script)
+        estimate = self.run_script(self.export("estimate", "trash1"))
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=2|5", estimate.stdout)
+        bindir, log = self.wrappers("find")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|5", result.stdout)
+        self.assertFalse((cache / "f1").exists())
+        self.assertFalse((cache / "empty").exists())
+        calls = self.find_calls(log)
+        self.assertEqual(len(calls), 2, calls)
+        self.assertEqual(calls[0].count(str(cache)), 1, calls[0])
+
+    def test_round520_trash1_explicit_cache_non_dir_root_still_deleted(self):
+        # 非目录的同名显式 cache 根仍在运行时补回文件 find，保持旧文件根语义。
+        self.write_cfg("blacklist.md", "/storage/emulated/0/Android/data/com.tencent.mm/cache\n")
+        path = self.sd / "Android" / "data" / "com.tencent.mm" / "cache"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"x" * 7)
+        result = self.run_script(self.export("script", "trash1"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|7", result.stdout)
+        self.assertFalse(path.exists())
+
     def test_round517_dupscan_report_streams_hash_shards_into_awk(self):
         # 第 517 轮：报告版 dupscan 的哈希输出直接管道进输出 awk，不再整份存入变量；
         # 哈希失败写 hashfail 标记并整次失败，不输出 STAT。

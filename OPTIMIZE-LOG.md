@@ -11335,3 +11335,21 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 258（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 520 轮（2026-12-23）— 主题 A：规则垃圾显式 Android/data cache 根不再重复传入文件 find、默认配置去掉文件去重 sort
+
+### 调研
+
+- `trashScript` 文件扫描同时做两件事：把黑名单里的显式根拼进 `set --`，再由宽扫循环追加全部 `Android/data/*/cache` 与 `*/files/cache`。默认 `blacklist.md` 的 5 个 `Android/data/<pkg>/cache` 因此被遍历两次，`trashNeedsDedupe` 又触发对整份候选的 `sort -z -u`。
+- 空目录阶段只使用显式根清单，不跑宽扫循环，因此显式根仍需保留在空目录阶段。
+
+### 改动
+
+- `Cleaner.java` 新增 `isAndroidDataTopCacheRoot`，识别 `SD/Android/data/<pkg>/cache` 与 `SD/Android/data/<pkg>/files/cache` 一级缓存根。
+- `trashScript`：文件阶段从初始根中剔除这些显式一级缓存根（由宽扫循环覆盖），仅在运行时对非目录同名根用 `[ -d ] || set --` 补回，保持旧文件根语义；文件阶段去重判定改用剔除后的清单（`fileNeedsDedupe`），空目录阶段继续用原根清单与原去重判定。
+- `tools/test_cleanup_perf.py`：新增 round520 两项回归（显式一级缓存根只由宽扫循环加入一次、文件阶段无 sort 且空目录仍清理、`find` 参数不重复；同名普通文件根仍被删除）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 260（新增 2 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

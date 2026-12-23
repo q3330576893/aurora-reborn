@@ -1745,6 +1745,16 @@ public final class Cleaner {
                 || "files/cache".equals(rest) || rest.startsWith("files/cache/");
     }
 
+    private static boolean isAndroidDataTopCacheRoot(String p) {
+        String prefix = SD + "/Android/data/";
+        if (p == null || !p.startsWith(prefix)) return false;
+        String rel = p.substring(prefix.length());
+        int slash = rel.indexOf('/');
+        if (slash <= 0) return false;
+        String rest = rel.substring(slash + 1);
+        return "cache".equals(rest) || "files/cache".equals(rest);
+    }
+
     private static int firstWildcard(String s) {
         if (s == null || s.length() == 0) return -1;
         int star = s.indexOf('*'), question = s.indexOf('?');
@@ -1818,6 +1828,18 @@ public final class Cleaner {
         }
         boolean needsDedupe = trashNeedsDedupe(junk);
 
+        // 第 520 轮：显式 Android/data 一级 cache / files/cache 根由下方宽扫循环覆盖，
+        // 文件扫描不再重复作为初始根传入（非目录根仍在运行时补回，保持旧文件根语义），
+        // 默认黑名单因此不再产生重复遍历与整份候选 sort 去重（空目录阶段保留原根清单）。
+        List<String> fileJunk = new ArrayList<String>();
+        List<String> skippedCacheRoots = new ArrayList<String>();
+        for (String d : junk) {
+            boolean glob = d.indexOf('*') >= 0 || d.indexOf('?') >= 0;
+            if (!glob && isAndroidDataTopCacheRoot(d)) skippedCacheRoots.add(d);
+            else fileJunk.add(d);
+        }
+        boolean fileNeedsDedupe = trashNeedsDedupe(fileJunk);
+
         StringBuilder sb = new StringBuilder();
         sb.append(head("规则垃圾清理")).append(tmpInit()).append(deadlineInit(70)).append("d2=0; ");
         if (white.isEmpty()) {
@@ -1855,10 +1877,11 @@ public final class Cleaner {
         for (String d : junk) {
             boolean glob = d.indexOf('*') >= 0 || d.indexOf('?') >= 0;
             if (glob) findArgs.append(d).append(" ");
-            else {
-                roots.add(d);
-                findArgs.append(q(d)).append(" ");
-            }
+            else roots.add(d);
+        }
+        for (String d : fileJunk) {
+            if (d.indexOf('*') >= 0 || d.indexOf('?') >= 0) continue;
+            findArgs.append(q(d)).append(" ");
         }
         // 第 481 轮：规则垃圾根与 Android/data 外部 cache 目录合并为一次 find。
         // 用 set -- 累积成位置参数：规则根保留原有的无引号 glob 展开与文件根行为，
@@ -1868,8 +1891,13 @@ public final class Cleaner {
         sb.append("for adgod_cc in ").append(q(SD + "/Android/data")).append("/*/cache ")
           .append(q(SD + "/Android/data")).append("/*/files/cache; do ")
           .append("[ -d \"$adgod_cc\" ] && [ ! -L \"$adgod_cc\" ] && set -- \"$@\" \"$adgod_cc\"; done; ");
+        if (!skippedCacheRoots.isEmpty()) {
+            sb.append("for adgod_fr in ");
+            for (String d : skippedCacheRoots) sb.append(q(d)).append(" ");
+            sb.append("; do [ -d \"$adgod_fr\" ] || set -- \"$@\" \"$adgod_fr\"; done; ");
+        }
         sb.append("if [ \"$#\" -gt 0 ]; then adgod_timeout 20 find \"$@\" -type f -print0 >> \"$L\" 2>/dev/null; fi; ");
-        if (needsDedupe) {
+        if (fileNeedsDedupe) {
             sb.append("if [ -s \"$L\" ]; then LC_ALL=C sort -z -u \"$L\" > \"$T/lst.u\" 2>/dev/null ")
               .append("&& mv -f \"$T/lst.u\" \"$L\" || rm -f \"$T/lst.u\"; fi; ");
         }
