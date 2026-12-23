@@ -3410,23 +3410,25 @@ public final class Cleaner {
     /**
      * 第 300 轮：勾选候选 du 批处理 worker 骨架（cachetop / corpse 共用）—— 一批目录一次
      * du -sk，输出行数与参数个数对齐才按位消费，否则逐目录回退；每行交给 perLine（含快/回退
-     * 两种变体）处理。没有目录时跳过 du，收尾关闭批编码并删临时文件。
+     * 两种变体）处理。没有目录时跳过 du，收尾关闭批编码（第 394 轮起不再写 du.$$）。
      */
     private static String duBatchBodySh(String batchLine, String fallbackLine) {
-        return "adgod_tmp=$1; shift; adgod_n=$#; adgod_dup=\"$adgod_tmp/du.$$\"; adgod_ok=0; "
+        // 第 394 轮：去掉 du.$$ 临时输出文件，du -sk 输出经命令替换存入变量，
+        // 用 here-doc 在当前 shell 两遍读取（先数行对齐，再按位消费以保留批编码状态）。
+        return "adgod_tmp=$1; shift; adgod_n=$#; adgod_ok=0; "
             + "adgod_b64_batch_open \"$adgod_tmp\" \"$@\"; "
-            + "if [ \"$adgod_n\" -gt 0 ]; then du -sk \"$@\" > \"$adgod_dup\" 2>/dev/null; "
-            + "adgod_lines=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_lines=$((adgod_lines+1)); done < \"$adgod_dup\"; "
+            + "if [ \"$adgod_n\" -gt 0 ]; then adgod_dup=$(du -sk \"$@\" 2>/dev/null); "
+            + "adgod_lines=0; if [ -n \"$adgod_dup\" ]; then while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_lines=$((adgod_lines+1)); done <<EOF\n$adgod_dup\nEOF\nfi; "
             + "case \"$adgod_lines\" in ''|*[!0-9]*) adgod_lines=0;; esac; "
             + "[ \"$adgod_lines\" = \"$adgod_n\" ] && adgod_ok=1; fi; "
             + "if [ \"$adgod_ok\" = 1 ]; then "
-            + "while IFS= read -r adgod_line; do f=$1; shift; adgod_b64_batch_next \"$f\"; "
+            + "while IFS= read -r adgod_line || [ -n \"$adgod_line\" ]; do f=$1; shift; adgod_b64_batch_next \"$f\"; "
             + batchLine
-            + "done < \"$adgod_dup\"; "
+            + "done <<EOF\n$adgod_dup\nEOF\n"
             + "else for f in \"$@\"; do adgod_b64_batch_next \"$f\"; usage=$(du -sk \"$f\" 2>/dev/null); sz=${usage%%[!0-9]*}; "
             + fallbackLine
             + "done; fi; "
-            + "adgod_b64_batch_close; rm -f \"$adgod_dup\" 2>/dev/null; ";
+            + "adgod_b64_batch_close; ";
     }
 
     private static String cacheTopBatchBody() {

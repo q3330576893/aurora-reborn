@@ -9934,6 +9934,23 @@ class CleanupPerfTest(CleanerSandboxTest):
         stats2 = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
         self.assertEqual(len(stats2), 71, stats2[:4])
 
+    def test_394_cachetop_corpse_du_batch_uses_var_heredoc_without_du_temp(self):
+        # 第 394 轮：cachetop/corpse 的 du 批处理骨架不再写 du.$$ 临时文件，
+        # du 输出经命令替换保存并用 here-doc 在当前 shell 两遍读取（数行对齐+按位消费）。
+        for task in ("cachetop", "corpse"):
+            script = self.export("scanlist", task)
+            self.assertNotIn("du.$$", script)
+            self.assertIn('adgod_dup=$(du -sk "$@" 2>/dev/null); ', script)
+            self.assertIn('while IFS= read -r adgod_ln || [ -n "$adgod_ln" ]; do adgod_lines=$((adgod_lines+1)); done <<EOF', script)
+            self.assertIn('while IFS= read -r adgod_line || [ -n "$adgod_line" ]; do f=$1; shift; adgod_b64_batch_next "$f"; ', script)
+        cache = self.data / "data" / "com.r394.app" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "blob.bin").write_bytes(b"x" * (1600 * 1024))
+        r = self.run_script(self.export("scanlist", "cachetop"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", r.stdout)
+        self.assertEqual(self.parse_scan_items(r.stdout), {str(cache)})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

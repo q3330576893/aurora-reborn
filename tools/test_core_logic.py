@@ -3187,21 +3187,19 @@ class CoreLogicTest(unittest.TestCase):
         # 临时文件收尾）在 Java 源里只保留一份 duBatchBodySh，cachetop/corpse 只提供每行处理段。
         src = CLEANER.read_text(encoding="utf-8")
         self.assertEqual(src.count("duBatchBodySh("), 3, src.count("duBatchBodySh("))
-        self.assertEqual(src.count("adgod_tmp/du.$$"), 1, src.count("adgod_tmp/du.$$"))
+        self.assertNotIn("adgod_tmp/du.$$", src)
         top = self.java("scanlist", "cachetop")
         corpse = self.java("scanlist", "corpse")
-        skeleton = ('adgod_tmp=$1; shift; adgod_n=$#; adgod_dup="$adgod_tmp/du.$$"; adgod_ok=0; '
-                    'adgod_b64_batch_open "$adgod_tmp" "$@"; '
-                    'if [ "$adgod_n" -gt 0 ]; then du -sk "$@" > "$adgod_dup" 2>/dev/null; ')
         for script, per_line in (
                 (top, '[ "$sz" -gt 1024 ] || continue; adgod_path_b64 "$f" || exit 1; e=$ADGOD_B64_RESULT; [ -n "$e" ] || exit 1; '
                         'printf \'%s\\t%s\\n\' "$((sz*1024))" "$e"; '),
                 (corpse, 'sz=$((sz*1024)); adgod_emit_item "$sz" "$f" || exit 1; ')):
-            self.assertEqual(script.count('adgod_dup="$adgod_tmp/du.$$"'), 1, script[-400:])
-            self.assertIn(skeleton, script)
+            self.assertNotIn("adgod_dup=\"$adgod_tmp/du.$$\"", script)
+            self.assertIn('adgod_dup=$(du -sk "$@" 2>/dev/null); ', script)
+            self.assertIn('done <<EOF', script)
             # worker 体经 q() 单引号转义后内嵌在 sh -c 参数里。
             self.assertIn(per_line.replace("'", "'\\''"), script)
-            self.assertIn("adgod_b64_batch_close; rm -f \"$adgod_dup\" 2>/dev/null; ", script)
+            self.assertIn("adgod_b64_batch_close; ", script)
 
     def test_round301_storage_rank_single_awk_and_shared_escape_fn(self):
         # 第 301 轮：storage TOP30 的条形/转义/标签输出合并为一次 awk（原每条一个 awk 进程），

@@ -12375,3 +12375,26 @@
 ### 后续
 
 - 第 394 轮候选：主题 A —— trashList 回退路径 `.tl.d`/`.tl.m` 合并或流式 du；或回收站 worker 临时文件进一步压缩；或轮换主题 B/D/F/G。
+
+## 第 394 轮（2026-12-20）— 主题 A：cachetop/corpse du 批处理去 du.$$ 临时文件，输出存变量 here-doc 读两遍
+
+### 调研
+
+- `duBatchBodySh`（cachetop/corpse 共用）每批先把 `du -sk "$@"` 重定向写入 `$adgod_tmp/du.$$`，再用 Shell `while read` 从文件数一遍行数、再读第二遍按位消费，最后 `rm -f du.$$`；每批多一份临时文件写入、两遍磁盘读与删除。
+- 改为 `adgod_dup=$(du -sk "$@" 2>/dev/null)` 直接捕获 du 输出到变量，用 unquoted here-doc 在当前 shell 两遍读取（先数行确认与参数数对齐，再按位消费保留 `adgod_b64_batch_next` 的预编码状态）；空输出/行数不齐仍走逐目录 du 回退，批编码开闭与临时目录清理不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`duBatchBodySh` 去掉 `adgod_dup="$adgod_tmp/du.$$"`、`> "$adgod_dup"`、`< "$adgod_dup"` 与 `rm -f du.$$`，改为变量捕获 + here-doc 两遍读取；同步方法注释。
+- `tools/test_cleanup_perf.py`：新增 `test_394_cachetop_corpse_du_batch_uses_var_heredoc_without_du_temp`（静态两任务脚本均无 `du.$$`/含变量捕获与 here-doc 两遍读；动态 cachetop 命中 1.5MB 缓存目录）；同步 round300 骨架断言。
+- `tools/test_core_logic.py`：同步 round300 `duBatchBodySh` 单一来源与脚本骨架断言（去掉 du.$$ 与 rm 断言，改为变量/here-doc 断言）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 292、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 395 轮候选：主题 A —— trashList 快路径 `.tl.d`/`.tl.m` 或 trashList 回退路径合并；或回收站 worker 临时输出文件再压缩；或轮换主题 B/D/F/G。
