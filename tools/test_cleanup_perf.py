@@ -3122,7 +3122,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         import base64
         bindir, log = self.wrappers("du", "sh")
         script = self.export("trashlist")
-        self.assertIn('xargs -0 -n 256 du -sb < "$adgod_tl.d" > "$adgod_tl.s"', script)
+        self.assertIn('xargs -0 -n 256 du -sb < "$adgod_tl.d" 2>/dev/null | adgod_tl_fmt "$adgod_tn"; adgod_frc=$?;', script)
         self.assertIn('adgod_tl_fmt "$adgod_tn"; adgod_frc=$?;', script)
         self.assertIn('if [ "$adgod_frc" = 3 ]; then xargs -0 -n 256 sh -c ', script)
         result = self.run_script(script, bindir)
@@ -3978,7 +3978,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn('print ($2 "\\t" $3) > mf', trash_list)
         self.assertIn('print c+0}', trash_list)
         self.assertNotIn('$adgod_tl.n', trash_list)
-        self.assertIn('adgod_tl_fmt() { awk -F"$ADGOD_TAB" -v sfile="$adgod_tl.s" -v nrec="$1"', trash_list)
+        self.assertIn('adgod_tl_fmt() { awk -F"$ADGOD_TAB" -v nrec="$1" -v mf="$adgod_tl.m"', trash_list)
         self.assertIn('if (nrec > 0 && ns != nrec) exit 3', trash_list)
         self.assertIn('adgod_tl_fmt "$adgod_tn"; adgod_frc=$?;', trash_list)
         self.assertIn('if [ "$adgod_frc" = 3 ]; then xargs -0 -n 256 sh -c ', trash_list)
@@ -4760,9 +4760,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         from test_common import record as _record
         import shutil as _shutil
         script = self.export("trashlist")
-        self.assertIn('adgod_tl_fmt() { awk -F"$ADGOD_TAB" -v sfile="$adgod_tl.s" -v nrec="$1"', script)
-        self.assertIn('BEGIN { while ((getline line < sfile) > 0) sz[++ns]=line; close(sfile); if (nrec > 0 && ns != nrec) exit 3 }', script)
-        self.assertIn('"$adgod_tl.m" 2>/dev/null; }; ', script)
+        self.assertIn('adgod_tl_fmt() { awk -F"$ADGOD_TAB" -v nrec="$1" -v mf="$adgod_tl.m"', script)
+        self.assertIn('BEGIN { while ((getline line < mf) > 0) meta[++nm]=line; close(mf) } { sz[++ns]=$0 } END { if (nrec > 0 && ns != nrec) exit 3; ', script)
+        self.assertIn("}' 2>/dev/null; }; ", script)
         self.assertIn('if [ "$adgod_frc" != 0 ]; then ', script)
         self.assertNotIn('$ADGOD_INDEX_DIR/.work.$$.tl.out', script)
 
@@ -4803,7 +4803,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         exp[1] = (exp[1][0], 0, exp[1][2])
         self.assertEqual(decoded, exp)
         awk_calls = [l for l in log.read_text().splitlines() if l.startswith("awk ")]
-        self.assertTrue(any(" -v sfile=" in l for l in awk_calls), awk_calls)
+        self.assertTrue(any(" -v nrec=" in l and "sz[++ns]" in l for l in awk_calls), awk_calls)
         self.assertLessEqual(len(awk_calls), 3, awk_calls)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
@@ -8269,9 +8269,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("$adgod_tl.out", script)
         self.assertNotIn(".work.$$.tl.out", script)
         self.assertNotIn('cat "$adgod_tl.out"', script)
-        self.assertIn('"$adgod_tl.m" 2>/dev/null; }; ', script)
+        self.assertIn("}' 2>/dev/null; }; ", script)
         expected = self._trash_list_fixture(70)
-        bindir, log = self._awk_wrapper_conditional("-v sfile=")
+        bindir, log = self._awk_wrapper_conditional("sz[++ns]")
         log.write_text("")
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -8280,7 +8280,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
                    for l in items]
         self.assertEqual(decoded, expected)
-        self.assertTrue(any("-v sfile=" in l for l in log.read_text().splitlines() if l.startswith("awk ")))
+        self.assertTrue(any("sz[++ns]" in l for l in log.read_text().splitlines() if l.startswith("awk ")))
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
     def test_round343_package_list_streams_pm_output_without_raw_temp_files(self):
@@ -10202,6 +10202,74 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(any(l.startswith("xargs -r -0 -n 256 rm -f --")
                             for l in log.read_text().splitlines()))
 
+
+
+    def test_402_trash_list_streams_du_sizes_into_format_awk_without_tl_s(self):
+        # 第 402 轮：回收站列表去掉 .tl.s 临时大小文件；du/worker 输出直接流式管道进格式 awk，
+        # awk 读 meta 文件并在 END 校验行数/输出；fallback 也经管道 + FD4 读大小流。
+        import base64
+        import shlex
+        import shutil
+        script = self.export("trashlist")
+        self.assertNotIn('.work.$$.tl.s"', script)
+        self.assertNotIn('.work.$$.tl.s ', script)
+        self.assertNotIn('> "$adgod_tl.s"', script)
+        self.assertNotIn('$adgod_tl.s"', script)
+        self.assertNotIn('$adgod_tl.s ', script)
+        self.assertIn('xargs -0 -n 256 du -sb < "$adgod_tl.d" 2>/dev/null | adgod_tl_fmt "$adgod_tn"; adgod_frc=$?;', script)
+        self.assertIn('BEGIN { while ((getline line < mf) > 0) meta[++nm]=line; close(mf) } { sz[++ns]=$0 } END { if (nrec > 0 && ns != nrec) exit 3; ', script)
+        self.assertIn('xargs -0 -n 256 sh -c ', script)
+        self.assertIn('| adgod_tl_fmt 0; adgod_frc=$?; fi;', script)
+        self.assertIn('| { exec 4<&0; while IFS= read -r adgod_meta', script)
+        self.assertIn('done < "$adgod_tl.m"; exec 4<&-; }; fi; ', script)
+        expected = self._trash_list_fixture(70)
+        bindir, log = self.wrappers("du")
+        log.write_text("")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in r.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(decoded, expected)
+        self.assertEqual(len([l for l in log.read_text().splitlines() if l.startswith("du ")]), 1)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 动态回退：批量 du 输出行数与项目数不符 -> awk exit 3 -> worker 逐项 du 管道重跑成功。
+        import os
+        real_du = shutil.which("du")
+        du = bindir / "du"
+        du.write_text(
+            "#!/bin/sh\n"
+            f"printf 'du %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "if [ \"$1\" = \"-sb\" ] && [ \"$#\" -gt 2 ]; then printf '1 /wrong\\n'; exit 0; fi\n"
+            f"exec {shlex.quote(real_du)} \"$@\"\n")
+        du.chmod(0o755)
+        log.write_text("")
+        import shutil as _sh
+        _sh.rmtree(self.sd / ".adgod-trash", ignore_errors=True)
+        _sh.rmtree(self.index_dir, ignore_errors=True)
+        expected2 = self._trash_list_fixture(70)
+        r2 = self.run_script(script, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        decoded2 = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                    for l in r2.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(decoded2, expected2)
+        calls = log.read_text().splitlines()
+        self.assertTrue(any(c.startswith("du -sb ") for c in calls), calls)
+        self.assertGreaterEqual(len(calls), 2, calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # awk 完全失败：重新经 worker 管道到 shell 回退分支，仍输出完整可解码结果。
+        bindir2, log2 = self._awk_wrapper_conditional("sz[++ns]")
+        log2.write_text("")
+        _sh.rmtree(self.sd / ".adgod-trash", ignore_errors=True)
+        _sh.rmtree(self.index_dir, ignore_errors=True)
+        expected3 = self._trash_list_fixture(70)
+        r3 = self.run_script(script, bindir2)
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        decoded3 = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                    for l in r3.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(decoded3, expected3)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
 if __name__ == "__main__":

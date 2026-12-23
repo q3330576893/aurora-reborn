@@ -12566,3 +12566,29 @@
 ### 后续
 
 - 第 402 轮候选：主题 A —— trashList `.tl.d`/`.tl.m` 合并或 trashList 回退流式 du；或回收站 purge/worker 临时文件压缩；或轮换主题 B/D/F/G。
+
+
+## Round 402：trashList 大小统计流式入格式 awk，去掉 `.tl.s` 临时文件
+
+### 调研
+
+- `trashListScript` 的最终格式阶段先把 `xargs ... du -sb < .tl.d` 写入 `.work.$$.tl.s`，再让格式 awk 用 `getline` 读大小文件，失败回退时还要再写同一 `.tl.s`；`cleanupWorkFn` 相应列出 `.tl.s`。
+- 大小输出天然是一行一数字的顺序流，格式 awk 只需把大小流当标准输入、把 `.tl.m` 元数据在 BEGIN 读入内存，END 先比对行数（nrec>0）再统一输出；失败（exit 3 或其它）时可根据错误码回退 worker 或 shell，不需要落盘。第 394/400 轮已用相同流式/变量思路去掉 du/raw 临时文件。
+- 该改动不削弱任何校验：行数严格比对失败仍回退逐项 du worker；awk 完全失败仍走 shell 回退，且输出不重复。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `cleanupWorkFn` 的 list 组去掉 `.work.$$.tl.s`。
+  - `trashListScript`：`adgod_tl_fmt` 改为 `awk -F"$ADGOD_TAB" -v nrec="$1" -v mf="$adgod_tl.m"`，BEGIN 读入 meta、标准输入收集大小、END 校验 `ns != nrec` 后输出；初始 `du -sb` 与 worker 回退都直接管道入 `adgod_tl_fmt`，不再重定向到 `.tl.s`；awk 失败后的 shell 回退用 `worker | { exec 4<&0; ... done < "$adgod_tl.m"; }` 从 FD4 读大小流，仍输出完整 `ADGOD_ITEM_B64`。
+- `tools/test_cleanup_perf.py`：更新 round205/257/342 等相关静态断言（新函数头、BEGIN/END 结构、流式管道、无 sfile）；新增 `test_402_trash_list_streams_du_sizes_into_format_awk_without_tl_s`（静态确认无 `.tl.s` 与对应重定向；动态验证正常 70 项、批量 du 行数不符触发 worker 回退、awk 完全失败触发 shell 回退三种路径输出一致且无 `.work.*` 残留）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 300、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（含 build_module `--check`）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98 全部通过。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理临时文件与 `__pycache__`；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 403 轮候选：主题 A —— 回收站列表快路径 `.tl.d`/`.tl.m`/`.tl.st` 进一步合并或预扫描 `.tl.b64` 管道化；或回收站 purge/restore worker 临时文件压缩；或轮换主题 B/D/F/G。
