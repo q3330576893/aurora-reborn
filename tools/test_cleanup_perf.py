@@ -8457,7 +8457,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         finds = self.find_calls(log)
         self.assertEqual(len(finds), 7, finds)  # 6 满批 + 1 个 /data/local/tmp 静态根
         xargs_calls = [line for line in log.read_text().splitlines() if line.startswith("xargs ")]
-        self.assertEqual(len(xargs_calls), 21, xargs_calls)
+        # 第 434 轮：六批共享一次能力探测，少 5 次 xargs -P 1 true。
+        self.assertEqual(len(xargs_calls), 15, xargs_calls)
 
     def test_round433_logfiles_selection_batches_32_cache_roots_per_find(self):
         # 第 433 轮：logfiles 勾选扫描 192 个缓存根按 32 根一批遍历，完整保留 192 个候选。
@@ -8481,6 +8482,39 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(finds), 7, finds)  # 1 probe + 6 find batches
         xargs_calls = [line for line in log.read_text().splitlines() if line.startswith("xargs ")]
         self.assertEqual(len(xargs_calls), 1, xargs_calls)  # one downstream bounded record worker
+
+    def test_round434_rm_list_probes_xargs_parallel_support_once_per_script(self):
+        # 第 434 轮：6 个 Android/data find 批次共用父 shell 的一次 xargs -P 能力探测。
+        script = self.export("script", "scan")
+        self.assertIn("export ADGOD_XARGS_P; ", script)
+        self.assertIn('[ "${ADGOD_XARGS_P:-0}" = 1 ] && adgod_p=\'-P 4\'; ', script)
+
+        roots = []
+        for app in range(64):
+            for rel in ("cache", "code_cache", "files/cache"):
+                cache = self.sd / "Android" / "data" / f"com.r434.{app:03d}" / rel
+                cache.mkdir(parents=True, exist_ok=True)
+                (cache / "clean.tmp").write_bytes(b"x")
+                roots.append(cache)
+        bindir, log = self.wrappers("find", "xargs")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=192|192", result.stdout)
+        calls = log.read_text().splitlines()
+        probes = [line for line in calls if line.startswith("xargs -P 1 true")]
+        self.assertEqual(len(probes), 1, probes)
+        self.assertEqual(len(self.find_calls(log)), 7, self.find_calls(log))
+
+        # A caller-supplied capability result still bypasses the probe and controls batching.
+        for cache in roots:
+            (cache / "clean.tmp").write_bytes(b"x")
+        log.write_text("")
+        result = self.run_script("ADGOD_XARGS_P=0; export ADGOD_XARGS_P; " + script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=192|192", result.stdout)
+        calls = log.read_text().splitlines()
+        self.assertFalse(any(line.startswith("xargs -P 1 true") for line in calls), calls)
+        self.assertFalse(any(" -P 4 " in line for line in calls if line.startswith("xargs ")), calls)
 
     def test_round345_cachetop_scan_streams_worker_output_into_top_awk_without_top_temp(self):
         # 第 345 轮：cachetop 勾选扫描的 du/base64 worker 输出直接管道给 TOP30 awk，

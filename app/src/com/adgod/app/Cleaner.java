@@ -683,10 +683,14 @@ public final class Cleaner {
                 || containsIdent(consumer, "adgod_index_append_open")
                 || containsIdent(consumer, "adgod_index_append_close"));
         boolean rmStdin = consumer != null && consumer.contains("adgod_rm_list - ");
+        // 第 434 轮：find 管道中的按批 rm_list 在子 shell 执行；前奏只探测一次并导出结果。
+        String parallelInit = !trash && containsIdent(consumer, "adgod_rm_list")
+                ? "if [ -z \"${ADGOD_XARGS_P:-}\" ]; then if printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then ADGOD_XARGS_P=1; else ADGOD_XARGS_P=0; fi; fi; export ADGOD_XARGS_P; "
+                : "";
         String p = preludeCore(trash, white, est, moveLib, wlLib, rmStdin);
         if (!rmdir) p = dropDefinition(p, "adgod_rmdir_list() {", "adgod_mv_list() {");
         if (!mv) p = dropDefinition(p, "adgod_mv_list() {", null);
-        return pruneHelpers(p, consumer, trash);
+        return parallelInit + pruneHelpers(p, consumer, trash);
     }
 
     /** shell 标识符字符判定（用于函数名/变量名引用边界检查）。 */
@@ -825,9 +829,7 @@ public final class Cleaner {
               + "else [ -s \"$adgod_l\" ] || return 0; exec 3< \"$adgod_l\" || return 0; fi; "
             :   "[ -s \"$adgod_l\" ] || return 0; ")
             +   (trash ? ""
-            :   "adgod_p=''; "
-            +       "if [ -z \"${ADGOD_XARGS_P:-}\" ]; then if printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then ADGOD_XARGS_P=1; else ADGOD_XARGS_P=0; fi; fi; "
-            +       "[ \"$ADGOD_XARGS_P\" = 1 ] && adgod_p='-P 4'; ")
+            :   "adgod_p=''; [ \"${ADGOD_XARGS_P:-0}\" = 1 ] && adgod_p='-P 4'; ")
             // 预估/分析脚本恒 ADGOD_EST=1，只注入预估 worker（删除/回收站 worker 不可达）；
             // 执行脚本固定 ADGOD_EST=0，只注入执行 worker。
             +   (est

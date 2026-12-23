@@ -13390,3 +13390,28 @@
 ### 后续
 
 - 第 434 轮：继续检查清理引擎分批扫描的截止时间与临时状态开销，先量化热点，再决定是否复用或删减状态文件。
+
+
+## Round 434：多批清理扫描复用一次 xargs -P 能力探测
+
+### 调研
+
+- 精读 Toybox（0BSD，提交 `887dc65`）`toys/posix/xargs.c`：`-P` 是显式并行参数，默认并行数为 1；现有探测 `xargs -P 1 true` 用于判断设备实现是否接受 `-P`，应保留兼容回退，但不必在每个扫描批次重复启动。
+- 第 432 轮 192 个 Android/data 候选按 32 根分 6 批；原 `adgod_rm_list` 在每批管道子 shell 中各探测一次 `xargs -P`。通过调用包装器核对，同一任务有 6 次相同能力探测；把探测移到生成脚本的父 shell 前奏后降为 1 次，删除/统计结果仍为 `STAT=192|192`，总 xargs 调用由 21 次降至 15 次。
+- 继续保留 `ADGOD_XARGS_P` 环境覆盖：调用方已传入 `0`/`1` 时不再探测；默认结果导出给后续 find 管道子 shell。回收站脚本不使用该并行分支，不做额外探测。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：只有实际引用 `adgod_rm_list` 的非回收站脚本才在前奏探测并导出 `ADGOD_XARGS_P`；worker 只读取缓存结果来决定是否传 `-P 4`。
+- `tools/test_cleanup_perf.py`：新增第 434 轮真实生成 scan 脚本回归，覆盖 192 项/6 批、单次探测、外部强制串行覆盖；更新第 432 轮 xargs 总调用断言 21→15。
+- 调研参考 Toybox 上游实现，不复制其代码。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 331、code_quality 11（含 `SuArgLengthRegressionTest`，脚本经 stdin 喂入 su 且参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1` 和 `tools/make_icon.py` 通过；`git diff --check` 通过。
+- Toybox 调研克隆与 Python 缓存已清理；未做 Android/真机验证，未改版本、不发包、不 push。
+
+### 后续
+
+- 第 435 轮：继续审查清理脚本中只依赖任务固定能力的探测/初始化，验证多任务批量脚本能否复用结果，同时检查探测失败和环境覆盖边界。
