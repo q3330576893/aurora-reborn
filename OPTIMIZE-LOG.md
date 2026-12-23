@@ -13316,3 +13316,27 @@
 ### 后续
 
 - 第 431 轮候选：审查清理引擎的工具探测与兼容回退是否存在重复启动/多余全盘遍历；结合 bench_cleanup.py 找可复现的性能热点，不以单次噪声结果引入退化。
+
+
+## Round 431：评估重复扫描部分校验和预筛，Shell 原型因进程成本未采用
+
+### 调研
+
+- 精读 rmlint（GPL-3.0-or-later，仓库提交 fd20430）的 duplicate hasher 与选项文档。其“unfinished checksum”与校验和缓存用于提前排除候选、支持后续复扫；实现使用 C 层缓冲读、preadv 和受限线程池，不能直接等同于逐文件启动 Android shell 工具。
+- 为验证能否迁移到当前 Shell 引擎，构造 128 个同尺寸 1.1 MB 文件，首个 4 KiB 各不相同；交替测量一次 xargs 批量 sha256sum 全读与每个文件 head -c 4096 | sha256sum 的预筛路径，各 6 次。
+- 全量批处理的中位数为 138.8 ms；部分读取方案为 286.2 ms。部分方案还未计入分组、原始路径对齐与重复项完整 SHA-256 的成本，因此在 Shell/Android 工具约束下没有净收益，不接入生产脚本。
+- 结论：rmlint 的分阶段思想有参考价值，但其原生缓冲并行和缓存前提不适用于一次性 root shell 清理任务；保留当前有界批量 SHA-256 与完整校验。
+
+### 改动
+
+- 无生产代码变更；本轮为 I 调研/基准轮，避免引入已测得更慢的哈希预筛。
+
+### 验证
+
+- 128 文件基准结果稳定方向：全量批处理 138.8 ms，中位数；部分预筛 286.2 ms，中位数。
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 328、code_quality 11（含 `SuArgLengthRegressionTest` 和 su 参数长度检查）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- 清理 rmlint 研究克隆目录和 Python 缓存；Round 431 只新增本文档记录。
+
+### 后续
+
+- 第 432 轮：沿清理引擎工具调用与临时状态审查，选取有端到端基准收益且不会额外增加每文件进程数的改动。
