@@ -3361,11 +3361,11 @@ public final class Cleaner {
         // 不支持 find -printf 的设备走裸路径兜底：先对整批裸记录做一次 xargs stat -c %s --，
         // 行数与裸记录数对齐时按顺序消费，否则回退逐记录 stat（与原口径一致）。
         return "xargs -0 -n 256 sh -c " + q(". \"$ADGOD_SEL_LIB\" 2>/dev/null || exit 1; " + selectionRecordSplit()
-                + "adgod_rec_open=0; adgod_rec_n=0; adgod_rec_szf=\"${ADGOD_SEL_TMP:-}/.rsz.$$\"; adgod_pre_enc=''; adgod_enc_on=0; adgod_enc_fd=0; adgod_enc_wfd=0; "
-                + "adgod_enc_in=\"$adgod_rec_szf.b64in\"; adgod_enc_raw=\"$adgod_rec_szf.b64raw\"; "
+                + "adgod_rec_open=0; adgod_rec_n=0; adgod_rec_base=\"${ADGOD_SEL_TMP:-}/.sel.$$\"; adgod_pre_enc=''; adgod_enc_on=0; adgod_enc_fd=0; adgod_enc_wfd=0; "
+                + "adgod_enc_in=\"$adgod_rec_base.b64in\"; "
                 + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && [ \"$#\" -gt 1 ] && [ \"${ADGOD_B64W:-0}\" = 1 ] && [ \"${ADGOD_BYTELEN:-0}\" = 1 ] "
                 +   "&& : > \"$adgod_enc_in\" 2>/dev/null; then exec 6>> \"$adgod_enc_in\"; adgod_enc_wfd=1; adgod_enc_on=1; fi; "
-                + "if [ -n \"${ADGOD_SEL_TMP:-}\" ]; then adgod_rec_bare=\"$adgod_rec_szf.bare\"; adgod_rec_bok=1; if [ \"${ADGOD_REC_NOSZ:-}\" = 1 ]; then adgod_rec_bok=0; fi; adgod_rec_fd=0; "
+                + "if [ -n \"${ADGOD_SEL_TMP:-}\" ]; then adgod_rec_bare=\"$adgod_rec_base.bare\"; adgod_rec_bok=1; if [ \"${ADGOD_REC_NOSZ:-}\" = 1 ]; then adgod_rec_bok=0; fi; adgod_rec_fd=0; "
                 +   "for adgod_record in \"$@\"; do "
                 +     "case \"$adgod_record\" in S*) adgod_rp=${adgod_record#S}; adgod_rp=${adgod_rp#*\"$ADGOD_TAB\"};; "
                 +     "*) adgod_rp=$adgod_record; if [ \"$adgod_rec_bok\" = 1 ]; then "
@@ -3377,11 +3377,11 @@ public final class Cleaner {
                 +     "fi; done; "
                 +   "if [ \"$adgod_enc_wfd\" = 1 ]; then exec 6>&-; adgod_enc_wfd=0; fi; "
                 +   "if [ \"$adgod_rec_fd\" = 1 ]; then exec 7>&-; adgod_rec_fd=0; fi; "
-                +   "if [ \"$adgod_rec_n\" -gt 0 ] && [ \"$adgod_rec_bok\" = 1 ]; then xargs -0 -n 256 stat -c %s -- < \"$adgod_rec_bare\" > \"$adgod_rec_szf\" 2>/dev/null; "
-                +     "adgod_rec_ln=0; while IFS= read -r adgod_szline; do adgod_rec_ln=$((adgod_rec_ln+1)); done < \"$adgod_rec_szf\"; "
-                +     "if [ \"$adgod_rec_ln\" = \"$adgod_rec_n\" ]; then exec 3< \"$adgod_rec_szf\"; adgod_rec_open=1; fi; fi; fi; "
+                +   "if [ \"$adgod_rec_n\" -gt 0 ] && [ \"$adgod_rec_bok\" = 1 ]; then adgod_rec_sz=$(xargs -0 -n 256 stat -c %s -- < \"$adgod_rec_bare\" 2>/dev/null); "
+                +     "adgod_rec_ln=0; if [ -n \"$adgod_rec_sz\" ]; then while IFS= read -r adgod_szline || [ -n \"$adgod_szline\" ]; do adgod_rec_ln=$((adgod_rec_ln+1)); done <<EOF\n$adgod_rec_sz\nEOF\nfi; "
+                +     "if [ \"$adgod_rec_ln\" = \"$adgod_rec_n\" ]; then exec 3<<EOF\n$adgod_rec_sz\nEOF\nadgod_rec_open=1; fi; fi; fi; "
                 + "if [ \"$adgod_enc_on\" = 1 ]; then "
-                +   "if base64 -w 4 < \"$adgod_enc_in\" > \"$adgod_enc_raw\" 2>/dev/null; then exec 4< \"$adgod_enc_raw\"; adgod_enc_fd=1; else adgod_enc_on=0; fi; "
+                +   "if adgod_enc_out=$(base64 -w 4 < \"$adgod_enc_in\" 2>/dev/null); then exec 4<<EOF\n$adgod_enc_out\nEOF\nadgod_enc_fd=1; else adgod_enc_on=0; fi; "
                 + "fi; "
                 + "for adgod_record in \"$@\"; do "
                 +   "case \"$adgod_record\" in S*) adgod_rec \"$adgod_record\";; "
@@ -3401,7 +3401,7 @@ public final class Cleaner {
                 +   "fi; " + body + "done; "
                 + "if [ \"$adgod_rec_open\" = 1 ]; then exec 3<&-; fi; "
                 + "if [ \"$adgod_enc_fd\" = 1 ]; then exec 4<&-; fi; "
-                + "rm -f \"$adgod_rec_szf\" \"$adgod_rec_szf.bare\" \"$adgod_enc_in\" \"$adgod_enc_raw\" 2>/dev/null; ")
+                + "rm -f \"$adgod_rec_base.bare\" \"$adgod_enc_in\" 2>/dev/null; ")
                 + (piped ? " sh 2>/dev/null " : " sh < \"$L\" 2>/dev/null ")
                 + (failCmd == null ? "|| exit 1; " : "|| { " + failCmd + "; }; ");
     }

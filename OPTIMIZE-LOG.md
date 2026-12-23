@@ -12398,3 +12398,25 @@
 ### 后续
 
 - 第 395 轮候选：主题 A —— trashList 快路径 `.tl.d`/`.tl.m` 或 trashList 回退路径合并；或回收站 worker 临时输出文件再压缩；或轮换主题 B/D/F/G。
+
+## 第 395 轮（2026-12-20）— 主题 A：勾选 worker 批量 stat/base64 输出变量化 here-doc 注入 FD3/FD4，去掉 .rsz/.b64raw 临时文件
+
+### 调研
+
+- `selectionWorker`（apkclean/oldfile/dupscan/brokenlink/logfiles 共用）在裸路径回退时把 `xargs stat -c %s -- < bare` 写入 `$ADGOD_SEL_TMP/.rsz.$$`，再数行确认对齐后 `exec 3<` 回读消费；预编码路径把 `base64 -w 4 < enc_in` 写入 `.rsz.$$.b64raw` 再 `exec 4<` 消费；每个 worker 批都多两份临时文件写入/回读/删除。
+- 改为命令替换直接捕获 stat 大小流与 base64 输出到 `adgod_rec_sz`/`adgod_enc_out`，用 here-doc 在当前 shell 注入 FD3/FD4（`exec 3<<EOF` / `exec 4<<EOF`），行数对齐校验与按位消费逻辑不变，批编码状态仍在当前 shell；裸路径清单 `bare` 与预编码输入 `enc_in` 保留（短命名 `.sel.$$`），移除 `.rsz.$$` 与 `.b64raw` 文件创建/删除。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`selectionWorker` 去掉 `adgod_rec_szf`/`adgod_enc_raw` 临时文件，改为 stat/base64 命令替换 + here-doc 注入 FD3/FD4；临时基名改为 `.sel.$$`，清理行只删 bare/enc_in。
+- `tools/test_cleanup_perf.py`：新增 `test_395_selection_worker_var_heredoc_for_stat_and_base64_without_temp`（静态 5 个勾选任务脚本无 `.rsz.$$`/`adgod_rec_szf`/`adgod_enc_raw`、含 stat/base64 命令替换与 FD here-doc；动态 find 无 -printf 裸路径 70 文件 batch stat 1 次、base64 -w 4 1 次、输出完整且临时目录清空）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 293、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 396 轮候选：主题 A —— `adgod_b64_batch_open`（cachetop/corpse 共用批编码）`.b64raw.$$` 文件变量化/here-doc；或 trashList `.tl.d`/`.tl.m` 合并；或轮换主题 B/D/F/G。

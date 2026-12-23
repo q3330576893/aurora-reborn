@@ -9951,6 +9951,46 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("ADGOD_SCAN_DONE", r.stdout)
         self.assertEqual(self.parse_scan_items(r.stdout), {str(cache)})
 
+    def test_395_selection_worker_var_heredoc_for_stat_and_base64_without_temp(self):
+        # 第 395 轮：勾选 worker 的批量 stat 大小输出与 base64 -w 4 输出不再写 .rsz.$$/.b64raw 临时文件，
+        # 改为命令替换存变量后用 here-doc 注入 FD3/FD4 在当前 shell 消费，保留无 fork 逐条处理。
+        import shlex
+        import shutil
+        for task in ("apkclean", "oldfile", "dupscan", "brokenlink", "logfiles"):
+            script = self.export("scanlist", task)
+            self.assertNotIn(".rsz.$$", script)
+            self.assertNotIn("adgod_rec_szf", script)
+            self.assertNotIn("adgod_enc_raw", script)
+            self.assertIn('adgod_rec_sz=$(xargs -0 -n 256 stat -c %s -- < "$adgod_rec_bare" 2>/dev/null); ', script)
+            self.assertIn('exec 3<<EOF', script)
+            self.assertIn('if adgod_enc_out=$(base64 -w 4 < "$adgod_enc_in" 2>/dev/null); then exec 4<<EOF', script)
+            self.assertIn('rm -f "$adgod_rec_base.bare" "$adgod_enc_in" 2>/dev/null; ', script)
+        download = self.sd / "Download"
+        download.mkdir()
+        names = set()
+        for i in range(70):
+            p = download / f"b395-{i:02d}.apk"
+            p.write_bytes(b"c" * (i + 1))
+            names.add(str(p))
+        bindir, log = self.wrappers("stat", "find", "base64")
+        real_find = shutil.which("find")
+        wrapper = bindir / "find"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'find %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "for a do [ \"$a\" != \"-printf\" ] || exit 1; done\n"
+            f"exec {shlex.quote(real_find)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        script = self.export("scanlist", "apkclean")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", r.stdout)
+        self.assertEqual(self.parse_scan_items(r.stdout), names)
+        calls = log.read_text().splitlines()
+        self.assertEqual(len([l for l in calls if l.startswith("stat ")]), 1, calls[:5])
+        self.assertEqual(len([l for l in calls if l.startswith("base64 -w 4")]), 1, calls[:5])
+        self.assertEqual(list(Path(self.restricted).glob(".adgod-selection.*")), [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
