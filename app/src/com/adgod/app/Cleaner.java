@@ -1986,11 +1986,12 @@ public final class Cleaner {
         // 第 333 轮：起始时间存入 adgod_deadline_now，首轮预算检查直接复用，省一次 date 外进程。
         // 第 339 轮：公共目录与 Android/data 缓存目录同谓词/同深度，合并进同一批位置参数一次 find
         // （2→1），首轮预算检查复用 adgod_deadline_now，跑过批后再刷新时间，仍保留 16 根有界分批。
-        sb.append(head("碎片文件清理")).append(tmpInit()).append(deadlineInitWithClock(70));
+        // 第 424 轮：每批 find 输出直通 rm_list -（stdin 模式），去掉 L 清单与 scan_flush 中转。
+        sb.append(head("碎片文件清理")).append(tmpDirInit()).append("R=\"$T/res\"; : > \"$R\"; ").append(deadlineInitWithClock(70));
         // Android/data 不再全树遍历：只枚举一级应用目录下的 cache/code_cache/files/cache，
         // 每 16 个 cache 根一批 find 并立即处理/输出进度，避免全盘 find 卡死。
         sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 4 -type f " + SCAN_EXPR + "-print0",
-                ">> \"$L\" 2>/dev/null", "adgod_scan_flush; ", COMMON_SCAN_DIRS, true));
+                "2>/dev/null | adgod_rm_list - \"$R\"", "adgod_progress_flush; ", COMMON_SCAN_DIRS, true));
         sb.append(budgetNoticeSh("[ \"$adgod_expired\" = 1 ]"));
         sb.append(tailFilesAccum());
         return sb.toString();
@@ -3034,9 +3035,10 @@ public final class Cleaner {
         String expr = "\\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7 ! -path '*/.adgod-trash/*' -print0";
         // 第 344 轮：起始时钟存入 adgod_deadline_now，首轮/末轮预算检查复用 $adgod_an，
         // 跑过批后刷新时间；单 helper 场景省一次最终 date 外进程。
-        return head("日志/临时文件清理") + tmpInit() + deadlineInitWithClock(180)
+        // 第 424 轮：每批 find 输出直通 rm_list -（stdin 模式），去掉 L 清单与 scan_flush 中转。
+        return head("日志/临时文件清理") + tmpDirInit() + "R=\"$T/res\"; : > \"$R\"; " + deadlineInitWithClock(180)
             + androidDataCacheBatches("-mindepth 1 -maxdepth 6 -type f " + expr,
-                    ">> \"$L\" 2>/dev/null", "adgod_scan_flush; ", new String[]{SD + "/Download"}, true)
+                    "2>/dev/null | adgod_rm_list - \"$R\"", "adgod_progress_flush; ", new String[]{SD + "/Download"}, true)
             + budgetNoticeSh("[ \"$adgod_expired\" = 1 ]")
             + tailFilesAccum();
     }

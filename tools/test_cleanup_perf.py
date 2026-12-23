@@ -5181,7 +5181,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn('for adgod_ad in ', script)
         self.assertIn('for adgod_ac in "$adgod_ad/cache" "$adgod_ad/code_cache" "$adgod_ad/files/cache"', script)
         self.assertIn('adgod_timeout 10 find', script)
-        self.assertIn('adgod_scan_flush', script)
+        self.assertNotIn('adgod_scan_flush', script)
+        self.assertIn('2>/dev/null | adgod_rm_list - "$R"; adgod_progress_flush; ', script)
+        self.assertNotIn('>> "$L"', script)
         self.assertIn('adgod_deadline', script.lower())
 
         (self.sd / ".cache").mkdir()
@@ -5311,7 +5313,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("-mindepth 1 -maxdepth 6 -type f", script)
         self.assertIn('for adgod_ac in "$adgod_ad/cache" "$adgod_ad/code_cache" "$adgod_ad/files/cache"', script)
         self.assertIn("ADGOD_DEADLINE", script)
-        self.assertIn("adgod_scan_flush", script)
+        self.assertNotIn("adgod_scan_flush", script)
+        self.assertIn('2>/dev/null | adgod_rm_list - "$R"; adgod_progress_flush; ', script)
+        self.assertNotIn('>> "$L"', script)
 
         download = self.sd / "Download"
         download.mkdir(parents=True)
@@ -11236,6 +11240,54 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(partials, 2)
         self.assertFalse((ext / "v1").exists())
         self.assertFalse((self.user0 / pkg / "cache" / "v2").exists())
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
+
+
+    def test_424_scan_and_logfiles_stream_batches_into_rm_list_stdin_without_l_temp(self):
+        # 第 424 轮：scan/logfiles 每批 find 直通 adgod_rm_list -（stdin 模式），
+        # 去掉 L 清单与 scan_flush 中转；progress_flush 只结算 R 不创建 L。
+        for name in ("scan", "logfiles"):
+            script = self.export("script", name)
+            self.assertNotIn('L="$T/lst"', script, name)
+            self.assertNotIn(': > "$L"', script, name)
+            self.assertNotIn('>> "$L"', script, name)
+            self.assertIn('2>/dev/null | adgod_rm_list - "$R"; adgod_progress_flush; ', script, name)
+            self.assertIn("if [ \"$adgod_l\" = - ]; then adgod_xr='-r'; exec 3<&0 || return 0;", script, name)
+            self.assertIn('R="$T/res"; : > "$R"; ', script, name)
+            self.assertNotIn('adgod_scan_flush', script, name)
+
+        import os
+        import time
+        old = time.time() - 9 * 86400
+        # scan：公共 .cache 与 Android/data cache 各 1 个 .tmp，流式删除 STAT=2|100。
+        (self.sd / ".cache").mkdir(parents=True, exist_ok=True)
+        (self.sd / ".cache" / "a.tmp").write_bytes(b"a" * 30)
+        cache = self.sd / "Android" / "data" / "com.a" / "cache"
+        cache.mkdir(parents=True, exist_ok=True)
+        (cache / "b.tmp").write_bytes(b"b" * 70)
+        bindir, log = self.wrappers("find", "sh")
+        r = self.run_script(self.export("script", "scan"), bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=2|100", r.stdout)
+        self.assertFalse((self.sd / ".cache" / "a.tmp").exists())
+        self.assertFalse((cache / "b.tmp").exists())
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
+
+        # logfiles 通用入口只预估（勾选后才删）：Download 7 天前 .log 与 cache 7 天前 .tmp
+        # 流式进入 rm_list 统计 STAT=2|50，文件保留，无临时残留。
+        dl = self.sd / "Download"
+        dl.mkdir(parents=True, exist_ok=True)
+        f1 = dl / "old.log"
+        f1.write_bytes(b"x" * 20)
+        os.utime(f1, (old, old))
+        f2 = cache / "old.tmp"
+        f2.write_bytes(b"y" * 30)
+        os.utime(f2, (old, old))
+        r2 = self.run_script(self.export("script", "logfiles"), bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("STAT=2|50", r2.stdout)
+        self.assertTrue(f1.exists())
+        self.assertTrue(f2.exists())
         self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
 
 

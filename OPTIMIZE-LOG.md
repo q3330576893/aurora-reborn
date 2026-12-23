@@ -13138,3 +13138,29 @@
 ### 后续
 
 - 第 424 轮候选：主题 A —— scan/logfiles 每批 find 直通 rm_list stdin 去 L/scan_flush；empty 文件阶段直通 stdin；junk 清理（含 sort 去重）改流式；或 trashList `.tl.brc`、dupscan `.hmk/.hlst`、rm_list `meta.$$` 压缩；或轮换主题 B/D/F/G。
+
+
+## Round 424：scan/logfiles 每批 find 直通 adgod_rm_list stdin，去掉 L 清单与 scan_flush 中转
+
+### 调研
+
+- `scanScript` 与 `logFilesScript` 通过 `androidDataCacheBatches` 每批（16 根有界）`find ... >> "$L"`，再由 `adgod_scan_flush` 调 `adgod_rm_list "$L" "$R"` 并 `adgod_progress_flush` 清空 L；每批多一次 L 临时文件读写与重定向，批内 find 与 rm_list 无法并行流式衔接。
+- 第 420 轮 stdin 模式（`adgod_rm_list - "$R"`，FD3 管道 + `xargs -r` 空流不启 worker）：把 helper 的 redirect 改为 `2>/dev/null | adgod_rm_list - "$R"`、afterFind 改为 `adgod_progress_flush; `；两脚本改用 `tmpDirInit + R="$T/res"` 不再创建 L，进度/预算/PARTIAL 与统计口径不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `scanScript`：tmpInit 改 tmpDirInit + R 初始化；`androidDataCacheBatches` redirect 改 stdin 管道 rm_list，afterFind 改 `adgod_progress_flush; `，去掉 L 清单与 scan_flush。
+  - `logFilesScript`：同上改最小临时初始化与每批 find 直通 rm_list stdin。
+- `tools/test_cleanup_perf.py`：更新 round261/263 断言（scan/logfiles 不再含 scan_flush/`>> "$L"`，含 stdin 管道与 progress_flush）；新增 `test_424_scan_and_logfiles_stream_batches_into_rm_list_stdin_without_l_temp` 覆盖静态无 L、scan 流式删除 STAT=2|100、logfiles 通用入口只预估 STAT=2|50 文件保留且无 `.adgod.*` 残留。
+- `tools/test_core_logic.py`：round297 断言同步为 `adgod_progress_flush; adgod_an=$(date +%s); set --; fi;`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 322、code_quality 11（含 SuArgLengthRegressionTest，su 脚本 stdin 喂入、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 425 轮候选：主题 A —— empty 文件阶段批次 find 直通 rm_list stdin 去 L；junk 清理（含 sort 去重）改流式；trashList `.tl.brc`、dupscan `.hmk/.hlst`、rm_list `meta.$$` 压缩；或轮换主题 B/D/F/G。

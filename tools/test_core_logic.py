@@ -3139,7 +3139,7 @@ class CoreLogicTest(unittest.TestCase):
         scan = self.java("script", "scan")
         self.assertIn('set -- "$@" "$adgod_ac"; if [ "$#" -ge 16 ]; then if [ "$adgod_an" -ge "$ADGOD_DEADLINE" ]; then '
                       'adgod_expired=1; adgod_as=1; break; fi; adgod_timeout 10 find', scan)
-        self.assertIn('adgod_scan_flush; adgod_an=$(date +%s); set --; fi;', scan)
+        self.assertIn('adgod_progress_flush; adgod_an=$(date +%s); set --; fi;', scan)
         empty = self.java("script", "empty")
         self.assertIn("adgod_deadline_now=$(date +%s); ADGOD_DEADLINE=${ADGOD_DEADLINE:-$((adgod_deadline_now+70))}", empty)
         self.assertIn('adgod_an=$adgod_deadline_now;', empty)
@@ -3147,7 +3147,7 @@ class CoreLogicTest(unittest.TestCase):
         logfiles = self.java("script", "logfiles")
         self.assertIn("adgod_deadline_now=$(date +%s); ADGOD_DEADLINE=${ADGOD_DEADLINE:-$((adgod_deadline_now+180))}", logfiles)
         self.assertIn('adgod_an=$adgod_deadline_now;', logfiles)
-        self.assertIn('adgod_scan_flush; adgod_an=$(date +%s); set --; fi;', logfiles)
+        self.assertIn('adgod_progress_flush; adgod_an=$(date +%s); set --; fi;', logfiles)
         self.assertIn('if [ "$adgod_an" -ge "$ADGOD_DEADLINE" ]; then adgod_expired=1; else adgod_timeout 10 find', logfiles)
         self.assertEqual(scan.count('if [ "$adgod_as" != 1 ] && [ "$#" -gt 0 ]; then if [ "$adgod_an" -ge "$ADGOD_DEADLINE" ]; '
                                   'then adgod_expired=1; else adgod_timeout 10 find'), 1, scan)
