@@ -3979,8 +3979,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 第 341 轮：行数比对并入最终格式 awk，打印/回退都不再调用 adgod_line_count / wc -l。
         self.assertNotIn(helper, trash_list)
         self.assertIn('-v mf="$adgod_tl.m"', trash_list)
-        self.assertIn('print ($2 "\\t" $3) > mf', trash_list)
-        self.assertIn('print c+0}', trash_list)
+        self.assertIn('print (f[2] "\\t" f[3]) > mf', trash_list)
+        self.assertIn('print c+0 }', trash_list)
         self.assertNotIn('$adgod_tl.n', trash_list)
         self.assertIn('adgod_tl_fmt() { awk -F"$ADGOD_TAB" -v nrec="$1" -v mf="$adgod_tl.m"', trash_list)
         self.assertIn('if (nrec > 0 && ns != nrec) exit 3', trash_list)
@@ -4282,17 +4282,17 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("trashlist")
         for needle in (
             'if [ "$adgod_tl_small" != 1 ] && [ -x "$adgod_self" ] && [ -r "$ADGOD_INDEX_FILE" ]; then ',
-            ': > "$adgod_tl.d" && : > "$adgod_tl.st" && : > "$adgod_tl.brc" && exec 9>> "$adgod_tl.brc"',
+            ': > "$adgod_tl.d" && : > "$adgod_tl.brc" && exec 9>> "$adgod_tl.brc"',
             '{ awk -F"$ADGOD_TAB" ',
             '{ base64 -d; printf \'%s\\n\' "$?" >&9; } 2>/dev/null | tr -s \'\\000\' \'\\000\' | xargs -0 -n 256 "$adgod_self" -c',
             'exec 9>&-; adgod_bcnt=0; adgod_brc=\'\'; while IFS= read -r adgod_brc || [ -n "$adgod_brc" ]; do adgod_bcnt=$((adgod_bcnt+1)); [ "$adgod_brc" = 0 ] || adgod_fast_ok=0; done < "$adgod_tl.brc"; [ "$adgod_bcnt" = 2 ] || adgod_fast_ok=0;',
             'adgod_pair_safe \"$adgod_pd\" \"$adgod_po\" && adgod_path_present \"$adgod_pd\"',
             '.work.$$.tl.brc',
-            '.work.$$.tl.st',
         ):
             self.assertIn(needle, script)
         self.assertNotIn('.work.$$.tl.cnt', script)
         self.assertNotIn('.work.$$.tl.b64', script)
+        self.assertNotIn('.work.$$.tl.st', script)
 
         # 300 条 V2 索引：5 条对象缺失，其余 295 条含特殊字符，一次批量解码+校验
         trash = self.sd / ".adgod-trash"
@@ -4470,9 +4470,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("trashlist")
         self.assertNotIn('.work.$$.tl.all', script)
         self.assertNotIn('printf "%s\\t%s\\n", d, o > all', script)
-        self.assertIn("awk -F\"$ADGOD_TAB\" -v mf=\"$adgod_tl.m\" 'FILENAME==ARGV[1]", script)
-        self.assertIn('"$ADGOD_INDEX_FILE"); then case', script)
-        self.assertIn('print ($2 "\\t" $3) > mf', script)
+        self.assertIn('| awk -F"$ADGOD_TAB" -v idx="$ADGOD_INDEX_FILE" -v mf="$adgod_tl.m" ', script)
+        self.assertIn('"$ADGOD_INDEX_FILE"; printf', script)
+        self.assertIn('print (f[2] "\\t" f[3]) > mf', script)
         self.assertIn('s[na]=="1"', script)
         self.assertNotIn('adgod_fast_seen', script)
 
@@ -8069,8 +8069,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("trashlist")
         self.assertNotIn('.work.$$.tl.n', script)
         self.assertIn('-v mf="$adgod_tl.m"', script)
-        self.assertIn('print ($2 "\\t" $3) > mf', script)
-        self.assertIn('print c+0}', script)
+        self.assertIn('print (f[2] "\\t" f[3]) > mf', script)
+        self.assertIn('print c+0 }', script)
         self.assertIn('adgod_tn=$adgod_fast_c', script)
         self.assertIn('adgod_tn=$adgod_tl_n', script)
         for label, extra in (("fast", ""), ("fallback", "legacy-335-row\n")):
@@ -8155,8 +8155,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn(".work.$$.tl.all", script)
         self.assertNotIn("> all", script)
         self.assertIn('-v mf="$adgod_tl.m"', script)
-        self.assertIn('"$ADGOD_INDEX_FILE"); then case', script)
-        self.assertIn('print ($2 "\\t" $3) > mf', script)
+        self.assertIn('"$ADGOD_INDEX_FILE"; printf', script)
+        self.assertIn('print (f[2] "\\t" f[3]) > mf', script)
         expected = self._trash_list_fixture(70)
         bindir, log = self.wrappers("awk")
         result = self.run_script(script, bindir)
@@ -8622,9 +8622,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("trashlist")
         self.assertNotIn(".tl.cnt", script)
         self.assertNotIn("adgod_fast_sum", script)
-        self.assertIn(': > "$adgod_tl.d" && : > "$adgod_tl.st" && : > "$adgod_tl.brc" && exec 9>> "$adgod_tl.brc"', script)
-        self.assertIn('adgod "$adgod_tl.st" "$adgod_tl.d" 2>/dev/null', script)
-        self.assertIn('if(bad||ns!=na||na<64) exit 1;', script)
+        self.assertIn(': > "$adgod_tl.d" && : > "$adgod_tl.brc" && exec 9>> "$adgod_tl.brc"', script)
+        self.assertIn('adgod "$adgod_tl.d" 2>/dev/null', script)
+        self.assertIn('if(bad||na!=ns||na<64) exit 1;', script)
         expected = self._trash_list_fixture(70)
         bindir, log = self.wrappers("xargs")
         real = shutil.which("xargs")
@@ -9491,7 +9491,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(tl.count(': > "$adgod_tl.m" || { adgod_unlock_index; exit 1; }; '), 1, tl)
         # 第 388 轮：起始不再预建 .tl.d（快路径分支内按需截断，回退分支保留唯一一处兜底创建）。
         self.assertEqual(tl.count(': > "$adgod_tl.d" || { adgod_unlock_index; exit 1; }; '), 1, tl)
-        self.assertIn(': > "$adgod_tl.d" && : > "$adgod_tl.st" && : > "$adgod_tl.brc" && exec 9>> "$adgod_tl.brc" || adgod_fast_ok=0; ', tl)
+        self.assertIn(': > "$adgod_tl.d" && : > "$adgod_tl.brc" && exec 9>> "$adgod_tl.brc" || adgod_fast_ok=0; ', tl)
         self.assertIn('adgod_tl="$ADGOD_INDEX_DIR/.work.$$.tl"; adgod_fast_ok=1;', tl)
         # 小索引回退路径仍正常构建 .tl.m 并输出列表。
         import base64
@@ -9512,10 +9512,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn(".work.$$.tl.n", script)
         self.assertNotIn("$adgod_tl.n", script)
         self.assertIn('adgod_fast_ok=1; adgod_tn=0; adgod_tl_small=0; ', script)
-        self.assertIn("adgod_fast_c=$(awk -F\"$ADGOD_TAB\" -v mf=\"$adgod_tl.m\" ", script)
-        self.assertIn('print ($2 "\\t" $3) > mf; c++', script)
-        self.assertIn('END{if(bad||ns!=na||na<64) exit 1; print c+0}', script)
-        self.assertIn('then case "$adgod_fast_c" in \'\'|*[!0-9]*) adgod_fast_ok=0;; *) adgod_tn=$adgod_fast_c;; esac; else adgod_fast_ok=0; fi; ', script)
+        self.assertIn('adgod_fast_c=$({ awk -F"$ADGOD_TAB" ', script)
+        self.assertIn('| awk -F"$ADGOD_TAB" -v idx="$ADGOD_INDEX_FILE" -v mf="$adgod_tl.m" ', script)
+        self.assertIn('print (f[2] "\\t" f[3]) > mf; c++', script)
+        self.assertIn('if(bad||na!=ns||na<64) exit 1; print c+0', script)
+        self.assertIn('then case "$adgod_fast_c" in \'\'|*[!0-9]*) adgod_fast_ok=0;; *) adgod_tn=$adgod_fast_c;; esac; fi; ', script)
         self.assertIn('done < "$ADGOD_INDEX_FILE"; exec 3>&- 4>&-; adgod_tn=$adgod_tl_n; ', script)
         expected = self._trash_list_fixture(70)
         r = self.run_script(script)
@@ -9684,7 +9685,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn('adgod_fast_ok=1; adgod_tn=0; adgod_tl_small=0; ', script)
         self.assertIn('while [ "$adgod_tl_ln" -lt 64 ]; do ', script)
         self.assertIn('if [ "$adgod_tl_small" != 1 ] && [ -x "$adgod_self" ]', script)
-        self.assertIn(': > "$adgod_tl.d" && : > "$adgod_tl.st" && : > "$adgod_tl.brc" && exec 9>> "$adgod_tl.brc" || adgod_fast_ok=0; ', script)
+        self.assertIn(': > "$adgod_tl.d" && : > "$adgod_tl.brc" && exec 9>> "$adgod_tl.brc" || adgod_fast_ok=0; ', script)
         # 63 条小索引：只剩最终格式 awk 一次，无 .tl.b64 预扫描/解码，输出与清理正确。
         expected = self._trash_list_fixture(63)
         bindir, log = self.wrappers("awk", "base64")
@@ -10290,7 +10291,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("{ awk -F\"$ADGOD_TAB\" ", script)
         self.assertIn("printf \'%s\\n\' \"$?\" >&9; } 2>/dev/null | { base64 -d; printf \'%s\\n\' \"$?\" >&9; }", script)
         self.assertIn("printf \"%sAAAA%sAAAA\", d, o\n", script)
-        self.assertIn("if(bad||ns!=na||na<64) exit 1; print c+0", script)
+        self.assertIn("if(bad||na!=ns||na<64) exit 1; print c+0", script)
         self.assertIn("adgod_bcnt=0; adgod_brc=\'\'; while IFS= read -r adgod_brc || [ -n \"$adgod_brc\" ]; do adgod_bcnt=$((adgod_bcnt+1)); [ \"$adgod_brc\" = 0 ] || adgod_fast_ok=0; done < \"$adgod_tl.brc\"; [ \"$adgod_bcnt\" = 2 ] || adgod_fast_ok=0;", script)
         expected = self._trash_list_fixture(70)
         bindir, log = self.wrappers("base64", "awk")
@@ -10394,6 +10395,32 @@ class CleanupPerfTest(CleanerSandboxTest):
                 self.assertIn(keep, script)
         script = self.export("trashempty")
         self.assertIn('rm -f "$ADGOD_INDEX_DIR/.work.$$.purge.d"', script)
+
+
+    def test_407_trash_list_streams_worker_status_without_tl_st(self):
+        # 第 407 轮：回收站列表快路径不再写 .tl.st 状态文件；worker 状态直接 stdout
+        # 管道进状态 awk，awk END 读索引并校验 ns==na 后写 .tl.m；失败仍回退逐条路径。
+        import base64
+        script = self.export("trashlist")
+        self.assertNotIn(".work.$$.tl.st", script)
+        self.assertNotIn("$adgod_tl.st", script)
+        self.assertIn('adgod "$adgod_tl.d" 2>/dev/null | awk -F"$ADGOD_TAB" -v idx="$ADGOD_INDEX_FILE" -v mf="$adgod_tl.m" ', script)
+        self.assertIn("BEGIN{c=0;bad=0} { if($0!=\"0\" && $0!=\"1\")bad=1; s[++ns]=$0 } END{ na=0;", script)
+        self.assertIn('if(bad||na!=ns||na<64) exit 1; print c+0', script)
+        self.assertIn('adgod_dl=$1; shift; exec 7>> "$adgod_dl" || exit 1;', script)
+        self.assertNotIn("> &6", script)
+        expected = self._trash_list_fixture(70)
+        bindir, log = self.wrappers("awk", "base64")
+        log.write_text("")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in r.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(decoded, expected)
+        calls = log.read_text().splitlines()
+        self.assertEqual(len([l for l in calls if l.startswith("awk ")]), 3, calls)
+        self.assertEqual(sum(1 for l in calls if l.startswith("base64 -d")), 1, calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
 if __name__ == "__main__":

@@ -950,7 +950,7 @@ public final class Cleaner {
         }
         if (list) {
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.brc\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" ");
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.brc\" ");
         }
         return "adgod_cleanup_work() { "
              + (names.length() > 0 ? "rm -f " + names + "2>/dev/null; " : "")
@@ -3917,21 +3917,22 @@ public final class Cleaner {
             + "}\n";
     }
 
-    /** 回收站列表批量解码 worker：接收 NUL 分隔的解码路径对，校验后输出状态与仍存在的对象路径。 */
+    /** 回收站列表批量解码 worker：接收 NUL 分隔的解码路径对，校验后标准输出状态并写仍存在的对象路径。 */
     private static String trashListWorkerSh() {
-        // 第 351 轮：去掉逐批写入的 .tl.cnt 计数文件；状态文件 .tl.st 的行数
-        // 与预扫描 fast_n 的严格比对已能发现任一 worker 少处理/中断，失败仍走旧回退。
+        // 第 351 轮：去掉逐批写入的 .tl.cnt 计数文件；状态行数与索引行数的严格比对
+        // 已能发现任一 worker 少处理/中断，失败仍走旧回退。
+        // 第 407 轮：状态直接写 stdout 管道进入状态 awk，去掉 .tl.st 临时文件。
         return "ADGOD_SD=" + q(SD) + "; ADGOD_TRASH_DIR=" + q(SD + "/.adgod-trash") + "; "
             + pathPresentSh("; ")
             + rootForPathSh("}; ")
             + pairSafeSh("}; ")
-            + "adgod_st=$1; adgod_dl=$2; shift 2; "
-            + "exec 6>> \"$adgod_st\" || exit 1; exec 7>> \"$adgod_dl\" || exit 1; "
+            + "adgod_dl=$1; shift; "
+            + "exec 7>> \"$adgod_dl\" || exit 1; "
             + "while [ \"$#\" -ge 2 ]; do adgod_pd=$1; adgod_po=$2; shift 2; "
             + "if adgod_pair_safe \"$adgod_pd\" \"$adgod_po\" && adgod_path_present \"$adgod_pd\"; then "
-            + "printf '1\\n' >&6 || exit 1; printf '%s\\000' \"$adgod_pd\" >&7 || exit 1; "
-            + "else printf '0\\n' >&6 || exit 1; fi; done; "
-            + "exec 6>&- 7>&-; exit 0";
+            + "printf '1\\n' || exit 1; printf '%s\\000' \"$adgod_pd\" >&7 || exit 1; "
+            + "else printf '0\\n' || exit 1; fi; done; "
+            + "exec 7>&-; exit 0";
     }
 
     /** 字段使用 Base64；文件名中的 TAB/换行不再影响记录边界。 */
@@ -3962,14 +3963,11 @@ public final class Cleaner {
             // 第 403 轮：去掉 .tl.b64 中转；预扫描 awk 直接 stdout 流出解码串，经 base64 -d/tr/xargs
             // 管道消费。预扫描与 base64 -d 各自把退出码写入 FD 9 的 .tl.brc（两行都须为 0），
             // 失败或行数短缺回退旧逐条路径。
-            + ": > \"$adgod_tl.d\" && : > \"$adgod_tl.st\" && : > \"$adgod_tl.brc\" && exec 9>> \"$adgod_tl.brc\" || adgod_fast_ok=0; "
-            + "if [ \"$adgod_fast_ok\" = 1 ]; then { awk -F\"$ADGOD_TAB\" " + q(trashListPreAwkScript()) + " \"$ADGOD_INDEX_FILE\"; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | { base64 -d; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 256 \"$adgod_self\" -c " + q(trashListWorkerSh()) + " adgod \"$adgod_tl.st\" \"$adgod_tl.d\" 2>/dev/null || adgod_fast_ok=0; exec 9>&-; adgod_bcnt=0; adgod_brc=''; while IFS= read -r adgod_brc || [ -n \"$adgod_brc\" ]; do adgod_bcnt=$((adgod_bcnt+1)); [ \"$adgod_brc\" = 0 ] || adgod_fast_ok=0; done < \"$adgod_tl.brc\"; [ \"$adgod_bcnt\" = 2 ] || adgod_fast_ok=0; fi; "
-            + "if [ \"$adgod_fast_ok\" = 1 ]; then "
-            // 第 335/337 轮：状态过滤 awk 直读已校验索引并写 .tl.m；第 381 轮改为 awk 自己写 .tl.m、
-            // 有效行数直接打印到 stdout 由命令替换存入 adgod_tn，去掉 .tl.n 临时文件的写入与回读。
-            // 第 403 轮：不再依赖预扫描计数，改为状态行数 ns 必须等于索引行数 na（且 na>=64）。
-            + "if adgod_fast_c=$(awk -F\"$ADGOD_TAB\" -v mf=\"$adgod_tl.m\" 'FILENAME==ARGV[1]{if($0!=\"0\" && $0!=\"1\") bad=1; s[++ns]=$0; next}{if(++na<=ns && s[na]==\"1\"){ if(NF!=3 || $1!=\"ADGOD_TRASH_V2\"){bad=1} else { print ($2 \"\\t\" $3) > mf; c++ } }} END{if(bad||ns!=na||na<64) exit 1; print c+0}' \"$adgod_tl.st\" \"$ADGOD_INDEX_FILE\"); then case \"$adgod_fast_c\" in ''|*[!0-9]*) adgod_fast_ok=0;; *) adgod_tn=$adgod_fast_c;; esac; else adgod_fast_ok=0; fi; "
-            + "fi; "
+            + ": > \"$adgod_tl.d\" && : > \"$adgod_tl.brc\" && exec 9>> \"$adgod_tl.brc\" || adgod_fast_ok=0; "
+            + "if [ \"$adgod_fast_ok\" = 1 ]; then adgod_fast_c=$({ awk -F\"$ADGOD_TAB\" " + q(trashListPreAwkScript()) + " \"$ADGOD_INDEX_FILE\"; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | { base64 -d; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 256 \"$adgod_self\" -c " + q(trashListWorkerSh()) + " adgod \"$adgod_tl.d\" 2>/dev/null | awk -F\"$ADGOD_TAB\" -v idx=\"$ADGOD_INDEX_FILE\" -v mf=\"$adgod_tl.m\" '"
+            + "BEGIN{c=0;bad=0} { if($0!=\"0\" && $0!=\"1\")bad=1; s[++ns]=$0 } END{ na=0; printf \"\" > mf; close(mf); if(!bad){ while((getline line < idx)>0){ na++; if(na>ns){bad=1;break} if(s[na]==\"1\"){ if(split(line,f,FS)!=3 || f[1]!=\"ADGOD_TRASH_V2\"){bad=1;break} print (f[2] \"\\t\" f[3]) > mf; c++ } } close(idx) } if(bad||na!=ns||na<64) exit 1; print c+0 }'"
+            + " ) || adgod_fast_ok=0; exec 9>&-; adgod_bcnt=0; adgod_brc=''; while IFS= read -r adgod_brc || [ -n \"$adgod_brc\" ]; do adgod_bcnt=$((adgod_bcnt+1)); [ \"$adgod_brc\" = 0 ] || adgod_fast_ok=0; done < \"$adgod_tl.brc\"; [ \"$adgod_bcnt\" = 2 ] || adgod_fast_ok=0; fi; "
+            + "if [ \"$adgod_fast_ok\" = 1 ]; then case \"$adgod_fast_c\" in ''|*[!0-9]*) adgod_fast_ok=0;; *) adgod_tn=$adgod_fast_c;; esac; fi; "
             + "else adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then :; else "
             + ": > \"$adgod_tl.d\" || { adgod_unlock_index; exit 1; }; "

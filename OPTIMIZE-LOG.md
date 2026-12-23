@@ -12693,3 +12693,31 @@
 ### 后续
 
 - 第 407 轮候选：主题 A —— trashList `.tl.st` 状态文件流式变量化或恢复第二遍输出临时文件压缩；或轮换主题 B/D/F/G。
+
+
+## Round 407：trashList worker 状态流式管道入状态 awk，去掉 `.tl.st` 临时文件
+
+### 调研
+
+- 回收站列表快路径的 `trashListWorkerSh` 把每条记录的状态 `0/1` 追加写入 `.work.$$.tl.st`，再由状态 awk 作为第一个输入文件读取；该临时文件同时出现在 cleanup 清单。
+- worker 由 xargs 顺序分批执行，stdout 顺序即可对应输入顺序；让 worker 把状态直接写 stdout，管道进状态 awk（从 stdin 读状态、在 END 用 `getline` 顺序重读索引并校验 `na==ns`），即可去掉 `.tl.st` 的写入/回读/删除，且保持 xargs 早退/截断时状态行数不匹配仍回退逐条路径。
+- 失败语义不变：状态 awk 在 END 中比较状态行数 `ns` 与索引行数 `na`（且 `na>=64`），仍须 `.tl.brc` 两行退出码均为 0；任何失败回退旧路径并截断 `.tl.m`。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `cleanupWorkFn` 的 list 组去掉 `.work.$$.tl.st`。
+  - `trashListWorkerSh` 去掉 `adgod_st` 文件参数与 FD6，状态行直接 `printf '1\n'`/`printf '0\n'` 到 stdout；只保留 FD7 写 dest 清单。
+  - `trashListScript` 快路径 setup 去掉创建 `.tl.st`；xargs worker 后直接管道 `| awk -F"$ADGOD_TAB" -v idx="$ADGOD_INDEX_FILE" -v mf="$adgod_tl.m" 'BEGIN{c=0;bad=0} {...} END{... na++ ... if(bad||na!=ns||na<64) exit 1; print c+0 }'`，命令失败或 brc 检查失败时 `adgod_fast_ok=0` 回退。
+- `tools/test_cleanup_perf.py`：更新 round241/245/250/335/337/351/380/381/388/403 的静态断言与 worker 调用串；新增 `test_407_trash_list_streams_worker_status_without_tl_st`（静态无 `.tl.st`/`$adgod_tl.st`、含 stdout worker 与状态 awk；动态 70 项确认 3 次 awk/1 次 base64 -d、输出一致且无 `.work.*` 残留）。
+- `tools/test_core_logic.py`：round 列表 worker 单源断言改为 `adgod_dl=$1; shift; `。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 305、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（含 build_module `--check`）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98 全部通过。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理临时文件与 `__pycache__`；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 408 轮候选：主题 A —— 恢复第二遍 `.fout/.ferr/.fnext` 输出临时文件压缩；或回收站 purge/restore 行数统计去 wc；或轮换主题 B/D/F/G。

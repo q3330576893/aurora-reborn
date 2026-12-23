@@ -3080,7 +3080,7 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(sel.count("adgod_parent_safe() {"), 2)
         # worker 不需要换行结尾时保留 `}; ` 连接形式（列表 worker）。
         self.assertIn('    esac\n}; adgod_pair_safe() {\n', tl)
-        self.assertIn('    adgod_root_for_path "$adgod_orig"\n}; adgod_st=$1;', tl)
+        self.assertIn('    adgod_root_for_path "$adgod_orig"\n}; adgod_dl=$1; shift; ', tl)
 
 
     def test_round295_hash_shards_split_cand_once_and_read_own_shard(self):
