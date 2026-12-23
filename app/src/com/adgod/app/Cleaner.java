@@ -1827,7 +1827,9 @@ public final class Cleaner {
         boolean needsDedupe = trashNeedsDedupe(junk);
 
         StringBuilder sb = new StringBuilder();
-        sb.append(head("规则垃圾清理")).append(tmpInit()).append(deadlineInit(70)).append("d2=0; ");
+        // 第 426 轮：文件阶段两次 find 合组直通 rm_list -（stdin 模式），需要去重时管道经
+        // LC_ALL=C sort -z -u 流式去重，不再落盘 L；空目录阶段仍用 L2。
+        sb.append(head("规则垃圾清理")).append(tmpDirInit()).append("R=\"$T/res\"; L2=\"$T/lst2\"; : > \"$R\"; ").append(deadlineInit(70)).append("d2=0; ");
         if (white.isEmpty()) {
             sb.append("ADGOD_WHITE_LIST=''; ADGOD_WHITE_NORM=''; export ADGOD_WHITE_LIST ADGOD_WHITE_NORM; ");
         } else {
@@ -1868,18 +1870,17 @@ public final class Cleaner {
                 findArgs.append(q(d)).append(" ");
             }
         }
-        sb.append("adgod_timeout 20 find ").append(findArgs).append("-type f -print0 >> \"$L\" 2>/dev/null; ");
+        sb.append("{ adgod_timeout 20 find ").append(findArgs).append("-type f -print0 2>/dev/null; ");
         // Android/data 下所有外部 cache（规则垃圾的核心项之一）：两次循环 find 合并为
         // 一次 find 的两个 glob 路径。-mindepth 1 排除名为 cache 的普通文件根，
         // 等价于旧 [ -d ] 过滤（目录根子项深度 ≥1 不受影响）。
         sb.append("adgod_timeout 20 find ").append(q(SD + "/Android/data")).append("/*/cache ")
           .append(q(SD + "/Android/data")).append("/*/files/cache ")
-          .append("-mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
+          .append("-mindepth 1 -type f -print0 2>/dev/null; } | ");
         if (needsDedupe) {
-            sb.append("if [ -s \"$L\" ]; then LC_ALL=C sort -z -u \"$L\" > \"$T/lst.u\" 2>/dev/null ")
-              .append("&& mv -f \"$T/lst.u\" \"$L\" || rm -f \"$T/lst.u\"; fi; ");
+            sb.append("LC_ALL=C sort -z -u | ");
         }
-        sb.append("adgod_rm_list \"$L\" \"$R\"; ");
+        sb.append("adgod_rm_list - \"$R\"; ");
 
         // 清理垃圾目录里的空子目录（保留根目录本身）：全部根一次 find + 一次 rmdir_list。
         // 文件根起点深度 0 被 -mindepth 1 排除，等价于旧 [ -d ] 过滤；glob 根不参与

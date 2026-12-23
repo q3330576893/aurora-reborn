@@ -13190,3 +13190,29 @@
 ### 后续
 
 - 第 426 轮候选：主题 A —— junk 清理（junkScript）两次 find 直接管道入 rm_list stdin 并保留 sort 去重语义；trashList `.tl.brc`、dupscan `.hmk/.hlst`、rm_list `meta.$$` 压缩；或轮换主题 B/D/F/G。
+
+
+## Round 426：trash1 规则垃圾文件阶段合组 find 直通 rm_list stdin，流式 sort 去重
+
+### 调研
+
+- 规则垃圾清理（trash1）文件阶段两次 find（黑名单根 + Android/data cache glob）先 `>> "$L"` 累积；需要去重时再 `sort -z -u "$L" > lst.u && mv` 落盘中转，最后 `adgod_rm_list "$L" "$R"`；多 L/lst.u 临时文件与两次读写。
+- 复用 stdin 模式（`adgod_rm_list - "$R"`）：两次 find 合组 `{ find...; find...; } | [LC_ALL=C sort -z -u |] adgod_rm_list - "$R"`，去重场景由 sort 直接从管道读、写管道，不再落盘 L/lst.u；脚本初始化改 `tmpDirInit + R="$T/res"; L2="$T/lst2"`，空目录阶段继续用 L2/rmdir_list，统计/PARTIAL 口径不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashScript` 文件阶段：两次 find 合组直通 stdin rm_list；`needsDedupe` 时在管道中加 `LC_ALL=C sort -z -u |`；去掉 L/lst.u 临时文件读写与 `adgod_rm_list "$L" "$R"`。
+- `tools/test_cleanup_perf.py`：
+  - 新增 `test_426_trash1_streams_junk_finds_into_rm_list_stdin_without_l_temp`：静态确认无 L、含合组管道/stdin 分支、无重叠不启用 sort、嵌套黑名单流式 sort 去重（两处）；动态嵌套黑名单删除 STAT=2|7 且保留 `.nomedia`、无 `.adgod.*` 残留。
+  - 适配旧测试：`test_391`/`test_401` 的 xargs wrapper 仅让内层 `-r -0 -n 256 rm -f --` 失败，验证 worker 按 meta.$$ 逐项回退（PARTIAL=5|20，空目录阶段再删空 bulk 目录共 STAT=6|20）；`test_trash_estimate_whitelist_precomputed_and_parallel` 的并行 xargs 断言改为 stdin 模式前缀 `xargs -r -0 -n 256 -P 4 `。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 324、code_quality 11（含 SuArgLengthRegressionTest，su 脚本 stdin 喂入、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 427 轮候选：主题 A —— trashList `.tl.brc`、dupscan `.hmk/.hlst`、rm_list `meta.$$` 压缩；旧日志/缓存类脚本临时文件清理；或轮换主题 B/D/F/G。

@@ -103,7 +103,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         # whitelist entry per file (90 * 7 = 630); precomputed list is ~96.
         self.assertLessEqual(len(readlinks), 6 + 90 + 10, len(readlinks))
         self.assertLessEqual(len(trs), 6 * 3 + 90 * 2 + 10, len(trs))
-        self.assertTrue(any(l.startswith("xargs -0 -n 256 -P 4 ") for l in lines), lines[:5])
+        self.assertTrue(any(l.startswith("xargs -r -0 -n 256 -P 4 ") for l in lines), lines[:5])
 
     def test_trash_lowercase_paths_skip_tr_and_uppercase_fallback_matches(self):
         self.write_cfg("whitelist.md",
@@ -9939,13 +9939,18 @@ class CleanupPerfTest(CleanerSandboxTest):
         wrapper.write_text(
             "#!/bin/sh\n"
             f"printf 'xargs %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
-            "[ \"$1\" = \"-r\" ] && exit 1\n"
+            # 第 426 轮：trash1 stdin 模式的 rm_list 外层 xargs 也带 -r；仅让内层 rm 批处理失败，
+            # 保持对 worker 按 meta.$$ 逐项回退的原始验证意图。
+            "case \"$*\" in \"-r -0 -n 256 rm -f --\"*) exit 1;; esac\n"
             f"exec {shlex.quote(real_xargs)} \"$@\"\n")
         wrapper.chmod(0o755)
         r2 = self.run_script(script, bindir)
         self.assertEqual(r2.returncode, 0, r2.stderr)
-        self.assertIn(f"STAT=5|{payload}", r2.stdout)
-        self.assertEqual(list(bulk.iterdir()), [])
+        # 第 426 轮：内层 rm 回退删除 5 个文件（PARTIAL=5|20），空目录阶段再删空 bulk 目录
+        # 计 1 项，总计 STAT=6|20。
+        self.assertIn(f"PARTIAL=5|{payload}", r2.stdout)
+        self.assertIn(f"STAT=6|{payload}", r2.stdout)
+        self.assertFalse(bulk.exists())
         self.assertTrue(any(l.startswith("xargs -r -0 -n 256 rm -f --") for l in log.read_text().splitlines()))
 
     def test_392_mv_list_fast_path_streams_candidates_without_mvfast_temp(self):
@@ -10268,13 +10273,16 @@ class CleanupPerfTest(CleanerSandboxTest):
         wrapper.write_text(
             "#!/bin/sh\n"
             f"printf 'xargs %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
-            "[ \"$1\" = \"-r\" ] && exit 1\n"
+            # 第 426 轮：trash1 stdin 模式的 rm_list 外层 xargs 也带 -r；仅让内层 rm 批处理失败，
+            # 保持对 worker 按 meta.$$ 逐项回退的原始验证意图。
+            "case \"$*\" in \"-r -0 -n 256 rm -f --\"*) exit 1;; esac\n"
             f"exec {shlex.quote(real_xargs)} \"$@\"\n")
         wrapper.chmod(0o755)
         r = self.run_script(self.export("script", "trash1"), bindir)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(f"STAT=5|{payload}", r.stdout)
-        self.assertEqual(list(bulk.iterdir()), [])
+        self.assertIn(f"PARTIAL=5|{payload}", r.stdout)
+        self.assertIn(f"STAT=6|{payload}", r.stdout)
+        self.assertFalse(bulk.exists())
         self.assertTrue(any(l.startswith("xargs -r -0 -n 256 rm -f --")
                             for l in log.read_text().splitlines()))
 
@@ -11328,6 +11336,44 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
         # 空文件阶段只调用一次 rm_list stdin 管道；无 .adgod.* 残留。
         self.assertEqual(script.count('| adgod_rm_list - "$R"'), 2)
+
+
+    def test_426_trash1_streams_junk_finds_into_rm_list_stdin_without_l_temp(self):
+        # 第 426 轮：规则垃圾清理文件阶段两次 find 合组直通 adgod_rm_list -（stdin 模式），
+        # 需要去重时管道经 LC_ALL=C sort -z -u 流式去重；不再创建 L，空目录阶段仍用 L2。
+        script = self.export("script", "trash1")
+        self.assertNotIn('L="$T/lst"', script)
+        self.assertNotIn(': > "$L"', script)
+        self.assertNotIn('>> "$L"', script)
+        self.assertNotIn('adgod_rm_list "$L" "$R";', script)
+        self.assertIn('{ adgod_timeout 20 find ', script)
+        self.assertIn('} | adgod_rm_list - "$R"; ', script)
+        self.assertIn("if [ \"$adgod_l\" = - ]; then adgod_xr='-r'; exec 3<&0 || return 0;", script)
+        self.assertIn('R="$T/res"; L2="$T/lst2"; : > "$R"; ', script)
+        # 无重叠配置仍不启用 sort 去重；有嵌套黑名单则流式 sort 去重（文件 + 空目录两处）。
+        self.assertNotIn("sort -z -u", script)
+        self.write_cfg("blacklist.md",
+                       "/storage/emulated/0/custom\n"
+                       "/storage/emulated/0/custom/sub\n")
+        dedupe = self.export("script", "trash1")
+        self.assertEqual(dedupe.count("LC_ALL=C sort -z -u"), 2)
+        self.assertIn("2>/dev/null; } | LC_ALL=C sort -z -u | adgod_rm_list - \"$R\"; ", dedupe)
+        custom = self.sd / "custom"
+        (custom / "sub").mkdir(parents=True)
+        (custom / ".nomedia").write_bytes(b"")
+        (custom / "a").write_bytes(b"a" * 3)
+        (custom / "sub" / ".nomedia").write_bytes(b"")
+        (custom / "sub" / "b").write_bytes(b"b" * 4)
+        bindir, log = self.wrappers("sort", "sh")
+        r = self.run_script(dedupe, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=2|7", r.stdout)
+        self.assertFalse((custom / "a").exists())
+        self.assertFalse((custom / "sub" / "b").exists())
+        self.assertTrue((custom / ".nomedia").exists())
+        self.assertTrue((custom / "sub" / ".nomedia").exists())
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
+        self.assertTrue(any(l.startswith("sort ") and "-z" in l for l in log.read_text().splitlines()))
 
 
 if __name__ == "__main__":
