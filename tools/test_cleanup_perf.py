@@ -1401,6 +1401,31 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("疑似残留 3 处", result.stdout)
 
+    def test_round509_storage_batch_decode_checks_alignment_without_wc(self):
+        # 第 509 轮：storage 整批编码对齐不再调 wc -l；循环 EOF/多余组均判定未对齐。
+        import shlex
+        import shutil
+        d = self.sd / "Dir509"
+        d.mkdir()
+        (d / "f.bin").write_bytes(b"x" * 12)
+        script = self.export("script", "storage")
+        self.assertNotIn("wc -l", script)
+        self.assertIn("adgod_jok=1; fi", script)
+        self.assertIn('IFS= read -r adgod_rextra <&5 && adgod_jok=0;', script)
+        real_base64 = shutil.which("base64")
+        bindir, log = self.wrappers("wc")
+        bw = bindir / "base64"
+        bw.write_text("#!/bin/sh\ncase \"$*\" in *'-w 4'*) "
+                      f"{shlex.quote(real_base64)} \"$@\"; printf 'AAAA\\n'; exit 0;; "
+                      f"*) exec {shlex.quote(real_base64)} \"$@\";; esac\n")
+        bw.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("路径编码失败：扫描未完成", result.stdout)
+        self.assertNotIn(" MB ", result.stdout)
+        if log.exists():
+            self.assertFalse([l for l in log.read_text().splitlines() if l.startswith("wc ")])
+
     def test_round508_storage_path_encoding_and_fail_show_without_temp_files(self):
         # 第 508 轮：storage 回退逐条编码与未完成路径转义都直接经 printf 管道，
         # 不再写/读 $T/dpath 与 $T/failpath 临时文件；-w 回退与失败路径输出不变。

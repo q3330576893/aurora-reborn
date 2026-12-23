@@ -11144,3 +11144,21 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 247（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 509 轮（2026-12-23）— 主题 A：存储整批编码对齐改用 fd EOF 检查、去掉 wc -l 进程
+
+### 调研
+
+- `storageScan` 整批 Base64 解码前先执行 `wc -l < "$T/enc.raw"` 另起子进程统计行数，再与累计组数 `adgod_enc_groups` 比较；每次扫描多一次 fork 与整文件读取。
+- 解码循环本身逐组读取 fd5，缺行已会置 `adgod_jok=0`；循环结束后再读一次 fd5 即可发现多余行，等价于行数对齐校验，无需 `wc` 与累计组数变量。
+
+### 改动
+
+- `Cleaner.java` `storageScan`：删除 `adgod_enc_groups` 初始化/累加与 `adgod_eline=$(wc -l ...)` 检查；`base64 -w 4` 成功即置 `adgod_jok=1`，循环后新增 `IFS= read -r adgod_rextra <&5 && adgod_jok=0` 检测多余组。
+- `tools/test_cleanup_perf.py`：新增 round509 回归（无 `wc -l`、注入多余 Base64 行时判定编码失败且不输出排名）；同步 round304 静态断言。
+- `tools/test_core_logic.py`：同步 round304 断言（`adgod_enc_groups`/`adgod_eline` 已删除）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 248（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
