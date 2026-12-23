@@ -13723,3 +13723,29 @@
 ### 后续
 
 - 第 447 轮：继续审查清理引擎中 worker 状态文件和 purge 输出阶段的固定初始化，寻找可量化且不改变失败回退的单点；保持 `su` stdin 与参数长度回归。
+
+
+## Round 447：继续审查 worker 状态文件与 purge 初始化
+
+### 调研
+
+- 复核 Toybox（0BSD 风格许可，提交 `887dc6590e76e48f0f0d114730883ca2a3631cde`）xargs/awk 一手源码，并逐项检查 restore/delete worker 状态文件和 purge 输出缓冲的创建顺序。
+- 当前 restore aggregate `.fres` 已在第 446 轮消除重复截断；每个 `.fres.N`、delete 的 `.purge.d/.r/.m` 以及 AWK 输出缓冲都各自承担失败回退或事务提交职责。本轮未发现第二个有确定收益且不牺牲失败语义的固定初始化点；未复制上游代码。
+
+### 改动
+
+- 无生产代码改动。本轮保留当前状态文件边界，避免把仅有 host 噪声的候选硬编码进清理引擎。
+
+### 测量与审查
+
+- 复核 restore/delete 成功、缺失对象、worker 状态行数不齐和 AWK 失败回退路径；现有 `.fres`/`.purge.*` 文件均有对应消费、校验或回退职责。没有足够证据支持再删一个初始化。
+
+### 验证
+
+- 串行全部 `tools/*.py` 通过：`test_battery_background` 14、`test_cleanup_perf` 338、`test_code_quality` 11（含 `SuArgLengthRegressionTest` 与 stdin 喂入 `su` 参数长度检查）、`test_core_logic` 75、`test_glass_render` ALL PASS、`test_module_installer` 7、`test_security_safety` 12、`test_size_startup` 3、`test_trash_legacy_warnings` 13、`test_ui_details` 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py`、隔离 fake APK 的 `build_module.py --apk <temp> --check` 与 `git diff --check` 通过。
+- Toybox 临时克隆、调研报告、Python 缓存和图标生成物已清理；未做 Android/Kotlin 编译或真机验收，未改版本、不发包、不 push。
+
+### 后续
+
+- 第 448 轮：轮换到清理引擎其他实际热点（优先 Android/data 扫描截止时间与 worker 预算，或重复扫描/能力探测），先量化再决定是否改动；保持 `su` stdin 与参数长度回归。
