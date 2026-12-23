@@ -575,9 +575,9 @@ public final class Cleaner {
     }
 
     /**
-     * 第 302 轮：adgod_rm_list 批 body 共用的批量 stat 前奏 —— 一次 `stat -c %s -- "$@"`
+     * 第 302 轮：adgod_rm_list 删除 body 的批量 stat 前奏 —— 一次 `stat -c %s -- "$@"`
      * 写 $ADGOD_RM_TMP/sz.$$，Shell 内建 `read` 数行，行数与参数个数一致才置 adgod_bok=1，
-     * 否则调用方走逐文件回退；估计与删除两个 body 只差变量声明与行处理逻辑。
+     * 否则调用方走逐文件回退；估计与删除两个 body 只差变量声明与行处理逻辑（第 393 轮起预估 body 改为管道直读）。
      */
     private static String rmBatchStatHeadSh(String extraVars, String extraAfterBok) {
         return "adgod_on=0; adgod_ob=0; adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; " + extraVars
@@ -590,17 +590,26 @@ public final class Cleaner {
 
     private static String rmListBatchBody(boolean estimate, boolean white, boolean wlLib) {
         if (estimate) {
+            // 第 393 轮：预估批不再写 sz.$$ 再数行/回读，改为命令替换一次性取得 stat 大小流，
+            // 管道内子壳按序 shift 原始参数逐项过滤累计，再把 行数/项数/字节 回传校验；
+            // stat 失败或行数不齐仍走原逐文件 stat/wc 回退。
             return rmDeadlineGuardSh()
                 + skipWorkerPrelude(white, wlLib)
-                + rmBatchStatHeadSh("", "")
-                + "if [ \"$adgod_bok\" = 1 ]; then "
-                +   "while IFS= read -r adgod_sz; do f=$1; shift; [ -f \"$f\" ] || continue; " + skipCall()
-                +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); done < \"$adgod_sf\"; "
-                + "else for f in \"$@\"; do [ -f \"$f\" ] || continue; " + skipCall()
+                + "adgod_on=0; adgod_ob=0; adgod_n=$#; adgod_bad=0; "
+                + "if adgod_szall=$(stat -c %s -- \"$@\" 2>/dev/null); then "
+                +   "adgod_sum=$(printf '%s\\n' \"$adgod_szall\" | { adgod_sn=0; adgod_son=0; adgod_sob=0; "
+                +   "while IFS= read -r adgod_sz; do adgod_sn=$((adgod_sn+1)); f=$1; shift; [ -f \"$f\" ] || continue; " + skipCall()
+                +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; adgod_son=$((adgod_son+1)); adgod_sob=$((adgod_sob+adgod_sz)); done; "
+                +   "printf '%s %s %s\\n' \"$adgod_sn\" \"$adgod_son\" \"$adgod_sob\"; }); "
+                +   "adgod_sn=${adgod_sum%% *}; adgod_rest=${adgod_sum#* }; adgod_on=${adgod_rest%% *}; adgod_ob=${adgod_rest#* }; "
+                +   "case \"$adgod_sn:$adgod_on:$adgod_ob\" in *[!0-9:]*|:*|*:|*::*) adgod_bad=1;; esac; "
+                +   "[ \"$adgod_sn\" = \"$adgod_n\" ] || adgod_bad=1; "
+                + "else adgod_bad=1; fi; "
+                + "if [ \"$adgod_bad\" = 1 ]; then adgod_on=0; adgod_ob=0; "
+                +   "for f in \"$@\"; do [ -f \"$f\" ] || continue; " + skipCall()
                 +   "adgod_sz=$(stat -c %s \"$f\" 2>/dev/null) || adgod_sz=$(wc -c < \"$f\" 2>/dev/null) || adgod_sz=0; "
                 +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); done; fi; "
-                + "if [ \"$adgod_on\" -gt 0 ]; then printf '%s %s\\n' \"$adgod_on\" \"$adgod_ob\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|%s\\n' \"$adgod_on\" \"$adgod_ob\"; fi; "
-                + "rm -f \"$adgod_sf\" 2>/dev/null; ";
+                + "if [ \"$adgod_on\" -gt 0 ]; then printf '%s %s\\n' \"$adgod_on\" \"$adgod_ob\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|%s\\n' \"$adgod_on\" \"$adgod_ob\"; fi; ";
         }
         return rmListDeleteBody(white, wlLib);
     }

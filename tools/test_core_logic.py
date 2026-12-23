@@ -3252,7 +3252,7 @@ class CoreLogicTest(unittest.TestCase):
         src = CLEANER.read_text(encoding="utf-8")
         self.assertEqual(src.count("已达单次时间预算，已返回部分结果，剩余项目下次继续"), 1)
         self.assertEqual(src.count("budgetNoticeSh("), 20, src.count("budgetNoticeSh("))
-        self.assertEqual(src.count("rmBatchStatHeadSh("), 3, src.count("rmBatchStatHeadSh("))
+        self.assertEqual(src.count("rmBatchStatHeadSh("), 2, src.count("rmBatchStatHeadSh("))
         self.assertEqual(src.count("adgod_sn=0; while IFS= read -r adgod_ln"), 1)
         self.assertEqual(src.count("trashMoveLockedSh("), 3, src.count("trashMoveLockedSh("))
         self.assertNotIn('"adgod_trash_move_locked() {\\n"', src)

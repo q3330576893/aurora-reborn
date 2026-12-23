@@ -12352,3 +12352,26 @@
 ### 后续
 
 - 第 393 轮候选：主题 A —— trashList 回退路径去掉 `.tl.d`/`.tl.m` 中间清单或 `adgod_rm_list` 预估批次 `sz.$$` 压缩；或轮换主题 B/D/F/G。
+
+## 第 393 轮（2026-12-20）— 主题 A：rm_list 预估批去掉 sz.$$ 临时文件，stat 大小流管道直读配对
+
+### 调研
+
+- `adgod_rm_list` 预估 worker 每批（最多 256 项）先用 `rmBatchStatHeadSh` 把 `stat -c %s -- "$@"` 写入 `$ADGOD_RM_TMP/sz.$$`，Shell 再逐行数一遍确认行数，随后 body 再从 `sz.$$` 回读第二遍并按序 shift 参数累计；一次批量预估产生一份临时文件写入、两遍读取和一次删除，且预估与删除共用前奏。
+- 改为预估 body 直接用 `adgod_szall=$(stat -c %s -- "$@" 2>/dev/null)` 取得大小流（stat 失败即回退），管道内子壳按序 `shift` 原始参数逐项过滤并累计，输出「行数 项数 字节」三元组回传，父壳校验字段均为数字且行数等于参数个数后采用；不齐/非法仍走原逐文件 `stat`/`wc -c` 回退。删除 body 继续使用原有 `sz.$$` 批量 stat 前奏（xargs 失败回退需要保留大小）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`rmListBatchBody` 预估分支去掉 `rmBatchStatHeadSh` 与 `sz.$$` 创建/回读/删除，改为命令替换 stat 流 + 管道子壳配对累计 + 三元组校验，保留逐文件回退与 PARTIAL 结果写出；同步 `rmBatchStatHeadSh` 注释。
+- `tools/test_cleanup_perf.py`：新增 `test_393_rm_list_estimate_streams_stat_sizes_without_sf_temp`（静态预估脚本无 `sz.$$`/`adgod_sf`、含 stat 流与子壳配对；动态 70 文件一次批量 stat、STAT 正确且无临时残留，`stat --` 失败时回退 70 次逐文件 stat 且统计一致）；同步 round275/round278 预估分支标记断言。
+- `tools/test_core_logic.py`：同步 round302 的 `rmBatchStatHeadSh(` 单一来源计数（3→2）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 291、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 394 轮候选：主题 A —— trashList 回退路径 `.tl.d`/`.tl.m` 合并或流式 du；或回收站 worker 临时文件进一步压缩；或轮换主题 B/D/F/G。

@@ -5948,7 +5948,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         est = self.export("estimate", "scan")
         self.assertNotIn(marker_trash, est)
         self.assertNotIn(marker_rm, est)
-        self.assertIn("= 1 ]; then while IFS= read -r adgod_sz; do f=$1; shift;", est)
+        self.assertIn("if adgod_szall=$(stat -c %s -- \"$@\" 2>/dev/null); then ", est)
         self.assertIn("adgod_p='-P 4'", est)
         del_plain = self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")
         self.assertNotIn(marker_trash, del_plain)
@@ -6142,7 +6142,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 预估分支只在可能以 ADGOD_EST=1 运行的脚本（分析/预估）里注入；
         # 执行脚本固定 ADGOD_EST=0，adgod_rm_list/adgod_rmdir_list/adgod_mv_list
         # 的预估 worker 不再注入。
-        est_rm = "= 1 ]; then while IFS= read -r adgod_sz; do f=$1; shift;"
+        est_rm = "if adgod_szall=$(stat -c %s -- \"$@\" 2>/dev/null); then "
         est_rmdir = "adgod_rcn="
         est_mv = 'adgod_countv "$adgod_l"'
         self.write_cfg("file_sort.md",
@@ -9891,6 +9891,48 @@ class CleanupPerfTest(CleanerSandboxTest):
         mv_calls = [l for l in log.read_text().splitlines() if l.startswith("mv ")]
         self.assertEqual(len(mv_calls), 1, mv_calls)
         self.assertEqual(list(self.restricted.glob("mvfast*")), [])
+
+    def test_393_rm_list_estimate_streams_stat_sizes_without_sf_temp(self):
+        # 第 393 轮：rm_list 预估批不再写 sz.$$ 统计行数再回读，改为命令替换取得 stat 输出、
+        # 子壳管道按序配对参数过滤累计；stat 失败或行数不符仍回退逐文件 stat/wc。
+        import shlex
+        import shutil
+        self.write_cfg("config.md", "回收站=0\n")
+        est = self.export("estimate", "trash1")
+        self.assertNotIn("sz.$$", est)
+        self.assertNotIn("adgod_sf", est)
+        self.assertIn('if adgod_szall=$(stat -c %s -- "$@" 2>/dev/null); then ', est)
+        self.assertIn("adgod_sum=$(printf", est)
+        self.assertIn('"$adgod_szall" | { adgod_sn=0;', est)
+        thumb = self.sd / ".thumbnails"
+        thumb.mkdir()
+        total = 0
+        for i in range(70):
+            (thumb / f"s393-{i}.tmp").write_bytes(b"x" * (i + 1))
+            total += i + 1
+        bindir, log = self.wrappers("stat")
+        r = self.run_script(est, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"STAT=70|{total}", r.stdout)
+        stats = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
+        self.assertEqual(len(stats), 1, stats)
+        self.assertEqual(len(list(thumb.iterdir())), 70)
+        self.assertEqual(list(self.restricted.glob("sz.*")), [])
+        # stat -- 失败时回退逐文件 stat（1 次失败批量 + 70 次逐文件）且统计一致。
+        real_stat = shutil.which("stat")
+        wrapper = bindir / "stat"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'stat %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "for a do [ \"$a\" != \"--\" ] || exit 1; done\n"
+            f"exec {shlex.quote(real_stat)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        log.write_text("")
+        r2 = self.run_script(est, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn(f"STAT=70|{total}", r2.stdout)
+        stats2 = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
+        self.assertEqual(len(stats2), 71, stats2[:4])
 
 
 if __name__ == "__main__":
