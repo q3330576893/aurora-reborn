@@ -3273,7 +3273,9 @@ class CoreLogicTest(unittest.TestCase):
         self.assertIn('adgod_sraw=$(stat -c %s -- "$@" 2>/dev/null); then ', scan)
         self.assertTrue(scan.count('adgod_sraw=$(stat -c %s -- "$@" 2>/dev/null); then ') >= 1)
         self.assertNotIn("sz.$$", scan)
-        self.assertIn('adgod_mf="$ADGOD_RM_TMP/meta.$$"; adgod_n=$#; adgod_bok=0; adgod_idx=0; ', scan)
+        self.assertIn('adgod_n=$#; adgod_bok=0; adgod_idx=0; ', scan)
+        self.assertIn('adgod_meta=$(exec 6>&1;', scan)
+        self.assertNotIn('meta.$$', scan)
         self.assertIn('exec 3<<EOF\n$adgod_sraw\nEOF\n', scan)
 
     def test_round303_du_size_workers_single_template(self):

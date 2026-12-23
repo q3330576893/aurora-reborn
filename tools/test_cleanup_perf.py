@@ -3407,15 +3407,17 @@ class CleanupPerfTest(CleanerSandboxTest):
 
 
     def test_round220_rm_list_delete_reuses_append_fds_for_batch_lists(self):
-        # 第 391 轮：路径清单 rm.$$ 已流式管道化，保留 meta.$$ 元数据清单的单次追加 FD。
+        # 第 391/429 轮：路径清单与数字元数据都不落临时文件，分别走 NUL 管道和 stdout 捕获。
         self.write_cfg("config.md", "回收站=0\n")
         script = self.export("script", "trash1")
-        self.assertIn('if ! : > "$adgod_mf" 2>/dev/null; then adgod_bok=0; else exec 7>> "$adgod_mf"; fi;', script)
-        self.assertIn('"$adgod_idx" "$adgod_sz" >&7 2>/dev/null; then printf', script)
-        self.assertIn('done; } | xargs -r -0 -n 256 rm -f -- >/dev/null 2>&1; adgod_rrc=$?; exec 3<&- 7>&-;', script)
+        self.assertIn('if adgod_meta=$(exec 6>&1; { trap', script)
+        self.assertIn('"$adgod_idx" "$adgod_sz" >&6 2>/dev/null; then printf', script)
+        self.assertIn('} | xargs -r -0 -n 256 rm -f -- >/dev/null 2>&1); then adgod_rrc=0;', script)
+        self.assertIn('if [ -n "$adgod_meta" ]; then while IFS=', script)
         self.assertNotIn('adgod_pf=', script)
         self.assertNotIn('>> "$adgod_pf" 2>/dev/null', script)
-        self.assertNotIn('>> "$adgod_mf" 2>/dev/null', script)
+        self.assertNotIn('meta.$$', script)
+        self.assertNotIn('adgod_mf=', script)
         thumb = self.sd / ".thumbnails"
         thumb.mkdir()
         total = 0
@@ -3427,6 +3429,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"STAT=70|{total}", result.stdout)
         self.assertEqual(list(thumb.iterdir()), [])
+        self.assertEqual([p.name for p in self.restricted.glob("meta.*")], [])
 
 
     def test_round221_rmdir_list_worker_reuses_append_fds_for_lists(self):
@@ -5985,7 +5988,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         # adgod_rm_list 不再同时携带两种模式的 worker（回收站移动 worker 约 12KB）。
         import base64 as _b64
         marker_trash = "adgod_trash_move_locked_b64"
-        marker_rm = 'adgod_mf="$ADGOD_RM_TMP/meta.$$"'
+        marker_rm = 'adgod_meta=$(exec 6>&1;'
         check = 'if [ "$ADGOD_TRASH"'
         self.write_cfg("config.md", "回收站=0\n")
         plain = self.export("script", "scan")
@@ -6389,7 +6392,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 预估/分析脚本恒 ADGOD_EST=1：只保留三张列表函数的预估 worker，
         # 删除/移动执行 worker 与 uniqueMvFunction 定义不再注入。
         exec_workers = (
-            'adgod_mf="$ADGOD_RM_TMP/meta.$$"',  # adgod_rm_list 删除 worker
+            'adgod_meta=$(exec 6>&1;',          # adgod_rm_list 数字 metadata 捕获
             "adgod_rdn=",                      # adgod_rmdir_list 执行 worker
             "adgod_mc=0",                      # adgod_mv_list 执行 worker
             "adgod_unique_dest() {",           # 只为执行 worker 服务
@@ -9908,7 +9911,7 @@ class CleanupPerfTest(CleanerSandboxTest):
 
     def test_391_rm_list_delete_streams_candidates_without_rm_temp(self):
         # 第 391 轮：rm_list 删除 worker 去掉 rm.$$ 路径清单，过滤后候选直接输出 NUL
-        # 管道入 xargs -r rm -f；meta.$$ 保留用于批量计数与 xargs 失败时的逐项回退。
+        # 管道入 xargs -r rm -f；第 429 轮数字元数据改由 shell 变量承载。
         import shlex
         import shutil
         self.write_cfg("config.md", "回收站=0\n")
@@ -9917,8 +9920,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("rm.$$", script)
         self.assertIn("{ trap '' PIPE; for f in \"$@\"; do ",
                       script.replace("'\\''", "'"))
-        self.assertIn('done; } | xargs -r -0 -n 256 rm -f -- >/dev/null 2>&1; adgod_rrc=$?; exec 3<&- 7>&-; ', script)
-        self.assertIn('rm -f "$adgod_mf" 2>/dev/null; ', script)
+        self.assertIn('} | xargs -r -0 -n 256 rm -f -- >/dev/null 2>&1); then adgod_rrc=0;', script)
+        self.assertIn('adgod_meta=$(exec 6>&1;', script)
+        self.assertIn('exec 4<<EOF\n$adgod_meta\nEOF', script)
+        self.assertNotIn('meta.$$', script)
+        self.assertNotIn('adgod_mf=', script)
         self.assertNotIn("sz.$$", script)
         self.assertNotIn("$adgod_sf", script)
         thumb = self.sd / ".thumbnails"
@@ -9932,7 +9938,13 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn(f"STAT=70|{total}", r.stdout)
         self.assertEqual(list(thumb.iterdir()), [])
         self.assertEqual([p.name for p in self.restricted.glob("*rm.*")], [])
-        # 内层 xargs rm 失败时按 meta.$$ 索引回退逐项 rm -f，计数与字节仍一致。
+        special = thumb / "line\nbreak\tname.tmp"
+        special.write_bytes(b"xyz")
+        rs = self.run_script(script)
+        self.assertEqual(rs.returncode, 0, rs.stderr)
+        self.assertIn("STAT=1|3", rs.stdout)
+        self.assertFalse(special.exists())
+        # 内层 xargs rm 失败时按内存中的数字索引回退逐项 rm -f，计数与字节仍一致。
         bulk = self.sd / ".thumbnails" / "fail391"
         bulk.mkdir(parents=True)
         payload = 0
@@ -9958,6 +9970,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn(f"STAT=6|{payload}", r2.stdout)
         self.assertFalse(bulk.exists())
         self.assertTrue(any(l.startswith("xargs -r -0 -n 256 rm -f --") for l in log.read_text().splitlines()))
+        self.assertEqual([p.name for p in self.restricted.glob("meta.*")], [])
 
     def test_392_mv_list_fast_path_streams_candidates_without_mvfast_temp(self):
         # 第 392 轮：mv_list 快速移动去掉 mvfast.$$ 路径清单与输出计数文件，候选直接流式
@@ -10248,7 +10261,7 @@ class CleanupPerfTest(CleanerSandboxTest):
 
     def test_401_worker_candidate_streams_do_not_exit_on_xargs_pipe_close(self):
         # 第 401 轮：rm/rmdir/mv 上游候选循环在 printf 遇 xargs 早退 SIGPIPE 时不再 exit 0，
-        # 改为 || : 继续写 meta/候选流，避免 meta.$$/rdm.$$ 截断导致失败回退漏项。
+        # 改为 || : 继续写候选/数字元数据流，避免 xargs 早退导致失败回退漏项。
         self.write_cfg("file_sort.md",
                        "/storage/emulated/0/Download/src|/storage/emulated/0/Download/dst\n")
         for task in ("trash1", "empty", "guilei"):
@@ -10263,7 +10276,7 @@ class CleanupPerfTest(CleanerSandboxTest):
                       self.export("script", "empty").replace("'\\''", "'"))
         self.assertIn('printf \'%s\\0\' "$f" 2>/dev/null || :; fi; done; } | ',
                       self.export("script", "guilei").replace("'\\''", "'"))
-        # 动态：xargs -r rm 立即失败（关闭管道），上游仍写全 meta.$$，逐项回退删除并计数全部 5 项。
+        # 动态：xargs -r rm 失败关闭管道，上游仍写完数字元数据，逐项回退删除并计数全部 5 项。
         import shlex
         import shutil
         self.write_cfg("config.md", "回收站=0\n")
@@ -10279,8 +10292,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         wrapper.write_text(
             "#!/bin/sh\n"
             f"printf 'xargs %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
-            # 第 426 轮：trash1 stdin 模式的 rm_list 外层 xargs 也带 -r；仅让内层 rm 批处理失败，
-            # 保持对 worker 按 meta.$$ 逐项回退的原始验证意图。
+            # trash1 stdin 模式的 rm_list 外层 xargs 也带 -r；仅让内层 rm 批处理失败，
+            # 保持对 worker 按数字索引逐项回退的验证意图。
             "case \"$*\" in \"-r -0 -n 256 rm -f --\"*) exit 1;; esac\n"
             f"exec {shlex.quote(real_xargs)} \"$@\"\n")
         wrapper.chmod(0o755)
@@ -11008,7 +11021,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("adgod_sf=", script)
         self.assertIn('adgod_sraw=$(stat -c %s -- "$@" 2>/dev/null)', script)
         self.assertIn("exec 3<<EOF\n$adgod_sraw\nEOF\n", script)
-        self.assertIn('rm -f "$adgod_mf" 2>/dev/null; ', script)
+        self.assertIn('adgod_meta=$(exec 6>&1;', script)
+        self.assertNotIn('meta.$$', script)
         thumb = self.sd / ".thumbnails"
         thumb.mkdir()
         payload = 0
@@ -11486,6 +11500,67 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(list(dst.iterdir())), 260)
         self.assertEqual([p.name for p in scan_root.glob(".adgod.*")], [])
         self.assertEqual([p.name for p in scan_root.glob("cnt*")], [])
+
+
+    def test_429_rm_list_captures_numeric_metadata_without_meta_temp(self):
+        import shlex
+        import shutil
+        self.write_cfg("config.md", "回收站=0\n")
+        script = self.export("script", "trash1")
+        view = script.replace("'\\''", "'")
+        self.assertIn('adgod_meta=$(exec 6>&1;', script)
+        self.assertIn('printf \'%s %s\\n\' "$adgod_idx" "$adgod_sz" >&6', view)
+        self.assertIn('printf \'%s\\0\' "$f" 2>/dev/null || :;', view)
+        self.assertIn('if [ -n "$adgod_meta" ]; then while IFS=', script)
+        self.assertNotIn('meta.$$', script)
+        self.assertNotIn('adgod_mf=', script)
+
+        thumb = self.sd / ".thumbnails"
+        thumb.mkdir()
+        for i in range(260):
+            (thumb / f"r429-{i:03}.tmp").write_bytes(b"x")
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=260|260", result.stdout)
+        partial = [int(line.split("=")[1].split("|")[0]) for line in result.stdout.splitlines()
+                   if line.startswith("PARTIAL=")]
+        self.assertEqual(len(partial), 2, partial)
+        self.assertEqual(sum(partial), 260)
+        self.assertEqual(list(thumb.iterdir()), [])
+        self.assertEqual([p.name for p in self.restricted.glob("meta.*")], [])
+
+        marker = thumb / ".nomedia"
+        marker.write_bytes(b"keep")
+        protected = self.run_script(script)
+        self.assertEqual(protected.returncode, 0, protected.stderr)
+        self.assertIn("STAT=0|0", protected.stdout)
+        self.assertTrue(marker.exists())
+        marker.unlink()
+
+        # 两批内层 rm xargs 立即失败；数字 metadata 保持完整，逐项回退仍删除并计数全部文件。
+        for i in range(260):
+            (thumb / f"fallback-{i:03}.tmp").write_bytes(b"y")
+        bindir, log = self.wrappers("xargs")
+        real_xargs = shutil.which("xargs")
+        wrapper = bindir / "xargs"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'xargs %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \"$*\" in \"-r -0 -n 256 rm -f --\"*) exit 1;; esac\n"
+            f"exec {shlex.quote(real_xargs)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        failed = self.run_script(script, bindir)
+        self.assertEqual(failed.returncode, 0, failed.stderr)
+        self.assertIn("STAT=260|260", failed.stdout)
+        fallback_partial = [int(line.split("=")[1].split("|")[0])
+                            for line in failed.stdout.splitlines() if line.startswith("PARTIAL=")]
+        self.assertEqual(len(fallback_partial), 2, fallback_partial)
+        self.assertEqual(sum(fallback_partial), 260)
+        self.assertEqual(list(thumb.iterdir()), [])
+        rm_batches = [line for line in log.read_text().splitlines()
+                      if line.startswith("xargs -r -0 -n 256 rm -f --")]
+        self.assertEqual(len(rm_batches), 2, rm_batches)
+        self.assertEqual([p.name for p in self.restricted.glob("meta.*")], [])
 
 
 if __name__ == "__main__":

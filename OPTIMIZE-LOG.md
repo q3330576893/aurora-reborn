@@ -13267,3 +13267,27 @@
 ### 后续
 
 - 第 429 轮候选：按同一 FD/命令替换模式移除 `rmListDeleteBody` 的 `meta.$$`，保留 NUL 路径管道与逐项回退；dupscan partial hash 预筛放到后续轮次评估。
+
+
+## Round 429: rm_list 数字 metadata 改走 stdout 捕获，去掉 meta.$$
+
+### 调研
+
+- 参考 fdupes/rmlint 的批量、分阶段处理边界，并审查当前 `rmListDeleteBody`：每个最多 256 路径的 worker 中，`meta.$$` 只保存数字索引和文件大小；路径本身已经通过 NUL 管道传给 `xargs rm`。
+- 将短数字元数据留在 shell 命令替换变量中可以去掉每批临时文件写入/回读，同时不把换行、制表符等路径内容放入变量。FD6 在命令替换内部复制 stdout，避免元数据泄漏到用户输出；xargs 失败仍按索引回退逐项删除。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`rmListDeleteBody` 移除 `meta.$$` 文件，批量计数读取捕获的数字行，批量失败时用相同索引和大小逐项回退；空 metadata 不会产生虚假计数，NUL 路径流与预算/进度统计保持原语义。
+- `tools/test_cleanup_perf.py`：新增第 429 轮回归，验证 260 项跨两批正常删除、两批 xargs 失败回退、特殊换行/制表符文件名、`.nomedia` 全跳过及无 metadata 临时残留；同步第 220/275/280/391/401/418 轮旧断言。
+- `tools/test_core_logic.py`：同步第 302 轮生成脚本结构断言。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 327、code_quality 11（含 `SuArgLengthRegressionTest`，su 脚本 stdin 喂入且 argv 长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 无测试且正常退出。
+- `tools/bench_cleanup.py`、`tools/make_icon.py`、`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 430 轮候选：继续评估 dupscan 分阶段哈希预筛的实际 I/O/进程成本与 Android 工具兼容性；仅在基准证明净收益后采用。
