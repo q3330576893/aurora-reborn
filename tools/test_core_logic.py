@@ -3256,7 +3256,7 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(src.count("已达单次时间预算，已返回部分结果，剩余项目下次继续"), 1)
         self.assertEqual(src.count("budgetNoticeSh("), 20, src.count("budgetNoticeSh("))
         self.assertEqual(src.count("rmBatchStatHeadSh("), 2, src.count("rmBatchStatHeadSh("))
-        self.assertEqual(src.count("adgod_sn=0; while IFS= read -r adgod_ln"), 1)
+        self.assertEqual(src.count(r'adgod_sn=0; if [ -n \"$adgod_sraw\" ]'), 1)
         self.assertEqual(src.count("trashMoveLockedSh("), 3, src.count("trashMoveLockedSh("))
         self.assertNotIn('"adgod_trash_move_locked() {\\n"', src)
         self.assertNotIn('"adgod_trash_move_locked_b64() {\\n"', src)
@@ -3270,8 +3270,11 @@ class CoreLogicTest(unittest.TestCase):
         # 批量 stat 前奏在删除模式的 adgod_rm_list body（回收站=0）里。
         self.write_cfg("config.md", "回收站=0\n")
         scan = self.java("script", "scan")
-        self.assertEqual(scan.count("stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "), 1, scan)
-        self.assertIn("adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_mf=\"$ADGOD_RM_TMP/meta.$$\"; adgod_n=$#; adgod_bok=0; adgod_idx=0; stat -c %s", scan)
+        self.assertIn('adgod_sraw=$(stat -c %s -- "$@" 2>/dev/null); then ', scan)
+        self.assertTrue(scan.count('adgod_sraw=$(stat -c %s -- "$@" 2>/dev/null); then ') >= 1)
+        self.assertNotIn("sz.$$", scan)
+        self.assertIn('adgod_mf="$ADGOD_RM_TMP/meta.$$"; adgod_n=$#; adgod_bok=0; adgod_idx=0; ', scan)
+        self.assertIn('exec 3<<EOF\n$adgod_sraw\nEOF\n', scan)
 
     def test_round303_du_size_workers_single_template(self):
         # 第 303 轮（纯 Java 源去重，生成脚本文本与第 302 轮逐字节一致）：

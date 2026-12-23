@@ -12987,3 +12987,29 @@
 ### 后续
 
 - 第 418 轮候选：主题 A —— trashList `.tl.brc` 状态传简化；或恢复/清空 `.fout/.ferr` 输出缓冲压缩；或 dupscan `.hmk/.hlst` 临时清单再压缩/其他脚本临时文件与外进程评估；或轮换主题 B/D/F/G。
+
+
+## Round 418：rm_list 删除路径批量 stat 变量化 + FD3 here-doc，去掉 sz.$$ 临时文件
+
+### 调研
+
+- 规则垃圾删除 worker（`rmListDeleteBody`，scan/trash1 等删除模式）通过 `rmBatchStatHeadSh` 把一次 `stat -c %s -- "$@"` 输出写到 `$ADGOD_RM_TMP/sz.$$`，Shell 读文件数行，随后成功路径 `exec 3<` 逐项消费大小，xargs rm 失败回退还要再次 `exec 3<` 重读；每批多 1 个临时文件创建/写入/两次回读/清理。
+- 预估 body 第 393 轮已改成变量直读；删除 body 采用同思路：`stat` 输出经命令替换存 `adgod_sraw`（同时用 stat 退出码判定成功），here-doc 数行对齐；消费与失败回退用 `exec 3<<EOF` 注入大小流，meta.$$ 仍保留（流水线左子壳无法回传计数元数据）。批量 stat 失败或行数不齐仍走原逐文件 stat 回退。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `rmBatchStatHeadSh` 去掉 `adgod_sf`/`sz.$$`，改为 `if adgod_sraw=$(stat -c %s -- "$@" 2>/dev/null); then` + here-doc 数行；仅 stat 成功且行数等于参数数才置 `adgod_bok=1`。
+  - `rmListDeleteBody` 成功路径与 xargs 失败回退都用 `exec 3<<EOF\n$adgod_sraw\nEOF\n` 注入 FD3，删除 `exec 3< "$adgod_sf"` 与 `rm -f "$adgod_sf"`，只清理 `meta.$$`。
+- `tools/test_cleanup_perf.py`：更新 round391 断言（无 `sz.$$`/`$adgod_sf`，清理仅 meta）；新增 `test_418_rm_list_delete_stats_via_var_heredoc_without_sz_temp`：静态确认变量/FD3 heredoc；动态 6 文件正常删除统计正确；再用 stat 包装器让带 `--` 的批量调用失败，验证逐文件 stat 回退仍正确删除与统计。
+- `tools/test_core_logic.py`：round302 源码/生成脚本断言同步新前奏与无 `sz.$$`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 316、code_quality 11（含 SuArgLengthRegressionTest，su 脚本 stdin 喂入、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 419 轮候选：主题 A —— rm_list 删除路径 `meta.$$` 传递压缩（如元数据与候选流合并评估）；或 trashList `.tl.brc`/restore `.fout/.ferr` 压缩；或 dupscan `.hmk/.hlst` 临时清单/其他脚本外进程评估；或轮换主题 B/D/F/G。

@@ -9890,7 +9890,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("{ trap '' PIPE; for f in \"$@\"; do ",
                       script.replace("'\\''", "'"))
         self.assertIn('done; } | xargs -r -0 -n 256 rm -f -- >/dev/null 2>&1; adgod_rrc=$?; exec 3<&- 7>&-; ', script)
-        self.assertIn('rm -f "$adgod_sf" "$adgod_mf" 2>/dev/null; ', script)
+        self.assertIn('rm -f "$adgod_mf" 2>/dev/null; ', script)
+        self.assertNotIn("sz.$$", script)
+        self.assertNotIn("$adgod_sf", script)
         thumb = self.sd / ".thumbnails"
         thumb.mkdir()
         total = 0
@@ -10956,6 +10958,54 @@ class CleanupPerfTest(CleanerSandboxTest):
         sres = self.run_script(scan)
         self.assertEqual(sres.returncode, 0, sres.stderr)
         self.assertIn("ADGOD_SCAN_DONE", sres.stdout)
+
+
+    def test_418_rm_list_delete_stats_via_var_heredoc_without_sz_temp(self):
+        # 第 418 轮：rm_list 删除路径批量 stat 输出存 shell 变量，计数与 FD3 消费都经
+        # here-doc 注入，去掉 sz.$$ 临时文件；批量 stat 失败仍回退逐文件 stat 口径。
+        import shlex
+        import shutil
+        self.write_cfg("config.md", "回收站=0\n")
+        script = self.export("script", "trash1")
+        self.assertNotIn("sz.$$", script)
+        self.assertNotIn("$adgod_sf", script)
+        self.assertNotIn("adgod_sf=", script)
+        self.assertIn('adgod_sraw=$(stat -c %s -- "$@" 2>/dev/null)', script)
+        self.assertIn("exec 3<<EOF\n$adgod_sraw\nEOF\n", script)
+        self.assertIn('rm -f "$adgod_mf" 2>/dev/null; ', script)
+        thumb = self.sd / ".thumbnails"
+        thumb.mkdir()
+        payload = 0
+        for i in range(6):
+            (thumb / f"r418-{i}.tmp").write_bytes(b"z" * (i + 3))
+            payload += i + 3
+        r = self.run_script(script)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"STAT=6|{payload}", r.stdout)
+        self.assertEqual(list(thumb.iterdir()), [])
+        shutil.rmtree(thumb)
+        thumb.mkdir()
+        payload2 = 0
+        for i in range(4):
+            (thumb / f"q{i}.tmp").write_bytes(b"w" * (i + 2))
+            payload2 += i + 2
+        bindir, log = self.wrappers("stat")
+        real_stat = shutil.which("stat")
+        wrapper = bindir / "stat"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'stat %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \" $* \" in *\" -- \"*) exit 1;; esac\n"
+            f"exec {shlex.quote(real_stat)} \"$@\"\n"
+        )
+        wrapper.chmod(0o755)
+        r2 = self.run_script(script, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn(f"STAT=4|{payload2}", r2.stdout)
+        self.assertEqual(list(thumb.iterdir()), [])
+        calls = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
+        self.assertTrue(any(" -- " in l for l in calls), calls)
+        self.assertGreaterEqual(len(calls), 5, calls)
 
 
 if __name__ == "__main__":

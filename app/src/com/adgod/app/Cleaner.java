@@ -577,17 +577,17 @@ public final class Cleaner {
     }
 
     /**
-     * 第 302 轮：adgod_rm_list 删除 body 的批量 stat 前奏 —— 一次 `stat -c %s -- "$@"`
-     * 写 $ADGOD_RM_TMP/sz.$$，Shell 内建 `read` 数行，行数与参数个数一致才置 adgod_bok=1，
-     * 否则调用方走逐文件回退；估计与删除两个 body 只差变量声明与行处理逻辑（第 393 轮起预估 body 改为管道直读）。
+     * 第 302/418 轮：adgod_rm_list 删除 body 的批量 stat 前奏 —— 一次 `stat -c %s -- "$@"`
+     * 输出经命令替换存 adgod_sraw，Shell 内建 read/here-doc 数行；成功且行数与参数个数一致
+     * 才置 adgod_bok=1，否则调用方走逐文件回退（不再写 sz.$$ 临时文件）。
      */
     private static String rmBatchStatHeadSh(String extraVars, String extraAfterBok) {
-        return "adgod_on=0; adgod_ob=0; adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; " + extraVars
+        return "adgod_on=0; adgod_ob=0; adgod_sraw=''; " + extraVars
             + "adgod_n=$#; adgod_bok=0;" + extraAfterBok + " "
-            + "stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "
-            + "adgod_sn=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_sn=$((adgod_sn+1)); done < \"$adgod_sf\"; "
+            + "if adgod_sraw=$(stat -c %s -- \"$@\" 2>/dev/null); then "
+            + "adgod_sn=0; if [ -n \"$adgod_sraw\" ]; then while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_sn=$((adgod_sn+1)); done <<EOF\n$adgod_sraw\nEOF\nfi; "
             + "case \"$adgod_sn\" in ''|*[!0-9]*) adgod_sn=0;; esac; "
-            + "if [ \"$adgod_n\" -gt 0 ] && [ \"$adgod_sn\" = \"$adgod_n\" ]; then adgod_bok=1; fi; ";
+            + "if [ \"$adgod_n\" -gt 0 ] && [ \"$adgod_sn\" = \"$adgod_n\" ]; then adgod_bok=1; fi; fi; ";
     }
 
     private static String rmListBatchBody(boolean estimate, boolean white, boolean wlLib) {
@@ -629,7 +629,7 @@ public final class Cleaner {
             +   "if ! : > \"$adgod_mf\" 2>/dev/null; then adgod_bok=0; else exec 7>> \"$adgod_mf\"; fi; "
             + "fi; "
             + "if [ \"$adgod_bok\" = 1 ]; then "
-            +   "exec 3< \"$adgod_sf\"; "
+            +   "exec 3<<EOF\n$adgod_sraw\nEOF\n"
             +   "{ trap '' PIPE; for f in \"$@\"; do "
             +     "IFS= read -r adgod_sz <&3 || adgod_sz=0; adgod_idx=$((adgod_idx+1)); "
             +     "[ -f \"$f\" ] || continue; " + skipCall()
@@ -643,7 +643,8 @@ public final class Cleaner {
             +       "case \"$adgod_msz\" in ''|*[!0-9]*) adgod_msz=0;; esac; adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_msz)); "
             +     "done < \"$adgod_mf\"; "
             +   "else "
-            +     "exec 3< \"$adgod_sf\"; exec 4< \"$adgod_mf\"; adgod_idx=0; adgod_mline=''; IFS= read -r adgod_mline <&4 || adgod_mline=''; "
+            +     "exec 3<<EOF\n$adgod_sraw\nEOF\n"
+            +     "exec 4< \"$adgod_mf\"; adgod_idx=0; adgod_mline=''; IFS= read -r adgod_mline <&4 || adgod_mline=''; "
             +     "for f in \"$@\"; do "
             +       "IFS= read -r adgod_sz <&3 || adgod_sz=0; adgod_idx=$((adgod_idx+1)); "
             +       "[ -n \"$adgod_mline\" ] || continue; "
@@ -659,7 +660,7 @@ public final class Cleaner {
             +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "
             +   "if rm -f -- \"$f\" 2>/dev/null; then adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); fi; done; fi; "
             + "if [ \"$adgod_on\" -gt 0 ]; then printf '%s %s\\n' \"$adgod_on\" \"$adgod_ob\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|%s\\n' \"$adgod_on\" \"$adgod_ob\"; fi; "
-            + "rm -f \"$adgod_sf\" \"$adgod_mf\" 2>/dev/null; ";
+            + "rm -f \"$adgod_mf\" 2>/dev/null; ";
     }
 
     /**
