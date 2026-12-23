@@ -13614,3 +13614,31 @@
 ### 后续
 
 - 第 443 轮：继续量化 restore 4 路 worker 与 `.fres`/分块状态文件的写入和合并成本；在状态不完整时保留慢速回退。
+
+
+## Round 443：恢复分块合并成本量化，保留 128 条分片
+
+### 调研
+
+- 克隆并精读 Toybox（0BSD 风格许可，提交 `887dc6590e76e48f0f0d114730883ca2a3631cde`）`toys/posix/xargs.c`：`-n` 限制每次 exec 的参数数量，`-P` 限制并发子进程，`waitchild()` 维护和回收固定 worker；改变 restore 分片大小会同时改变进程调度、状态文件数量和合并开销。
+- 同一 Toybox 提交的 `toys/pending/awk.c` 支持 `getline < file` 与 `close(file)`；据此审查了“用单个 awk 按数字顺序合并 `.fres.N`”候选。没有复制上游代码。
+- 当前 restore 快路径每 128 条索引记录生成一个分片，最多四路并发，随后按数字循环 `cat` 到 `.fres`，再由第二遍 AWK 校验行数并保序消费；状态不完整仍进入既有慢速回退。
+
+### 测量
+
+- 使用真实生成的 `trashrestore` 脚本、隔离合成回收站和同一 host `/bin/sh` 交错重复测量。512 条有效记录下，逐分片 `cat` 合并中位约 1649.23 ms；单个数字顺序 AWK `getline/close` 合并原型约 1375.41 ms（约 16.6%），`cat` 调用由 5 次降为 1 次，但 1024 条样本中位约 3575.59 ms 对 3685.05 ms，优势消失。
+- 128→256 分片原型在 512 条样本中位约 979.82→1103.13 ms，1024 条仅有混合结果；直接让第二遍 AWK 逐个读取分片比现状更慢（约 1648.15→1793.60 ms）。这些是宿主合成树数据，不能替代 Android/FUSE 真机测量。
+
+### 改动
+
+- 无生产代码改动。现有 128 条分片、四路并发、数字顺序合并和不完整状态慢速回退在不同负载下更稳定；不把单一 512 条样本的 AWK 合并信号硬编码进清理引擎。
+
+### 验证
+
+- 串行全部 `tools/*.py` 通过：`test_battery_background` 14、`test_cleanup_perf` 335、`test_code_quality` 11（含 `SuArgLengthRegressionTest` 与 stdin 喂入 `su` 参数长度检查）、`test_core_logic` 75、`test_glass_render` ALL PASS、`test_module_installer` 7、`test_security_safety` 12、`test_size_startup` 3、`test_trash_legacy_warnings` 13、`test_ui_details` 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py`、隔离 fake APK 的 `build_module.py --apk <temp> --check` 与 `git diff --check` 通过。
+- Toybox 临时克隆、调研报告、Python 缓存和图标生成物已清理；未做 Android/Kotlin 编译或真机验收，未改版本、不发包、不 push。
+
+### 后续
+
+- 第 444 轮：继续从清理引擎的实际热点寻找可重复收益，优先检查恢复/清空第二遍 AWK 的失败恢复分支是否仍有可删除的成功路径状态工作，并保留完整回退与 `su` stdin 约束。
