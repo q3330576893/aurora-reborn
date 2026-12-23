@@ -1465,7 +1465,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn(">> out", old)
         self.assertNotIn("$(adgod_sum", old)
         sjk = self.export("script", "sjk")
-        self.assertIn('adgod_countv "$L"; total=$ADGOD_COUNT', sjk)
+        self.assertIn('| ADGOD_RM_TMP="$T" ADGOD_RM_RES="$T/cnt.$$" xargs -0 -n 256 sh -c ', sjk)
+        self.assertIn("adgod_nt=$#", sjk)
+        self.assertNotIn("$T/db", sjk)
+        self.assertNotIn("adgod_countv", sjk)
         self.assertNotIn("$(adgod_count", sjk)
 
     def test_rmdir_and_mv_list_set_global_count_without_subshell(self):
@@ -6559,7 +6562,9 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertIn(timeout_def, dex2, f"dex2:{trash}")
             sjk = self.export("script", "sjk")
             self.assertNotIn(rm_def, sjk, f"sjk:{trash}")
-            self.assertIn(countv_def, sjk, f"sjk:{trash}")
+            # 第 419 轮：sjk 执行版不再使用 adgod_countv / adgod_sum_count，两者随裁剪移除。
+            self.assertNotIn(countv_def, sjk, f"sjk:{trash}")
+            self.assertNotIn("adgod_sum_count() {", sjk, f"sjk:{trash}")
             empty = self.export("script", "empty")
             self.assertIn(rmdir_def, empty, f"empty:{trash}")
             self.assertNotIn(unique_def, empty, f"empty:{trash}")
@@ -11006,6 +11011,48 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = [l for l in log.read_text().splitlines() if l.startswith("stat ")]
         self.assertTrue(any(" -- " in l for l in calls), calls)
         self.assertGreaterEqual(len(calls), 5, calls)
+
+
+    def test_419_sjk_streams_find_into_worker_without_db_temp_or_tr_wc(self):
+        # 第 419 轮：sjk 执行版不再写 $T/db 临时清单，也不调用 adgod_countv 的 tr/wc；
+        # find -print0 直通 xargs shell worker，worker 在结果文件第二字段记录扫描总数，
+        # 收尾 shell read 一次累计成功数与扫描数（失败项仍计入扫描总数）。
+        import shlex
+        for base, names in ((self.user0, ("a.db", "b.sqlite")),
+                            (self.user_de, ("c.db",))):
+            d = base / "com.example.r419" / "files" / "databases"
+            d.mkdir(parents=True)
+            for name in names:
+                (d / name).write_bytes(b"SQLite format 3\x00" + b"x" * 8)
+        script = self.export("script", "sjk")
+        self.assertNotIn("$T/db", script)
+        self.assertNotIn("adgod_countv", script)
+        self.assertNotIn("adgod_sum_count", script)
+        self.assertIn('| ADGOD_RM_TMP="$T" ADGOD_RM_RES="$T/cnt.$$" xargs -0 -n 256 sh -c ', script)
+        self.assertIn("adgod_nt=$#", script)
+        self.assertIn('"$adgod_dok" "$adgod_nt" >> "$ADGOD_RM_RES"', script)
+        self.assertIn("ok=0; total=0; if [ -r \"$T/cnt.$$\" ]; then while read -r adgod_x adgod_y;",
+                      script)
+        bindir, log = self.wrappers("find", "timeout", "tr", "wc")
+        sqlite = bindir / "sqlite3"
+        sqlite.write_text(
+            "#!/bin/sh\n"
+            f"printf 'sqlite3 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \"$1\" in *b.sqlite) exit 1;; esac\n"
+            "exit 0\n"
+        )
+        sqlite.chmod(0o755)
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("扫描 3 个库, 优化成功 2 个", r.stdout)
+        self.assertIn("STAT=2|0", r.stdout)
+        calls = log.read_text().splitlines()
+        self.assertEqual(len([l for l in calls if l.startswith("find ")]), 1, calls)
+        self.assertEqual(len([l for l in calls if l.startswith("timeout ")]), 1, calls)
+        self.assertEqual(len([l for l in calls if l.startswith("sqlite3 ")]), 3, calls)
+        self.assertEqual([l for l in calls if l.startswith("tr ")], [], calls)
+        self.assertEqual([l for l in calls if l.startswith("wc ")], [], calls)
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
 
 
 if __name__ == "__main__":

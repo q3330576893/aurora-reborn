@@ -13013,3 +13013,27 @@
 ### 后续
 
 - 第 419 轮候选：主题 A —— rm_list 删除路径 `meta.$$` 传递压缩（如元数据与候选流合并评估）；或 trashList `.tl.brc`/restore `.fout/.ferr` 压缩；或 dupscan `.hmk/.hlst` 临时清单/其他脚本外进程评估；或轮换主题 B/D/F/G。
+
+
+## Round 419：sjk 执行版 find 直通 worker，去掉 $T/db 临时文件与 tr/wc 计数
+
+### 调研
+
+- `dbScript`（sjk）执行版先用 `find ... -print0 >> "$L"` 写 `$T/db` 临时清单，再 `adgod_countv "$L"`（内部 `tr -cd '\000' | wc -c`，2 个外进程）统计扫描总数，最后 `xargs ... < "$L"` 读同一文件；一次数据库优化多 1 个临时文件创建/写入/读取/删除与 2 个外进程。
+- 改法：`find -print0 2>/dev/null | ADGOD_RM_TMP="$T" ADGOD_RM_RES="$T/cnt.$$" xargs ... sh "$SQLITE"` 直接流式进入 worker；worker 在处理一批前记录 `adgod_nt=$#`，结束时把「本批成功数 本批扫描数」写入结果文件第二字段（`adgod_dok nt`），并保持原 `PARTIAL` 输出仅成功时打印；收尾用 shell `read` 一次累计成功数（第一字段）与扫描总数（第二字段），失败项仍计入扫描总数，输出/STAT 口径不变。
+- 移除 `adgod_countv` 与 `adgod_sum_count` 在 sjk 脚本中的唯一引用后，两者随按任务裁剪从 sjk 前奏消失，脚本进一步缩小。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`dbScript` 执行版去掉 `L="$T/db"`/`: > "$L"`/`find >> "$L"`/`adgod_countv`/`adgod_sum_count`；改为 `if [ -n "$adgod_bases" ]; then adgod_timeout 30 find ... -print0 2>/dev/null | ADGOD_RM_TMP="$T" ADGOD_RM_RES="$T/cnt.$$" xargs ...; fi;` + 内联 `while read` 累计 ok/total；`dbWorker` 增加 `adgod_nt=$#` 与 `0 nt` 计数行（仅 `adgod_nt>0` 写）。
+- `tools/test_cleanup_perf.py`：更新 round283（sjk 不再带 `adgod_countv`/`adgod_sum_count`）与 `test_prelude_sum_and_count_helpers_avoid_command_substitution`；新增 `test_419_sjk_streams_find_into_worker_without_db_temp_or_tr_wc`：静态确认无 `$T/db`/countv/sum_count、含流式管道与 `adgod_nt=$#`；动态两个 base 3 个库（其中一个 sqlite3 失败），断言「扫描 3 个库, 优化成功 2 个」/STAT=2|0、find=timeout=1、sqlite3=3、tr/wc=0、无 `.adgod.*` 残留。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 317、code_quality 11（含 SuArgLengthRegressionTest，su 脚本 stdin 喂入、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 420 轮候选：主题 A —— trashList `.tl.brc` 状态传递简化；或恢复/清空 `.fout/.ferr` 输出缓冲压缩；或 dupscan `.hmk/.hlst`、rm_list `meta.$$` 传递压缩；或轮换主题 B/D/F/G。
