@@ -10038,6 +10038,40 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines()
         self.assertFalse(any(l.startswith("tr ") for l in calls), calls)
         self.assertEqual(list(Path(self.restricted).glob(".adgod-selection.*")), [])
+    def test_398_decode_item_returns_var_without_dec_tmp_or_base64_process(self):
+        # 第 398 轮：adgod_decode_item 用模式 1 将路径+'.'哨兵写到自身 /proc/self/fd/1，
+        # 命令替换直接取回变量，去掉 .dec.$sw.out 临时文件与外部 base64 -d 回退。
+        for task in ("apkclean", "dupscan", "cachetop", "corpse", "oldfile", "brokenlink", "logfiles"):
+            script = self.export("scanlist", task)
+            self.assertNotIn("adgod_sdout", script, task)
+            self.assertNotIn(".dec.$adgod_sw.out", script, task)
+            self.assertIn('ADGOD_DECODED=$(adgod_b64_dec "$1" /proc/self/fd/1 1) || return 1;', script, task)
+            self.assertNotIn(".dec.", script, task)
+        # 重复勾选扫描走 encoded hash worker -> adgod_decode_item，路径含 TAB/换行仍还原；
+        # 纯 shell 解码不启动外部 base64 -d。
+        import base64 as b64mod
+        d = self.sd / "dups"
+        d.mkdir()
+        p1 = d / "a\t换行\n.bin"
+        p2 = d / "b\t换行2\n.bin"
+        payload = b"Z" * 1300000
+        p1.write_bytes(payload)
+        p2.write_bytes(payload)
+        bindir, log = self.wrappers("base64")
+        r = self.run_script(self.export("scanlist", "dupscan"), bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = []
+        for line in r.stdout.splitlines():
+            if line.startswith("ADGOD_ITEM_B64\t"):
+                fields = line.split("\t")
+                got.append(b64mod.b64decode(fields[-1]).decode("utf-8"))
+        self.assertEqual(len(got), 1, got)  # dupscan 每组跳过首个，只报重复项
+        self.assertIn(got[0], {str(p1), str(p2)})
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertFalse(any(" -d" in c for c in calls), calls)
+        self.assertFalse(any(c.startswith("base64 -d") for c in calls), calls)
+        self.assertEqual(list(Path(self.restricted).glob(".adgod-selection.*")), [])
+
 
 
 if __name__ == "__main__":

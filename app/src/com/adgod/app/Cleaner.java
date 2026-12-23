@@ -3128,11 +3128,8 @@ public final class Cleaner {
             +   "else adgod_b64_batch_ok=0; fi; fi; }; "
             + "adgod_b64_batch_close() { if [ \"$adgod_b64_batch_fd\" = 1 ]; then exec 5<&-; adgod_b64_batch_fd=0; fi; rm -f \"$adgod_b64_batch_in\" 2>/dev/null; }; "
             + "adgod_emit_item() { adgod_path_b64 \"$2\" || return 1; adgod_encoded=$ADGOD_B64_RESULT; [ -n \"$adgod_encoded\" ] || return 1; printf 'ADGOD_ITEM_B64\\t%s\\t%s\\n' \"$1\" \"$adgod_encoded\"; }; "
-            + "adgod_decode_item() { adgod_b64_canon \"$1\" || return 1; adgod_sw=${ADGOD_SEL_WORK:-$$}; "
-            + "adgod_sdout=\"${ADGOD_SEL_TMP:-}/.dec.$adgod_sw.out\"; "
-            + "if [ -n \"${ADGOD_SEL_TMP:-}\" ] && adgod_b64_dec \"$1\" \"$adgod_sdout\" 1; then "
-            + "adgod_read_var \"$adgod_sdout\"; ADGOD_DECODED=${ADGOD_READ_RESULT%.}; "
-            + "else ADGOD_DECODED=$(printf '%s' \"$1\" | base64 -d 2>/dev/null; printf '.'); fi; "
+            + "adgod_decode_item() { adgod_b64_canon \"$1\" || return 1; "
+            + "ADGOD_DECODED=$(adgod_b64_dec \"$1\" /proc/self/fd/1 1) || return 1; "
             + "ADGOD_DECODED=${ADGOD_DECODED%.}; [ -n \"$ADGOD_DECODED\" ]; }; ";
     }
 

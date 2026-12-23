@@ -12464,3 +12464,26 @@
 ### 后续
 
 - 第 398 轮候选：主题 A —— trashList `.tl.d`/`.tl.m` 合并或 trashList 回退流式 du；或回收站 worker 临时文件压缩；或轮换主题 B/D/F/G。
+
+## Round 398：`adgod_decode_item` 命令替换取回解码结果，去掉 `.dec.$sw.out` 临时文件
+
+### 调研
+
+- `selectionProtocolFunctions` 的 `adgod_decode_item` 先 `adgod_b64_dec "$1" "$ADGOD_SEL_TMP/.dec.$sw.out" 1` 写临时文件，再 `adgod_read_var` 读回；无临时目录时回退 `printf | base64 -d` 外部进程。
+- 实际 `adgod_b64_dec` 已把完整路径存在 `$adgod_out` 变量，只差输出端；模式 1 会追加 `.` 哨兵保留尾随换行并写到给定路径，写自身 `/proc/self/fd/1` 即可直接进入命令替换，无需任何临时文件或外部 `base64 -d`。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`selectionProtocolFunctions` 的 `adgod_decode_item` 改为 `ADGOD_DECODED=$(adgod_b64_dec "$1" /proc/self/fd/1 1) || return 1;` 后再剥掉末尾哨兵点；删除 `adgod_sdout`、`.dec.$adgod_sw.out` 和 `base64 -d` 回退；纯 shell 解码始终可用，编码器本体未改，trashrestore 脚本长度保持 31360 内。
+- `tools/test_core_logic.py`：round232 静态断言改为新 `/proc/self/fd/1` 调用并确认无 `adgod_sdout`。
+- `tools/test_cleanup_perf.py`：新增 `test_398_decode_item_returns_var_without_dec_tmp_or_base64_process`（7 个勾选任务无 `adgod_sdout`/`.dec.`、含新调用；重复勾选扫描经 encoded hash worker 解码含 TAB/换行路径正确、base64 wrapper 无 `-d` 调用、无 selection 临时残留）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 296、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 399 轮候选：主题 A —— trashList `.tl.d`/`.tl.m` 合并或 trashList 回退流式 du；或回收站 worker 临时文件压缩；或轮换主题 B/D/F/G。
