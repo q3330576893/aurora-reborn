@@ -11316,3 +11316,22 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 257（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 519 轮（2026-12-23）— 主题 A：批量大小回退与 du 批行数校验改单次 wc/adgod_line_count
+
+### 调研
+
+- `collectSizesBatchBody`（find 不支持 `-printf` 的大小回退）与 `duBatchBodySh`（勾选 cachetop/corpse 每批 32 个目录一次 `du -sk`）在校验批量输出行数时，都用 Shell `while read` 逐行累加计数；每批多一轮 Shell 循环。
+- `adgod_rm_list` 批 stat 前奏的同名循环为避免改变 round137「批 worker 不做 wc -l」的既有约定，本轮保持不变。
+
+### 改动
+
+- `Cleaner.java` `collectSizesBatchBody`：行数校验改为 `adgod_lines=$(wc -l < "$adgod_szf" 2>/dev/null);`（后续沿用原有数字清洗与相等判定）。
+- `Cleaner.java` `duBatchBodySh`：行数校验改为复用协议库的 `adgod_line_count "$adgod_dup"; adgod_lines=$ADGOD_LINE_COUNT;`。
+- `tools/test_cleanup_perf.py`：新增 round519 回归（bigfiles `ADGOD_PF=0` 回退与 cachetop/corpse 勾选脚本无逐行计数循环、含单次 wc 调用，回退统计结果不变）。
+- `tools/test_core_logic.py`：同步 round302 的源码去重断言（rm 批前奏保持原循环）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 258（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

@@ -486,7 +486,8 @@ public final class Cleaner {
         return "adgod_tmp=$1; shift; adgod_n=$#; [ \"$adgod_n\" -gt 0 ] || exit 0; "
             + "adgod_szf=\"$adgod_tmp/sz.$$\"; adgod_ok=0; "
             + "stat -c %s -- \"$@\" > \"$adgod_szf\" 2>/dev/null; "
-            + "adgod_lines=0; while IFS= read -r adgod_line; do adgod_lines=$((adgod_lines+1)); done < \"$adgod_szf\"; "
+            // 第 519 轮：批输出行数用单次 wc 统计，不再逐行 Shell 循环。
+            + "adgod_lines=$(wc -l < \"$adgod_szf\" 2>/dev/null); "
             + "[ \"$adgod_lines\" = \"$adgod_n\" ] && adgod_ok=1; "
             + "if [ \"$adgod_ok\" = 1 ]; then while IFS= read -r s; do f=$1; shift; "
             + "case \"$s\" in ''|*[!0-9]*) continue;; esac; printf '%s\\t%s\\n' \"$s\" \"$f\"; done < \"$adgod_szf\"; "
@@ -3335,7 +3336,8 @@ public final class Cleaner {
         return "adgod_tmp=$1; shift; adgod_n=$#; adgod_dup=\"$adgod_tmp/du.$$\"; adgod_ok=0; "
             + "adgod_b64_batch_open \"$adgod_tmp\" \"$@\"; "
             + "if [ \"$adgod_n\" -gt 0 ]; then du -sk \"$@\" > \"$adgod_dup\" 2>/dev/null; "
-            + "adgod_lines=0; while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_lines=$((adgod_lines+1)); done < \"$adgod_dup\"; "
+            // 第 519 轮：du 批输出行数复用协议库 adgod_line_count（单次 wc）。
+            + "adgod_line_count \"$adgod_dup\"; adgod_lines=$ADGOD_LINE_COUNT; "
             + "case \"$adgod_lines\" in ''|*[!0-9]*) adgod_lines=0;; esac; "
             + "[ \"$adgod_lines\" = \"$adgod_n\" ] && adgod_ok=1; fi; "
             + "if [ \"$adgod_ok\" = 1 ]; then "

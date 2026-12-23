@@ -1448,6 +1448,25 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("ADGOD_SCAN_DONE", fallback.stdout)
         self.assertEqual(self.parse_scan_items(fallback.stdout), names)
 
+    def test_round519_batch_output_line_counts_use_single_wc(self):
+        # 第 519 轮：批 stat/du 输出行数校验改用单次 wc/adgod_line_count，
+        # 不再在 Shell 里逐行 read 计数；行数对齐与回退行为不变。
+        self.write_cfg("scan.md", "大文件阈值MB=1\n")
+        for name in ("a.bin", "b.bin"):
+            (self.sd / name).write_bytes(b"x" * 1100000)
+        big = self.export("script", "bigfiles")
+        self.assertNotIn("while IFS= read -r adgod_line; do adgod_lines=$((adgod_lines+1))", big)
+        self.assertIn('adgod_lines=$(wc -l < "$adgod_szf" 2>/dev/null);', big)
+        bindir, _ = self.wrappers("stat", "find")
+        result = self.run_script("ADGOD_PF=0; " + big, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|2200000", result.stdout)
+
+        for task in ("cachetop", "corpse"):
+            sel = self.export("scanlist", task)
+            self.assertNotIn("while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_lines=$((adgod_lines+1))", sel)
+            self.assertIn('adgod_line_count "$adgod_dup"; adgod_lines=$ADGOD_LINE_COUNT;', sel)
+
     def test_round517_dupscan_report_streams_hash_shards_into_awk(self):
         # 第 517 轮：报告版 dupscan 的哈希输出直接管道进输出 awk，不再整份存入变量；
         # 哈希失败写 hashfail 标记并整次失败，不输出 STAT。
