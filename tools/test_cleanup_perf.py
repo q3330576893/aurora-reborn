@@ -1467,6 +1467,35 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn("while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_lines=$((adgod_lines+1))", sel)
             self.assertIn('adgod_line_count "$adgod_dup"; adgod_lines=$ADGOD_LINE_COUNT;', sel)
 
+    def test_round521_trash1_exact_cache_roots_skip_all_dedupe_sort(self):
+        # 第 521 轮：显式一级 Android/data cache 根在文件阶段已剔除、空目录阶段互不嵌套，
+        # 单/多个显式一级缓存根不再触发任何 sort -z -u；嵌套缓存子路径仍触发去重。
+        self.write_cfg("blacklist.md",
+                       "/storage/emulated/0/Android/data/com.a/cache\n"
+                       "/storage/emulated/0/Android/data/com.b/files/cache\n"
+                       "/storage/emulated/0/custom\n")
+        a = self.sd / "Android" / "data" / "com.a" / "cache"
+        b = self.sd / "Android" / "data" / "com.b" / "files" / "cache"
+        (a / "empty").mkdir(parents=True)
+        b.mkdir(parents=True)
+        (a / "f1").write_bytes(b"1" * 5)
+        (b / "f2").write_bytes(b"2" * 7)
+        script = self.export("script", "trash1")
+        self.assertNotIn("sort -z -u", script)
+        estimate = self.run_script(self.export("estimate", "trash1"))
+        self.assertEqual(estimate.returncode, 0, estimate.stderr)
+        self.assertIn("STAT=3|12", estimate.stdout)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=3|12", result.stdout)
+        self.assertFalse((a / "f1").exists())
+        self.assertFalse((a / "empty").exists())
+        self.assertFalse((b / "f2").exists())
+        self.write_cfg("blacklist.md",
+                       "/storage/emulated/0/Android/data/com.a/cache/sub\n")
+        nested = self.export("script", "trash1")
+        self.assertIn("sort -z -u", nested)
+
     def test_round520_trash1_skips_explicit_android_cache_duplicate_root(self):
         # 第 520 轮：显式 Android/data 一级 cache 根由宽扫循环覆盖，文件阶段不再
         # 重复传入，默认黑名单不再产生重复遍历与整份候选 sort；空目录阶段保留原根。
@@ -1476,7 +1505,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         (cache / "f1").write_bytes(b"1" * 5)
         script = self.export("script", "trash1")
         self.assertIn("for adgod_fr in '/storage/emulated/0/Android/data/com.tencent.mm/cache'", script)
-        self.assertEqual(script.count("LC_ALL=C sort -z -u"), 1, script)
+        self.assertEqual(script.count("LC_ALL=C sort -z -u"), 0, script)
         estimate = self.run_script(self.export("estimate", "trash1"))
         self.assertEqual(estimate.returncode, 0, estimate.stderr)
         self.assertIn("STAT=2|5", estimate.stdout)

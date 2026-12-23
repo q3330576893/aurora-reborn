@@ -1763,12 +1763,11 @@ public final class Cleaner {
         return Math.min(star, question);
     }
 
-    /** 仅当黑名单/内置根可能重叠时插入去重步骤，无重叠配置不增加排序开销。 */
+    /** 仅当黑名单/内置根可能相互重叠时插入去重步骤，无重叠配置不增加排序开销。 */
     private static boolean trashNeedsDedupe(List<String> junk) {
         for (int i = 0; i < junk.size(); i++) {
             String a = junk.get(i);
             boolean ag = a.indexOf('*') >= 0 || a.indexOf('?') >= 0;
-            if (!ag && isAndroidDataCacheRoot(a)) return true;
             String aprefix = ag ? a.substring(0, firstWildcard(a)) : "";
             for (int j = i + 1; j < junk.size(); j++) {
                 String b = junk.get(j);
@@ -1839,6 +1838,14 @@ public final class Cleaner {
             else fileJunk.add(d);
         }
         boolean fileNeedsDedupe = trashNeedsDedupe(fileJunk);
+        // 第 521 轮：只有文件阶段同时跑宽扫循环，剩余显式缓存子路径才会与宽扫重叠；
+        // 空目录阶段没有宽扫循环，不再因显式一级缓存根多做一次 sort。
+        for (String d : fileJunk) {
+            if (d.indexOf('*') < 0 && d.indexOf('?') < 0 && isAndroidDataCacheRoot(d)) {
+                fileNeedsDedupe = true;
+                break;
+            }
+        }
 
         StringBuilder sb = new StringBuilder();
         sb.append(head("规则垃圾清理")).append(tmpInit()).append(deadlineInit(70)).append("d2=0; ");

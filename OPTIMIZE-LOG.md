@@ -11353,3 +11353,21 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 260（新增 2 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 521 轮（2026-12-23）— 主题 A：空目录阶段不再因显式一级缓存根多做一次 sort
+
+### 调研
+
+- 第 520 轮后文件阶段已剔除显式一级 Android/data 缓存根，但 `trashNeedsDedupe` 仍保留「任何显式缓存根即视为重叠」的规则；空目录阶段只对显式根做 find，没有宽扫循环，多个互不嵌套的一级缓存根之间本不会重复，默认配置却仍生成并执行 `sort -z -u`。
+- 真正需要保留去重的是：显式根之间嵌套/通配重叠，以及文件阶段仍保留的缓存子路径与宽扫循环重叠。
+
+### 改动
+
+- `Cleaner.java` `trashNeedsDedupe`：移除单独的 `isAndroidDataCacheRoot` 提前返回，只按通配/前缀嵌套判定。
+- `trashScript`：文件阶段的 `fileNeedsDedupe` 额外检查 `fileJunk` 是否仍有非通配的 Android/data 缓存子路径（会被宽扫覆盖），有则保留排序；空目录阶段直接使用剔除一级缓存根后的通用重叠判定。
+- `tools/test_cleanup_perf.py`：新增 round521 回归（多显式一级缓存根脚本无 `sort -z -u`、预估/删除结果不变；嵌套缓存子路径仍触发去重），同步 round520 断言为 0 次 sort。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 261（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
