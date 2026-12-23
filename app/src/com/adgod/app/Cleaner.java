@@ -1274,7 +1274,8 @@ public final class Cleaner {
             + "            adgod_ci=0\n"
             + "            while [ \"$adgod_ci\" -lt \"$adgod_chunks\" ] && [ \"$adgod_cok\" = 1 ]; do\n"
             + "                adgod_cj=0\n"
-            + "                while [ \"$adgod_cj\" -lt 4 ] && [ \"$adgod_ci\" -lt \"$adgod_chunks\" ]; do\n"
+            // 第 441 轮：128 项分片的并发窗口由 4 提到 8（覆盖 1024 项以内单轮完成），仍按分片序号保序合并。
+            + "                while [ \"$adgod_cj\" -lt 8 ] && [ \"$adgod_ci\" -lt \"$adgod_chunks\" ]; do\n"
             + "                    : > \"$adgod_fres.$adgod_ci\" 2>/dev/null || { adgod_cok=0; break; }\n"
             + "                    ( base64 -d < \"$adgod_fb64.$adgod_ci\" 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 512 \"$adgod_self\" -c " + q(restoreWorkerSh()) + " adgod > \"$adgod_fres.$adgod_ci\" 2>/dev/null ) &\n"
             + "                    adgod_ci=$((adgod_ci+1)); adgod_cj=$((adgod_cj+1))\n"

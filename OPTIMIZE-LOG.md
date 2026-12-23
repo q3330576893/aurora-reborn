@@ -13564,3 +13564,29 @@
 ### 后续
 
 - 第 441 轮：继续审查清理引擎中成功路径是否仍保留失败恢复专用输出，优先测量 trash purge 与 restore 汇总输出的临时文件/回读成本；保留逐项失败恢复与 su stdin 回归。
+
+## Round 441：恢复分片并发窗口 4 -> 8，1024 项以内单轮完成
+
+### 调研
+
+- 复用 round 441 半成品基准 `scratch_bench_441.py`（600 项回收站夹具，追踪 awk/cat/rm/du/xargs/base64/sh 调用计数与输出摘要）审查 `trashrestore` 与 `trashempty` 的快路径。600 项恢复 692 ms，进程计数 `awk=2 cat=7 rm=9 xargs=5 base64=6 sh=5`；清空 177 ms，`awk=3 cat=2 rm=8 du=3 xargs=3 base64=2 sh=3`。
+- 逐进程包裹计时（宿主 4 核，负载约 3）：恢复的绝对大头仍是每项一次 `mv`（600 次），编排层里第二遍 awk 约 13 ms、7 次 `cat` 约 12 ms、`rm` 9 次约 15 ms；清空的 3 次 awk 约 25 ms。因此本轮先处理恢复分片调度：`chunkv=128` 决定分片数，原并发窗口固定 4 且每轮以 `wait` 作栅栏，600 项 = 5 片要跑两轮（第 2 轮只剩 88 项的尾片串行），1200 项 = 10 片要跑 4 轮（4+4+2），尾轮空转。
+- 宿主交错基准（同夹具、随机交替版本、每项 512 字节以内短路径）：限制 8 相对 4，600 项中位数 991/1104 ms，1200 项 1751/1991 ms；限制 16 的 1200 项 1501 ms，但会允许最多 16 条 `base64|tr|xargs|sh` 管线同时跑，按主流 8 核设备取 8 作为参数上限。`chunkv=64`（更多更小分片）反而从 898 ms 恶化到 3310 ms，分片固定开销明显，保持 128。
+- 关于上一轮遗留问题「成功路径是否还保留失败恢复专用输出」：`fout`/`ferr`/`pout` 是第 415 轮回归显式要求的失败恢复契约——注入「第二遍 awk 完整写完再返回失败」时必须丢弃已写文案、截断 next/purge 后回退且结果不重复，所以这三个临时文件不能为了少两次 `cat` 改成直写 stdout；同理 `fres` 的 `cat` 合并本轮未动，另立后续轮处理。
+
+### 改动
+
+- `Cleaner.java` `adgod_consume_index` 恢复快路径：分片并发窗口 `while [ "$adgod_cj" -lt 4 ]` 改为 `-lt 8`，分片大小、`xargs -0 -n 512`、worker、等待栅栏与按序 `cat` 合并均不变；仅改调度参数。
+- `tools/test_cleanup_perf.py`：新增第 441 轮回归 `test_round441_restore_chunk_window_eight_runs_nine_chunks_in_order`：静态断言恢复脚本窗口为 8 且清空脚本不含 `adgod_cj`；动态跑 1025 条（9 个 128 分片，跨两个窗口、尾片 1 项）含缺失对象与中文目录，断言逐行文案顺序、索引保留、文件状态、9 次 `base64 -d` 且无 `.work.*` 残留。
+
+### 验证
+
+- 目标回归：第 441 轮新增测试与第 260 轮分片测试均通过（2 tests OK，4.9 s）。
+- 本机交错 A/B（`HEAD` 编译基线 vs 当前 Cleaner，600 项 8 轮 / 1200 项 6 轮）：恢复中位数 1185 -> 1095 ms（-7.6%），1200 项 2852 -> 2223 ms（-22.0%）；`scratch_bench_441.py` 输出摘要与调用计数两版一致（`out=dd93be0769`）。宿主 4 核且负载 3.6-4.8，样本波动大，该结果只反映当前宿主合成夹具，不代表 Android/FUSE 真机收益。
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 334、code_quality 11（含 `SuArgLengthRegressionTest`，su 只经 stdin 喂脚本、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+### 后续
+
+- 第 442 轮：恢复快路径分片结果改由第二遍 awk 直接按 `fres.0..N-1` 读取，去掉成功路径的 `cat "$adgod_fres.$i" >> "$adgod_fres"` 逐片合并（失败回退分支仍按序合并），保持第 415 轮失败不重复契约。

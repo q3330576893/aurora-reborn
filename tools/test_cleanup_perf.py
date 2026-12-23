@@ -11730,5 +11730,59 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(list(thumb.iterdir()), [])
 
 
+    def test_round441_restore_chunk_window_eight_runs_nine_chunks_in_order(self):
+        # 第 441 轮：恢复分片并发窗口由 4 提到 8（1024 项以内单轮），1025 项 = 9 个分片
+        # 跨两个窗口，仍按分片序号保序合并、逐项文案与索引保留口径不变。
+        from test_common import record as _record
+        restore = self.export("trashrestore")
+        self.assertIn('while [ "$adgod_cj" -lt 8 ] && [ "$adgod_ci" -lt "$adgod_chunks" ]', restore)
+        self.assertIn('adgod_chunks=$(( (adgod_fast_n + 127) / 128 ))', restore)
+        self.assertNotIn('while [ "$adgod_cj" -lt 4 ]', restore)
+        self.assertNotIn("adgod_cj", self.export("trashempty"))
+
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        index = self.index_dir / "index.tsv"
+        records = []
+        kept = []
+        expected_out = []
+        expected_err = []
+        normal = []
+        missing = []
+        for i in range(1025):
+            dest = trash / f"w{i}"
+            orig = self.sd / ("win" if i % 3 else "win/deep") / f"chunk-{i:04d}.txt"
+            rec = _record(dest, orig)
+            records.append(rec)
+            if i % 128 == 97:
+                missing.append((dest, orig))
+                kept.append(rec)
+                expected_err.append(f"跳过（回收站对象不存在）{orig}")
+                continue
+            payload = b"w%d" % (i % 251)
+            dest.write_bytes(payload)
+            normal.append((dest, orig, payload))
+            expected_out.append(f"已恢复 {orig}")
+        index.write_text("".join(records), encoding="utf-8")
+        expected_out += [f"处理 {len(normal)} 项", f"STAT={len(normal)}|0"]
+        bindir, log = self.wrappers("base64")
+        log.write_text("")
+        result = self.run_script(restore, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), expected_out)
+        self.assertEqual(result.stderr.splitlines(), expected_err)
+        self.assertEqual(index.read_text(encoding="utf-8"), "".join(kept))
+        for dest, orig, payload in normal:
+            self.assertFalse(dest.exists(), dest)
+            self.assertEqual(orig.read_bytes(), payload)
+        for dest, orig in missing:
+            self.assertFalse(dest.exists(), dest)
+            self.assertFalse(orig.exists(), orig)
+        calls = log.read_text().splitlines()
+        self.assertEqual(sum(1 for l in calls if l.startswith("base64 -d")), 9, calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
