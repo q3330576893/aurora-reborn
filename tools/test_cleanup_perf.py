@@ -1427,6 +1427,52 @@ class CleanupPerfTest(CleanerSandboxTest):
         if log.exists():
             self.assertFalse([l for l in log.read_text().splitlines() if l.startswith("wc ")])
 
+    def test_round515_restore_output_captured_without_fout_temp_cat(self):
+        # 第 515 轮：恢复第二遍 awk 正常/跳过文案直接命令替换入变量、汇总只写单行 fsum；
+        # 不再写/读 fout 文件，错误文案仍经 ferr 写 stderr；失败仍走慢速回退。
+        from test_common import record as _record
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        records = []
+        normal = []
+        conflict = None
+        missing = None
+        for i in range(60):
+            dest = trash / f"r{i}"
+            orig = self.sd / f"r{i}.txt"
+            rec = _record(dest, orig)
+            records.append(rec)
+            if i == 10:
+                missing = (dest, orig)
+                continue
+            if i == 11:
+                dest.write_bytes(b"c")
+                orig.write_text("exists")
+                conflict = (dest, orig)
+                continue
+            dest.write_bytes(b"v" * (i + 1))
+            normal.append((dest, orig, b"v" * (i + 1)))
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        script = self.export("trashrestore")
+        self.assertNotIn(".work.$$.fout", script)
+        self.assertNotIn('cat "$adgod_fout"', script)
+        self.assertIn("adgod_fout=$(awk -v fres=\"$adgod_fres\" -v mf=\"$adgod_mf2\" -v nextf=\"$adgod_fnext\" -v sumf=\"$adgod_fsum\"", script)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=58|0", result.stdout)
+        out_lines = result.stdout.splitlines()
+        self.assertEqual(len([l for l in out_lines if l.startswith("已恢复 ")]), 58)
+        self.assertIn("跳过（原位置已有文件）", result.stdout)
+        self.assertIn("跳过（回收站对象不存在）", result.stderr)
+        for dest, orig, content in normal:
+            self.assertTrue(orig.exists(), orig)
+            self.assertEqual(orig.read_bytes(), content)
+            self.assertFalse(dest.exists(), dest)
+        self.assertTrue(conflict[0].exists())
+        self.assertFalse(missing[0].exists())
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
     def test_round514_purge_output_captured_without_pout_temp_cat(self):
         # 第 514 轮：回收站清空/删除输出 awk 文案直入变量、汇总只落一行 psum 文件；
         # 不再写/读整份 pout 文件，也不调 cat；awk 失败仍走逐项回退。
@@ -5407,9 +5453,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         for needle in (
             '-v fres="$adgod_fres" -v mf="$adgod_mf2"',
             'if cat "$adgod_fnext" >&8 2>/dev/null; then',
-            'print "已恢复 " name > outf',
+            'print "已恢复 " name',
             'print "跳过（回收站对象不存在）" name > errf',
-            'END { print n "|" failure }',
+            'END { print n "|" failure > sumf }',
+            '-v sumf="$adgod_fsum"',
         ):
             self.assertIn(needle, script)
 

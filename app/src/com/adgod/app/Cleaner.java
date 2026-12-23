@@ -985,7 +985,7 @@ public final class Cleaner {
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.purge.s\" \"$ADGOD_INDEX_DIR/.work.$$.purge.b\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.fout\" \"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.fnext\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.fsum\" \"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.fnext\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.fradd\" \"$ADGOD_INDEX_DIR/.work.$$.fmadd\" \"$ADGOD_INDEX_DIR/.work.$$.psum\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.fb64\" \"$ADGOD_INDEX_DIR/.work.$$.fres\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.fb64.\"* \"$ADGOD_INDEX_DIR/.work.$$.fres.\"* ");
@@ -1329,18 +1329,21 @@ public final class Cleaner {
             + "    fi\n"
             + "    if [ \"$adgod_fast\" = 1 ]; then\n"
             + "        adgod_awk_ok=1; adgod_mf2=''; if [ \"$adgod_rp_marks\" = 1 ]; then adgod_mf2=\"$adgod_marks_file\"; fi\n"
-            + "        adgod_fout=\"$ADGOD_INDEX_DIR/.work.$$.fout\"; adgod_ferr=\"$ADGOD_INDEX_DIR/.work.$$.ferr\"; adgod_fnext=\"$ADGOD_INDEX_DIR/.work.$$.fnext\"\n"
-            + "        if : > \"$adgod_fout\" 2>/dev/null && : > \"$adgod_ferr\" 2>/dev/null && : > \"$adgod_fnext\" 2>/dev/null; then\n"
-            + "            if adgod_sum=$(awk -v fres=\"$adgod_fres\" -v mf=\"$adgod_mf2\" -v nextf=\"$adgod_fnext\" -v outf=\"$adgod_fout\" -v errf=\"$adgod_ferr\" " + q(restoreSecondPassAwkScript()) + " \"$ADGOD_INDEX_FILE\" 2>/dev/null); then\n"
+            // 第 515 轮：恢复输出文案直接命令替换取值（失败丢弃半截走回退），汇总只写单行 fsum 文件；
+            // 不再把整份正常文案写入 fout 再 cat，错误文案仍进 ferr 统一写 stderr。
+            + "        adgod_fsum=\"$ADGOD_INDEX_DIR/.work.$$.fsum\"; adgod_ferr=\"$ADGOD_INDEX_DIR/.work.$$.ferr\"; adgod_fnext=\"$ADGOD_INDEX_DIR/.work.$$.fnext\"; adgod_fout=''\n"
+            + "        if : > \"$adgod_fsum\" 2>/dev/null && : > \"$adgod_ferr\" 2>/dev/null && : > \"$adgod_fnext\" 2>/dev/null; then\n"
+            + "            if adgod_fout=$(awk -v fres=\"$adgod_fres\" -v mf=\"$adgod_mf2\" -v nextf=\"$adgod_fnext\" -v sumf=\"$adgod_fsum\" -v errf=\"$adgod_ferr\" " + q(restoreSecondPassAwkScript()) + " \"$ADGOD_INDEX_FILE\" 2>/dev/null); then\n"
+            + "                adgod_sum=''; IFS= read -r adgod_sum < \"$adgod_fsum\" || adgod_sum=''\n"
             + "                adgod_sn=${adgod_sum%%|*}; adgod_sf=${adgod_sum#*|}\n"
             + "                case \"$adgod_sn\" in ''|*[!0-9]*) adgod_awk_ok=0;; esac\n"
             + "                case \"$adgod_sf\" in 0|1) ;; *) adgod_awk_ok=0;; esac\n"
             + "            else adgod_awk_ok=0; fi\n"
             + "        else adgod_awk_ok=0; fi\n"
             + "        if [ \"$adgod_awk_ok\" = 1 ]; then\n"
-            + "            if cat \"$adgod_fnext\" >&8 2>/dev/null; then n=$adgod_sn; [ \"$adgod_sf\" = 1 ] && adgod_failure=1; cat \"$adgod_fout\" 2>/dev/null; cat \"$adgod_ferr\" >&2 2>/dev/null; else adgod_awk_ok=0; fi\n"
+            + "            if cat \"$adgod_fnext\" >&8 2>/dev/null; then n=$adgod_sn; [ \"$adgod_sf\" = 1 ] && adgod_failure=1; if [ -n \"$adgod_fout\" ]; then printf '%s\\n' \"$adgod_fout\"; fi; cat \"$adgod_ferr\" >&2 2>/dev/null; else adgod_awk_ok=0; fi\n"
             + "        fi\n"
-            + "        rm -f \"$adgod_fout\" \"$adgod_ferr\" \"$adgod_fnext\" 2>/dev/null\n"
+            + "        rm -f \"$adgod_fsum\" \"$adgod_ferr\" \"$adgod_fnext\" 2>/dev/null\n"
             + "        if [ \"$adgod_awk_ok\" != 1 ]; then\n"
             + "            n=0; adgod_failure=0\n"
             + "            exec 4< \"$adgod_fres\"\n"
@@ -3782,13 +3785,13 @@ public final class Cleaner {
             + "    if (p > 0) { st=substr(res,1,p-1); name=substr(res,p+1) } else { st=res; name=res }\n"
             + "  } else { st=\"4\"; name=\"\" }\n"
             + "  keep=1\n"
-            + "  if (st == \"1\") { n++; keep=0; print \"已恢复 \" name > outf }\n"
+            + "  if (st == \"1\") { n++; keep=0; print \"已恢复 \" name }\n"
             + "  else if (st == \"2\") { print \"跳过（回收站对象不存在）\" name > errf }\n"
-            + "  else if (st == \"3\") { print \"跳过（原位置已有文件）\" name > outf }\n"
+            + "  else if (st == \"3\") { print \"跳过（原位置已有文件）\" name }\n"
             + "  else if (st == \"4\") { failure=1; print \"恢复失败，索引已保留 \" name > errf }\n"
             + "  if (keep == 1) print raw > nextf\n"
             + "}\n"
-            + "END { print n \"|\" failure }\n";
+            + "END { print n \"|\" failure > sumf }\n";
     }
 
     /** 回收站删除第二遍：合并索引、marks 与 worker 状态，生成 purge 清单与新索引。 */

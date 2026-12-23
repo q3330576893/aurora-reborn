@@ -11247,3 +11247,20 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 253（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 515 轮（2026-12-23）— 主题 A：回收站恢复输出直接入变量、去掉 fout 临时文件与 cat
+
+### 调研
+
+- `trashrestore` 第二遍合并 awk 把「已恢复」「跳过（原位置已有文件）」等正常文案写入 `$adgod_fout`，随后 `cat "$adgod_fout"`；汇总 `n|failure` 走 stdout 命令替换。整份正常文案多一次写盘、读盘与 cat 子进程，工作清理清单带 `fout`。
+- 改为正常文案直接走 stdout 命令替换进 `adgod_fout`（awk 失败丢弃半截走原慢速回退），汇总 `n|failure` 只写单行 `$adgod_fsum` 并用内建 read 取值；错误文案仍写 `ferr` 统一进 stderr。清理清单 `fout` 换成 `fsum`。
+
+### 改动
+
+- `Cleaner.java` `restoreSecondPassAwkScript` 与 `trashConsumeCore` 恢复分支：正常文案不再重定向到 outf，`END { print n "|" failure > sumf }`；调用点改用 `adgod_fout=$(awk ... -v sumf="$adgod_fsum" ...)` + 单行读取 + `printf` 输出；删除 `cat "$adgod_fout"`；清理清单同步。
+- `tools/test_cleanup_perf.py`：新增 round515 回归（无 `fout` 与 cat、60 项含冲突/缺失恢复文案与文件结果正确、工作目录无残留）；同步 round258 静态断言。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 254（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
