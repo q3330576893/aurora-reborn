@@ -2029,15 +2029,15 @@ public final class Cleaner {
 
     private static String logcatScript(boolean est) {
         StringBuilder sb = new StringBuilder();
-        sb.append(head("日志缓存清理")).append(tmpInit()).append(deadlineInit(70));
+        // 第 421 轮：单次 find 直通 adgod_rm_list -（stdin 模式），去掉 L 临时清单。
+        sb.append(head("日志缓存清理")).append(tmpDirInit()).append("R=\"$T/res\"; : > \"$R\"; ").append(deadlineInit(70));
         String[] crash = {"/data/tombstones", "/data/anr", "/data/system/dropbox"};
         // 第 330 轮：/data/log 合并进崩溃根同一次 find（-path 过滤只保留 mtime+0）。
         // 第 372 轮：/data/local/tmp 并入同一次 find（路径谓词模拟 maxdepth 2），find 2→1。
         sb.append("adgod_timeout 15 find ");
         for (String d : crash) sb.append(q(d)).append(" ");
         sb.append(q("/data/log")).append(" ").append(q("/data/local/tmp"));
-        sb.append(" ").append(LOG_FIND_TAIL).append(" >> \"$L\" 2>/dev/null; ");
-        sb.append("adgod_rm_list \"$L\" \"$R\"; ");
+        sb.append(" ").append(LOG_FIND_TAIL).append(" 2>/dev/null | adgod_rm_list - \"$R\"; ");
         sb.append("bn=0; ");
         if (!est) {
             // 第 323 轮：正常设备用单次多 -b logcat 清空 7 个缓冲区（logcat/timeout 各 7→1），
@@ -2115,15 +2115,15 @@ public final class Cleaner {
 
     private static String systemCacheScript() {
         StringBuilder sb = new StringBuilder();
-        sb.append(head("系统缓存清理")).append(tmpInit()).append(deadlineInit(150));
+        // 第 421 轮：单次 find 直通 adgod_rm_list -（stdin 模式），去掉 L 临时清单。
+        sb.append(head("系统缓存清理")).append(tmpDirInit()).append("R=\"$T/res\"; : > \"$R\"; ").append(deadlineInit(150));
         String[] dirs = {"/cache", "/data/cache", "/data/system/dropbox", "/data/tombstones", "/data/anr"};
         // 第 330 轮：/data/log 合并进基础目录同一次 find（-path 过滤只保留 mtime+0）。
         // 第 372 轮：/data/local/tmp 并入同一次 find（路径谓词模拟 maxdepth 2），find 2→1。
         sb.append("adgod_timeout 20 find ");
         for (String d : dirs) sb.append(q(d)).append(" ");
         sb.append(q("/data/log")).append(" ").append(q("/data/local/tmp"));
-        sb.append(" ").append(LOG_FIND_TAIL).append(" >> \"$L\" 2>/dev/null; ");
-        sb.append("adgod_rm_list \"$L\" \"$R\"; ");
+        sb.append(" ").append(LOG_FIND_TAIL).append(" 2>/dev/null | adgod_rm_list - \"$R\"; ");
         sb.append(budgetNoticeSh("[ -e \"$T/stop\" ]"));
         sb.append(tailFiles());
         return sb.toString();

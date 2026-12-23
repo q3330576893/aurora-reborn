@@ -11114,5 +11114,48 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
 
 
+    def test_421_logcat_and_system_stream_find_into_rm_list_stdin_without_l_temp(self):
+        # 第 421 轮：logcat/system 的单次 find 直通 adgod_rm_list -（stdin 模式），
+        # 去掉 L 临时清单；空候选 xargs -r 不启动 worker，计数/删除口径不变。
+        for name in ("logcat", "system"):
+            script = self.export("script", name)
+            self.assertNotIn('L="$T/lst"', script, name)
+            self.assertNotIn(': > "$L"', script, name)
+            self.assertNotIn('>> "$L"', script, name)
+            self.assertNotIn('> "$L"', script, name)
+            self.assertIn('| adgod_rm_list - "$R"; ', script, name)
+            self.assertIn("if [ \"$adgod_l\" = - ]; then adgod_xr='-r'; exec 3<&0 || return 0;", script, name)
+            self.assertIn('R="$T/res"; : > "$R"; ', script, name)
+
+        import os
+        import time
+        old = time.time() - 2 * 86400
+        tomb = self.data / "tombstones"
+        tomb.mkdir(parents=True, exist_ok=True)
+        f1 = tomb / "old421.log"
+        f1.write_bytes(b"a" * 7)
+        os.utime(f1, (old, old))
+        anr = self.data / "anr"
+        anr.mkdir(parents=True, exist_ok=True)
+        f2 = anr / "old421.tmp"
+        f2.write_bytes(b"b" * 5)
+        os.utime(f2, (old, old))
+        bindir, log = self.wrappers("sh")
+        r = self.run_script(self.export("script", "system"), bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=2|12", r.stdout)
+        self.assertFalse(f1.exists())
+        self.assertFalse(f2.exists())
+        self.assertTrue(any(l.startswith("sh ") for l in log.read_text().splitlines()))
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
+        # 空候选：stdin 模式 xargs -r 不启动 sh worker。
+        log.write_text("")
+        r2 = self.run_script(self.export("script", "system"), bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("STAT=0|0", r2.stdout)
+        self.assertEqual([l for l in log.read_text().splitlines() if l.startswith("sh ")], [])
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
