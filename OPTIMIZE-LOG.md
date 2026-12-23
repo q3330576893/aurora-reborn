@@ -13439,3 +13439,27 @@
 ### 后续
 
 - 第 436 轮：基于真实脚本审查 stat/find 工具能力探测的调用边界，优先评估可跨任务复用但不会掩盖运行时工具变化的探测结果。
+
+
+## Round 436：勾选日志扫描缓存根批次由 32 调至 64
+
+### 调研
+
+- 复核 Toybox（0BSD，提交 `887dc65`）`toys/posix/find.c` 的 `find_main()`：多个起始路径由同一次 `find` 的 root loop 依次遍历；把根目录分组增大能减少 find/timeout 启动数，但每批仍要遍历其下的全部目录项，因此保留 10 秒单批超时作为响应上限。
+- 对真实生成的 `scanlist logfiles` 脚本构造 384 个 cache/code_cache/files/cache 根、每根 1 个匹配文件，交错测 16/32/64 根各 7 次。中位数分别为 272.2/201.8/160.6 ms；find 批次数分别为 24/12/6，另各有 1 次 `-printf` 能力探测，384 项输出完全相同。
+- 再给每个根添加 100 个不匹配文件（总计约 38,400 个遍历文件），交错测 32/64 根各 3 次。中位数为 512.4/405.1 ms，最慢样本 543.6/462.2 ms；两者仍输出相同 384 个候选，find 批次数仍为 12/6。64 根批次的中位耗时再降约 21%。这些是宿主合成树结果，不能替代 Android/FUSE 真机测量。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`selectionAndroidDataCacheScan` 每 64 个根启动一次带 10 秒超时的 find，候选协议、单个下游有界 xargs worker 和失败标记保持不变。
+- `tools/test_cleanup_perf.py`：新增第 436 轮 192 根回归，确认 64 根阈值下运行 3 批、能力探测 1 次、192 个候选无遗漏。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 332、code_quality 11（含 `SuArgLengthRegressionTest`，脚本经 stdin 喂入 su 且参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1` 和 `tools/make_icon.py` 通过；Toybox 调研克隆与 Python 缓存已清理。
+- 未做 Android/真机验收，未改版本、不发包、不 push。
+
+### 后续
+
+- 第 437 轮：继续审查 Android/data 扫描中批次大小、下游 worker 和单批 deadline 的联动，重点寻找高文件数/低命中率下仍可验证的进程或目录遍历开销。

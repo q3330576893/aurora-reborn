@@ -8460,10 +8460,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 第 434 轮：六批共享一次能力探测，少 5 次 xargs -P 1 true。
         self.assertEqual(len(xargs_calls), 15, xargs_calls)
 
-    def test_round433_logfiles_selection_batches_32_cache_roots_per_find(self):
-        # 第 433 轮：logfiles 勾选扫描 192 个缓存根按 32 根一批遍历，完整保留 192 个候选。
+    def test_round436_logfiles_selection_batches_64_cache_roots_per_find(self):
+        # 第 436 轮：logfiles 勾选扫描 192 个缓存根按 64 根一批遍历，完整保留 192 个候选。
         script = self.export("scanlist", "logfiles")
-        self.assertIn('if [ "$#" -ge 32 ]; then if [ "$adgod_pf_ok" = 1 ]; then adgod_sel_timeout 10', script)
+        self.assertIn('if [ "$#" -ge 64 ]; then if [ "$adgod_pf_ok" = 1 ]; then adgod_sel_timeout 10', script)
         expected = set()
         for app in range(64):
             for rel in ("cache", "code_cache", "files/cache"):
@@ -8479,7 +8479,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(self.parse_scan_items(result.stdout), expected)
         finds = self.find_calls(log)
         self.assertEqual(sum("-maxdepth 0 -printf" in call for call in finds), 1, finds)
-        self.assertEqual(len(finds), 7, finds)  # 1 probe + 6 find batches
+        self.assertEqual(len(finds), 4, finds)  # 1 probe + 3 find batches
         xargs_calls = [line for line in log.read_text().splitlines() if line.startswith("xargs ")]
         self.assertEqual(len(xargs_calls), 1, xargs_calls)  # one downstream bounded record worker
 
