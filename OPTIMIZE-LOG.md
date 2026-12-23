@@ -13564,3 +13564,28 @@
 ### 后续
 
 - 第 441 轮：继续审查清理引擎中成功路径是否仍保留失败恢复专用输出，优先测量 trash purge 与 restore 汇总输出的临时文件/回读成本；保留逐项失败恢复与 su stdin 回归。
+
+
+## Round 441：复用 purge 删除清单缓冲，移除独立输出临时文件
+
+### 调研
+
+- 检查 SD Maid SE（GPL-3.0，HEAD `066df15dada1600c843638c84874a078c049568e`）`SwiperDeleter.delete()`：逐项更新操作结果与进度；这是串行应用层删除，不能直接替代本仓库并行 root worker 的索引事务。
+- 审查 purge 的输出原子性：AWK 必须先完整生成并验证统计，才能向用户输出；直接流到 stdout 或捕获所有文案到 shell 变量会泄漏半截结果或增加无界 shell 内存。`xargs rm -rf` 成功且 du 统计对齐后，`.purge.d` 的 NUL 路径输入已消费完，安全复用它缓冲 AWK 文案，仍在 AWK 和统计校验成功后才 cat。
+- 用 40 项（内容大小 1–40 字节）交错测 5 次 baseline/current。两者输出均为 40 条删除文案和 `STAT=40|820`，索引与回收站目录清空且无 `.work.*` 残留；包装器记录的外部 rm 调用由每轮 6 次降为 5 次。中位耗时 baseline 104.30 ms、current 111.64 ms，样本波动较大，未显示可靠端到端延迟收益；结论仅限于少一个外部 rm 调用和一个临时路径。
+
+### 改动
+
+- `Cleaner.java`：purge AWK 输出复用已消费的 `$adgod_pw.d`；保留独立 `du` 汇总、统计验证、缓冲后 cat 和逐项回退；删除 `.pout` 创建/删除及 cleanup 清单项。
+- `tools/test_cleanup_perf.py`：更新 Round 259、404、290、414 的输出缓冲/cleanup 契约，并增加 Round 441 动态测试覆盖 40 项成功输出、统计、索引清空和 work 文件清理。
+
+### 验证
+
+- Round 259 AWK 失败回退、Round 404 purge size/输出回退、Round 290/414 cleanup 清单以及新增 Round 441 定向测试通过。
+- 串行执行全部 `tools/*.py` 通过：battery_background 14、cleanup_perf 334、code_quality 11（含 `SuArgLengthRegressionTest` 2 项）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过；bench/测试临时目录已自动清理，Python 缓存已删除。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+### 后续
+
+- 第 442 轮：量化 restore 快路径输出缓冲的内存与临时 I/O 成本；保留 awk 校验失败后不泄漏/不重复输出并完整逐项回退的语义。

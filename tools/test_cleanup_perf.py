@@ -5030,12 +5030,14 @@ class CleanupPerfTest(CleanerSandboxTest):
         import shutil as _shutil
         script = self.export("trashempty")
         for needle in (
-            '-v sfile="/proc/self/fd/3" -v outf="$adgod_pout"',
+            '-v sfile="/proc/self/fd/3" -v outf="$adgod_pw.d"',
             'print "已永久删除 " name > outf',
             'END { print n "|" b }',
             'adgod_pcn=${adgod_psum%%|*}',
         ):
             self.assertIn(needle, script)
+        self.assertNotIn(".work.$$.pout", script)
+        self.assertNotIn("adgod_pout", script)
 
         def build():
             _shutil.rmtree(self.sd, ignore_errors=True)
@@ -7042,7 +7044,7 @@ class CleanupPerfTest(CleanerSandboxTest):
                      ".work.$$.pout", ".work.$$.fradd", ".work.$$.fmadd", ".work.$$.fnext"):
             self.assertNotIn(miss, restore, f"trashrestore:{miss}")
         self.assertIn(".work.$$.purge.d", empty, "trashempty")
-        self.assertIn(".work.$$.pout", empty, "trashempty")
+        self.assertNotIn(".work.$$.pout", empty, "trashempty")
         for miss in (".work.$$.fout", ".work.$$.fb64.\"*", ".work.$$.fres.\"*",
                      ".work.$$.fradd", ".work.$$.fmadd", ".work.$$.fnext"):
             self.assertNotIn(miss, empty, f"trashempty:{miss}")
@@ -10512,7 +10514,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn(".work.$$.purge.s", script)
         self.assertNotIn("$adgod_pw.s", script)
         self.assertIn('adgod_ps_raw=$(xargs -0 -n 256 du -sb < "$adgod_pw.d" 2>/dev/null)', script)
-        self.assertIn('-v sfile="/proc/self/fd/3" -v outf="$adgod_pout"', script)
+        self.assertIn('-v sfile="/proc/self/fd/3" -v outf="$adgod_pw.d"', script)
+        self.assertNotIn(".work.$$.pout", script)
+        self.assertNotIn("adgod_pout", script)
         self.assertIn('done 3<<EOF < "$adgod_pw.m"', script)
         self.assertIn('done 3<<EOF\n', script)
         expected_total = 0
@@ -10911,11 +10915,11 @@ class CleanupPerfTest(CleanerSandboxTest):
                      ".work.$$.pout", ".work.$$.fradd", ".work.$$.fmadd",
                      ".work.$$.fnext"):
             self.assertNotIn(miss, restore, miss)
-        for miss in (".work.$$.fout", ".work.$$.fb64.\"*", ".work.$$.fres.\"*",
+        for miss in (".work.$$.fout", ".work.$$.pout", ".work.$$.fb64.\"*", ".work.$$.fres.\"*",
                      ".work.$$.fradd", ".work.$$.fmadd", ".work.$$.fnext"):
             self.assertNotIn(miss, empty, miss)
         self.assertIn(".work.$$.fout", restore)
-        self.assertIn(".work.$$.pout", empty)
+        self.assertIn(".work.$$.purge.d", empty)
         # 动态：恢复/清空后索引目录无 .work 残留（含分块文件）。
         (self.sd / ".adgod-trash").mkdir(parents=True, exist_ok=True)
         self.index_dir.mkdir(parents=True, exist_ok=True)
@@ -11728,6 +11732,38 @@ class CleanupPerfTest(CleanerSandboxTest):
                    if line.startswith("PARTIAL=")]
         self.assertEqual(sorted(partial), [1, 256], partial)
         self.assertEqual(list(thumb.iterdir()), [])
+
+    def test_round441_trash_purge_reuses_consumed_delete_list_for_output(self):
+        # 第 441 轮：purge 的 rm -rf 已消费 .purge.d 后，同一文件缓冲 AWK 文案；
+        # 不创建/删除独立 .pout，验证输出、统计与 EXIT 清理都保持完整。
+        from test_common import record as _record
+        script = self.export("trashempty")
+        self.assertNotIn(".work.$$.pout", script)
+        self.assertNotIn("adgod_pout", script)
+        self.assertIn(': > "$adgod_pw.d" 2>/dev/null && adgod_psum=$(awk', script)
+        self.assertIn('-v outf="$adgod_pw.d"', script)
+        self.assertIn('cat "$adgod_pw.d"', script)
+
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir()
+        self.index_dir.mkdir(parents=True)
+        records = []
+        total = 0
+        for i in range(40):
+            dest = trash / f"r441-{i:02}"
+            orig = self.sd / f"r441-original-{i:02}.tmp"
+            payload = b"x" * (i + 1)
+            dest.write_bytes(payload)
+            total += len(payload)
+            records.append(_record(dest, orig))
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("已永久删除 "), 40)
+        self.assertIn(f"STAT=40|{total}", result.stdout)
+        self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), "")
+        self.assertEqual(list(trash.iterdir()), [])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
 if __name__ == "__main__":

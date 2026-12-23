@@ -952,7 +952,7 @@ public final class Cleaner {
         if (consumeDelete) {
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.pout\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.ferr\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.fb64\" \"$ADGOD_INDEX_DIR/.work.$$.fres\" ");
         }
         if (list) {
@@ -1463,14 +1463,13 @@ public final class Cleaner {
             + "        adgod_prc=0\n"
             + "        xargs -0 -n 256 rm -rf -- < \"$adgod_pw.d\" 2>/dev/null || adgod_prc=1\n"
             + "        if [ \"$adgod_prc\" = 0 ] && [ \"$adgod_psn\" = \"$adgod_pn\" ]; then\n"
-            + "            adgod_pok=0; adgod_pout=\"$ADGOD_INDEX_DIR/.work.$$.pout\"\n"
-            + "            if : > \"$adgod_pout\" 2>/dev/null && adgod_psum=$(awk -v sfile=\"/proc/self/fd/3\" -v outf=\"$adgod_pout\" " + q(purgeOutputAwkScript()) + " \"$adgod_pw.m\" 3<<EOF 2>/dev/null\n$adgod_ps_raw\nEOF\n); then\n"
+            + "            adgod_pok=0\n"
+            + "            if : > \"$adgod_pw.d\" 2>/dev/null && adgod_psum=$(awk -v sfile=\"/proc/self/fd/3\" -v outf=\"$adgod_pw.d\" " + q(purgeOutputAwkScript()) + " \"$adgod_pw.m\" 3<<EOF 2>/dev/null\n$adgod_ps_raw\nEOF\n); then\n"
             + "                adgod_pcn=${adgod_psum%%|*}; adgod_pcb=${adgod_psum#*|}; adgod_pvalid=1\n"
             + "                case \"$adgod_pcn\" in ''|*[!0-9]*) adgod_pvalid=0;; esac\n"
             + "                case \"$adgod_pcb\" in ''|*[!0-9]*) adgod_pvalid=0;; esac\n"
-            + "                if [ \"$adgod_pvalid\" = 1 ]; then n=$((n+adgod_pcn)); b=$((b+adgod_pcb)); cat \"$adgod_pout\"; adgod_pok=1; fi\n"
+            + "                if [ \"$adgod_pvalid\" = 1 ]; then n=$((n+adgod_pcn)); b=$((b+adgod_pcb)); cat \"$adgod_pw.d\"; adgod_pok=1; fi\n"
             + "            fi\n"
-            + "            rm -f \"$adgod_pout\" 2>/dev/null\n"
             + "            if [ \"$adgod_pok\" != 1 ]; then\n"
             + "                while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do\n"
             + "                    adgod_sz=''; IFS= read -r adgod_sz <&3 || adgod_sz=0; adgod_sz=${adgod_sz%%[!0-9]*}\n"
