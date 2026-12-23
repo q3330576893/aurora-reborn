@@ -13242,3 +13242,28 @@
 ### 后续
 
 - 第 428 轮候选：主题 A —— dupscan `.hmk/.hlst`、trashList `.tl.brc/.tl.d`、rm_list `meta.$$` 压缩；旧日志/缓存类脚本临时文件清理；或轮换主题 B/D/F/G。
+
+
+## Round 428: rmdir/mv worker 计数改为 stdout 捕获，去掉 cnt.$$ 临时文件
+
+### 调研
+
+- 参考 fdupes、rmlint 的分阶段/流式处理思路，以及 AOSP toybox `xargs` 的 `-0/-r/-n` 兼容边界；本轮聚焦清理 worker 的短数值结果，不把带 NUL 的路径塞进 shell 变量。
+- `rmdir_list` 与 `mv_list` 原先每个 worker 都追加 `$T/cnt.$$`，收尾再逐行回读求和；这会产生批次临时文件和额外磁盘 I/O。
+- 改为 worker stdout 只输出计数行，外层命令替换捕获并在 shell 内求和；实时 `PARTIAL` 通过继承的 FD8 输出。`rmdir` 的管道早退回退计数经 FD6 回传，保留失败回退和特殊路径安全。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：删除 `adgod_sum_count` helper；`rmdir_list`/`mv_list` 不再创建或读取 `$T/cnt.$$`，执行/估算计数统一走 stdout 捕获，`PARTIAL` 走 FD8，保留预算、批处理、回退与统计口径。
+- `tools/test_cleanup_perf.py`：更新旧断言并新增第 428 轮静态/动态回归，覆盖 260 个目录/文件跨两个 xargs 批次、PARTIAL 合并、rmdir 管道回退、无 `cnt.*` 和无用临时残留。
+
+### 验证
+
+- `tools/test_cleanup_perf.py`：326 tests OK。
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 326、code_quality 11（含 `SuArgLengthRegressionTest`，su 脚本 stdin 喂入、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 无测试且正常退出。
+- `tools/bench_cleanup.py` 与 `tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 429 轮候选：按同一 FD/命令替换模式移除 `rmListDeleteBody` 的 `meta.$$`，保留 NUL 路径管道与逐项回退；dupscan partial hash 预筛放到后续轮次评估。

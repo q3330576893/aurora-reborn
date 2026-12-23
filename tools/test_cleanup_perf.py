@@ -5482,10 +5482,12 @@ class CleanupPerfTest(CleanerSandboxTest):
     def test_round266_empty_rmdir_guard_and_partial_progress(self):
         script = self.export("script", "empty")
         self.assertIn("ADGOD_DEADLINE", script)
-        self.assertIn('ADGOD_RM_TMP="$T" ADGOD_RM_RES="$T/cnt.$$" xargs -0 -n 256 sh -c', script)
+        # 第 428 轮：rmdir_list 去掉 $T/cnt.$$ 计数文件，计数走 stdout 捕获、PARTIAL 走 FD8。
+        self.assertIn('exec 8>&1; adgod_rdc_out=$(ADGOD_RM_TMP="$T" xargs -0 -n 256 sh -c', script)
+        self.assertNotIn("cnt.$$", script)
         self.assertIn("adgod_dl_now=$(date +%s)", script)
         self.assertIn("PARTIAL=%s|0", script)
-        self.assertIn("ADGOD_RM_RES", script)
+        self.assertIn("printf 'PARTIAL=%s|0\\n' \"$adgod_rdn\" >&8;", script.replace("'\\''", "'"))
         self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", script)
         sub = self.sd / ".cache" / "sub"
         sub.mkdir(parents=True)
@@ -5514,7 +5516,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "guilei")
         self.assertIn("ADGOD_DEADLINE", script)
         self.assertIn("adgod_timeout 15 find", script)
-        self.assertIn('ADGOD_RM_TMP="$T" ADGOD_RM_RES="$T/cnt.$$" xargs -0 -n 256 sh -c', script)
+        # 第 428 轮：mv_list 去掉 $T/cnt.$$ 计数文件，计数走 stdout 捕获、PARTIAL 走 FD8。
+        self.assertIn('exec 8>&1; adgod_mvc_out=$(ADGOD_RM_TMP="$T" xargs -0 -n 256 sh -c', script)
+        self.assertNotIn("cnt.$$", script)
+        self.assertNotIn("adgod_sum_count", script)
         self.assertIn('if [ ! -e "$T/stop" ]; then ', script)
         self.assertIn("PARTIAL=%s|0", script)
         self.assertIn("已达单次时间预算，已返回部分结果，剩余项目下次继续", script)
@@ -11416,6 +11421,71 @@ class CleanupPerfTest(CleanerSandboxTest):
         r2 = self.run_script(script, bindir2)
         self.assertEqual(r2.returncode, 0, r2.stderr)
         self.assertIn("STAT=0|0", r2.stdout)
+
+
+    def test_428_rmdir_and_mv_lists_stream_worker_counts_without_cnt_temp(self):
+        # 第 428 轮：rmdir_list / mv_list 去掉 $T/cnt.$$ 计数文件与 adgod_sum_count；
+        # worker 计数行走 stdout 由命令替换捕获，PARTIAL 走继承 FD8 实时输出；
+        # rmdir 执行 worker 的管道早退回退计数经 FD6 回到 stdout 捕获流。
+        empty = self.export("script", "empty")
+        for script in (empty, self.export("estimate", "empty"), self.export("estimate", "trash1")):
+            self.assertNotIn("cnt.$$", script)
+            self.assertNotIn("adgod_sum_count", script)
+            self.assertIn("exec 8>&1; adgod_rdc_out=$(ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c", script)
+            self.assertIn("adgod_rdc_sum=$((adgod_rdc_sum+adgod_rdc_x))", script)
+        view = empty.replace("'\\''", "'")
+        self.assertIn('printf \'PARTIAL=%s|0\\n\' "$adgod_rdn" >&8;', view)
+        self.assertIn("exec 6>&1; adgod_rdn=0;", view)
+        self.assertIn("rmdir \"$d\" 2>/dev/null && printf '1\\n' >&6 2>/dev/null;", view)
+        # 只有文件删除 worker（rm_list）仍写 $R 统计文件；rmdir/mv 的计数不再落盘。
+        rmdir_part = view.split("adgod_rmdir_list() {", 1)[1].split("adgod_mv_list() {", 1)[0]
+        self.assertNotIn('$ADGOD_RM_RES', rmdir_part)
+
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/src|/storage/emulated/0/Download/dst\n")
+        guilei = self.export("script", "guilei")
+        self.assertNotIn("cnt.$$", guilei)
+        self.assertNotIn("adgod_sum_count", guilei)
+        self.assertNotIn("ADGOD_RM_RES", guilei)
+        self.assertIn("exec 8>&1; adgod_mvc_out=$(ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c", guilei)
+        self.assertIn("adgod_mvc_sum=$((adgod_mvc_sum+adgod_mvc_x))", guilei)
+        self.assertIn('printf \'PARTIAL=%s|0\\n\' "$adgod_mc" >&8;', guilei.replace("'\\''", "'"))
+
+        # 动态：empty 260 个空目录跨两个 256 批次，计数行合并为 STAT=260|0。
+        scan_root = self.restricted
+        cache = scan_root / ".cache"
+        cache.mkdir(parents=True)
+        for i in range(260):
+            (cache / f"d{i:03d}").mkdir()
+        bindir, _log = self.wrappers("xargs")
+        r = self.run_script(empty, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=260|0", r.stdout)
+        partial = [int(x.split("=")[1].split("|")[0]) for x in r.stdout.splitlines()
+                   if x.startswith("PARTIAL=")]
+        self.assertEqual(len(partial), 2, partial)
+        self.assertEqual(sum(partial), 260)
+        self.assertEqual([p.name for p in scan_root.glob(".adgod.*")], [])
+        self.assertEqual([p.name for p in scan_root.glob("cnt*")], [])
+
+        # 动态：guilei 260 个文件跨两个 256 批次，计数行合并为 STAT=260|0。
+        src = self.sd / "Download" / "src"
+        dst = self.sd / "Download" / "dst"
+        src.mkdir(parents=True)
+        dst.mkdir(parents=True)
+        for i in range(260):
+            (src / f"f{i:03d}.txt").write_text("x")
+        r2 = self.run_script(guilei, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("STAT=260|0", r2.stdout)
+        partial2 = [int(x.split("=")[1].split("|")[0]) for x in r2.stdout.splitlines()
+                    if x.startswith("PARTIAL=")]
+        self.assertEqual(len(partial2), 2, partial2)
+        self.assertEqual(sum(partial2), 260)
+        self.assertEqual(list(src.iterdir()), [])
+        self.assertEqual(len(list(dst.iterdir())), 260)
+        self.assertEqual([p.name for p in scan_root.glob(".adgod.*")], [])
+        self.assertEqual([p.name for p in scan_root.glob("cnt*")], [])
 
 
 if __name__ == "__main__":

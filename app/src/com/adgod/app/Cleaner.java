@@ -739,7 +739,6 @@ public final class Cleaner {
             {"progress_flush", "adgod_progress_flush() {", null, "adgod_progress_flush"},
             {"scan_flush", "adgod_scan_flush() {", null, "adgod_scan_flush"},
             {"countv", "adgod_countv() {", null, "adgod_countv"},
-            {"sum_count", "adgod_sum_count() {", null, "adgod_sum_count"},
             {"rm_list", "adgod_rm_list() {", null, "adgod_rm_list"},
             {"rmdir_list", "adgod_rmdir_list() {", null, "adgod_rmdir_list"},
             {"mv_list", "adgod_mv_list() {", null, "adgod_mv_list"},
@@ -825,7 +824,6 @@ public final class Cleaner {
             + "adgod_progress_flush() { if [ -s \"$R\" ]; then adgod_sumv \"$R\"; n=$((n+ADGOD_SUM_N)); b=$((b+ADGOD_SUM_B)); : > \"$R\"; fi;" + (rmStdin ? " " : " : > \"$L\"; ") + "}; "
             + "adgod_scan_flush() { if [ -s \"$L\" ]; then adgod_rm_list \"$L\" \"$R\"; fi; adgod_progress_flush; }; "
             + "adgod_countv() { if [ -s \"$1\" ]; then adgod_cc=$(tr -cd '\\000' < \"$1\" 2>/dev/null | wc -c); ADGOD_COUNT=${adgod_cc##* }; else ADGOD_COUNT=0; fi; }; "
-            + "adgod_sum_count() { adgod_sc=0; if [ -r \"$1\" ]; then while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; adgod_sc=$((adgod_sc+adgod_x)); done < \"$1\"; fi; ADGOD_COUNT_SUM=$adgod_sc; }; "
             // adgod_rm_list 按前奏变体只生成实际可达的删除分支：
             // prelude(false) 恒设 ADGOD_TRASH=0，prelude(true) 恒设 ADGOD_TRASH=1，
             // 另一个分支永不可达（回收站移动 worker 约 28KB），不再注入。
@@ -856,16 +854,16 @@ public final class Cleaner {
             + "}; "
             + "adgod_rmdir_list() { ADGOD_LIST_COUNT=0; adgod_l=$1; [ -s \"$adgod_l\" ] || return 0; "
             +   (est
-            ?   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + skipWorkerPrelude(white, wlLib) + "adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + (wlLib ? "adgod_skipf && continue; " : whiteSkip(white))
-            +     "adgod_rcn=$((adgod_rcn+1)); done; if [ \"$adgod_rcn\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_rcn\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_rcn\"; fi") + " sh < \"$adgod_l\" 2>/dev/null; "
-            +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; return 0; "
-            :   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + rmdirSkipFn(white) + "adgod_rdn=0; adgod_tmp=$1; shift; adgod_rm=\"$adgod_tmp/rdm.$$\"; adgod_idx=0; "
+            ?   "exec 8>&1; adgod_rdc_out=$(ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + skipWorkerPrelude(white, wlLib) + "adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + (wlLib ? "adgod_skipf && continue; " : whiteSkip(white))
+            +     "adgod_rcn=$((adgod_rcn+1)); done; if [ \"$adgod_rcn\" -gt 0 ]; then printf '%s\\n' \"$adgod_rcn\"; printf 'PARTIAL=%s|0\\n' \"$adgod_rcn\" >&8; fi") + " sh < \"$adgod_l\" 2>/dev/null); exec 8>&-; "
+            +     "adgod_rdc_sum=0; for adgod_rdc_x in $adgod_rdc_out; do case \"$adgod_rdc_x\" in ''|*[!0-9]*) continue;; esac; adgod_rdc_sum=$((adgod_rdc_sum+adgod_rdc_x)); done; ADGOD_LIST_COUNT=$adgod_rdc_sum; return 0; "
+            :   "exec 8>&1; adgod_rdc_out=$(ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + rmdirSkipFn(white) + "exec 6>&1; adgod_rdn=0; adgod_tmp=$1; shift; adgod_rm=\"$adgod_tmp/rdm.$$\"; adgod_idx=0; "
             // 第 390 轮：去掉 rd.$$ 临时路径清单，过滤后的候选直接作为上游组输出 NUL 管道入 xargs -r rmdir；
             // 原 rdm.$$ 索引清单保留用于第二趟计数（重复路径只计一次、被换成文件不计）。
             +     "if : > \"$adgod_rm\" 2>/dev/null; then exec 7>> \"$adgod_rm\"; "
             +       "{ trap '' PIPE; for d in \"$@\"; do adgod_idx=$((adgod_idx+1)); [ -d \"$d\" ] || continue; f=$d; " + rmdirSkipCall()
             +         "if printf '%s\\n' \"$adgod_idx\" >&7 2>/dev/null; then printf '%s\\0' \"$d\" 2>/dev/null || :; "
-            +         "else rmdir \"$d\" 2>/dev/null && printf '1 0\\n' >> \"$ADGOD_RM_RES\" 2>/dev/null; fi; done; } | xargs -r -0 -n 256 rmdir -- >/dev/null 2>&1; "
+            +         "else rmdir \"$d\" 2>/dev/null && printf '1\\n' >&6 2>/dev/null; fi; done; } | xargs -r -0 -n 256 rmdir -- >/dev/null 2>&1; "
             +       "exec 7>&-; "
             +       "if [ -s \"$adgod_rm\" ]; then exec 3< \"$adgod_rm\"; adgod_next=''; IFS= read -r adgod_next <&3 || adgod_next=''; "
             +       "adgod_nl=$(printf '\\nx'); adgod_nl=${adgod_nl%x}; adgod_seen=\"$adgod_nl\"; adgod_idx=0; "
@@ -876,14 +874,14 @@ public final class Cleaner {
             +       "fi; IFS= read -r adgod_next <&3 || adgod_next=''; fi; done; exec 3<&-; fi; "
             +       "rm -f \"$adgod_rm\" 2>/dev/null; "
             +     "else for d in \"$@\"; do f=$d; " + rmdirSkipCall() + "rmdir \"$d\" 2>/dev/null && adgod_rdn=$((adgod_rdn+1)); done; fi; "
-            +     "if [ \"$adgod_rdn\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_rdn\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_rdn\"; fi")
-            +     " sh \"$T\" < \"$adgod_l\" 2>/dev/null; "
-            +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; ")
+            +     "if [ \"$adgod_rdn\" -gt 0 ]; then printf '%s\\n' \"$adgod_rdn\"; printf 'PARTIAL=%s|0\\n' \"$adgod_rdn\" >&8; fi")
+            +     " sh \"$T\" < \"$adgod_l\" 2>/dev/null); exec 8>&-; "
+            +     "adgod_rdc_sum=0; for adgod_rdc_x in $adgod_rdc_out; do case \"$adgod_rdc_x\" in ''|*[!0-9]*) continue;; esac; adgod_rdc_sum=$((adgod_rdc_sum+adgod_rdc_x)); done; ADGOD_LIST_COUNT=$adgod_rdc_sum; ")
             + "}; "
             + "adgod_mv_list() { ADGOD_LIST_COUNT=0; adgod_l=$1; adgod_d=$2; [ -s \"$adgod_l\" ] || return 0; "
             +   (est
             ?   "adgod_countv \"$adgod_l\"; ADGOD_LIST_COUNT=$ADGOD_COUNT; return 0; "
-            :   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + uniqueMvFunction()
+            :   "exec 8>&1; adgod_mvc_out=$(ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + uniqueMvFunction()
             +     "dst=$1; shift; adgod_mc=0; adgod_fc_out=$( { trap '' PIPE; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
             +       "d=\"$dst/${f##*/}\"; if [ ! -e \"$d\" ] && [ ! -L \"$d\" ]; then printf '%s\\0' \"$f\" 2>/dev/null || :; fi; done; } | "
             +       "xargs -r -0 -n 256 sh -c 'dst=$1; shift; [ $# -gt 0 ] || exit 0; mv -n \"$@\" \"$dst\" 2>/dev/null; n=0; "
@@ -891,15 +889,15 @@ public final class Cleaner {
             +         "if [ \"$n\" -gt 0 ]; then printf \"%s\\n\" \"$n\"; fi' sh \"$dst\" 2>/dev/null ); "
             +     "for adgod_fx in $adgod_fc_out; do case \"$adgod_fx\" in ''|*[!0-9]*) continue;; esac; adgod_mc=$((adgod_mc+adgod_fx)); done; "
             +     "if [ -n \"${ADGOD_DEADLINE:-}\" ]; then adgod_dl2=$(date +%s); if [ -e \"$ADGOD_RM_TMP/stop\" ] || [ \"$adgod_dl2\" -ge \"$ADGOD_DEADLINE\" ]; then : > \"$ADGOD_RM_TMP/stop\" 2>/dev/null; "
-            +       "if [ \"$adgod_mc\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_mc\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_mc\"; fi; "
+            +       "if [ \"$adgod_mc\" -gt 0 ]; then printf '%s\\n' \"$adgod_mc\"; printf 'PARTIAL=%s|0\\n' \"$adgod_mc\" >&8; fi; "
             +       "exit 0; fi; fi; "
             +     "for f in \"$@\"; do [ -f \"$f\" ] || continue; "
             +     "adgod_unique_dest \"$dst\" \"$f\"; [ -n \"$ADGOD_MV_DEST\" ] || continue; "
             +     "if mv -n \"$f\" \"$ADGOD_MV_DEST\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ] "
             +     "&& { [ -e \"$ADGOD_MV_DEST\" ] || [ -L \"$ADGOD_MV_DEST\" ]; }; then adgod_mc=$((adgod_mc+1)); fi; done; "
-            +     "if [ \"$adgod_mc\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_mc\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_mc\"; fi")
-            +     " sh \"$adgod_d\" < \"$adgod_l\" 2>/dev/null; "
-            +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; ")
+            +     "if [ \"$adgod_mc\" -gt 0 ]; then printf '%s\\n' \"$adgod_mc\"; printf 'PARTIAL=%s|0\\n' \"$adgod_mc\" >&8; fi")
+            +     " sh \"$adgod_d\" < \"$adgod_l\" 2>/dev/null); exec 8>&-; "
+            +     "adgod_mvc_sum=0; for adgod_mvc_x in $adgod_mvc_out; do case \"$adgod_mvc_x\" in ''|*[!0-9]*) continue;; esac; adgod_mvc_sum=$((adgod_mvc_sum+adgod_mvc_x)); done; ADGOD_LIST_COUNT=$adgod_mvc_sum; ")
             + "}; ";
     }
 
