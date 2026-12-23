@@ -11784,5 +11784,71 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_round442_restore_second_pass_reads_chunks_directly_without_concat(self):
+        # 第 442 轮：恢复成功路径第二遍 awk 直接按 fres.0..N-1 读取，不再逐片 cat 合并 fres；
+        # 失败回退分支仍先按序合并 fres 再逐条处理，且分片文件在合并后才删。
+        from test_common import record as _record
+        import shlex
+        import shutil as _shutil
+        restore = self.export("trashrestore")
+        self.assertIn('-v need="$adgod_fast_n" -v chunks="$adgod_chunks"', restore)
+        self.assertIn('if (chunks + 0 > 0) { for (c = 0; c < chunks + 0; c++) { cf = fres "." c;', restore)
+        concat = ('while [ "$adgod_ci" -lt "$adgod_chunks" ]; do cat "$adgod_fres.$adgod_ci" '
+                  '>> "$adgod_fres" 2>/dev/null; adgod_ci=$((adgod_ci+1)); done')
+        self.assertEqual(restore.count(concat), 1, restore)
+        self.assertLess(restore.index('if [ "$adgod_awk_ok" != 1 ]; then'), restore.index(concat))
+
+        def build():
+            _shutil.rmtree(self.sd, ignore_errors=True)
+            self.sd.mkdir(parents=True)
+            _shutil.rmtree(self.index_dir, ignore_errors=True)
+            self.index_dir.mkdir(parents=True)
+            trash = self.sd / ".adgod-trash"
+            trash.mkdir(parents=True)
+            records = []
+            expected_out = []
+            for i in range(300):
+                dest = trash / f"d{i}"
+                orig = self.sd / "dir" / f"r442-{i}.txt"
+                dest.write_bytes(b"p%d" % i)
+                records.append(_record(dest, orig))
+                expected_out.append(f"已恢复 {orig}")
+            (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+            expected_out += ["处理 300 项", "STAT=300|0"]
+            return expected_out
+
+        expected = build()
+        bindir, log = self.wrappers("cat")
+        log.write_text("")
+        result = self.run_script(restore, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), expected)
+        cats = [l for l in log.read_text().splitlines() if l.startswith("cat ")]
+        self.assertEqual([c for c in cats if ".fres." in c], [], cats)
+        self.assertEqual(len(cats), 2, cats)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 第二遍 awk 完整写完再返回失败：分片文件仍在，回退按序合并且结果不重复。
+        expected = build()
+        bindir, log = self.wrappers("cat")
+        real_awk = _shutil.which("awk")
+        wrapper = bindir / "awk"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"case \"$*\" in *\"-v chunks=\"*) {shlex.quote(real_awk)} \"$@\"; exit 1;; esac\n"
+            f"exec {shlex.quote(real_awk)} \"$@\"\n"
+        )
+        wrapper.chmod(0o755)
+        result = self.run_script(restore, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = result.stdout.splitlines()
+        self.assertEqual(len([l for l in out if l.startswith("已恢复 ")]), 300, out[:3])
+        self.assertEqual(out.count("处理 300 项"), 1, out)
+        self.assertEqual(out[-2:], ["处理 300 项", "STAT=300|0"], out)
+        cats = [l for l in log.read_text().splitlines() if l.startswith("cat ")]
+        self.assertEqual(len([c for c in cats if ".fres." in c]), 3, cats)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

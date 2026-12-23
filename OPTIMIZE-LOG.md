@@ -13590,3 +13590,30 @@
 ### 后续
 
 - 第 442 轮：恢复快路径分片结果改由第二遍 awk 直接按 `fres.0..N-1` 读取，去掉成功路径的 `cat "$adgod_fres.$i" >> "$adgod_fres"` 逐片合并（失败回退分支仍按序合并），保持第 415 轮失败不重复契约。
+
+## Round 442：恢复第二遍 awk 直接读分片，成功路径去掉逐片 cat 合并
+
+### 调研
+
+- 第 441 轮测量后 `trashrestore` 600 项仍有 `cat=7`：5 次是 `cat "$adgod_fres.$adgod_ci" >> "$adgod_fres"` 把分片结果拼成整份 `fres`，随后第二遍 awk 再把整份读进内存；等于成功路径多写一遍 N 行、多读一遍 N 行，并多 N 个 cat 外进程（分片数随条目线性增长，1500 项为 12 次）。
+- 第二遍 awk 已得知分片数 `adgod_chunks`，可直接按序 `getline < (fres "." c)` 读 `fres.0..N-1`；行数 `need` 校验保持不变（任一文件缺失/短行仍 `exit 3` 走完整慢速回退）。失败回退分支（awk 失败或 `awk_ok != 1`）仍需要整份 `fres` 供 shell `read`，所以合并只在回退分支执行，分片文件改在「第二遍 awk 或回退分支都结束」后的单点删除。
+- 保留第 415 轮契约（第二遍 awk 完整写完再返回失败不得重复输出）与第 258/412 轮脚本断言不变；分片删除推迟到合并/读取之后，确保回退时 `fres.0..N-1` 仍完整。
+
+### 改动
+
+- `Cleaner.java` `adgod_consume_index` 恢复快路径：删除分片合并 `cat` 循环与提前的 `rm -f "$adgod_fb64.$i" "$adgod_fres.$i"`；`adgod_cok=1` 时直接 `adgod_fast=1`。第二遍 awk 调用追加 `-v chunks="$adgod_chunks"`；回退分支开头先按序 `cat` 合并 `fres`；分片 `rm` 循环移到 `if [ "$adgod_awk_ok" != 1 ]` 分支之后的汇合点。
+- `Cleaner.java` `restoreSecondPassAwkScript()`：`BEGIN` 在 `chunks + 0 > 0` 时按 `fres "." c` 顺序读满 `rs`，否则保留读整份 `fres` 的旧分支。
+- `tools/test_cleanup_perf.py`：新增第 442 轮回归 `test_round442_restore_second_pass_reads_chunks_directly_without_concat`：静态断言 `-v need=... -v chunks=...`、awk 分片读分支、合并循环只在回退分支之后出现一次；动态 300 项（3 分片）成功恢复断言 `cat` 调用恰好 2 次（fout/ferr）且无 `.fres.` 参数；再用「真 awk 跑完再 exit 1」包装器验证回退仍按序合并 3 个分片、300 行不重复且无 `.work.*` 残留。
+
+### 验证
+
+- 目标回归：第 442、441、260、258、415 轮测试全部通过（4 + 1 tests OK）。
+- 本机 `scratch_bench` 交错对比 `HEAD`（第 441 轮）与当前编译：600 项 `cat=7 -> 2`、1500 项 `cat=14 -> 2`，其余调用计数（awk/xargs/base64/sh/rm/du）与输出摘要 `out=dd93be0769` 一致；中位数 600 项 689 -> 626 ms（-9.1%），1500 项 1932 -> 1940 ms（+0.4%，噪声内）。宿主 4 核、负载 4.5-4.8，结论只反映当前宿主合成夹具。
+- 恢复脚本体积 29882 -> 30007 字节（上限 31400）；`trashempty` 未变（31181）。
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 335、code_quality 11（含 `SuArgLengthRegressionTest`，su 只经 stdin 喂脚本、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+### 后续
+
+- 第 443 轮：同路径继续压缩——恢复第二遍 awk 现在读分片后仍在 BEGIN 里把整份结果读进 `rs` 数组，评估改为流式按需读取（保持 `need` 行数校验与失败回退），或转去 `trashempty` 的 `pout`/`ferr` 与 `.purge.m` 写出/回读成本（需守第 415 轮不重复契约）。
