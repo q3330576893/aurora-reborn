@@ -1427,6 +1427,27 @@ class CleanupPerfTest(CleanerSandboxTest):
         if log.exists():
             self.assertFalse([l for l in log.read_text().splitlines() if l.startswith("wc ")])
 
+    def test_round512_rm_list_delete_counts_inline_without_meta_reread(self):
+        # 第 512 轮：adgod_rm_list 禁回站删除批处理写入 rmlist/meta 时同步累加计数与字节，
+        # xargs rm 成功路径不再回读 meta 文件；meta 仍供失败回退使用。
+        self.write_cfg("config.md", "回收站=0\n")
+        script = self.export("script", "trash1")
+        self.assertIn("then :; adgod_pc=$((adgod_pc+1)); adgod_pb=$((adgod_pb+adgod_sz));", script)
+        self.assertIn("if [ \"$adgod_rrc\" = 0 ]; then adgod_on=$((adgod_on+adgod_pc)); adgod_ob=$((adgod_ob+adgod_pb));", script)
+        self.assertNotIn("while IFS=' ' read -r adgod_mi adgod_msz", script)
+        # 仍保留失败回退分支读取 meta。
+        self.assertIn('exec 4< "$adgod_mf"', script)
+        thumb = self.sd / ".thumbnails"
+        thumb.mkdir()
+        total = 0
+        for i in range(70):
+            size = i + 1
+            (thumb / f"f{i}.tmp").write_bytes(b"x" * size)
+            total += size
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=70|{total}", result.stdout)
+
     def test_round511_mv_list_fast_count_captured_without_fast_c_temp(self):
         # 第 511 轮：guilei/mover 批量移动快速路径的计数输出直接命令替换取值，
         # 不再写/读 $adgod_fast.c；大量文件仍整批一次 mv 并统计正确。

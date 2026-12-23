@@ -11196,3 +11196,20 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 250（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 512 轮（2026-12-23）— 主题 A：批量删除成功路径内联累加计数/字节、去掉 meta 回读
+
+### 调研
+
+- `adgod_rm_list` 非回收站删除 worker 在批量 `xargs rm` 成功后，还要重新读取 `$adgod_mf`（每项 `索引 大小`）逐行累加计数与字节；该文件只有 `xargs rm` 失败的罕见回退分支真正需要内容。
+- 改为写入 `rmlist/meta` 成功时同步累加 `adgod_pc/adgod_pb`；`xargs rm` 成功直接合并计数，不再回读 meta；meta 仍照旧写入并在失败回退分支使用。
+
+### 改动
+
+- `Cleaner.java` `rmListDeleteBody`：新增 `adgod_pc=0; adgod_pb=0;`，写 pf/mf 成功分支累加；成功路径改为 `adgod_on/ob += pc/pb`，删除原 meta 回读循环；失败回退分支不变。
+- `tools/test_cleanup_perf.py`：新增 round512 回归（内联累加断言、无 meta 成功回读循环、70 文件删除 STAT/字节正确）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 251（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

@@ -653,6 +653,9 @@ public final class Cleaner {
         return rmDeadlineGuardSh()
             + skipWorkerPrelude(white, wlLib)
             + rmBatchStatHeadSh("adgod_pf=\"$ADGOD_RM_TMP/rm.$$\"; adgod_mf=\"$ADGOD_RM_TMP/meta.$$\"; ", " adgod_idx=0;")
+            // 第 512 轮：批量写入前同步累加待删项计数/字节，xargs rm 成功时无需回读 meta 文件；
+            // meta 仍保留给罕见的 xargs 失败回退分支使用。
+            + "adgod_pc=0; adgod_pb=0; "
             + "if [ \"$adgod_bok\" = 1 ]; then "
             +   "if ! { : > \"$adgod_pf\" && : > \"$adgod_mf\"; } 2>/dev/null; then adgod_bok=0; else exec 6>> \"$adgod_pf\"; exec 7>> \"$adgod_mf\"; fi; "
             + "fi; "
@@ -662,15 +665,13 @@ public final class Cleaner {
             +     "IFS= read -r adgod_sz <&3 || adgod_sz=0; adgod_idx=$((adgod_idx+1)); "
             +     "[ -f \"$f\" ] || continue; " + skipCall()
             +     "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "
-            +     "if printf '%s\\000' \"$f\" >&6 2>/dev/null && printf '%s %s\\n' \"$adgod_idx\" \"$adgod_sz\" >&7 2>/dev/null; then :; "
+            +     "if printf '%s\\000' \"$f\" >&6 2>/dev/null && printf '%s %s\\n' \"$adgod_idx\" \"$adgod_sz\" >&7 2>/dev/null; then :; adgod_pc=$((adgod_pc+1)); adgod_pb=$((adgod_pb+adgod_sz)); "
             +     "elif rm -f -- \"$f\" 2>/dev/null; then adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); fi; "
             +   "done; "
             +   "exec 3<&- 6>&- 7>&-; adgod_rrc=0; "
             +   "if [ -s \"$adgod_pf\" ]; then xargs -0 -n 256 rm -f -- < \"$adgod_pf\" 2>/dev/null || adgod_rrc=1; fi; "
             +   "if [ \"$adgod_rrc\" = 0 ]; then "
-            +     "while IFS=' ' read -r adgod_mi adgod_msz || [ -n \"$adgod_mi\" ]; do "
-            +       "case \"$adgod_msz\" in ''|*[!0-9]*) adgod_msz=0;; esac; adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_msz)); "
-            +     "done < \"$adgod_mf\"; "
+            +     "adgod_on=$((adgod_on+adgod_pc)); adgod_ob=$((adgod_ob+adgod_pb)); "
             +   "else "
             +     "exec 3< \"$adgod_sf\"; exec 4< \"$adgod_mf\"; adgod_idx=0; adgod_mline=''; IFS= read -r adgod_mline <&4 || adgod_mline=''; "
             +     "for f in \"$@\"; do "
