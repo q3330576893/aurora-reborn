@@ -1915,11 +1915,11 @@ public final class Cleaner {
           + "-o -name '*.crdownload' -o \\( -size -4096c -mtime +1 \\) \\) ! -path '*/.adgod.*' ";
 
     /**
-     * 只枚举 Android/data 一级应用目录下的 cache / code_cache / files/cache，每 32 个根一批有界 find，
+     * 只枚举 Android/data 一级应用目录下的 cache / code_cache / files/cache，每 64 个根一批有界 find，
      * 避免全盘遍历 Android/data；可注入 afterFind 做增量处理，设置了 ADGOD_DEADLINE 时在线检查预算。
      */
     /**
-     * Android/data 一级应用目录下的 cache/code_cache/files/cache 按 32 个一批 find。
+     * Android/data 一级应用目录下的 cache/code_cache/files/cache 按 64 个一批 find。
      * 第 297 轮：预算检查从“每个缓存目录一次 `date +%s`”改为“每批 find 前一次”
      * （两次 find 之间只有 shell 内建操作，耗时在微秒级），外部 date 进程从每目录降到每批
      * （至多 1/32）；两批之间若超时，剩余目录只会停在未扫描状态，输出与旧实现一致。
@@ -1966,7 +1966,7 @@ public final class Cleaner {
             + "for adgod_ac in \"$adgod_ad/cache\" \"$adgod_ad/code_cache\" \"$adgod_ad/files/cache\"; do "
             + "[ -d \"$adgod_ac\" ] && [ ! -L \"$adgod_ac\" ] || continue; "
             + "set -- \"$@\" \"$adgod_ac\"; "
-            + "if [ \"$#\" -ge 32 ]; then " + expiredSh + "adgod_timeout 10 find \"$@\" " + findTail + " " + redirect + "; " + afterFind + afterRun + "set --; fi; "
+            + "if [ \"$#\" -ge 64 ]; then " + expiredSh + "adgod_timeout 10 find \"$@\" " + findTail + " " + redirect + "; " + afterFind + afterRun + "set --; fi; "
             + "done; [ \"$adgod_as\" = 1 ] && break; done; "
             + "if [ \"$adgod_as\" != 1 ] && [ \"$#\" -gt 0 ]; then "
             + "if [ " + nowExpr + " -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; else adgod_timeout 10 find \"$@\" " + findTail + " " + redirect + "; " + afterFind + "fi; fi; ";
@@ -1976,11 +1976,11 @@ public final class Cleaner {
         StringBuilder sb = new StringBuilder();
         // 第 333 轮：起始时间存入 adgod_deadline_now，首轮预算检查直接复用，省一次 date 外进程。
         // 第 339 轮：公共目录与 Android/data 缓存目录同谓词/同深度，合并进同一批位置参数一次 find
-        // （2→1），首轮预算检查复用 adgod_deadline_now，跑过批后再刷新时间，仍保留 32 根有界分批。
+        // （2→1），首轮预算检查复用 adgod_deadline_now，跑过批后再刷新时间，仍保留 64 根有界分批。
         // 第 424 轮：每批 find 输出直通 rm_list -（stdin 模式），去掉 L 清单与 scan_flush 中转。
         sb.append(head("碎片文件清理")).append(tmpDirInit()).append("R=\"$T/res\"; : > \"$R\"; ").append(deadlineInitWithClock(70));
         // Android/data 不再全树遍历：只枚举一级应用目录下的 cache/code_cache/files/cache，
-        // 每 32 个 cache 根一批 find 并立即处理/输出进度，避免全盘 find 卡死。
+        // 每 64 个 cache 根一批 find 并立即处理/输出进度，避免全盘 find 卡死。
         sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 4 -type f " + SCAN_EXPR + "-print0",
                 "2>/dev/null | adgod_rm_list - \"$R\"", "adgod_progress_flush; ", COMMON_SCAN_DIRS, true));
         sb.append(budgetNoticeSh("[ \"$adgod_expired\" = 1 ]"));
@@ -2008,7 +2008,7 @@ public final class Cleaner {
         for (String d : COMMON_SCAN_DIRS) sb.append(q(d)).append(" ");
         sb.append("-depth -mindepth 1 -maxdepth 4 -type d -empty -print0 >> \"$L2\" 2>/dev/null; ");
         // 第 361 轮：空目录阶段的 Android/data 批次复用文件阶段存下/刷新后的 adgod_an，
-        // 末批预算检查不再 fork date；批间刷新与 32 根有界分批保持原语义。
+        // 末批预算检查不再 fork date；批间刷新与 64 根有界分批保持原语义。
         sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 6 -depth -type d -empty -print0",
                 ">> \"$L2\" 2>/dev/null", "", (String[]) null, true, true));
         sb.append("adgod_rmdir_list \"$L2\"; d2=$((d2+ADGOD_LIST_COUNT)); ");

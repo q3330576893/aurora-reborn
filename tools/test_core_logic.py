@@ -3118,9 +3118,9 @@ class CoreLogicTest(unittest.TestCase):
 
     def test_round297_android_data_deadline_checked_per_batch_and_every_64_dirs(self):
         # 第 297 轮：Android/data 缓存枚举循环不再每个目录取一次 date。
-        #  - androidDataCacheBatches：预算检查移到每 32 目录一批的 find 前与最后一批 find 前；
+        #  - androidDataCacheBatches：预算检查移到每 64 目录一批的 find 前与最后一批 find 前；
         #  - thumbClean：每 64 个应用目录检查一次，find 前再查一次。
-        batch_check = ('if [ "$#" -ge 32 ]; then if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; '
+        batch_check = ('if [ "$#" -ge 64 ]; then if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; '
                        'then adgod_expired=1; adgod_as=1; break; fi; adgod_timeout 10 find')
         scan_batch_check = batch_check.replace('"$(date +%s)"', '"$adgod_an"')
         old_per_dir = ('|| continue; if [ "$(date +%s)" -ge "$ADGOD_DEADLINE" ]; '
@@ -3135,9 +3135,9 @@ class CoreLogicTest(unittest.TestCase):
             if reused:
                 final_check = final_check.replace('"$(date +%s)"', '"$adgod_an"')
             self.assertIn(final_check, script, task)
-        # 每 32 目录一批：循环体内只在批次边界前查时间，收集目录的 `set --` 后紧跟批次判断。
+        # 每 64 目录一批：循环体内只在批次边界前查时间，收集目录的 `set --` 后紧跟批次判断。
         scan = self.java("script", "scan")
-        self.assertIn('set -- "$@" "$adgod_ac"; if [ "$#" -ge 32 ]; then if [ "$adgod_an" -ge "$ADGOD_DEADLINE" ]; then '
+        self.assertIn('set -- "$@" "$adgod_ac"; if [ "$#" -ge 64 ]; then if [ "$adgod_an" -ge "$ADGOD_DEADLINE" ]; then '
                       'adgod_expired=1; adgod_as=1; break; fi; adgod_timeout 10 find', scan)
         self.assertIn('adgod_progress_flush; adgod_an=$(date +%s); set --; fi;', scan)
         empty = self.java("script", "empty")

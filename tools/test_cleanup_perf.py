@@ -5222,9 +5222,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         cache = self.sd / "Android" / "data" / "com.app" / "cache"
         cache.mkdir(parents=True)
         (cache / "b.tmp").write_bytes(b"b" * 100)
-        # 第 339/432 轮：公共根与缓存根合并为单次 find，用 31 个空 app cache 把首批凑满 32 根，
+        # 第 339/437 轮：公共根与缓存根合并为单次 find，用 63 个空 app cache 把首批凑满 64 根，
         # 首批删掉 a.tmp，第二批前预算到期跳过 b.tmp，仍覆盖增量 PARTIAL 行为。
-        for i in range(31):
+        for i in range(63):
             (self.sd / "Android" / "data" / f"com.a{i:02d}" / "cache").mkdir(parents=True)
         # 第 333 轮：首轮检查复用起始时间后少一次 date，步长调整为 35 保持第三段检查恰好到期。
         bindir, log = self._incrementing_date_wrapper(start=1000, step=35)
@@ -8071,7 +8071,7 @@ class CleanupPerfTest(CleanerSandboxTest):
 
     def test_round339_scan_merges_common_roots_into_cache_batch_and_reuses_clock(self):
         # 第 339 轮：scan 公共目录与 Android/data 缓存目录合并进同一次 find（2→1），
-        # 首轮预算检查复用起始时钟，批后刷新时间，保留公共+缓存根与 32 根有界分批。
+        # 首轮预算检查复用起始时钟，批后刷新时间，保留公共+缓存根与 64 根有界分批。
         (self.sd / ".cache").mkdir()
         (self.sd / ".cache" / "a.tmp").write_bytes(b"a" * 11)
         cache = self.sd / "Android" / "data" / "com.app" / "cache"
@@ -8426,8 +8426,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 1 次起始时间 + 1 次 xargs worker 预算守卫；清单层末轮预算检查复用起始时钟（旧实现 3 次）。
         self.assertEqual(len(dates), 2, dates)
         self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
-        # 第 432 轮：超过 32 根后仍分两批，批后刷新一次时间，末批复用刷新后的时间；共 2 次 date。
-        for i in range(29):
+        # 第 437 轮：超过 64 根后仍分两批，批后刷新一次时间，末批复用刷新后的时间；共 2 次 date。
+        for i in range(61):
             extra = self.sd / "Android" / "data" / f"com.batch344{i}" / "cache"
             extra.mkdir(parents=True)
             f = extra / "b.tmp"
@@ -8436,15 +8436,15 @@ class CleanupPerfTest(CleanerSandboxTest):
         log.write_text("")
         result2 = self.run_script(script, bindir)
         self.assertEqual(result2.returncode, 0, result2.stderr)
-        self.assertIn("STAT=33|75", result2.stdout)
+        self.assertIn("STAT=65|107", result2.stdout)
         dates2 = [l for l in log.read_text().splitlines() if l.startswith("date +%s")]
         # 1 次起始 + 1 次首批后刷新 + 2 批 xargs worker 守卫；旧实现多一次末轮检查（5 次）。
         self.assertEqual(len(dates2), 4, dates2)
         self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
 
-    def test_round432_scan_uses_32_cache_roots_per_find_batch(self):
-        # 第 432 轮：384 个缓存根按 32 根一批执行，减少 find/rm_list worker 启动，统计不变。
-        self.assertIn('if [ "$#" -ge 32 ]; then', self.export("script", "scan"))
+    def test_round437_scan_uses_64_cache_roots_per_find_batch(self):
+        # 第 437 轮：192 个缓存根按 64 根一批执行，减少 find/rm_list worker 启动，统计不变。
+        self.assertIn('if [ "$#" -ge 64 ]; then', self.export("script", "scan"))
         for app in range(64):
             for rel in ("cache", "code_cache", "files/cache"):
                 cache = self.sd / "Android" / "data" / f"com.r432.{app:03d}" / rel
@@ -8455,10 +8455,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=192|192", result.stdout)
         finds = self.find_calls(log)
-        self.assertEqual(len(finds), 7, finds)  # 6 满批 + 1 个 /data/local/tmp 静态根
+        self.assertEqual(len(finds), 4, finds)  # 3 满批 + 末批
         xargs_calls = [line for line in log.read_text().splitlines() if line.startswith("xargs ")]
-        # 第 434 轮：六批共享一次能力探测，少 5 次 xargs -P 1 true。
-        self.assertEqual(len(xargs_calls), 15, xargs_calls)
+        self.assertEqual(len(xargs_calls), 9, xargs_calls)
 
     def test_round436_logfiles_selection_batches_64_cache_roots_per_find(self):
         # 第 436 轮：logfiles 勾选扫描 192 个缓存根按 64 根一批遍历，完整保留 192 个候选。
@@ -8484,7 +8483,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len(xargs_calls), 1, xargs_calls)  # one downstream bounded record worker
 
     def test_round434_rm_list_probes_xargs_parallel_support_once_per_script(self):
-        # 第 434 轮：6 个 Android/data find 批次共用父 shell 的一次 xargs -P 能力探测。
+        # 第 434 轮：Android/data find 批次共用父 shell 的一次 xargs -P 能力探测。
         script = self.export("script", "scan")
         self.assertIn("export ADGOD_XARGS_P; ", script)
         self.assertIn('[ "${ADGOD_XARGS_P:-0}" = 1 ] && adgod_p=\'-P 4\'; ', script)
@@ -8503,7 +8502,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines()
         probes = [line for line in calls if line.startswith("xargs -P 1 true")]
         self.assertEqual(len(probes), 1, probes)
-        self.assertEqual(len(self.find_calls(log)), 7, self.find_calls(log))
+        self.assertEqual(len(self.find_calls(log)), 4, self.find_calls(log))
 
         # A caller-supplied capability result still bypasses the probe and controls batching.
         for cache in roots:

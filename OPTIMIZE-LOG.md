@@ -13463,3 +13463,28 @@
 ### 后续
 
 - 第 437 轮：继续审查 Android/data 扫描中批次大小、下游 worker 和单批 deadline 的联动，重点寻找高文件数/低命中率下仍可验证的进程或目录遍历开销。
+
+
+## Round 437：Android/data 清理批次由 32 根调至 64
+
+### 调研
+
+- 复用 Toybox（0BSD，提交 `887dc65`）`find_main()` 多 root loop 调研，并用真实生成的 `scan` 脚本测量主清理路径。构造 384 个 cache/code_cache/files/cache 根，每根 100 个不匹配 `.bin` 文件和 1 个匹配 `.tmp` 文件，16/32/64 根阈值交错各 7 次。
+- 16/32/64 的中位耗时分别为 523.3/387.3/298.0 ms，最慢样本分别为 750.4/403.7/675.0 ms；每种均完整删除 `STAT=384|1536`。find/xargs 调用数分别为 25/51、13/27、7/15。64 根比 32 根少 6 次 find、12 次 xargs，中位耗时降低约 23%；最大合成样本耗时仍低于现有每次 find 10 秒超时。
+- 批次更大仍会增加每次 find 的路径/目录项工作量，保留单批 10 秒超时和 70 秒总预算；合成宿主测试不能替代 Android/FUSE 真机测量。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`androidDataCacheBatches` 按 64 根执行有界 find，应用于 scan、empty、logFiles 等共用入口；deadline 检查、批后刷新、增量统计及 stdin 清理管道不变。
+- `tools/test_cleanup_perf.py`：新增第 437 轮 192 缓存根 scan 回归，验证 3 个缓存批次、共 4 次 find、9 次 xargs 与 `STAT=192|192`；同步 partial deadline 和跨批日志测试的边界 fixture。
+- `tools/test_core_logic.py`：将 Android/data 批次 deadline 结构契约更新为 64 根。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 332、code_quality 11（含 `SuArgLengthRegressionTest`，脚本经 stdin 喂入 su 且参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1` 和 `tools/make_icon.py` 通过；Toybox 调研克隆与 Python 缓存已清理。
+- 未做 Android/真机验收，未改版本、不发包、不 push。
+
+### 后续
+
+- 第 438 轮：在 64 根上限下继续验证高命中率目录的 worker 分块与总预算交互，评估是否需要按候选规模自适应拆批，避免单批候选过多时延迟增大。
