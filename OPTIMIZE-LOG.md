@@ -12851,3 +12851,31 @@
 ### 后续
 
 - 第 413 轮候选：主题 A —— 清空/删除快速路径 `fres` 行数校验同样并入 `deleteSecondPassAwkScript`（去掉 `.fres` wc），或压缩 restore/delete 的 `.fout/.ferr/.fnext` 临时文件；或轮换主题 B/D/F/G。
+
+
+## Round 413：清空/删除行数校验并入第二遍 awk，消费脚本彻底去掉 `adgod_line_count`
+
+### 调研
+
+- 删除/清空快速路径（>=32 项）在 worker 写入 `fres` 状态行后用 `adgod_line_count "$adgod_fres"`（wc）核对行数，不符则 skip 快速路径。
+- 第二遍 `deleteSecondPassAwkScript` BEGIN 本就把 `fres` 全量读入 `rs[]`；将行数比对移入 awk（传 `need=$adgod_fp_n`）。行数不一致时 awk `exit 3`，shell 捕获退出码清 `adgod_dtry`/`adgod_del_fast`，跳过快速处理并截断 `adgod_pw.d`（清除 worker 预写的路径）后回到现有慢速逐项循环，保持与旧行为一致的严格回退语义。
+- 至此恢复与清空/删除两条消费路径都不再使用 `adgod_line_count`，`trashConsumeCore` 不再前置 `lineCountSh()`（恢复/清空脚本各省约 250B）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashConsumeCore` 去掉 `lineCountSh()` 前置。
+  - 删除快速路径 worker 成功后直接 `adgod_del_fast=1`，去掉 `adgod_line_count "$adgod_fres"`。
+  - 第二遍 awk 调用增加 `-v need="$adgod_fp_n"`；`deleteSecondPassAwkScript` BEGIN/END 增加 `if (nr != need) exit 3`。
+  - shell 捕获 awk 退出码：`adgod_arc=$?; adgod_awk_ok=0; if [ "$adgod_arc" = 3 ]; then adgod_dtry=0; adgod_del_fast=0; fi`；用 `adgod_dtry` 包住快速提交/状态回退，失败分支清空 `adgod_pw.d` 并清理 fb64/fres，随后慢速循环重新处理。
+- `tools/test_cleanup_perf.py`：更新 round258/round290/round409 等断言（`END` 行数守卫、消费脚本无 line_count）；新增 `test_413_empty_validates_fres_count_in_awk_without_wc_and_falls_back`（40 项清空零 wc；模拟 worker 不产出状态行触发 exit 3 后慢速回退仍全部删除、体积正确、无临时残留）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 311、code_quality 11（含 SuArgLengthRegressionTest，su 脚本 stdin 喂入、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 收尾清理：删除 /tmp/reg_out.txt、/tmp/pi-bash-*.log、仓库 `__pycache__`/`*.pyc`、临时测试残留；日志 1.1M < 50M 未截断。未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 414 轮候选：主题 B —— 回收站列表 `.tl.m` 临时文件压缩或 `.tl.brc` 状态传递简化；或 restore/delete `.fout/.ferr/.fnext` 临时文件继续压缩；或轮换主题 D/F/G。

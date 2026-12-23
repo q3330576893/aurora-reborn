@@ -3970,7 +3970,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 第 409 轮：purge.m 行数不再用 wc -l，改为写入时自增 adgod_pn（快路径 awk 计数/回退分支）。
         self.assertNotIn('adgod_line_count "$adgod_pw.m"', trash_empty)
         self.assertIn('adgod_keep=0; adgod_pn=$((adgod_pn+1))', trash_empty)
-        self.assertIn('END { print fi "|" nr "|" mc }', trash_empty)
+        self.assertIn('END { if (nr != need) exit 3; print fi "|" nr "|" mc }', trash_empty)
         # 第 404 轮：去掉 .purge.s 临时文件，du 输出变量化并用 here-doc 计数。
         self.assertNotIn('adgod_pw.s', trash_empty)
         self.assertNotIn('.work.$$.purge.s', trash_empty)
@@ -4940,9 +4940,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("trashempty")
         for needle in (
             '-v fres="$adgod_fres" -v mf="$adgod_mf2" -v nextf="$adgod_fnext" -v radd=',
+            '-v need="$adgod_fp_n"',
+            'adgod_arc=$?; adgod_awk_ok=0; if [ "$adgod_arc" = 3 ]; then adgod_dtry=0; adgod_del_fast=0; fi',
             'if ! cat "$adgod_fnext" >&8 2>/dev/null; then',
             'print d64 "\\t" name > madd',
-            'END { print fi "|" nr "|" mc }',
+            'END { if (nr != need) exit 3; print fi "|" nr "|" mc }',
         ):
             self.assertIn(needle, script)
 
@@ -7002,9 +7004,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertLess(len(self.export("script", "emptydir")), 18300)
         restore = self.export("trashrestore")
         empty = self.export("trashempty")
-        # 第 412 轮：恢复行数校验并入 awk 后，恢复脚本不再携带 adgod_line_count；清空仍需 wc。
+        # 第 412/413 轮：恢复与清空/删除的行数校验都并入第二遍 awk，消费脚本都不再携带 adgod_line_count。
         self.assertNotIn("adgod_line_count() {", restore, "trashrestore")
-        self.assertIn("adgod_line_count() {", empty, "trashempty")
+        self.assertNotIn("adgod_line_count() {", empty, "trashempty")
         for s, name in ((restore, "trashrestore"), (empty, "trashempty")):
             self.assertIn(".work.$$.purge.d", s, name)
             self.assertIn(".work.$$.fb64.", s, name)
@@ -10473,7 +10475,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("trashempty")
         self.assertNotIn('adgod_line_count "$adgod_pw.m"', script)
         self.assertIn('adgod_keep=0; adgod_pn=$((adgod_pn+1))', script)
-        self.assertIn('END { print fi "|" nr "|" mc }', script)
+        self.assertIn('END { if (nr != need) exit 3; print fi "|" nr "|" mc }', script)
         # 小索引（3 项）：清空全程零 wc 调用，仍正确统计体积与删除并清索引。
         trash = self.sd / ".adgod-trash"
         trash.mkdir(parents=True)
@@ -10648,6 +10650,76 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn(f"STAT={n}|0", r.stdout)
         self.assertEqual(r.stdout.count("已恢复 "), n)
         self.assertTrue(any("adgod" in l for l in log2.read_text().splitlines()))
+        self.assertEqual((self.index_dir / "index.tsv").read_text(), "")
+        self.assertEqual(list(trash.iterdir()), [])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
+    def test_413_empty_validates_fres_count_in_awk_without_wc_and_falls_back(self):
+        # 第 413 轮：删除/清空第二遍 awk 同步校验 fres 行数（need），去掉 adgod_line_count wc；
+        # 行数不一致时 exit 3，清空 pw.d 后跳过快速提交走慢速逐项回退，消费脚本不含 line_count 定义。
+        import shlex
+        import shutil
+        from test_common import record as _record
+        script = self.export("trashempty")
+        for needle in (
+            '-v need="$adgod_fp_n"',
+            'if (nr != need) exit 3',
+            'END { if (nr != need) exit 3; print fi "|" nr "|" mc }',
+            'adgod_arc=$?; adgod_awk_ok=0; if [ "$adgod_arc" = 3 ]; then adgod_dtry=0; adgod_del_fast=0; fi',
+            ': > "$adgod_pw.d" 2>/dev/null',
+        ):
+            self.assertIn(needle, script)
+        self.assertNotIn('adgod_line_count() {', script)
+        self.assertNotIn('adgod_line_count "$adgod_fres"', script)
+
+        def build(n):
+            shutil.rmtree(self.sd, ignore_errors=True)
+            self.sd.mkdir(parents=True)
+            shutil.rmtree(self.index_dir, ignore_errors=True)
+            self.index_dir.mkdir(parents=True)
+            trash = self.sd / ".adgod-trash"
+            trash.mkdir(parents=True)
+            recs = []
+            total = 0
+            for i in range(n):
+                dest = trash / f"e{i}"
+                orig = self.sd / f"d413-{i}.txt"
+                dest.write_bytes(b"q" * (i + 4))
+                total += i + 4
+                recs.append(_record(dest, orig))
+            (self.index_dir / "index.tsv").write_text("".join(recs), encoding="utf-8")
+            return trash, n, total
+
+        trash, n, total = build(40)
+        bindir, log = self.wrappers("wc")
+        log.write_text("")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"STAT={n}|{total}", r.stdout)
+        self.assertEqual(r.stdout.count("已永久删除 "), n)
+        self.assertEqual((self.index_dir / "index.tsv").read_text(), "")
+        self.assertEqual(list(trash.iterdir()), [])
+        self.assertEqual([l for l in log.read_text().splitlines() if l.startswith("wc ")], [])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 行数不一致（worker 被跳过未产出状态行）时 exit 3 走慢速回退，仍全部删除且体积正确。
+        trash, n, total = build(36)
+        bindir2, log2 = self.wrappers("xargs")
+        xw = bindir2 / "xargs"
+        xw.write_text(
+            "#!/bin/sh\n"
+            f"printf 'xargs %s\\n' \"$*\" >> {shlex.quote(str(log2))}\n"
+            "case \"$*\" in *adgod_dfile*) exit 0;; esac\n"
+            f"exec {shlex.quote(shutil.which('xargs'))} \"$@\"\n"
+        )
+        xw.chmod(0o755)
+        log2.write_text("")
+        r = self.run_script(script, bindir2)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"STAT={n}|{total}", r.stdout)
+        self.assertEqual(r.stdout.count("已永久删除 "), n)
+        self.assertTrue(any("adgod_dfile" in l for l in log2.read_text().splitlines()))
         self.assertEqual((self.index_dir / "index.tsv").read_text(), "")
         self.assertEqual(list(trash.iterdir()), [])
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
