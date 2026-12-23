@@ -944,16 +944,18 @@ public final class Cleaner {
         // 第 414 轮：恢复与清空/删除各自只清理本路径实际创建的临时文件，去掉交叉多余名与多余 rm 参数。
         // 第 415 轮：恢复/清空第二遍 awk 直接写已打开的 next/purge FD，去掉 fnext/fradd/fmadd 临时文件。
         if (consumeRestore) {
+            // 第 446 轮：恢复第二遍 awk 的成功/跳过文案改走 stdout 变量，不再写 fout 临时文件；
+            // 错误文案仍只在有错误时由 awk 按需创建 ferr。
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.fout\" \"$ADGOD_INDEX_DIR/.work.$$.ferr\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.ferr\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.fb64\" \"$ADGOD_INDEX_DIR/.work.$$.fres\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.fb64.\"* \"$ADGOD_INDEX_DIR/.work.$$.fres.\"* ");
         }
         if (consumeDelete) {
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.ferr\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.fb64\" \"$ADGOD_INDEX_DIR/.work.$$.fres\" ");
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.fbrc\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.fres\" ");
         }
         if (list) {
             // 第 416 轮：列表元数据改用 shell 变量 + FD3 heredoc，去掉 .tl.m 临时文件。
@@ -1220,6 +1222,7 @@ public final class Cleaner {
     }
 
     private static String trashConsumeCore(boolean restore, boolean delete) {
+        boolean streamDelete = delete && !restore;
         return "adgod_index_key() {\n"
             + "    adgod_kd=$ADGOD_PARSED_DEST_B64; adgod_ko=$ADGOD_PARSED_ORIG_B64\n"
             + "    if [ -z \"$adgod_kd\" ]; then adgod_b64_fill \"$ADGOD_PARSED_DEST\" || return 1; adgod_kd=$ADGOD_B64_RESULT; fi\n"
@@ -1243,7 +1246,9 @@ public final class Cleaner {
             + "    if [ \"$adgod_mode\" = delete ] && : > \"$adgod_pw.d\" 2>/dev/null && : > \"$adgod_pw.r\" 2>/dev/null && : > \"$adgod_pw.m\" 2>/dev/null; then adgod_purge=1; exec 6>> \"$adgod_pw.d\"; exec 7>> \"$adgod_pw.r\"; exec 4>> \"$adgod_pw.m\"; fi\n" : "")
             + "    adgod_marks=0; adgod_pre_ok=0; adgod_pre_n=0; adgod_pre_bad=0; adgod_marks_file=''\n"
             + "    adgod_self=sh;\n"
-            + "    adgod_fb64=\"$ADGOD_INDEX_DIR/.work.$$.fb64\"; adgod_fres=\"$ADGOD_INDEX_DIR/.work.$$.fres\"\n"
+            + (streamDelete
+                ? "    adgod_fres=\"$ADGOD_INDEX_DIR/.work.$$.fres\"\n"
+                : "    adgod_fb64=\"$ADGOD_INDEX_DIR/.work.$$.fb64\"; adgod_fres=\"$ADGOD_INDEX_DIR/.work.$$.fres\"\n")
             // 第 291 轮：勾选路径的 marks 与解码流合并为一次索引扫描（consumeDecodeAwkScript），
             // 少一次全量 awk 读取；bad=1 时仍保留完整 marks 供慢速逐条回退。
             + (restore && delete ? "    adgod_cv=''; if [ \"$adgod_mode\" = restore ]; then adgod_cv=128; fi\n" : "")
@@ -1251,18 +1256,52 @@ public final class Cleaner {
             + "if [ \"$adgod_cs\" = 1 ]; then :\n"
             + "elif [ \"$adgod_all\" = 1 ]; then adgod_jok=1\n"
             + "    elif [ \"$adgod_use_fast\" = 1 ] && [ -n \"${ADGOD_SEL_CHOSEN:-}\" ] && [ -r \"$ADGOD_SEL_CHOSEN\" ] && : > \"$ADGOD_INDEX_DIR/.work.$$.marks\" 2>/dev/null; then adgod_marks_file=\"$ADGOD_INDEX_DIR/.work.$$.marks\"; adgod_j1=\"$ADGOD_SEL_CHOSEN\"; adgod_jok=1; fi\n"
-            + "    if [ \"$adgod_jok\" = 1 ] && [ -r \"$ADGOD_INDEX_FILE\" ] && " + (restore && delete ? "{ [ \"$adgod_mode\" = restore ] || [ \"$adgod_purge\" = 1 ]; }" : restore ? "[ \"$adgod_mode\" = restore ]" : "[ \"$adgod_purge\" = 1 ]") + " && : > \"$adgod_fb64\" 2>/dev/null; then\n"
-            + "        if adgod_pre_sum=$(awk -F\"$ADGOD_TAB\" -v marksf=\"$adgod_marks_file\" -v out=\"$adgod_fb64\" " + (restore && delete ? "-v chunkv=\"$adgod_cv\"" : restore ? "-v chunkv=128" : "-v chunkv=''") + " -v outok=1 " + q(consumeDecodeAwkScript()) + " \"$adgod_j1\" \"$ADGOD_INDEX_FILE\" 2>/dev/null); then\n"
-            + "            adgod_pn=${adgod_pre_sum%%|*}; adgod_pb=${adgod_pre_sum#*|}\n"
-            + "            case \"$adgod_pn\" in ''|*[!0-9]*) adgod_pn=-1;; esac\n"
-            + "            case \"$adgod_pb\" in 0|1) ;; *) adgod_pb=-1;; esac\n"
-            + "            if [ \"$adgod_pn\" -ge 0 ] && [ \"$adgod_pb\" -ge 0 ]; then\n"
-            + "                adgod_pre_n=$adgod_pn; adgod_pre_bad=$adgod_pb\n"
-            + "                if [ -n \"$adgod_marks_file\" ]; then if exec 3< \"$adgod_marks_file\"; then adgod_marks=1; if [ \"$adgod_pre_bad\" = 0 ]; then adgod_pre_ok=1; fi; fi\n"
-            + "                elif [ \"$adgod_pre_bad\" = 0 ]; then adgod_pre_ok=1; fi\n"
-            + "            fi\n"
-            + "        fi\n"
-            + "    fi\n"
+            // 第 445 轮：清空/删除快路径把索引预扫描 awk 的 base64 stdout 直接流入
+            // base64 -d/tr/xargs deleteWorker，去掉整份 .fb64 临时文件的写盘与回读；
+            // awk 汇总写 FD9 状态文件，两个退出码也用 A/B 标签写入，结束后校验再决定快路径。
+            + (streamDelete
+                ? "    adgod_dstream=0\n"
+                + "    if [ \"$adgod_jok\" = 1 ] && [ -r \"$ADGOD_INDEX_FILE\" ] && [ \"$adgod_purge\" = 1 ] && : > \"$ADGOD_INDEX_DIR/.work.$$.fbrc\" 2>/dev/null && : > \"$adgod_fres\" 2>/dev/null; then\n"
+                + "        adgod_fbrc=\"$ADGOD_INDEX_DIR/.work.$$.fbrc\"\n"
+                + "        adgod_prc=1\n"
+                + "        if { exec 5>> \"$adgod_fbrc\"; } 2>/dev/null; then\n"
+                + "            if { awk -F\"$ADGOD_TAB\" -v marksf=\"$adgod_marks_file\" -v out=\"/proc/self/fd/1\" -v chunkv='' -v outok=1 -v sumf=\"/proc/self/fd/5\" " + q(consumeDecodeAwkScript()) + " \"$adgod_j1\" \"$ADGOD_INDEX_FILE\" 2>/dev/null; printf 'A%s\\n' \"$?\" >&5; } | { base64 -d 2>/dev/null; printf 'B%s\\n' \"$?\" >&5; } | tr -s '\\000' '\\000' | xargs -0 -n 512 \"$adgod_self\" -c " + q(deleteWorkerSh()) + " adgod \"$adgod_pw.d\" > \"$adgod_fres\" 2>/dev/null; then adgod_prc=0; else adgod_prc=$?; fi\n"
+                + "            exec 5>&-\n"
+                + "            adgod_fbrc_ok=1; adgod_fsaw=0; adgod_fark=-1; adgod_fbrk=-1; adgod_pre_sum=''\n"
+                + "            while IFS= read -r adgod_bl || [ -n \"$adgod_bl\" ]; do\n"
+                + "                case \"$adgod_bl\" in\n"
+                + "                    S*) [ \"$adgod_fsaw\" = 0 ] || adgod_fbrc_ok=0; adgod_fsaw=1; adgod_pre_sum=${adgod_bl#S};;\n"
+                + "                    A*) [ \"$adgod_fark\" = -1 ] || adgod_fbrc_ok=0; adgod_fark=${adgod_bl#A};;\n"
+                + "                    B*) [ \"$adgod_fbrk\" = -1 ] || adgod_fbrc_ok=0; adgod_fbrk=${adgod_bl#B};;\n"
+                + "                    *) adgod_fbrc_ok=0;;\n"
+                + "                esac\n"
+                + "            done < \"$adgod_fbrc\"\n"
+                + "            if [ \"$adgod_fbrc_ok\" = 1 ] && [ \"$adgod_fsaw\" = 1 ] && [ \"$adgod_fark\" = 0 ]; then\n"
+                + "                adgod_pn=${adgod_pre_sum%%|*}; adgod_pb=${adgod_pre_sum#*|}\n"
+                + "                case \"$adgod_pn\" in ''|*[!0-9]*) adgod_pn=-1;; esac\n"
+                + "                case \"$adgod_pb\" in 0|1) ;; *) adgod_pb=-1;; esac\n"
+                + "                if [ \"$adgod_pn\" -ge 0 ] && [ \"$adgod_pb\" -ge 0 ]; then\n"
+                + "                    adgod_pre_n=$adgod_pn; adgod_pre_bad=$adgod_pb\n"
+                + "                    if [ -n \"$adgod_marks_file\" ]; then if exec 3< \"$adgod_marks_file\"; then adgod_marks=1; if [ \"$adgod_pre_bad\" = 0 ]; then adgod_pre_ok=1; fi; fi\n"
+                + "                    elif [ \"$adgod_pre_bad\" = 0 ]; then adgod_pre_ok=1; fi\n"
+                + "                    if [ \"$adgod_pre_bad\" = 0 ] && [ \"$adgod_fbrk\" = 0 ] && [ \"$adgod_prc\" = 0 ]; then adgod_dstream=1; fi\n"
+                + "                fi\n"
+                + "            fi\n"
+                + "        fi\n"
+                + "    fi\n"
+                + "    if [ \"$adgod_pre_ok\" != 1 ]; then : > \"$adgod_pw.d\" 2>/dev/null; : > \"$adgod_fres\" 2>/dev/null; fi\n"
+                : "    if [ \"$adgod_jok\" = 1 ] && [ -r \"$ADGOD_INDEX_FILE\" ] && " + (restore && delete ? "{ [ \"$adgod_mode\" = restore ] || [ \"$adgod_purge\" = 1 ]; }" : restore ? "[ \"$adgod_mode\" = restore ]" : "[ \"$adgod_purge\" = 1 ]") + " && : > \"$adgod_fb64\" 2>/dev/null; then\n"
+                + "        if adgod_pre_sum=$(awk -F\"$ADGOD_TAB\" -v marksf=\"$adgod_marks_file\" -v out=\"$adgod_fb64\" " + (restore && delete ? "-v chunkv=\"$adgod_cv\"" : restore ? "-v chunkv=128" : "-v chunkv=''") + " -v outok=1 " + q(consumeDecodeAwkScript()) + " \"$adgod_j1\" \"$ADGOD_INDEX_FILE\" 2>/dev/null); then\n"
+                + "            adgod_pn=${adgod_pre_sum%%|*}; adgod_pb=${adgod_pre_sum#*|}\n"
+                + "            case \"$adgod_pn\" in ''|*[!0-9]*) adgod_pn=-1;; esac\n"
+                + "            case \"$adgod_pb\" in 0|1) ;; *) adgod_pb=-1;; esac\n"
+                + "            if [ \"$adgod_pn\" -ge 0 ] && [ \"$adgod_pb\" -ge 0 ]; then\n"
+                + "                adgod_pre_n=$adgod_pn; adgod_pre_bad=$adgod_pb\n"
+                + "                if [ -n \"$adgod_marks_file\" ]; then if exec 3< \"$adgod_marks_file\"; then adgod_marks=1; if [ \"$adgod_pre_bad\" = 0 ]; then adgod_pre_ok=1; fi; fi\n"
+                + "                elif [ \"$adgod_pre_bad\" = 0 ]; then adgod_pre_ok=1; fi\n"
+                + "            fi\n"
+                + "        fi\n"
+                + "    fi\n")
             + (restore ? "    adgod_fast=0; adgod_fast_n=0; adgod_chunks=0;\n" : "")
             + (restore ? "    adgod_rp_marks=0\n"
             + "    if [ \"$adgod_mode\" = restore ] && [ \"$adgod_pre_ok\" = 1 ] && : > \"$adgod_fres\" 2>/dev/null; then\n"
@@ -1270,46 +1309,43 @@ public final class Cleaner {
             + "        if [ \"$adgod_all\" != 1 ]; then adgod_rp_marks=1; adgod_mf=\"$adgod_marks_file\"; fi\n"
             + "        if [ \"$adgod_fast_n\" -ge 32 ]; then\n"
             + "            adgod_chunks=$(( (adgod_fast_n + 127) / 128 )); adgod_cok=1\n"
-            // 第 446 轮：外层 restore 快路径门控已初始化 fres；worker 只需初始化各分片。
+            + "            : > \"$adgod_fres\" 2>/dev/null || adgod_cok=0\n"
             + "            adgod_ci=0\n"
             + "            while [ \"$adgod_ci\" -lt \"$adgod_chunks\" ] && [ \"$adgod_cok\" = 1 ]; do\n"
             + "                adgod_cj=0\n"
-            + "                while [ \"$adgod_cj\" -lt 4 ] && [ \"$adgod_ci\" -lt \"$adgod_chunks\" ]; do\n"
+            // 第 441 轮：128 项分片的并发窗口由 4 提到 8（覆盖 1024 项以内单轮完成），仍按分片序号保序合并。
+            + "                while [ \"$adgod_cj\" -lt 8 ] && [ \"$adgod_ci\" -lt \"$adgod_chunks\" ]; do\n"
             + "                    : > \"$adgod_fres.$adgod_ci\" 2>/dev/null || { adgod_cok=0; break; }\n"
             + "                    ( base64 -d < \"$adgod_fb64.$adgod_ci\" 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 512 \"$adgod_self\" -c " + q(restoreWorkerSh()) + " adgod > \"$adgod_fres.$adgod_ci\" 2>/dev/null ) &\n"
             + "                    adgod_ci=$((adgod_ci+1)); adgod_cj=$((adgod_cj+1))\n"
             + "                done\n"
             + "                wait\n"
             + "            done\n"
-            + "            if [ \"$adgod_cok\" = 1 ]; then\n"
-            + "                adgod_ci=0\n"
-            + "                while [ \"$adgod_ci\" -lt \"$adgod_chunks\" ]; do cat \"$adgod_fres.$adgod_ci\" >> \"$adgod_fres\" 2>/dev/null; adgod_ci=$((adgod_ci+1)); done\n"
-            + "                adgod_fast=1\n"
-            + "            fi\n"
-            + "            adgod_ci=0\n"
-            + "            while [ \"$adgod_ci\" -lt \"$adgod_chunks\" ]; do rm -f \"$adgod_fb64.$adgod_ci\" \"$adgod_fres.$adgod_ci\" 2>/dev/null; adgod_ci=$((adgod_ci+1)); done\n"
+            // 第 442 轮：成功路径不再逐片 cat 合并 fres，第二遍 awk 直接按 fres.0..N-1 读取；
+            // 分片文件在第二遍 awk/回退分支真正做到单点删除，失败回退仍在读取前按序合并。
+            + "            if [ \"$adgod_cok\" = 1 ]; then adgod_fast=1; fi\n"
             + "        fi\n"
             + "    fi\n"
             + "    if [ \"$adgod_fast\" = 1 ]; then\n"
             // 第 412 轮：恢复第二遍 awk 读 fres 时同步校验行数（need），不一致退出 3 并走慢速回退，
             // 去掉 adgod_line_count wc 调用；恢复脚本不再需要 lineCountSh。
             + "        adgod_ftry=1; adgod_awk_ok=1; adgod_mf2=''; if [ \"$adgod_rp_marks\" = 1 ]; then adgod_mf2=\"$adgod_marks_file\"; fi\n"
-            + "        adgod_fout=\"$ADGOD_INDEX_DIR/.work.$$.fout\"; adgod_ferr=\"$ADGOD_INDEX_DIR/.work.$$.ferr\"\n"
-            // 第 444 轮：AWK 只有真正写出缺失/失败警告时才创建 ferr；成功路径不再预创建空文件。
-            + "        if : > \"$adgod_fout\" 2>/dev/null; then\n"
-            + "            if adgod_sum=$(awk -v fres=\"$adgod_fres\" -v mf=\"$adgod_mf2\" -v nextf=\"/proc/$$/fd/8\" -v outf=\"$adgod_fout\" -v errf=\"$adgod_ferr\" -v need=\"$adgod_fast_n\" " + q(restoreSecondPassAwkScript()) + " \"$ADGOD_INDEX_FILE\" 2>/dev/null); then\n"
-            + "                adgod_sn=${adgod_sum%%|*}; adgod_sf=${adgod_sum#*|}\n"
-            + "                case \"$adgod_sn\" in ''|*[!0-9]*) adgod_awk_ok=0;; esac\n"
-            + "                case \"$adgod_sf\" in 0|1) ;; *) adgod_awk_ok=0;; esac\n"
-            + "            else adgod_arc=$?; adgod_awk_ok=0; if [ \"$adgod_arc\" = 3 ]; then adgod_ftry=0; fi; fi\n"
-            + "        else adgod_awk_ok=0; fi\n"
+            + "        adgod_ferr=\"$ADGOD_INDEX_DIR/.work.$$.ferr\"\n"
+            + "        if adgod_sum=$(awk -v fres=\"$adgod_fres\" -v mf=\"$adgod_mf2\" -v nextf=\"/proc/$$/fd/8\" -v errf=\"$adgod_ferr\" -v need=\"$adgod_fast_n\" -v chunks=\"$adgod_chunks\" " + q(restoreSecondPassAwkScript()) + " \"$ADGOD_INDEX_FILE\" 2>/dev/null); then\n"
+            + "            adgod_slast=${adgod_sum##*\"$ADGOD_LF\"}; adgod_sbody=''\n"
+            + "            if [ \"$adgod_sum\" != \"$adgod_slast\" ]; then adgod_sbody=${adgod_sum%\"$ADGOD_LF\"*}; fi\n"
+            + "            adgod_sn=${adgod_slast%%|*}; adgod_sf=${adgod_slast#*|}\n"
+            + "            case \"$adgod_sn\" in ''|*[!0-9]*) adgod_awk_ok=0;; esac\n"
+            + "            case \"$adgod_sf\" in 0|1) ;; *) adgod_awk_ok=0;; esac\n"
+            + "        else adgod_arc=$?; adgod_awk_ok=0; if [ \"$adgod_arc\" = 3 ]; then adgod_ftry=0; fi; fi\n"
             + "        if [ \"$adgod_awk_ok\" = 1 ]; then\n"
-            + "            n=$adgod_sn; [ \"$adgod_sf\" = 1 ] && adgod_failure=1; cat \"$adgod_fout\" 2>/dev/null; if [ -s \"$adgod_ferr\" ]; then cat \"$adgod_ferr\" >&2 2>/dev/null; fi\n"
+            + "            n=$adgod_sn; [ \"$adgod_sf\" = 1 ] && adgod_failure=1; [ -z \"$adgod_sbody\" ] || printf '%s\\n' \"$adgod_sbody\"; [ -s \"$adgod_ferr\" ] && cat \"$adgod_ferr\" >&2 2>/dev/null || :\n"
             + "        fi\n"
-            + "        rm -f \"$adgod_fout\" \"$adgod_ferr\" 2>/dev/null\n"
             + "        if [ \"$adgod_ftry\" = 1 ]; then\n"
             + "        if [ \"$adgod_awk_ok\" != 1 ]; then\n"
             + "            n=0; adgod_failure=0; : > \"$adgod_next\" 2>/dev/null\n"
+            + "            adgod_ci=0\n"
+            + "            while [ \"$adgod_ci\" -lt \"$adgod_chunks\" ]; do cat \"$adgod_fres.$adgod_ci\" >> \"$adgod_fres\" 2>/dev/null; adgod_ci=$((adgod_ci+1)); done\n"
             + "            exec 4< \"$adgod_fres\"\n"
             + "            while IFS= read -r adgod_raw || [ -n \"$adgod_raw\" ]; do\n"
             + "                if [ \"$adgod_rp_marks\" = 1 ]; then\n"
@@ -1329,6 +1365,8 @@ public final class Cleaner {
             + "            done < \"$ADGOD_INDEX_FILE\"\n"
             + "            exec 4<&-\n"
             + "        fi\n"
+            + "        adgod_ci=0\n"
+            + "        while [ \"$adgod_ci\" -lt \"$adgod_chunks\" ]; do rm -f \"$adgod_fb64.$adgod_ci\" \"$adgod_fres.$adgod_ci\" 2>/dev/null; adgod_ci=$((adgod_ci+1)); done\n"
             + "        if [ \"$adgod_rp_marks\" = 1 ]; then exec 3<&-; adgod_marks=0; fi\n"
             + "        exec 8>&-; rm -f \"$adgod_fb64\" \"$adgod_fres\" 2>/dev/null\n"
             + "        if ! mv -f \"$adgod_next\" \"$ADGOD_INDEX_FILE\"; then rm -f \"$adgod_next\"; adgod_unlock_index; echo '索引提交失败，旧索引已保留' >&2; return 1; fi\n"
@@ -1339,16 +1377,23 @@ public final class Cleaner {
             + "        fi\n"
             + "    fi\n" : "")
             + (delete ? "    adgod_del_fast=0; adgod_fp_n=0\n"
-            + "    if [ \"$adgod_mode\" = delete ] && [ \"$adgod_purge\" = 1 ] && [ \"$adgod_pre_ok\" = 1 ] && : > \"$adgod_fres\" 2>/dev/null; then\n"
-            + "        adgod_fp_ok=1; adgod_fp_marks=0; adgod_mf=''; adgod_fp_n=$adgod_pre_n\n"
-            + "        if [ \"$adgod_all\" != 1 ]; then adgod_fp_marks=1; adgod_mf=\"$adgod_marks_file\"; fi\n"
-            + "        if [ \"$adgod_fp_n\" -ge 32 ]; then\n"
-            + "            if base64 -d < \"$adgod_fb64\" 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 512 \"$adgod_self\" -c " + q(deleteWorkerSh()) + " adgod \"$adgod_pw.d\" > \"$adgod_fres\" 2>/dev/null; then\n"
-            + "                adgod_del_fast=1\n"
-            + "            fi\n"
-            + "        fi\n"
-            + "        if [ \"$adgod_del_fast\" != 1 ]; then : > \"$adgod_pw.d\" 2>/dev/null; fi\n"
-            + "    fi\n"
+            + (streamDelete
+                ? "    if [ \"$adgod_mode\" = delete ] && [ \"$adgod_purge\" = 1 ] && [ \"$adgod_pre_ok\" = 1 ]; then\n"
+                + "        adgod_fp_ok=1; adgod_fp_marks=0; adgod_mf=''; adgod_fp_n=$adgod_pre_n\n"
+                + "        if [ \"$adgod_all\" != 1 ]; then adgod_fp_marks=1; adgod_mf=\"$adgod_marks_file\"; fi\n"
+                + "        if [ \"$adgod_fp_n\" -ge 32 ] && [ \"$adgod_dstream\" = 1 ] && [ -s \"$adgod_fres\" ]; then adgod_del_fast=1; fi\n"
+                + "        if [ \"$adgod_del_fast\" != 1 ]; then : > \"$adgod_pw.d\" 2>/dev/null; : > \"$adgod_fres\" 2>/dev/null; fi\n"
+                + "    fi\n"
+                : "    if [ \"$adgod_mode\" = delete ] && [ \"$adgod_purge\" = 1 ] && [ \"$adgod_pre_ok\" = 1 ] && : > \"$adgod_fres\" 2>/dev/null; then\n"
+                + "        adgod_fp_ok=1; adgod_fp_marks=0; adgod_mf=''; adgod_fp_n=$adgod_pre_n\n"
+                + "        if [ \"$adgod_all\" != 1 ]; then adgod_fp_marks=1; adgod_mf=\"$adgod_marks_file\"; fi\n"
+                + "        if [ \"$adgod_fp_n\" -ge 32 ]; then\n"
+                + "            if base64 -d < \"$adgod_fb64\" 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 512 \"$adgod_self\" -c " + q(deleteWorkerSh()) + " adgod \"$adgod_pw.d\" > \"$adgod_fres\" 2>/dev/null; then\n"
+                + "                adgod_del_fast=1\n"
+                + "            fi\n"
+                + "        fi\n"
+                + "        if [ \"$adgod_del_fast\" != 1 ]; then : > \"$adgod_pw.d\" 2>/dev/null; fi\n"
+                + "    fi\n")
             + "    if [ \"$adgod_del_fast\" = 1 ]; then\n"
             // 第 413 轮：删除/清空第二遍 awk 读 fres 时同步校验行数（need），不一致 exit 3 并回退慢速循环，
             // 去掉 adgod_line_count wc；consume 脚本不再需要 lineCountSh。
@@ -1363,8 +1408,7 @@ public final class Cleaner {
             + "            else adgod_arc=$?; adgod_awk_ok=0; if [ \"$adgod_arc\" = 3 ]; then adgod_dtry=0; adgod_del_fast=0; fi; fi\n"
             + "        else adgod_awk_ok=0; fi\n"
             + "        if [ \"$adgod_awk_ok\" = 1 ]; then\n"
-            // 第 445 轮：empty/delete 成功路径没有警告时跳过空 ferr 的 cat；缺失对象仍延迟输出。
-            + "            if [ -s \"$adgod_ferr\" ]; then cat \"$adgod_ferr\" >&2 2>/dev/null; fi\n"
+            + "            cat \"$adgod_ferr\" >&2 2>/dev/null || :\n"
             + "        fi\n"
             + "        rm -f \"$adgod_ferr\" 2>/dev/null\n"
             + "        if [ \"$adgod_dtry\" = 1 ]; then\n"
@@ -1389,10 +1433,10 @@ public final class Cleaner {
             + "            exec 5<&-\n"
             + "        fi\n"
             + "        if [ \"$adgod_fp_marks\" = 1 ]; then exec 3<&-; adgod_marks=0; fi\n"
-            + "        rm -f \"$adgod_fb64\" \"$adgod_fres\" 2>/dev/null\n"
+            + (streamDelete ? "        rm -f \"$adgod_fres\" 2>/dev/null\n" : "        rm -f \"$adgod_fb64\" \"$adgod_fres\" 2>/dev/null\n")
             + "        else\n"
             + "            : > \"$adgod_pw.d\" 2>/dev/null\n"
-            + "            rm -f \"$adgod_fb64\" \"$adgod_fres\" 2>/dev/null\n"
+            + (streamDelete ? "            rm -f \"$adgod_fres\" 2>/dev/null\n" : "            rm -f \"$adgod_fb64\" \"$adgod_fres\" 2>/dev/null\n")
             + "        fi\n"
             + "    fi\n" : "")
             + (delete ? "    if [ \"$adgod_del_fast\" != 1 ]; then\n" : "")
@@ -1458,20 +1502,28 @@ public final class Cleaner {
             + "    if [ \"$adgod_purge\" = 1 ] && [ -s \"$adgod_pw.m\" ]; then\n"
             // 第 404 轮：去掉 .purge.s 临时大小文件；du 输出存入变量并 here-doc 计数，
             // 通过 FD3 here-doc 分别供 purge awk 与 shell 回退读取。
+            // 第 443 轮：去掉两遍 shell 逐行计数循环（dash 下 600 行约 32ms），du 行数由 purge
+            // 汇总 awk 读 sfile 时校验（ns != need 时 exit 3），不齐先重跑 purgeSizeWorker 再重试；
+            // 汇总 awk 提前到批量 rm 之前，失败时已写输出丢弃并由壳回退重打文案。
+            // 第 444 轮：成功路径输出改由命令替换捕获到变量（末行是 n|b 汇总，前面是逐项文案），
+            // 去掉 .work.$$.pout 临时文件及 cat/rm；awk 失败/退出码异常时变量整体丢弃，仍走回退。
             + "        adgod_ps_raw=$(xargs -0 -n 256 du -sb < \"$adgod_pw.d\" 2>/dev/null)\n"
-            + "        adgod_psn=0; if [ -n \"$adgod_ps_raw\" ]; then while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do adgod_psn=$((adgod_psn+1)); done <<EOF\n$adgod_ps_raw\nEOF\nfi\n"
-            + "        if [ \"$adgod_psn\" != \"$adgod_pn\" ]; then adgod_ps_raw=$(xargs -0 -n 256 sh -c " + q(purgeSizeWorker()) + " sh < \"$adgod_pw.d\" 2>/dev/null); "
-            + "adgod_psn=0; if [ -n \"$adgod_ps_raw\" ]; then while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do adgod_psn=$((adgod_psn+1)); done <<EOF\n$adgod_ps_raw\nEOF\nfi; fi\n"
+            + "        adgod_sz_ok=0; adgod_pvalid=0; adgod_psum=''; adgod_pout_body=''\n"
+            + "        adgod_purge_fmt() { awk -v sfile=\"/proc/self/fd/3\" -v need=\"$adgod_pn\" " + q(purgeOutputAwkScript()) + " \"$adgod_pw.m\" 2>/dev/null; }\n"
+            + "        if adgod_pout_all=$(adgod_purge_fmt 3<<EOF\n$adgod_ps_raw\nEOF\n); then adgod_frc=0; else adgod_frc=$?; fi\n"
+            + "        if [ \"$adgod_frc\" = 3 ]; then adgod_ps_raw=$(xargs -0 -n 256 sh -c " + q(purgeSizeWorker()) + " sh < \"$adgod_pw.d\" 2>/dev/null); if adgod_pout_all=$(adgod_purge_fmt 3<<EOF\n$adgod_ps_raw\nEOF\n); then adgod_frc=0; else adgod_frc=$?; fi; fi\n"
+            + "        if [ \"$adgod_frc\" != 3 ]; then adgod_sz_ok=1; fi\n"
+            + "        if [ \"$adgod_sz_ok\" = 1 ]; then adgod_psum=${adgod_pout_all##*\"$ADGOD_LF\"}; adgod_pout_body=''\n"
+            + "            case \"$adgod_pout_all\" in *\"$ADGOD_LF\"*) adgod_pout_body=${adgod_pout_all%\"$ADGOD_LF\"*};; esac\n"
+            + "            adgod_pcn=${adgod_psum%%|*}; adgod_pcb=${adgod_psum#*|}; adgod_pvalid=1\n"
+            + "            case \"$adgod_pcn\" in ''|*[!0-9]*) adgod_pvalid=0;; esac\n"
+            + "            case \"$adgod_pcb\" in ''|*[!0-9]*) adgod_pvalid=0;; esac\n"
+            + "        fi\n"
             + "        adgod_prc=0\n"
             + "        xargs -0 -n 256 rm -rf -- < \"$adgod_pw.d\" 2>/dev/null || adgod_prc=1\n"
-            + "        if [ \"$adgod_prc\" = 0 ] && [ \"$adgod_psn\" = \"$adgod_pn\" ]; then\n"
-            + "            adgod_pok=0\n"
-            + "            if : > \"$adgod_pw.d\" 2>/dev/null && adgod_psum=$(awk -v sfile=\"/proc/self/fd/3\" -v outf=\"$adgod_pw.d\" " + q(purgeOutputAwkScript()) + " \"$adgod_pw.m\" 3<<EOF 2>/dev/null\n$adgod_ps_raw\nEOF\n); then\n"
-            + "                adgod_pcn=${adgod_psum%%|*}; adgod_pcb=${adgod_psum#*|}; adgod_pvalid=1\n"
-            + "                case \"$adgod_pcn\" in ''|*[!0-9]*) adgod_pvalid=0;; esac\n"
-            + "                case \"$adgod_pcb\" in ''|*[!0-9]*) adgod_pvalid=0;; esac\n"
-            + "                if [ \"$adgod_pvalid\" = 1 ]; then n=$((n+adgod_pcn)); b=$((b+adgod_pcb)); cat \"$adgod_pw.d\"; adgod_pok=1; fi\n"
-            + "            fi\n"
+            + "        adgod_pok=0\n"
+            + "        if [ \"$adgod_prc\" = 0 ] && [ \"$adgod_sz_ok\" = 1 ]; then\n"
+            + "            if [ \"$adgod_pvalid\" = 1 ]; then n=$((n+adgod_pcn)); b=$((b+adgod_pcb)); [ -z \"$adgod_pout_body\" ] || printf '%s\\n' \"$adgod_pout_body\"; adgod_pok=1; fi\n"
             + "            if [ \"$adgod_pok\" != 1 ]; then\n"
             + "                while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do\n"
             + "                    adgod_sz=''; IFS= read -r adgod_sz <&3 || adgod_sz=0; adgod_sz=${adgod_sz%%[!0-9]*}\n"
@@ -3823,7 +3875,7 @@ public final class Cleaner {
             + "  }\n"
             + "  n++\n"
             + "}\n"
-            + "END { print n \"|\" bad; if (marksf == \"\" && bad) exit 1 }\n";
+            + "END { if (sumf != \"\") print \"S\" n \"|\" bad >> sumf; else print n \"|\" bad; if (marksf == \"\" && bad) exit 1 }\n";
     }
 
     /** 回收站删除批处理 worker：一次外部 base64 解码后校验路径并把存在的对象写入批处理 NUL 清单。 */
@@ -3862,17 +3914,20 @@ public final class Cleaner {
             + "printf '%s\\t%s\\n' \"$adgod_st\" \"$adgod_name\" || exit 1; done; exit 0";
     }
 
-    /** 回收站 purge 输出：合并 du 大小与待删清单，输出逐项文案与统计。 */
+    /** 回收站 purge 输出：合并 du 大小与待删清单，逐项文案与末尾 n|b 统计都写 stdout。 */
     private static String purgeOutputAwkScript() {
         return "BEGIN {\n"
             + "  while ((getline line < sfile) > 0) sz[++ns]=line; close(sfile)\n"
+            // 第 443 轮：大小流行数在此校验，不再由壳预先把整份 du 输出逐行计数。
+            + "  if (ns != need + 0) exit 3\n"
             + "  n=0; b=0\n"
             + "}\n"
             + "{\n"
             + "  s=sz[FNR]; if (s == \"\") s=\"0\"; else { sub(/[^0-9].*/, \"\", s); if (s == \"\") s=\"0\" }\n"
             + "  p=index($0, \"\\t\"); name=(p > 0) ? substr($0,p+1) : $0\n"
             + "  n++; b=b+s\n"
-            + "  print \"已永久删除 \" name > outf\n"
+            // 第 444 轮：逐项文案与末尾 n|b 汇总同走 stdout，由命令替换一次捕获，不再写 pout 临时文件。
+            + "  print \"已永久删除 \" name\n"
             + "}\n"
             + "END { print n \"|\" b }\n";
     }
@@ -3881,7 +3936,9 @@ public final class Cleaner {
     private static String restoreSecondPassAwkScript() {
         return "BEGIN {\n"
             + "  if (mf != \"\") { while ((getline line < mf) > 0) mk[++nm]=line; close(mf) }\n"
-            + "  while ((getline line < fres) > 0) rs[++nr]=line; close(fres)\n"
+            // 第 442 轮：快路径直接按分片序号读 fres.0..N-1，避免先逐片 cat 合并成 fres 的额外拷贝。
+            + "  if (chunks + 0 > 0) { for (c = 0; c < chunks + 0; c++) { cf = fres \".\" c; while ((getline line < cf) > 0) rs[++nr]=line; close(cf) } }\n"
+            + "  else while ((getline line < fres) > 0) rs[++nr]=line; close(fres)\n"
             + "  if (nr != need) exit 3\n"
             + "  n=0; failure=0; mi=0; fi=0\n"
             + "}\n"
@@ -3897,9 +3954,9 @@ public final class Cleaner {
             + "    if (p > 0) { st=substr(res,1,p-1); name=substr(res,p+1) } else { st=res; name=res }\n"
             + "  } else { st=\"4\"; name=\"\" }\n"
             + "  keep=1\n"
-            + "  if (st == \"1\") { n++; keep=0; print \"已恢复 \" name > outf }\n"
+            + "  if (st == \"1\") { n++; keep=0; print \"已恢复 \" name }\n"
             + "  else if (st == \"2\") { print \"跳过（回收站对象不存在）\" name > errf }\n"
-            + "  else if (st == \"3\") { print \"跳过（原位置已有文件）\" name > outf }\n"
+            + "  else if (st == \"3\") { print \"跳过（原位置已有文件）\" name }\n"
             + "  else if (st == \"4\") { failure=1; print \"恢复失败，索引已保留 \" name > errf }\n"
             + "  if (keep == 1) print raw > nextf\n"
             + "}\n"
@@ -3992,12 +4049,12 @@ public final class Cleaner {
             + "adgod_self=/proc/$$/exe; "
             + "if [ \"$adgod_tl_small\" != 1 ] && [ -x \"$adgod_self\" ] && [ -r \"$ADGOD_INDEX_FILE\" ]; then "
             // 第 403 轮：去掉 .tl.b64 中转；预扫描 awk 直接 stdout 流出解码串，经 base64 -d/tr/xargs
-            // 管道消费。预扫描与 base64 -d 各自把退出码写入 FD 9 的 .tl.brc（两行都须为 0），
-            // 失败或行数短缺回退旧逐条路径。
-            + ": > \"$adgod_tl.d\" && : > \"$adgod_tl.brc\" && exec 9>> \"$adgod_tl.brc\" || adgod_fast_ok=0; "
-            + "if [ \"$adgod_fast_ok\" = 1 ]; then adgod_fast_c=$({ awk -F\"$ADGOD_TAB\" " + q(trashListPreAwkScript()) + " \"$ADGOD_INDEX_FILE\"; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | { base64 -d; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 256 \"$adgod_self\" -c " + q(trashListWorkerSh()) + " adgod \"$adgod_tl.d\" 2>/dev/null | awk -F\"$ADGOD_TAB\" -v idx=\"$ADGOD_INDEX_FILE\" '"
-            + "BEGIN{c=0;bad=0} { if($0!=\"0\" && $0!=\"1\")bad=1; s[++ns]=$0 } END{ na=0; if(!bad){ while((getline line < idx)>0){ na++; if(na>ns){bad=1;break} if(s[na]==\"1\"){ if(split(line,f,FS)!=3 || f[1]!=\"ADGOD_TRASH_V2\"){bad=1;break} print (f[2] \"\\t\" f[3]); c++ } } close(idx) } if(bad||na!=ns||na<64) exit 1; print c+0 }'"
-            + " ) || adgod_fast_ok=0; exec 9>&-; adgod_bcnt=0; adgod_brc=''; while IFS= read -r adgod_brc || [ -n \"$adgod_brc\" ]; do adgod_bcnt=$((adgod_bcnt+1)); [ \"$adgod_brc\" = 0 ] || adgod_fast_ok=0; done < \"$adgod_tl.brc\"; [ \"$adgod_bcnt\" = 2 ] || adgod_fast_ok=0; fi; "
+            // 管道消费。第 447 轮：退出码状态文件改走 FD5，避免覆盖索引锁 FD9；状态 awk 锁步
+            // getline 读索引，不再缓存全部状态数组并二次扫描。
+            + ": > \"$adgod_tl.d\" && : > \"$adgod_tl.brc\" && exec 5>> \"$adgod_tl.brc\" || adgod_fast_ok=0; "
+            + "if [ \"$adgod_fast_ok\" = 1 ]; then adgod_fast_c=$({ awk -F\"$ADGOD_TAB\" " + q(trashListPreAwkScript()) + " \"$ADGOD_INDEX_FILE\"; printf '%s\\n' \"$?\" >&5; } 2>/dev/null | { base64 -d; printf '%s\\n' \"$?\" >&5; } 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 256 \"$adgod_self\" -c " + q(trashListWorkerSh()) + " adgod \"$adgod_tl.d\" 2>/dev/null | awk -F\"$ADGOD_TAB\" -v idx=\"$ADGOD_INDEX_FILE\" '"
+            + "BEGIN{c=0;bad=0;na=0;ni=0} { na++; if($0!=\"0\" && $0!=\"1\")bad=1; if(!bad){ if((getline line < idx)>0){ ni++; if($0==\"1\"){ if(split(line,f,FS)!=3 || f[1]!=\"ADGOD_TRASH_V2\")bad=1; else { print (f[2] \"\\t\" f[3]); c++ } } } else bad=1 } } END{ if(!bad){ if((getline line < idx)>0)bad=1; close(idx) } if(bad||na!=ni||na<64) exit 1; print c+0 }'"
+            + " ) || adgod_fast_ok=0; exec 5>&-; adgod_bcnt=0; adgod_brc=''; while IFS= read -r adgod_brc || [ -n \"$adgod_brc\" ]; do adgod_bcnt=$((adgod_bcnt+1)); [ \"$adgod_brc\" = 0 ] || adgod_fast_ok=0; done < \"$adgod_tl.brc\"; [ \"$adgod_bcnt\" = 2 ] || adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then adgod_fast_n=${adgod_fast_c##*\"$ADGOD_LF\"}; case \"$adgod_fast_n\" in ''|*[!0-9]*) adgod_fast_ok=0;; *) if [ \"$adgod_fast_c\" = \"$adgod_fast_n\" ]; then adgod_tl_meta=''; else adgod_tl_meta=${adgod_fast_c%\"$ADGOD_LF\"*}; fi; adgod_tn=$adgod_fast_n;; esac; fi; "
             + "else adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then :; else "

@@ -13565,187 +13565,203 @@
 
 - 第 441 轮：继续审查清理引擎中成功路径是否仍保留失败恢复专用输出，优先测量 trash purge 与 restore 汇总输出的临时文件/回读成本；保留逐项失败恢复与 su stdin 回归。
 
-
-## Round 441：复用 purge 删除清单缓冲，移除独立输出临时文件
+## Round 441：恢复分片并发窗口 4 -> 8，1024 项以内单轮完成
 
 ### 调研
 
-- 检查 SD Maid SE（GPL-3.0，HEAD `066df15dada1600c843638c84874a078c049568e`）`SwiperDeleter.delete()`：逐项更新操作结果与进度；这是串行应用层删除，不能直接替代本仓库并行 root worker 的索引事务。
-- 审查 purge 的输出原子性：AWK 必须先完整生成并验证统计，才能向用户输出；直接流到 stdout 或捕获所有文案到 shell 变量会泄漏半截结果或增加无界 shell 内存。`xargs rm -rf` 成功且 du 统计对齐后，`.purge.d` 的 NUL 路径输入已消费完，安全复用它缓冲 AWK 文案，仍在 AWK 和统计校验成功后才 cat。
-- 用 40 项（内容大小 1–40 字节）交错测 5 次 baseline/current。两者输出均为 40 条删除文案和 `STAT=40|820`，索引与回收站目录清空且无 `.work.*` 残留；包装器记录的外部 rm 调用由每轮 6 次降为 5 次。中位耗时 baseline 104.30 ms、current 111.64 ms，样本波动较大，未显示可靠端到端延迟收益；结论仅限于少一个外部 rm 调用和一个临时路径。
+- 复用 round 441 半成品基准 `scratch_bench_441.py`（600 项回收站夹具，追踪 awk/cat/rm/du/xargs/base64/sh 调用计数与输出摘要）审查 `trashrestore` 与 `trashempty` 的快路径。600 项恢复 692 ms，进程计数 `awk=2 cat=7 rm=9 xargs=5 base64=6 sh=5`；清空 177 ms，`awk=3 cat=2 rm=8 du=3 xargs=3 base64=2 sh=3`。
+- 逐进程包裹计时（宿主 4 核，负载约 3）：恢复的绝对大头仍是每项一次 `mv`（600 次），编排层里第二遍 awk 约 13 ms、7 次 `cat` 约 12 ms、`rm` 9 次约 15 ms；清空的 3 次 awk 约 25 ms。因此本轮先处理恢复分片调度：`chunkv=128` 决定分片数，原并发窗口固定 4 且每轮以 `wait` 作栅栏，600 项 = 5 片要跑两轮（第 2 轮只剩 88 项的尾片串行），1200 项 = 10 片要跑 4 轮（4+4+2），尾轮空转。
+- 宿主交错基准（同夹具、随机交替版本、每项 512 字节以内短路径）：限制 8 相对 4，600 项中位数 991/1104 ms，1200 项 1751/1991 ms；限制 16 的 1200 项 1501 ms，但会允许最多 16 条 `base64|tr|xargs|sh` 管线同时跑，按主流 8 核设备取 8 作为参数上限。`chunkv=64`（更多更小分片）反而从 898 ms 恶化到 3310 ms，分片固定开销明显，保持 128。
+- 关于上一轮遗留问题「成功路径是否还保留失败恢复专用输出」：`fout`/`ferr`/`pout` 是第 415 轮回归显式要求的失败恢复契约——注入「第二遍 awk 完整写完再返回失败」时必须丢弃已写文案、截断 next/purge 后回退且结果不重复，所以这三个临时文件不能为了少两次 `cat` 改成直写 stdout；同理 `fres` 的 `cat` 合并本轮未动，另立后续轮处理。
 
 ### 改动
 
-- `Cleaner.java`：purge AWK 输出复用已消费的 `$adgod_pw.d`；保留独立 `du` 汇总、统计验证、缓冲后 cat 和逐项回退；删除 `.pout` 创建/删除及 cleanup 清单项。
-- `tools/test_cleanup_perf.py`：更新 Round 259、404、290、414 的输出缓冲/cleanup 契约，并增加 Round 441 动态测试覆盖 40 项成功输出、统计、索引清空和 work 文件清理。
+- `Cleaner.java` `adgod_consume_index` 恢复快路径：分片并发窗口 `while [ "$adgod_cj" -lt 4 ]` 改为 `-lt 8`，分片大小、`xargs -0 -n 512`、worker、等待栅栏与按序 `cat` 合并均不变；仅改调度参数。
+- `tools/test_cleanup_perf.py`：新增第 441 轮回归 `test_round441_restore_chunk_window_eight_runs_nine_chunks_in_order`：静态断言恢复脚本窗口为 8 且清空脚本不含 `adgod_cj`；动态跑 1025 条（9 个 128 分片，跨两个窗口、尾片 1 项）含缺失对象与中文目录，断言逐行文案顺序、索引保留、文件状态、9 次 `base64 -d` 且无 `.work.*` 残留。
 
 ### 验证
 
-- Round 259 AWK 失败回退、Round 404 purge size/输出回退、Round 290/414 cleanup 清单以及新增 Round 441 定向测试通过。
-- 串行执行全部 `tools/*.py` 通过：battery_background 14、cleanup_perf 334、code_quality 11（含 `SuArgLengthRegressionTest` 2 项）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
-- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过；bench/测试临时目录已自动清理，Python 缓存已删除。
+- 目标回归：第 441 轮新增测试与第 260 轮分片测试均通过（2 tests OK，4.9 s）。
+- 本机交错 A/B（`HEAD` 编译基线 vs 当前 Cleaner，600 项 8 轮 / 1200 项 6 轮）：恢复中位数 1185 -> 1095 ms（-7.6%），1200 项 2852 -> 2223 ms（-22.0%）；`scratch_bench_441.py` 输出摘要与调用计数两版一致（`out=dd93be0769`）。宿主 4 核且负载 3.6-4.8，样本波动大，该结果只反映当前宿主合成夹具，不代表 Android/FUSE 真机收益。
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 334、code_quality 11（含 `SuArgLengthRegressionTest`，su 只经 stdin 喂脚本、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
 
 ### 后续
 
-- 第 442 轮：量化 restore 快路径输出缓冲的内存与临时 I/O 成本；保留 awk 校验失败后不泄漏/不重复输出并完整逐项回退的语义。
+- 第 442 轮：恢复快路径分片结果改由第二遍 awk 直接按 `fres.0..N-1` 读取，去掉成功路径的 `cat "$adgod_fres.$i" >> "$adgod_fres"` 逐片合并（失败回退分支仍按序合并），保持第 415 轮失败不重复契约。
 
-
-## Round 442：恢复无警告快路径跳过空 ferr 的 cat
+## Round 442：恢复第二遍 awk 直接读分片，成功路径去掉逐片 cat 合并
 
 ### 调研
 
-- 检查 rclone（MIT，HEAD `8c7410122f23cd2f6e4681e5b5a3891a264b9b0a`）`fs/sync` 和 `fs/accounting`：固定数量 worker 处理队列，聚合计数与错误状态独立维护，已完成明细有上限。adgod restore 的 fres 仍承载索引事务必需的逐项结果，不能套用有界展示历史去丢弃状态。
-- 审查 restore 第二遍 AWK 输出缓冲：`.fout/.ferr` 让脚本在 AWK 完成且统计校验通过后才显示结果；直接流出或捕获无界文案到 shell 变量会破坏失败回退语义或增加峰值内存。本轮保留两个缓冲文件与延迟输出，只跳过空 `.ferr` 的 cat 进程。
-- 基线生成 `trashrestore` 对 512 条无警告记录（4 个 128 项 worker chunk）输出正确，包装器记录 6 次 cat：4 个 chunk 合并、fout、空 ferr；单次墙钟 785.52 ms，仅作基线观察。新增测试确认相同场景 cat 数降为 5，并验证有一条缺失对象时仍输出 stderr 警告。
+- 第 441 轮测量后 `trashrestore` 600 项仍有 `cat=7`：5 次是 `cat "$adgod_fres.$adgod_ci" >> "$adgod_fres"` 把分片结果拼成整份 `fres`，随后第二遍 awk 再把整份读进内存；等于成功路径多写一遍 N 行、多读一遍 N 行，并多 N 个 cat 外进程（分片数随条目线性增长，1500 项为 12 次）。
+- 第二遍 awk 已得知分片数 `adgod_chunks`，可直接按序 `getline < (fres "." c)` 读 `fres.0..N-1`；行数 `need` 校验保持不变（任一文件缺失/短行仍 `exit 3` 走完整慢速回退）。失败回退分支（awk 失败或 `awk_ok != 1`）仍需要整份 `fres` 供 shell `read`，所以合并只在回退分支执行，分片文件改在「第二遍 awk 或回退分支都结束」后的单点删除。
+- 保留第 415 轮契约（第二遍 awk 完整写完再返回失败不得重复输出）与第 258/412 轮脚本断言不变；分片删除推迟到合并/读取之后，确保回退时 `fres.0..N-1` 仍完整。
 
 ### 改动
 
-- `Cleaner.java`：只有 `-s "$adgod_ferr"` 时才调用 cat，fout 与 ferr 的事务缓冲和 AWK 失败回退保持不变。
-- `tools/test_cleanup_perf.py`：增加 Round 442 的 512 项无警告四 chunk 测试，确认 stdout 顺序、统计、索引和 work 清理，并检查只产生 5 次 cat；再跑 40 项含缺失对象样本确认 ferr 非空时仍 cat 并输出准确警告。
+- `Cleaner.java` `adgod_consume_index` 恢复快路径：删除分片合并 `cat` 循环与提前的 `rm -f "$adgod_fb64.$i" "$adgod_fres.$i"`；`adgod_cok=1` 时直接 `adgod_fast=1`。第二遍 awk 调用追加 `-v chunks="$adgod_chunks"`；回退分支开头先按序 `cat` 合并 `fres`；分片 `rm` 循环移到 `if [ "$adgod_awk_ok" != 1 ]` 分支之后的汇合点。
+- `Cleaner.java` `restoreSecondPassAwkScript()`：`BEGIN` 在 `chunks + 0 > 0` 时按 `fres "." c` 顺序读满 `rs`，否则保留读整份 `fres` 的旧分支。
+- `tools/test_cleanup_perf.py`：新增第 442 轮回归 `test_round442_restore_second_pass_reads_chunks_directly_without_concat`：静态断言 `-v need=... -v chunks=...`、awk 分片读分支、合并循环只在回退分支之后出现一次；动态 300 项（3 分片）成功恢复断言 `cat` 调用恰好 2 次（fout/ferr）且无 `.fres.` 参数；再用「真 awk 跑完再 exit 1」包装器验证回退仍按序合并 3 个分片、300 行不重复且无 `.work.*` 残留。
 
 ### 验证
 
-- Round 442 新测试及 Round 258/260/412/414 restore 定向回归通过。
-- 串行执行全部 `tools/*.py` 通过：battery_background 14、cleanup_perf 335、code_quality 11（含 `SuArgLengthRegressionTest` 2 项）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
-- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过；bench/测试临时目录已自动清理，Python 缓存已删除。
+- 目标回归：第 442、441、260、258、415 轮测试全部通过（4 + 1 tests OK）。
+- 本机 `scratch_bench` 交错对比 `HEAD`（第 441 轮）与当前编译：600 项 `cat=7 -> 2`、1500 项 `cat=14 -> 2`，其余调用计数（awk/xargs/base64/sh/rm/du）与输出摘要 `out=dd93be0769` 一致；中位数 600 项 689 -> 626 ms（-9.1%），1500 项 1932 -> 1940 ms（+0.4%，噪声内）。宿主 4 核、负载 4.5-4.8，结论只反映当前宿主合成夹具。
+- 恢复脚本体积 29882 -> 30007 字节（上限 31400）；`trashempty` 未变（31181）。
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 335、code_quality 11（含 `SuArgLengthRegressionTest`，su 只经 stdin 喂脚本、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
 
 ### 后续
 
-- 第 443 轮：继续量化 restore 4 路 worker 与 `.fres`/分块状态文件的写入和合并成本；在状态不完整时保留慢速回退。
+- 第 443 轮：同路径继续压缩——恢复第二遍 awk 现在读分片后仍在 BEGIN 里把整份结果读进 `rs` 数组，评估改为流式按需读取（保持 `need` 行数校验与失败回退），或转去 `trashempty` 的 `pout`/`ferr` 与 `.purge.m` 写出/回读成本（需守第 415 轮不重复契约）。
 
-
-## Round 443：恢复分块合并成本量化，保留 128 条分片
-
-### 调研
-
-- 克隆并精读 Toybox（0BSD 风格许可，提交 `887dc6590e76e48f0f0d114730883ca2a3631cde`）`toys/posix/xargs.c`：`-n` 限制每次 exec 的参数数量，`-P` 限制并发子进程，`waitchild()` 维护和回收固定 worker；改变 restore 分片大小会同时改变进程调度、状态文件数量和合并开销。
-- 同一 Toybox 提交的 `toys/pending/awk.c` 支持 `getline < file` 与 `close(file)`；据此审查了“用单个 awk 按数字顺序合并 `.fres.N`”候选。没有复制上游代码。
-- 当前 restore 快路径每 128 条索引记录生成一个分片，最多四路并发，随后按数字循环 `cat` 到 `.fres`，再由第二遍 AWK 校验行数并保序消费；状态不完整仍进入既有慢速回退。
-
-### 测量
-
-- 使用真实生成的 `trashrestore` 脚本、隔离合成回收站和同一 host `/bin/sh` 交错重复测量。512 条有效记录下，逐分片 `cat` 合并中位约 1649.23 ms；单个数字顺序 AWK `getline/close` 合并原型约 1375.41 ms（约 16.6%），`cat` 调用由 5 次降为 1 次，但 1024 条样本中位约 3575.59 ms 对 3685.05 ms，优势消失。
-- 128→256 分片原型在 512 条样本中位约 979.82→1103.13 ms，1024 条仅有混合结果；直接让第二遍 AWK 逐个读取分片比现状更慢（约 1648.15→1793.60 ms）。这些是宿主合成树数据，不能替代 Android/FUSE 真机测量。
-
-### 改动
-
-- 无生产代码改动。现有 128 条分片、四路并发、数字顺序合并和不完整状态慢速回退在不同负载下更稳定；不把单一 512 条样本的 AWK 合并信号硬编码进清理引擎。
-
-### 验证
-
-- 串行全部 `tools/*.py` 通过：`test_battery_background` 14、`test_cleanup_perf` 335、`test_code_quality` 11（含 `SuArgLengthRegressionTest` 与 stdin 喂入 `su` 参数长度检查）、`test_core_logic` 75、`test_glass_render` ALL PASS、`test_module_installer` 7、`test_security_safety` 12、`test_size_startup` 3、`test_trash_legacy_warnings` 13、`test_ui_details` 98；`test_common.py` 正常退出。
-- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py`、隔离 fake APK 的 `build_module.py --apk <temp> --check` 与 `git diff --check` 通过。
-- Toybox 临时克隆、调研报告、Python 缓存和图标生成物已清理；未做 Android/Kotlin 编译或真机验收，未改版本、不发包、不 push。
-
-### 后续
-
-- 第 444 轮：继续从清理引擎的实际热点寻找可重复收益，优先检查恢复/清空第二遍 AWK 的失败恢复分支是否仍有可删除的成功路径状态工作，并保留完整回退与 `su` stdin 约束。
-
-
-## Round 444：restore 警告缓冲按需创建，跳过成功路径空 ferr 初始化
+## Round 443：purge 汇总 awk 校验 du 行数，去掉两遍 shell 逐行计数循环
 
 ### 调研
 
-- 克隆并精读 Toybox（0BSD 风格许可，提交 `887dc6590e76e48f0f0d114730883ca2a3631cde`）`toys/pending/awk.c`：输出重定向通过 `fopen()` 建立文件，首次 `print > file` 会自动创建；`close(file)` 负责显式关闭。restore 第二遍 AWK 只有在回收站对象缺失、原位置冲突或恢复失败时才写 `errf`，因此成功路径的 `: > "$adgod_ferr"` 是无用初始化。没有复制上游代码。
-- 复核当前事务顺序：AWK 先完整校验并写 `.fout/.ferr`，索引提交成功后才 `cat` 输出；本轮只移除空 `.ferr` 预创建，保留 `-s` 警告输出、失败回退、`rm -f` 清理与 `su` stdin 调用边界。
+- 用分段标记给 `trashempty` 600 项夹具计时（宿主 4 核，负载约 4）：锁+小索引检查+临时 fd 初始化约 9 ms，预扫描+删除 worker 约 34 ms，第二遍 awk 约 6 ms，purge 阶段约 66 ms；其中 `xargs du -sb` 约 9 ms、`xargs rm -rf` 约 18 ms、合并 awk 约 7.5 ms，而 `while IFS= read ... done <<EOF` 对 600 行 du 输出逐行计数就占了约 32 ms（dash 下 here-doc 读取逐行 fork/subshell 成本高，且条目数线性增长；2000 项时更明显）。这是第 404 轮为去掉 `.purge.s` 引入的两段计数循环（主 du 与回退 du 各一段）。
+- 同类先例：`trashListScript` 第 341/416 轮已把行数校验并入格式 awk（`if (nrec > 0 && ns != nrec) exit 3` + FD3 here-doc 重试 `xargs -0 -n 256 sh -c worker`），不再由壳计数。purge 汇总 awk 本来就把 `sfile` 的 du 大小流行读入 `sz[]` 且按 `purge.m` 逐行消费，可在 `BEGIN` 里直接校验 `ns == need`（`need=adgod_pn`，即 `purge.m` 写入时自增的条目数）。
+- 校验必须在批量 `rm -rf` 之前（删除后无法再算大小），因此把汇总 awk 提前到 rm 之前：awk 失败/行数不符时已写的 `pout` 丢弃，回退分支重打文案——与第 415 轮「第二遍 awk 完整写完再失败不得重复输出」的契约一致；awk 返回 3 先重跑 `purgeSizeWorker` 逐项 du 再重试一次，仍不齐则走原逐项 rm 回退；awk 其它失败（如 exit 1）按旧口径仍用已有大小流走仅输出回退。
 
 ### 改动
 
-- `app/src/com/adgod/app/Cleaner.java`：restore 快路径只预创建 `.fout`；`.ferr` 延迟到 AWK 真正写警告时创建，成功路径少一次文件初始化和截断。
-- `tools/test_cleanup_perf.py`：新增第 444 轮动态回归。512 条无警告恢复在清理阶段确认 `ferr` 始终不存在；40 条含一个缺失对象时确认 `ferr` 已创建、stderr 警告准确、索引只保留失败记录且无 `.work.*` 残留。
-
-### 测量
-
-- 同一 host、同一生成 `trashrestore`、同一隔离夹具交错测量：512 条 baseline/current 中位 **1100.44→1031.98 ms**（约 **6.2%**），1024 条 **2479.39→2198.57 ms**（约 **11.3%**）；输出均为完整 `STAT=n|0`。这是宿主合成树结果，不能替代 Android/FUSE 真机测量。
+- `Cleaner.java` `adgod_consume_index` purge 段：删除两段 `adgod_psn` 逐行计数循环；新增 `adgod_purge_fmt()` 壳函数（与 `adgod_tl_fmt` 同写法，`-v sfile="/proc/self/fd/3" -v outf="$adgod_pout" -v need="$adgod_pn"`），经 FD3 here-doc 读大小流；`adgod_frc=3` 时用 `purgeSizeWorker` 重新 du 再重试一次；`adgod_sz_ok=1` 才在批量 rm 成功后加汇总并 `cat pout`，否则走既有逐项回退（并在两个分支都清理 `pout`）。
+- `Cleaner.java` `purgeOutputAwkScript()`：`BEGIN` 读 `sfile` 后增加 `if (ns != need + 0) exit 3`。
+- `tools/test_cleanup_perf.py`：更新第 241 轮对旧 `adgod_psn` 计数循环的断言为第 443 轮 awk 校验契约；新增 `test_round443_purge_validates_du_count_in_awk_and_retries_before_rm`：静态断言无 `adgod_psn`/无计数 here-doc、`adgod_purge_fmt` 带 `-v need`、awk 校验先于批量 rm；动态 40 项正常路径断言仅 1 次 `-v sfile=` 汇总 awk；再让批量 `du -sb` 丢输出（多参数调用直接 exit 0），断言汇总 awk 被调用 2 次、`du` 逐项回退 >40 次、40 项全部删除且 `STAT=40|<总大小>` 正确、无 `.work.*` 残留。
 
 ### 验证
 
-- 串行全部 `tools/*.py` 通过：`test_battery_background` 14、`test_cleanup_perf` 336、`test_code_quality` 11（含 `SuArgLengthRegressionTest` 与 stdin 喂入 `su` 参数长度检查）、`test_core_logic` 75、`test_glass_render` ALL PASS、`test_module_installer` 7、`test_security_safety` 12、`test_size_startup` 3、`test_trash_legacy_warnings` 13、`test_ui_details` 98；`test_common.py` 正常退出。
-- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py`、隔离 fake APK 的 `build_module.py --apk <temp> --check` 与 `git diff --check` 通过。
-- Toybox 临时克隆、调研报告、Python 缓存和图标生成物已清理；未做 Android/Kotlin 编译或真机验收，未改版本、不发包、不 push。
+- 目标回归：第 443、241、258、259、389、404、415 轮与相关 trash 测试通过。
+- 本机交错 A/B（`HEAD` 编译基线 vs 当前，随机交替）：600 项 10 轮中位数 314 -> 233 ms（-25.8%），2000 项 5 轮 810 -> 566 ms（-30.1%）；调用计数 `awk=3 cat=2 rm=8 du=3 xargs=3 base64=2 sh=3`、输出摘要 `out=1dbc1a82c8` 与基线一致；600 项夹具 4 轮 `scratch_bench` 对比也是 `410.1 -> 260.9 ms`。宿主 4 核、负载 4-7.4，数值只代表该宿主合成夹具。
+- `trashempty` 脚本体积 31181 -> 31201 字节（上限 32500）；`trashrestore` 未变（30007）。
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 336、code_quality 11（含 `SuArgLengthRegressionTest`，su 只经 stdin 喂脚本、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
 
 ### 后续
 
-- 第 445 轮：继续检查清理引擎中 restore/empty 成功路径的外部进程与状态文件开销，优先验证 empty 第二遍 AWK 空警告缓冲的 `cat` 是否可按同一条件跳过；保持失败警告和逐项回退完整。
+- 第 444 轮：同路径继续看 `trashrestore` 的 `tr` 挤压 NUL 是否必要，或 `trashempty`/`trashrestore` 第二遍 awk 的 `fres` 读取（delete 路径仍是整份 `fres` 文件 + `getline`），也可转向 `trashListScript` 或 `dupscan` 的剩余固定开销。
 
-
-## Round 445：empty/delete 成功路径跳过空 ferr cat
+## Round 444：purge 输出改走命令替换变量，去掉 .pout 临时文件与 cat/rm
 
 ### 调研
 
-- 复用并精读 Toybox（0BSD 风格许可，提交 `887dc6590e76e48f0f0d114730883ca2a3631cde`）`toys/posix/xargs.c` 与 `toys/pending/awk.c`：worker 数由 `-P` 有界，AWK 文件输出只在 `print > errf` 首次发生时需要实际警告文件；`deleteSecondPassAwkScript` 仅对回收站对象不存在的状态写 `errf`。
-- 复核 empty/delete 成功事务顺序：第二遍 AWK 统计和索引更新成功后才输出，`ferr` 仍由 cleanup trap 删除；本轮只把无条件 `cat "$adgod_ferr"` 改为 `-s` 条件，缺失对象仍完整输出 stderr。
+- 复用 600 项回收站清空夹具分段计时：purge 阶段 `adgod_purge_fmt` 把逐项“已永久删除”文案写入 `.work.$$.pout`，随后 shell 再 `cat pout` 并 `rm -f pout`，成功路径多出临时文件创建/写入/回读/删除与两个外进程（cat、rm）；第 415 轮要求 awk 完整输出后失败不得重复打印，因此不能直写 stdout，但可以用命令替换把输出捕获到 shell 变量，仅在 awk 结果与末尾 `n|b` 汇总都合法时再 `printf` 输出，失败时整段变量丢弃。
+- 用工具包装器实测 600 项清空：基线外进程计数 `cat=2 rm=8 awk=3 du=3 base64=2 tr=1`，其中一次 cat 为 `.pout`；改造后 `cat=1 rm=7` 且 cat 只剩 `.ferr`，索引目录不再创建 `.pout`。
+- 交错 A/B（`HEAD` vs 当前，15 轮 600 项 / 7 轮 2000 项）：600 项中位数 188.2 -> 185.0 ms，2000 项 421.5 -> 436.5 ms；宿主负载波动明显，墙钟差异在噪声内，但外进程与临时文件名确定减少，输出摘要完全一致（600 项 `2eb4505d85`、2000 项 `2730b89c71`）。该结果只反映当前宿主合成夹具，不代表 Android/FUSE 真机收益。
 
 ### 改动
 
-- `app/src/com/adgod/app/Cleaner.java`：empty/delete 快路径无警告时跳过空 `.ferr` 的外部 `cat`；有缺失对象时照常 cat 警告。
-- `tools/test_cleanup_perf.py`：新增第 445 轮动态回归。512 条全成功记录确认只剩 purge 文案的 1 次 `cat` 且没有 `.ferr` 调用；40 条含一个缺失对象确认 stderr、统计、保留索引和 `.ferr` cat 均正确。
-
-### 测量
-
-- 同一 host、同一生成 `trashempty`、同一隔离夹具交错测量：512 条 baseline/current 中位 **197.61→192.13 ms**，外部 `cat` **2→1**；1024 条中位 **292.29→317.67 ms**，外部 `cat` 仍 **2→1**。wall time 受合成树和调度噪声影响，未把本轮写成端到端延迟胜利；确定收益是成功路径少一个外部进程。
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `purgeOutputAwkScript`：去掉 `outf` 参数与文件写入，逐项文案与 `END` 的 `n|b` 汇总同写 stdout。
+  - `adgod_consume_index` purge 段：去掉 `adgod_pout` 变量、`: > pout`、全部 `rm -f pout`；`adgod_purge_fmt` 改为 `-v sfile="/proc/self/fd/3" -v need="$adgod_pn"`；主调用与 du 重试调用都用 `if adgod_pout_all=$(...)` 捕获输出与退出码；`adgod_psum` 取最后一行，`adgod_pout_body` 取前面文案，数字校验通过且批量 rm 成功才累加统计并 `printf '%s\n' "$adgod_pout_body"`（空文案跳过）；awk 失败/输出不完整时丢弃变量，保留原 shell 回退输出路径。
+  - `cleanupWorkFn` 的清空/删除清单去掉 `.work.$$.pout`。
+- `tools/test_cleanup_perf.py`：
+  - 更新第 259/290/404/414/443 轮静态断言（无 pout 临时文件，purge awk 标识改 `-v sfile=`）。
+  - 新增 `test_round444_purge_output_via_var_without_pout_temp_or_cat`：静态确认变量捕获与拆分；动态验证正常 40 项无 `.pout` 调用/残留、awk 输出部分文案后失败不泄漏伪造文案且壳回退完整输出、awk 完整输出后 exit 1 仍只输出一次不重复。
 
 ### 验证
 
-- 串行全部 `tools/*.py` 通过：`test_battery_background` 14、`test_cleanup_perf` 337、`test_code_quality` 11（含 `SuArgLengthRegressionTest` 与 stdin 喂入 `su` 参数长度检查）、`test_core_logic` 75、`test_glass_render` ALL PASS、`test_module_installer` 7、`test_security_safety` 12、`test_size_startup` 3、`test_trash_legacy_warnings` 13、`test_ui_details` 98；`test_common.py` 正常退出。
-- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py`、隔离 fake APK 的 `build_module.py --apk <temp> --check` 与 `git diff --check` 通过。
-- Toybox 临时克隆、调研报告、Python 缓存和图标生成物已清理；未做 Android/Kotlin 编译或真机验收，未改版本、不发包、不 push。
+- 目标回归：第 444、259、404、414、415、443、290、228、399 轮测试全部通过。
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 337、code_quality 11（含 `SuArgLengthRegressionTest`，su 只经 stdin 喂脚本、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过；临时基准脚本、回归日志与 Python 缓存已清理。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
 
 ### 后续
 
-- 第 446 轮：继续检查清理引擎成功路径的固定 shell 进程与状态文件开销，优先从 purge/restore 共用输出缓冲和外部工具能力探测中寻找可重复收益，保留所有失败回退与 `su` stdin 约束。
+- 第 445 轮：沿同一路径把 `trashempty` 删除快路径的索引预扫描从“写 `.fb64` 再解码 worker”改为 awk stdout 直接流入 `base64 -d/tr/xargs deleteWorker` 的流式管道（仍保留 `.brc` 退出码与行数/回退契约），去掉整份 `.fb64` 临时文件的写入与回读。
 
-
-## Round 446：restore aggregate fres 只初始化一次
+## Round 445：删除快路径索引预扫描改为流式管道，去掉 .fb64 临时文件
 
 ### 调研
 
-- 克隆并精读 Toybox（0BSD 风格许可，提交 `887dc6590e76e48f0f0d114730883ca2a3631cde`）`toys/posix/xargs.c` 与 `toys/pending/awk.c`：xargs worker 的输入/输出文件由调用方明确管理，AWK 的文件输出只需在真正消费前建立；没有理由在同一成功门控内重复截断同一个 aggregate 文件。
-- 审查 restore 快路径：外层条件 `... && : > "$adgod_fres"` 已成功才进入批处理；随后 `adgod_fast_n >= 32` 分支再次 `: > "$adgod_fres"`，但 worker 只写 `.fres.N`，第二次截断不承担独立校验或回退语义。每个分片的初始化失败守卫和不完整状态慢速回退均保留。
+- 第 444 轮后 `trashempty` 删除快路径仍分两段：预扫描 awk 把整份索引的 base64 文本写入 `.work.$$.fb64`，随后 shell 再启动 `base64 -d < .fb64 | tr | xargs deleteWorker` 读回并生成 `fres`，第二遍 awk 再读 `fres` 与索引写 `purge.m`/`purge.r`。`.fb64` 是整份索引的临时中转文件，先写满再读回，无法让 awk 编码、base64 解码与 worker 校验流水并行，还要在成功/失败/清理清单里维护。
+- 同路径先例：`trashListScript` 第 340/404 轮已把列表预扫描 awk 的 stdout 直接流入 `base64 -d/tr/xargs`。删除快路径可以复用同一形态，同时保留勾选路径（`marksf`）与慢速回退；新状态文件 `.work.$$.fbrc` 汇总 `S n|bad` 以及 awk/base64 的 `A`/`B` 退出码，任一行缺失、重复或非 0 即丢弃流式结果回退慢速逐条循环。
+- 关键约束：索引锁使用 shell FD9（`exec 9>> lock` + `flock`），状态文件必须改用当时空闲的 FD5，避免覆盖 FD9 提前释放锁；慢速回退读取 `fres` 的 `exec 5<` 只发生在状态文件关闭之后，不冲突。
 
 ### 改动
 
-- `app/src/com/adgod/app/Cleaner.java`：删除 restore 快路径对 aggregate `.fres` 的第二次 `: >`，保留外层门控和每个 `.fres.N` 分片初始化。
-- `tools/test_cleanup_perf.py`：新增第 446 轮静态/动态回归，要求生成脚本只初始化 aggregate `.fres` 一次，并以 512 条记录验证恢复、索引提交和临时文件清理。
-
-### 测量
-
-- 同一 host、同一生成 `trashrestore`、同一隔离夹具五次交错：512 条 baseline/current 中位 **984.67→1008.54 ms**（无稳定 wall gain）；1024 条 **2811.48→2409.60 ms**；2048 条 **5077.28→4192.66 ms**。样本受并发和合成树调度影响，未宣称端到端加速；确定收益是成功路径少一次 aggregate 文件 `open/truncate`，且状态校验与回退不变。
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashConsumeCore` 增加 `streamDelete = delete && !restore`，仅对 `trashempty` 走新分支；`trashrestore` 保留分片 `.fb64.N` 并发路径不动。
+  - 删除快路径预扫描改为 `awk ... -v out="/proc/self/fd/1" -v sumf="/proc/self/fd/5" ... | { base64 -d; printf 'B%s\n' "$?" >&5; } | tr -s '\000' '\000' | xargs -0 -n 512 deleteWorker > fres`；awk 结束后写 `A%s`，状态文件以 `exec 5>> .fbrc` 打开并由 shell 逐行校验 `S`/`A`/`B`。
+  - `consumeDecodeAwkScript` 的 `END` 改为 `if (sumf != "") print "S" n "|" bad >> sumf; else print n "|" bad`，恢复路径不传 `sumf` 时仍输出到 stdout。
+  - 快路径判定改为 `adgod_pre_ok=1 && adgod_dstream=1 && -s fres && n>=32`；失败时清空 `purge.d`/`fres` 走原慢速循环。
+  - 工作文件清理清单、`rm -f` 列表去掉 `.fb64`，加入 `.fbrc`。
+- `tools/test_cleanup_perf.py`：
+  - 更新第 273/285/290/414/254 轮静态断言（无 `.fb64`，改认流式管道、`sumf` 的 `END` 与 `.fbrc`）。
+  - 新增 `test_round445_streaming_delete_prescan_without_fb64`：静态断言无 `adgod_fb64`/`.fb64`、状态文件走 FD5 而非 FD9；动态覆盖正常 40 项（一次 `base64 -d`、`flock -n` 在 base64 阶段仍显示锁被父 shell 持有、无 `.work.*`）、`base64 -d` 写完返回 1 回退、预扫描 awk 写完返回 1 回退、awk 未启动导致缺 `S` 且重复 `A` 回退、awk 成功但额外重复 `A` 回退，全部输出不重复且统计正确。
+- `tools/test_core_logic.py`：更新第 252 轮流式管道断言，混入旧格式行的回退场景改为允许一次被丢弃的流式预扫描 `base64 -d`，并断言不存在 `.fb64`。
 
 ### 验证
 
-- 串行全部 `tools/*.py` 通过：`test_battery_background` 14、`test_cleanup_perf` 338、`test_code_quality` 11（含 `SuArgLengthRegressionTest` 与 stdin 喂入 `su` 参数长度检查）、`test_core_logic` 75、`test_glass_render` ALL PASS、`test_module_installer` 7、`test_security_safety` 12、`test_size_startup` 3、`test_trash_legacy_warnings` 13、`test_ui_details` 98；`test_common.py` 正常退出。
-- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py`、隔离 fake APK 的 `build_module.py --apk <temp> --check` 与 `git diff --check` 通过。
-- Toybox 临时克隆、调研报告、Python 缓存和图标生成物已清理；未做 Android/Kotlin 编译或真机验收，未改版本、不发包、不 push。
+- 目标回归：第 445、254、252、259、273、285、290、291、389、404、413、414、443、444 轮测试全部通过。
+- 交错 A/B（`HEAD` 第 444 轮编译基线 vs 当前，随机交替，同夹具）：600 项 15 轮中位数 84.5 -> 77.7 ms（-8.0%），2000 项 7 轮 204.8 -> 189.7 ms（-7.4%）；输出摘要一致（600 项 `bafd15990e`、2000 项 `1d44dc762d`）。工具包装器计数两版一致 `base64=2 awk=3 tr=1 cat=1 rm=7 du=3`，但 `.work.$$.fb64` 文件不再创建，`fres` 与流式解码重叠执行。宿主 4 核合成夹具结果，不代表 Android/FUSE 真机收益。
+- 脚本体积：`trashrestore` 30007 -> 30057 字节（上限 31400），`trashempty` 31247 -> 32490 字节（上限 32500，仅余 10 字节，后续改动删除脚本前需先压缩/复用片段腾出余量）。
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 338、code_quality 11（含 `SuArgLengthRegressionTest`，su 只经 stdin 喂脚本、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过；临时基准脚本、回归日志与 Python 缓存已清理。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
 
 ### 后续
 
-- 第 447 轮：继续审查清理引擎中 worker 状态文件和 purge 输出阶段的固定初始化，寻找可量化且不改变失败回退的单点；保持 `su` stdin 与参数长度回归。
+- 第 446 轮：优先转 `trashrestore` 路径——第二遍 awk 仍先把全部分片读入 `rs[]` 再处理索引，评估改为按索引流式读取/按需取分片结果（保持 `need` 行数校验与失败回退），同时为 `trashempty` 寻找可复用的壳片段以恢复体积余量，之后再继续清理 `.fbrc`/`ferr` 固定开销。
 
-
-## Round 447：继续审查 worker 状态文件与 purge 初始化
+## Round 446：恢复第二遍成功文案走命令替换变量，去掉 .fout 临时文件与成功路径 cat
 
 ### 调研
 
-- 复核 Toybox（0BSD 风格许可，提交 `887dc6590e76e48f0f0d114730883ca2a3631cde`）xargs/awk 一手源码，并逐项检查 restore/delete worker 状态文件和 purge 输出缓冲的创建顺序。
-- 当前 restore aggregate `.fres` 已在第 446 轮消除重复截断；每个 `.fres.N`、delete 的 `.purge.d/.r/.m` 以及 AWK 输出缓冲都各自承担失败回退或事务提交职责。本轮未发现第二个有确定收益且不牺牲失败语义的固定初始化点；未复制上游代码。
+- 第 445 轮后 `trashrestore` 快路径的第二遍 awk 仍把逐项“已恢复 / 跳过（原位置已有文件）”文案写入 `.work.$$.fout`，错误文案写入 `.work.$$.ferr`；shell 创建两个空文件，之后无论有无错误都固定 `cat fout` + `cat ferr` 并再 `rm -f`，600 项恢复实测 `cat=2`、`rm` 调用 9 次，成功路径把 N 行结果先写盘再读回。
+- 沿用第 444 轮变量捕获思路验证过“成功块 + marker + 错误块 + 汇总”单变量方案：dash 对多行 marker 的长字符串 `case`/参数模式匹配出现明显退化，600 项在宿主上 `case` 匹配单独就要 ~2 秒，完整恢复从 ~1.1 秒变成 ~6.5 秒，因此放弃跨行 marker 拆分。
+- 最终方案：只把 stdout 成功文案与末尾 `n|failure` 汇总交给命令替换捕获，用单换行后缀参数展开拆出末行（600 行 ~2.6 ms），不引入 marker 搜索；错误文案继续由 awk 按需写入 `ferr`（无错误时 awk 不创建文件），仅在 `[ -s ferr ]` 时 cat；去掉预建 `fout`/`ferr` 与立即 `rm`，由 EXIT trap 清理清单统一收尾。
 
 ### 改动
 
-- 无生产代码改动。本轮保留当前状态文件边界，避免把仅有 host 噪声的候选硬编码进清理引擎。
-
-### 测量与审查
-
-- 复核 restore/delete 成功、缺失对象、worker 状态行数不齐和 AWK 失败回退路径；现有 `.fres`/`.purge.*` 文件均有对应消费、校验或回退职责。没有足够证据支持再删一个初始化。
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `cleanupWorkFn` 恢复清单去掉 `.work.$$.fout`，保留按需创建的 `.work.$$.ferr`。
+  - `adgod_consume_index` 恢复快路径：去掉 `adgod_fout`、`-v outf=`、`: > fout/ferr`、`cat fout` 与立即 `rm -f fout ferr`；第二遍 awk 仍传 `-v errf`；成功后用 `adgod_slast=${adgod_sum##*"$ADGOD_LF"}`、`adgod_sbody=${adgod_sum%"$ADGOD_LF"*}` 拆出正文与汇总，校验数字后 `printf '%s\n' "$adgod_sbody"`，错误块改为 `[ -s "$adgod_ferr" ] && cat "$adgod_ferr" >&2 2>/dev/null || :`。
+  - `restoreSecondPassAwkScript`：`st==1` 与 `st==3` 直接 `print` 到 stdout（不再 `> outf`）；`st==2`/`st==4` 仍写 `errf`；`END` 仍输出 `n|failure`。
+- `tools/test_cleanup_perf.py`：
+  - 更新第 258/290/412/414/442 轮断言（恢复无 `.fout`/`adgod_fout`/`-v outf=`，保留 `.ferr`；成功路径 cat=0）。
+  - 新增 `test_round446_restore_second_pass_output_via_var_without_fout_temp_or_cat`：静态确认无 fout 临时文件与条件 cat ferr；动态验证 40 项全成功时 `cat=0`、无 `.work.*` 残留，混入缺失/冲突项时仅 `cat` 一次 `ferr` 且 stdout/stderr 文案正确；再注入第二遍 awk 写完返回 1、成功返回后多打 `bad` 行、成功返回但零输出三种错误，均丢弃变量并由慢速循环重放一次不重复。
 
 ### 验证
 
-- 串行全部 `tools/*.py` 通过：`test_battery_background` 14、`test_cleanup_perf` 338、`test_code_quality` 11（含 `SuArgLengthRegressionTest` 与 stdin 喂入 `su` 参数长度检查）、`test_core_logic` 75、`test_glass_render` ALL PASS、`test_module_installer` 7、`test_security_safety` 12、`test_size_startup` 3、`test_trash_legacy_warnings` 13、`test_ui_details` 98；`test_common.py` 正常退出。
-- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py`、隔离 fake APK 的 `build_module.py --apk <temp> --check` 与 `git diff --check` 通过。
-- Toybox 临时克隆、调研报告、Python 缓存和图标生成物已清理；未做 Android/Kotlin 编译或真机验收，未改版本、不发包、不 push。
+- 目标回归：第 446、258（恢复/删除）、290、412、414、415、442 轮共 8 项通过。
+- 交错 A/B（`HEAD` 第 445 轮编译基线 vs 当前，600 项恢复 10 轮，宿主负载较高）：中位数 1138.7 -> 1020.6 ms（-10.4%），两版输出摘要与行数一致；工具包装器显示 `cat` 2 -> 0，`rm` 调用 9 -> 8，正常路径不再创建 `.fout`/`.ferr` 文件；该结果只代表当前宿主合成夹具，不代表 Android/FUSE 真机。
+- 脚本体积：`trashrestore` 30057 -> 29979 字节（上限 31400）；`trashempty` 保持 32490 字节（上限 32500，仍只剩 10 字节余量）。
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 339、code_quality 11（含 `SuArgLengthRegressionTest`，su 只经 stdin 喂脚本、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过；临时基准脚本、回归日志与 Python 缓存已清理。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
 
 ### 后续
 
-- 第 448 轮：轮换到清理引擎其他实际热点（优先 Android/data 扫描截止时间与 worker 预算，或重复扫描/能力探测），先量化再决定是否改动；保持 `su` stdin 与参数长度回归。
+- 第 447 轮：先修 `trashListScript` 快路径状态文件 `exec 9>> "$adgod_tl.brc"` 覆盖索引锁 FD9 的缺陷（改走空闲 FD 并加锁保持回归），再评估其状态 awk 锁步读取索引或为 `trashempty` 压缩体积余量后处理删除路径 `.ferr` 固定 cat。
+
+## Round 447：trashList 状态文件改走 FD5 保住索引锁，状态 awk 锁步读索引
+
+### 调研
+
+- 审查 `trashListScript` 时发现：`adgod_lock_index` 在 FD9 上打开并持有 `flock`，快路径随后执行 `exec 9>> "$adgod_tl.brc"` 把 FD9 重定向到状态文件，会关闭原锁描述符并提前释放索引锁；之后整个列表扫描、du 与提交期间均处于无锁状态。FD5 在该脚本中空闲，可直接接管 `.tl.brc` 退出码状态文件。
+- 同一路径的状态 awk 先把所有状态行缓存到 `s[++ns]`，END 再打开索引逐行读取并在 `s[na]=="1"` 时输出元数据；改为主循环对每个状态行使用 `getline line < idx` 锁步读取（`na` 状态数 / `ni` 索引行数），END 再用一次 `getline` 确认索引无多余行，去掉状态数组与第二遍循环；任何状态值非法、状态/索引行数不等或少于 64 条仍 exit 1 回退。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java` `trashListScript`：`.tl.brc` 的 `exec 5>>`、awk/base64 `printf '%s\n' "$?" >&5`、`exec 5>&-` 全部改走 FD5，保留 FD9 索引锁；状态 awk 改为 `BEGIN{c=0;bad=0;na=0;ni=0}` 锁步 `getline line < idx`，只对 `$0=="1"` 的行做 V2 结构校验并输出 `f[2]\tf[3]`，END 检查多余索引行并输出 `c+0`。
+- `tools/test_cleanup_perf.py`：
+  - 更新第 245/250/255/340/351/388/403/407/416 等轮静态断言为 `exec 5>>`、`>&5`、新状态 awk 与 `na!=ni`。
+  - 新增 `test_round447_trashlist_status_fd_keeps_lock_and_lockstep_status_awk`：静态断言 FD5 与锁步 getline、无 `s[++ns]`；动态用 `flock -n lock` 包装器验证 base64 -d 阶段锁被父 shell 持有（`lock locked` 且无 `unlocked`），并验证 70 项列表输出与 .work 清理。
+
+### 验证
+
+- 目标回归：第 447、245、250、255、340、351、388、403、407 轮测试通过（共 9 项）。
+- 交错 A/B（`HEAD` 第 446 轮基线 vs 当前，120/300 项回收站列表）：120 项中位数 39.7 -> 45.0 ms，300 项 47.0 -> 45.1 ms，输出摘要一致（`4e9940c272` / `7ed2173e99`）；宿主负载波动，墙钟差异在噪声内，确定性收益是锁在快路径全程不再被提前释放且状态数组/二次扫描已删除。
+- `trashlist` 脚本体积 20076 -> 20104 字节。
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 340、code_quality 11（含 `SuArgLengthRegressionTest`，su 只经 stdin 喂脚本、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过；临时基准脚本、回归日志与 Python 缓存已清理。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+### 后续
+
+- 第 448 轮：优先处理 `trashempty` 仅剩 10 字节的脚本体积余量（提取/合并共用壳片段或精简解析），或转向 `corpseScan` 的 `$T/found`/`$T/mt`/`$T/szs` 与两次 `wc -l` 的变量化/流式改造。
