@@ -692,7 +692,8 @@ public final class Cleaner {
                 || containsIdent(consumer, "adgod_trash_move_locked_b64")
                 || containsIdent(consumer, "adgod_index_append_open")
                 || containsIdent(consumer, "adgod_index_append_close"));
-        String p = preludeCore(trash, white, est, moveLib, wlLib);
+        boolean rmStdin = consumer != null && consumer.contains("adgod_rm_list - ");
+        String p = preludeCore(trash, white, est, moveLib, wlLib, rmStdin);
         if (!rmdir) p = dropDefinition(p, "adgod_rmdir_list() {", "adgod_mv_list() {");
         if (!mv) p = dropDefinition(p, "adgod_mv_list() {", null);
         return pruneHelpers(p, consumer, trash);
@@ -802,7 +803,7 @@ public final class Cleaner {
         return script.substring(0, i) + script.substring(j);
     }
 
-    private static String preludeCore(boolean trash, boolean white, boolean est, boolean moveLib, boolean wlLib) {
+    private static String preludeCore(boolean trash, boolean white, boolean est, boolean moveLib, boolean wlLib, boolean rmStdin) {
         String trashInit = trash
             ? "ADGOD_TRASH=1; ADGOD_TRASH_DIR='" + SD + "/.adgod-trash'; "
               + "mkdir -p \"$ADGOD_TRASH_DIR\" 2>/dev/null; export ADGOD_TRASH ADGOD_TRASH_DIR; "
@@ -828,7 +829,13 @@ public final class Cleaner {
             // adgod_rm_list 按前奏变体只生成实际可达的删除分支：
             // prelude(false) 恒设 ADGOD_TRASH=0，prelude(true) 恒设 ADGOD_TRASH=1，
             // 另一个分支永不可达（回收站移动 worker 约 28KB），不再注入。
-            + "adgod_rm_list() { adgod_l=$1; adgod_r=$2; [ -s \"$adgod_l\" ] || return 0; "
+            // 第 420 轮：仅当脚本调用 `adgod_rm_list -` 时生成 stdin 模式（xargs -r、FD3 读 stdin），
+            // 其余脚本保持原文件路径定义逐字节不变，避免体积回归。
+            + "adgod_rm_list() { adgod_l=$1; adgod_r=$2; "
+            +   (rmStdin
+            ?   "adgod_xr=''; if [ \"$adgod_l\" = - ]; then adgod_xr='-r'; exec 3<&0 || return 0; "
+              + "else [ -s \"$adgod_l\" ] || return 0; exec 3< \"$adgod_l\" || return 0; fi; "
+            :   "[ -s \"$adgod_l\" ] || return 0; ")
             +   (trash ? ""
             :   "adgod_p=''; "
             +       "if [ -z \"${ADGOD_XARGS_P:-}\" ]; then if printf 'x\\n' | xargs -P 1 true >/dev/null 2>&1; then ADGOD_XARGS_P=1; else ADGOD_XARGS_P=0; fi; fi; "
@@ -836,16 +843,16 @@ public final class Cleaner {
             // 预估/分析脚本恒 ADGOD_EST=1，只注入预估 worker（删除/回收站 worker 不可达）；
             // 执行脚本固定 ADGOD_EST=0，只注入执行 worker。
             +   (est
-            ?   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 "
-            +     (trash ? "" : "$adgod_p ") + "sh -c " + q(rmListBatchBody(true, white, wlLib))
-            +     " sh < \"$adgod_l\" 2>/dev/null; return 0; "
+            ?   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs " + (rmStdin ? "$adgod_xr " : "")
+            +     "-0 -n 256 " + (trash ? "" : "$adgod_p ") + "sh -c " + q(rmListBatchBody(true, white, wlLib))
+            +     (rmStdin ? " sh <&3 2>/dev/null; exec 3<&-; return 0; " : " sh < \"$adgod_l\" 2>/dev/null; return 0; ")
             :   (trash
-            ?     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" ADGOD_TRASH_WORKER=1 xargs -0 -n 256 sh -c "
-            +       q(". \"$ADGOD_TRASH_LIB\" 2>/dev/null || exit 1; " + trashMoveBatchBody(white, wlLib))
-            +       " sh < \"$adgod_l\" 2>/dev/null; "
-            :     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs -0 -n 256 $adgod_p sh -c "
-            +       q(rmListBatchBody(false, white, wlLib))
-            +       " sh < \"$adgod_l\" 2>/dev/null; "))
+            ?     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" ADGOD_TRASH_WORKER=1 xargs " + (rmStdin ? "$adgod_xr " : "")
+            +     "-0 -n 256 sh -c " + q(". \"$ADGOD_TRASH_LIB\" 2>/dev/null || exit 1; " + trashMoveBatchBody(white, wlLib))
+            +     (rmStdin ? " sh <&3 2>/dev/null; exec 3<&-; " : " sh < \"$adgod_l\" 2>/dev/null; ")
+            :     "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$adgod_r\" xargs " + (rmStdin ? "$adgod_xr " : "")
+            +     "-0 -n 256 $adgod_p sh -c " + q(rmListBatchBody(false, white, wlLib))
+            +     (rmStdin ? " sh <&3 2>/dev/null; exec 3<&-; " : " sh < \"$adgod_l\" 2>/dev/null; ")))
             + "}; "
             + "adgod_rmdir_list() { ADGOD_LIST_COUNT=0; adgod_l=$1; [ -s \"$adgod_l\" ] || return 0; "
             +   (est
@@ -2864,10 +2871,10 @@ public final class Cleaner {
 
     /** 安装包：Download 等处 apk/apks/xapk 报告大小；ADGOD_EST 只统计，执行才删。 */
     private static String apkClean() {
-        return head("安装包清理") + tmpInit() + deadlineInit(70)
+        // 第 420 轮：单次 find 直接管道入 adgod_rm_list -（stdin 模式），去掉 L 临时清单。
+        return head("安装包清理") + tmpDirInit() + "R=\"$T/res\"; : > \"$R\"; " + deadlineInit(70)
             + "adgod_timeout 20 find '" + SD + "/Download' -type f ! -path '*/.adgod-trash/*' "
-            + "\\( -iname '*.apk' -o -iname '*.apks' -o -iname '*.xapk' \\) -print0 2>/dev/null > \"$L\"; "
-            + "adgod_rm_list \"$L\" \"$R\"; "
+            + "\\( -iname '*.apk' -o -iname '*.apks' -o -iname '*.xapk' \\) -print0 2>/dev/null | adgod_rm_list - \"$R\"; "
             + budgetNoticeSh("[ -e \"$T/stop\" ]") + tailFiles();
     }
 
@@ -2877,11 +2884,12 @@ public final class Cleaner {
         // 首次检查（64 个应用目录或末轮）不再 fork date，常见 <64 目录场景省 1 次末轮 date。
         // 第 368 轮：三个静态缩略图目录都不存在时跳过该 find（省一次 find/timeout 外进程）；
         // 存在任一时仍一次 find 合并扫描，参数/深度语义不变。
-        return head("缩略图清理") + tmpInit() + deadlineInitWithClock(70)
+        // 第 420 轮：两个 find 合并输出直接管道入 adgod_rm_list -（stdin 模式），去掉 L 临时清单。
+        return head("缩略图清理") + tmpDirInit() + "R=\"$T/res\"; : > \"$R\"; " + deadlineInitWithClock(70)
             + "adgod_th=0; for adgod_tr in '" + SD + "/.thumbnails' '" + SD + "/DCIM/.thumbnails' '"
             + SD + "/Pictures/.thumbnails'; do [ -d \"$adgod_tr\" ] && adgod_th=1; done; "
-            + "if [ \"$adgod_th\" = 1 ]; then adgod_timeout 10 find '" + SD + "/.thumbnails' '" + SD + "/DCIM/.thumbnails' "
-            + "'" + SD + "/Pictures/.thumbnails' -mindepth 1 -maxdepth 8 -type f -print0 2>/dev/null >> \"$L\"; fi; "
+            + "{ if [ \"$adgod_th\" = 1 ]; then adgod_timeout 10 find '" + SD + "/.thumbnails' '" + SD + "/DCIM/.thumbnails' "
+            + "'" + SD + "/Pictures/.thumbnails' -mindepth 1 -maxdepth 8 -type f -print0 2>/dev/null; fi; "
             // 不再遍历整棵 Android/data：逐个一级应用目录检查已知 image_manager_disk_cache 位置。
             // 第 297 轮：枚举循环每 64 个应用目录才取一次时间（原每目录一次 date 外进程），
             // 循环内只有内建测试；实际耗时在随后的 find（已由 adgod_timeout 15 限时）。
@@ -2897,8 +2905,7 @@ public final class Cleaner {
             // 不再经 find -maxdepth 0 -exec sh -c 中转（旧实现每批多 1 外 find + 1 sh + 1 timeout）。
             + "if [ \"$adgod_img_stop\" != 1 ] && [ \"$#\" -gt 0 ]; then "
             + "if [ \"$adgod_img_first\" = 1 ]; then adgod_img_first=0; else adgod_img_now=$(date +%s); fi; "
-            + "if [ \"$adgod_img_now\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; else adgod_timeout 15 find \"$@\" -mindepth 1 -type f -print0 2>/dev/null >> \"$L\"; fi; fi; "
-            + "adgod_rm_list \"$L\" \"$R\"; " + tailFiles();
+            + "if [ \"$adgod_img_now\" -ge \"$ADGOD_DEADLINE\" ]; then adgod_expired=1; else adgod_timeout 15 find \"$@\" -mindepth 1 -type f -print0 2>/dev/null; fi; fi; } | adgod_rm_list - \"$R\"; " + tailFiles();
     }
 
     /** 旧文件报告：与勾选候选使用同一份扫描规则，截图也计入报告。 */

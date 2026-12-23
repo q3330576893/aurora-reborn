@@ -3227,7 +3227,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("xargs -0 -n 256 sh -c '[ $# -gt 0 ] && find", script)
         # 第 312 轮：批量 find 不再经外层 find -maxdepth 0 -exec sh 中转，直接一次 find "$@"。
         self.assertNotIn("-exec sh -c", script)
-        self.assertIn('adgod_timeout 15 find "$@" -mindepth 1 -type f -print0 2>/dev/null >> "$L"', script)
+        self.assertIn('adgod_timeout 15 find "$@" -mindepth 1 -type f -print0 2>/dev/null;', script)
+        self.assertIn('} | adgod_rm_list - "$R"; ', script)
+        self.assertNotIn('>> "$L"', script)
         names = []
         for i in range(70):
             d = self.sd / "Android" / "data" / f"com.cache{i}" / "image_manager_disk_cache"
@@ -7235,7 +7237,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "thumbclean")
         self.assertNotIn("-maxdepth 0 -exec sh -c", script)
         self.assertNotIn('timeout 8 find "$@"', script)
-        self.assertIn('adgod_timeout 15 find "$@" -mindepth 1 -type f -print0 2>/dev/null >> "$L"', script)
+        self.assertIn('adgod_timeout 15 find "$@" -mindepth 1 -type f -print0 2>/dev/null;', script)
+        self.assertIn('} | adgod_rm_list - "$R"; ', script)
+        self.assertNotIn('>> "$L"', script)
         self.assertIn("ADGOD_DEADLINE", script)
         # 根位置普通文件不被误删（-mindepth 1）；五个已知缓存位置全部命中。
         (self.sd / ".thumbnails").mkdir()
@@ -11052,6 +11056,61 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len([l for l in calls if l.startswith("sqlite3 ")]), 3, calls)
         self.assertEqual([l for l in calls if l.startswith("tr ")], [], calls)
         self.assertEqual([l for l in calls if l.startswith("wc ")], [], calls)
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
+
+
+    def test_420_apkclean_and_thumbclean_stream_find_into_rm_list_stdin_without_l_temp(self):
+        # 第 420 轮：adgod_rm_list 支持 "-" 从 stdin 流式读取候选并带 xargs -r（空流不启动 worker）；
+        # apkclean/thumbclean 的 find 直接管道入 adgod_rm_list -，去掉 L 清单临时文件。
+        apk = self.export("script", "apkclean")
+        thumb = self.export("script", "thumbclean")
+        for name, script in (("apkclean", apk), ("thumbclean", thumb)):
+            self.assertNotIn('L="$T/lst"', script, name)
+            self.assertNotIn(': > "$L"', script, name)
+            self.assertNotIn('> "$L"', script, name)
+            self.assertIn('| adgod_rm_list - "$R"; ', script, name)
+            self.assertIn("if [ \"$adgod_l\" = - ]; then adgod_xr='-r'; exec 3<&0 || return 0;", script, name)
+            self.assertIn("xargs $adgod_xr -0 -n 256", script, name)
+            self.assertIn('R="$T/res"; : > "$R"; ', script, name)
+
+        # 空候选：xargs -r 不启动 sh worker，无临时残留。
+        bindir, log = self.wrappers("sh", "find")
+        r0 = self.run_script(apk, bindir)
+        self.assertEqual(r0.returncode, 0, r0.stderr)
+        self.assertIn("STAT=0|0", r0.stdout)
+        self.assertEqual([l for l in log.read_text().splitlines() if l.startswith("sh ")], [])
+
+        download = self.sd / "Download"
+        download.mkdir(parents=True)
+        total = 0
+        files = []
+        for i in range(3):
+            p = download / f"a420-{i}.apk"
+            p.write_bytes(b"a" * (i + 4))
+            total += i + 4
+            files.append(p)
+        r = self.run_script(apk)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"STAT=3|{total}", r.stdout)
+        # apkclean 通用入口为可勾选任务的统计模式，只计数不删除（原有口径）。
+        for p in files:
+            self.assertTrue(p.exists(), p)
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
+
+        # thumbclean 执行版：静态缩略图 + 缓存目录两路 find 都流式进入 rm_list 并实际删除。
+        thumbs = self.sd / ".thumbnails"
+        thumbs.mkdir(parents=True)
+        tfile = thumbs / "t420"
+        tfile.write_bytes(b"t" * 7)
+        cache = self.sd / "Android" / "data" / "com.r420" / "image_manager_disk_cache"
+        cache.mkdir(parents=True)
+        cfile = cache / "c420"
+        cfile.write_bytes(b"c" * 5)
+        rt = self.run_script(thumb)
+        self.assertEqual(rt.returncode, 0, rt.stderr)
+        self.assertIn("STAT=2|12", rt.stdout)
+        self.assertFalse(tfile.exists())
+        self.assertFalse(cfile.exists())
         self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
 
 

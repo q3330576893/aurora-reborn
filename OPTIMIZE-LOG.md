@@ -13037,3 +13037,29 @@
 ### 后续
 
 - 第 420 轮候选：主题 A —— trashList `.tl.brc` 状态传递简化；或恢复/清空 `.fout/.ferr` 输出缓冲压缩；或 dupscan `.hmk/.hlst`、rm_list `meta.$$` 传递压缩；或轮换主题 B/D/F/G。
+
+
+## Round 420：apkclean/thumbclean 的 find 直通 adgod_rm_list stdin 模式，去掉 L 清单临时文件
+
+### 调研
+
+- `apkClean` 与 `thumbClean` 的 find 输出先写 `$T/lst`（L）临时清单，再 `adgod_rm_list "$L" "$R"` 读同一文件；一次清理多 1 个临时文件创建/写入/读取/删除，且 find 未结束时 rm_list 不能开始。thumbclean 还把静态缩略图 find 与缓存目录 find 串联追加写入同一清单。
+- 改法：`adgod_rm_list` 在检测到脚本调用 `adgod_rm_list -` 时生成 stdin 模式——`-` 分支用 `exec 3<&0` 接管道并设 `adgod_xr=-r`（空流不启动 worker），文件路径模式仍按原 `xargs -0 -n 256` 行为不变；仅引用 stdin 的脚本才生成这一变体，其余脚本 rm_list 定义逐字节不变，避免脚本体积回归。
+- `apkClean` 单次 find 直接管道入 `adgod_rm_list - "$R"`；`thumbClean` 把静态缩略图 find 与缓存目录 find 合入 `{ ...; }` 组后统一管道入 `adgod_rm_list - "$R"`；两者改用 `tmpDirInit + R="$T/res"` 不再预建/读写 L，计数与 STAT 口径不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `prelude` 根据 consumer 是否包含 `adgod_rm_list - ` 传 `rmStdin`；`preludeCore` 按该标志生成 stdin 支持（`adgod_xr`/FD3）或保持原定义；rm_list 三处 xargs 按标志选择 `$adgod_xr` 与 `<&3`/`< "$adgod_l"`。
+  - `apkClean`、`thumbClean` 改用最小临时目录 + 仅 R 文件，find 直通 `adgod_rm_list - "$R"`，去掉 `$L` 清单与重定向。
+- `tools/test_cleanup_perf.py`：更新 round211/312 静态断言为管道形式；新增 `test_420_apkclean_and_thumbclean_stream_find_into_rm_list_stdin_without_l_temp`：静态确认两脚本无 L 清单、含 stdin 分支与 `xargs $adgod_xr -0 -n 256`；动态 apkclean 空候选 xargs -r 不启动 sh worker，3 个 apk 统计正确且保持可勾选任务只统计口径；thumbclean 静态缩略图+缓存双路 find 流式进入 rm_list 并实际删除、STAT 与临时目录清理正确。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 318、code_quality 11（含 SuArgLengthRegressionTest，su 脚本 stdin 喂入、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 421 轮候选：主题 A —— 其余单次/合并 find 清理任务（logcat/system/app/wx/qq/logfiles）同样直通 rm_list stdin 模式去 L；或 trashList `.tl.brc`、dupscan `.hmk/.hlst`、rm_list `meta.$$` 压缩；或轮换主题 B/D/F/G。
