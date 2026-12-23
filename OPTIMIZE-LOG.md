@@ -11424,3 +11424,21 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 264（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 525 轮（2026-12-23）— 主题 A：app/dex2 的 pm 输出经 here-doc helper 喂 adgod_pkg_lines，去掉管道子进程
+
+### 调研
+
+- `appCacheScript` 与 `dex2Script`（执行/预估两分支）用 `adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines`，每次任务多起管道右侧子 shell；`adgod_pkg_lines` 只依赖逐行 stdin。
+- 第 524 轮 corpse 已改成先捕获输出再 here-doc 喂入；app/dex2 用同一模式，且 dex2 两分支复用同一 helper 以控制脚本体积（round289 的 dex2 < 1800 字节上限）。
+
+### 改动
+
+- `Cleaner.java` `packageLinesSh`：新增 `adgod_pm()` helper，内部 `$(adgod_timeout 10 pm list packages -3 2>/dev/null)` 捕获输出并经 here-doc（分隔符 `ADGOD_E`）喂给 `adgod_pkg_lines`，不再使用管道。
+- `Cleaner.java` `appCacheScript`、`dex2Script` 两分支：改为 `adgod_pkgs=$(adgod_pm);`。
+- `tools/test_cleanup_perf.py`：新增 round525 回归（无 `| adgod_pkg_lines`、helper 与 here-doc 存在、dex2 实际过滤与 CR/前缀清理结果不变，脚本仍低于体积上限）；同步 round497 断言。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 265（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

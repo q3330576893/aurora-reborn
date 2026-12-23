@@ -8393,12 +8393,43 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=0|0", result.stdout)
         self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
 
+    def test_round525_pm_list_feeds_pkg_lines_via_heredoc_without_pipeline(self):
+        # 第 525 轮：app/dex2 先捕获 pm 输出再经 here-doc 喂给 adgod_pkg_lines，
+        # 去掉 `pm | adgod_pkg_lines` 管道，保留去 package: 前缀与行尾 CR 清理。
+        for task in ("app", "dex2"):
+            script = self.export("script", task)
+            self.assertNotIn("| adgod_pkg_lines", script)
+            self.assertIn("adgod_pm() { adgod_pkg_lines <<ADGOD_E", script)
+            self.assertIn("$(adgod_timeout 10 pm list packages -3 2>/dev/null)", script)
+            self.assertIn("adgod_pkgs=$(adgod_pm);", script)
+        self.write_cfg("dex2oat.md",
+                       "编译模式=speed-profile\n编译应用=com.test.*\n强制重新编译=1\n加速编译=0\n")
+        bindir, log = self.wrappers("date")
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'package:com.test.app\\r\\npackage:com.skip.app\\r\\npackage:com.adgod.app\\r\\n'\n")
+        pm.chmod(0o755)
+        cmd = bindir / "cmd"
+        cmd.write_text("#!/bin/sh\nprintf 'cmd %s\\n' \"$*\" >> '" + str(log) + "'\nexit 0\n")
+        cmd.chmod(0o755)
+        result = self.run_script(self.export("script", "dex2"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|0", result.stdout)
+        cmds = [l for l in log.read_text().splitlines() if l.startswith("cmd ")]
+        self.assertEqual(len(cmds), 1, cmds)
+        for c in cmds:
+            self.assertIn("com.test.app", c)
+            self.assertNotIn("com.skip.app", c)
+            self.assertNotIn("com.adgod.app", c)
+            self.assertNotIn("package:", c)
+
     def test_round497_pm_list_pipes_directly_into_pkg_lines(self):
         # 第 497 轮：app/dex2 把 `pm list packages -3` 输出直接管道给 adgod_pkg_lines，
         # 不再落 pkgs.raw / pmraw 中间文件；包名前缀与行尾 CR 清理行为不变。
         for task in ("app", "dex2"):
             script = self.export("script", task)
-            self.assertIn("adgod_pkgs=$(adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines);", script)
+            self.assertIn("adgod_pm() { adgod_pkg_lines <<ADGOD_E", script)
+            self.assertIn("adgod_pkgs=$(adgod_pm);", script)
+            self.assertNotIn("| adgod_pkg_lines", script)
             self.assertNotIn("pkgs.raw", script)
             self.assertNotIn("pmraw", script)
             self.assertIn("adgod_pkg_lines() { while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do", script)

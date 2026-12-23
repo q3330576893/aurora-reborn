@@ -451,9 +451,11 @@ public final class Cleaner {
     /** 第 289 轮：包名列表输出（app/dex2 用）与包名索引（corpse 用）拆开，不需要的不再携带。 */
     private static String packageLinesSh() {
         // 第 497 轮：从 stdin 直接读 `pm list packages` 输出，app/dex2 不再先落 pkgs.raw/pmraw 临时文件。
+        // 第 525 轮：去掉 `pm | adgod_pkg_lines` 管道子进程，helper 内先捕获输出再 here-doc 喂入。
         return "adgod_pcr=$(printf '\\r'); "
             + "adgod_pkg_lines() { while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do "
-            + "adgod_pl=${adgod_pl#package:}; adgod_pl=${adgod_pl%\"$adgod_pcr\"}; printf '%s\\n' \"$adgod_pl\"; done; }; ";
+            + "adgod_pl=${adgod_pl#package:}; adgod_pl=${adgod_pl%\"$adgod_pcr\"}; printf '%s\\n' \"$adgod_pl\"; done; }; "
+            + "adgod_pm() { adgod_pkg_lines <<ADGOD_E\n$(adgod_timeout 10 pm list packages -3 2>/dev/null)\nADGOD_E\n}; ";
     }
 
     private static String packageIndexSh() {
@@ -2088,7 +2090,7 @@ public final class Cleaner {
     private static String appCacheScript() {
         StringBuilder sb = new StringBuilder();
         sb.append(head("应用缓存清理")).append(tmpInit()).append(deadlineInit(150)).append(packageLinesSh());
-        sb.append("adgod_pkgs=$(adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines); ");
+        sb.append("adgod_pkgs=$(adgod_pm); ");
         sb.append(APP_DATA_BASES);
         sb.append(": > \"$L\"; ");
         sb.append("adgod_dirs=''; ");
@@ -2226,12 +2228,12 @@ public final class Cleaner {
         sb.append(head("Dex2oat 编译 (" + mode + ")")).append(tmpInit()).append(deadlineInit(200)).append(packageLinesSh());
         sb.append("if ! command -v cmd >/dev/null 2>&1; then echo 'cmd 不存在，跳过'; echo 'STAT=0|0'; rm -rf \"$T\"; else ");
         if (est) {
-            sb.append("adgod_pkgs=$(adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines); c=0; ");
+            sb.append("adgod_pkgs=$(adgod_pm); c=0; ");
             sb.append(pmListLoop).append(selfSkip).append(patternCase);
             sb.append("c=$((c+1)); done <<ADGOD_PKG_EOF\n$adgod_pkgs\nADGOD_PKG_EOF\necho \"预估可编译应用 $c 个\"; echo \"STAT=$c|0\"; rm -rf \"$T\"; fi");
             return sb.toString();
         }
-        sb.append("adgod_pkgs=$(adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines); n=0; ");
+        sb.append("adgod_pkgs=$(adgod_pm); n=0; ");
         sb.append(pmListLoop).append(selfSkip).append(patternCase);
         sb.append("if adgod_deadline_hit; then break; fi; ");
         sb.append("ok=0; ");
