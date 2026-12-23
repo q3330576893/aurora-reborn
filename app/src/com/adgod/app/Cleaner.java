@@ -1226,9 +1226,10 @@ public final class Cleaner {
             // 第 376 轮：索引不存在/为空时恢复/清空/勾选都无事可做，直接解锁返回 0 项，
             // 不再创建 next/purge 临时文件或跑预扫描 awk。lock_index 已负责旧索引迁移/建空索引。
             + "    if [ ! -s \"$ADGOD_INDEX_FILE\" ]; then adgod_unlock_index; echo '处理 0 项'; echo 'STAT=0|0'; return 0; fi\n"
-            // 第 389 轮：先用一次 wc -l 判定小索引（<32 条永远不会进入快路径），
+            // 第 389 轮：先判定小索引（<32 条永远不会进入快路径），
             // 小索引跳过预扫描 awk、.fb64 与勾选 .marks 临时文件，直接走逐条回退循环。
-            + "adgod_cs=1;[ \"$(wc -l < \"$ADGOD_INDEX_FILE\" 2>/dev/null||echo 0)\" -ge 32 ]&&adgod_cs=0; "
+            // 第 405 轮：用 shell 读至多 32 行取代 wc -l 外进程，去掉命令替换子 shell。
+            + "adgod_cs=1; if [ -r \"$ADGOD_INDEX_FILE\" ]; then if exec 3< \"$ADGOD_INDEX_FILE\"; then adgod_cs_ln=0; while [ \"$adgod_cs_ln\" -lt 32 ]; do adgod_cs_x=''; IFS= read -r adgod_cs_x <&3 || [ -n \"$adgod_cs_x\" ] || break; adgod_cs_ln=$((adgod_cs_ln+1)); done; exec 3<&-; [ \"$adgod_cs_ln\" -lt 32 ] || adgod_cs=0; fi; fi; "
             + "    adgod_next=$(mktemp \"$ADGOD_INDEX_DIR/.index.XXXXXX\") || { adgod_unlock_index; return 1; }\n"
             + "    exec 8>> \"$adgod_next\" || { rm -f \"$adgod_next\"; adgod_unlock_index; return 1; }\n"
             + (delete ? "    adgod_pw=\"$ADGOD_INDEX_DIR/.work.$$.purge\"; adgod_purge=0\n"

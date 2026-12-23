@@ -9716,14 +9716,16 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
     def test_round389_trash_consume_small_index_skips_prescan_and_fb64(self):
-        # 第 389 轮：回收站恢复/清空先用一次 wc -l 判断小索引；<32 条跳过
+        # 第 389 轮：回收站恢复/清空先判断小索引；<32 条跳过
         # 预扫描 awk、.fb64 与勾选 .marks 临时文件直接逐条回退；>=32 条仍走批量快路径。
+        # 第 405 轮：阈值判断改为 shell 读至多 32 行，不再调用 wc -l 外进程。
         import base64
         import shutil
         from test_common import record as _record
         for name in ("trashrestore", "trashempty"):
             script = self.export(name)
-            self.assertIn('adgod_cs=1;[ "$(wc -l < "$ADGOD_INDEX_FILE" 2>/dev/null||echo 0)" -ge 32 ]&&adgod_cs=0; ', script)
+            self.assertIn("adgod_cs=1; if [ -r \"$ADGOD_INDEX_FILE\" ]; then if exec 3< \"$ADGOD_INDEX_FILE\"; then adgod_cs_ln=0; while [ \"$adgod_cs_ln\" -lt 32 ]; do adgod_cs_x=''; IFS= read -r adgod_cs_x <&3 || [ -n \"$adgod_cs_x\" ] || break; adgod_cs_ln=$((adgod_cs_ln+1)); done; exec 3<&-; [ \"$adgod_cs_ln\" -lt 32 ] || adgod_cs=0; fi; fi; ", script)
+            self.assertNotIn('wc -l < "$ADGOD_INDEX_FILE"', script)
             self.assertIn('if [ "$adgod_cs" = 1 ]; then :', script)
 
         def seed(count):
@@ -10346,6 +10348,39 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(r2.returncode, 0, r2.stderr)
         self.assertIn(f"STAT=40|{expected_total}", r2.stdout)
         self.assertEqual(r2.stdout.count("已永久删除 "), 40)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
+    def test_405_trash_consume_small_index_check_without_wc_process(self):
+        # 第 405 轮：回收站恢复/清空小索引阈值判断改为 shell 读至多 32 行，
+        # 不再为阈值调用 wc -l 外部进程；小索引恢复全程零 wc 调用且正常恢复。
+        import base64
+        from test_common import record
+        for name in ("trashrestore", "trashempty"):
+            script = self.export(name)
+            self.assertIn("adgod_cs_ln=0; while [ \"$adgod_cs_ln\" -lt 32 ]; do adgod_cs_x=''; IFS= read -r adgod_cs_x <&3 || [ -n \"$adgod_cs_x\" ] || break; adgod_cs_ln=$((adgod_cs_ln+1)); done; exec 3<&-; [ \"$adgod_cs_ln\" -lt 32 ] || adgod_cs=0;", script)
+            self.assertNotIn('wc -l < "$ADGOD_INDEX_FILE"', script)
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        pairs = []
+        for i in range(3):
+            dest = trash / f"c405-{i}"
+            orig = self.sd / f"c405-{i}.txt"
+            dest.write_bytes(b"w" * (i + 4))
+            pairs.append((dest, orig))
+            with open(self.index_dir / "index.tsv", "a", encoding="utf-8") as f:
+                f.write(record(dest, orig))
+        bindir, log = self.wrappers("wc")
+        log.write_text("")
+        r = self.run_script(self.export("trashrestore"), bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=3|0", r.stdout)
+        for dest, orig in pairs:
+            self.assertFalse(dest.exists())
+            self.assertTrue(orig.exists())
+        wc_calls = [l for l in log.read_text().splitlines() if l.startswith("wc ")]
+        self.assertEqual(wc_calls, [])
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 

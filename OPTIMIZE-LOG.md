@@ -12647,3 +12647,26 @@
 ### 后续
 
 - 第 405 轮候选：主题 A —— 回收站恢复第二遍 `.fout/.ferr/.fnext` 合并或 `.fres` 改动；或 trashList `/tmp` 压缩；或轮换主题 B/D/F/G。
+
+
+## Round 405：回收站恢复/清空小索引阈值判断改纯 shell 读取，去掉 `wc -l` 外进程
+
+### 调研
+
+- `adgod_consume_index` 第 389 轮起用 `adgod_cs=1;[ "$(wc -l < "$ADGOD_INDEX_FILE" 2>/dev/null||echo 0)" -ge 32 ]&&adgod_cs=0;` 判定小索引；每次恢复/清空/勾选都会 fork 一次 `wc` 和命令替换子 shell。
+- 判定只关心“是否至少 32 行”：与第 388 轮 trashList 小索引判定一致，用 shell 内建 `read` 逐行读到第 32 行即停，读完关闭 FD3，无外进程且大索引只读前 32 行；阈值语义（<32 小索引、>=32 快路径）保持不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`trashConsumeCore` 的 `adgod_cs` 判定改为 `if [ -r "$ADGOD_INDEX_FILE" ]; then if exec 3< "$ADGOD_INDEX_FILE"; then adgod_cs_ln=0; while [ "$adgod_cs_ln" -lt 32 ]; do ... read ...; done; exec 3<&-; [ "$adgod_cs_ln" -lt 32 ] || adgod_cs=0; fi; fi;`，无 wc/命令替换。
+- `tools/test_cleanup_perf.py`：更新 round389 静态断言与注释；新增 `test_405_trash_consume_small_index_check_without_wc_process`（静态确认两个脚本无 `wc -l < "$ADGOD_INDEX_FILE"` 且有新读取循环；动态 3 项恢复用 wc wrapper 确认零 wc 调用、恢复正确且无 `.work.*` 残留）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 303、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（含 build_module `--check`）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98 全部通过。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理临时文件与 `__pycache__`；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 406 轮候选：主题 A —— 回收站 purge/restore 行数统计去 wc 或 `.purge.m` 计数变量化；或恢复第二遍 `.fout/.ferr/.fnext` 合并；或轮换主题 B/D/F/G。
