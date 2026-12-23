@@ -3410,7 +3410,11 @@ public final class Cleaner {
                         + "printf '%s\\t%s\\n' \"$sz\" \"$e\" || exit 1; ")
                     + "} > \"$T/sized.raw\" || exit 1; "
                     + dupCandidateGroupSh("$T/sized.raw", "exit 1")
-                    + "adgod_hashed=$( { " + hashShards("$T/cand", true, "exit 1") + " } ); adgod_hash_rc=$?; [ \"$adgod_hash_rc\" -eq 0 ] || exit 1; printf '%s' \"$adgod_hashed\" | awk -F'\\t' '{if($1==ph){printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $2, $3} else {ph=$1}}'; ";
+                    // 第 516 轮：哈希结果直接管道进输出 awk（省去整份结果进 Shell 变量再 printf），
+                    // 任一分片/排序失败写 hashfail 标记，管道后检查并整次失败，不输出半截候选。
+                    + "{ " + hashShards("$T/cand", true, ": > \"$T/hashfail\"; exit 1") + " }"
+                    + " | awk -F'\\t' '{if($1==ph){printf \"ADGOD_ITEM_B64\\t%s\\t%s\\n\", $2, $3} else {ph=$1}}' || exit 1; "
+                    + "[ ! -e \"$T/hashfail\" ] || exit 1; ";
         } else if ("logfiles".equals(id)) {
             String predicate = "-maxdepth 6 -type f \\( -iname '*.log' -o -iname '*.tmp' -o -iname '*.bak' -o -iname '*.old' \\) -mtime +7";
             // 第 490 轮：Download 作为初始根并入缓存批次 find，省掉单独的一次 find。

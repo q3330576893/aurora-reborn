@@ -11264,3 +11264,20 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 254（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 516 轮（2026-12-23）— 主题 A：勾选重复扫描哈希结果直管输出 awk、不再整份暂存变量
+
+### 调研
+
+- 勾选版 `dupscan` 把 `hashShards` 的全部哈希分组输出先命令替换存进 `adgod_hashed` 变量，再用 `printf '%s' "$adgod_hashed" | awk` 输出候选；候选多时整份结果常驻 Shell 内存，且多一次变量中转与 printf 内建调用。
+- 改为 `{ hashShards ... } | awk ...` 直接管道输出；为保留失败语义，`hashShards` 失败分支写 `$T/hashfail` 标记（子壳内可回传），管道后检查标记即整次失败，不会输出半截候选。
+
+### 改动
+
+- `Cleaner.java` `scanListScript` dupscan 分支：删除 `adgod_hashed` 变量与 `adgod_hash_rc`，改为 `{ hashShards(...) } | awk ... || exit 1; [ ! -e "$T/hashfail" ] || exit 1;`，失败分支统一写标记并 `exit 1`。
+- `tools/test_cleanup_perf.py`：新增 round516 回归（无 `adgod_hashed`、4 文件重复组输出 3 项且完成标记正常、sha256sum 失败时非零退出且不输出候选/完成标记）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 255（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

@@ -1427,6 +1427,37 @@ class CleanupPerfTest(CleanerSandboxTest):
         if log.exists():
             self.assertFalse([l for l in log.read_text().splitlines() if l.startswith("wc ")])
 
+    def test_round516_dupscan_selection_streams_hash_shards_into_awk(self):
+        # 第 516 轮：勾选 dupscan 的哈希输出直接管道进输出 awk，不再整份存入 Shell 变量；
+        # 任一分片失败时写 hashfail 标记并整次失败，不输出半截候选。
+        import shlex
+        import shutil
+        self.write_cfg("scan.md", "重复最小MB=1\n")
+        base = self.sd / "dup516"
+        base.mkdir()
+        payload = b"z" * 1200000
+        for name in ("a.bin", "b.bin", "c.bin", "d.bin"):
+            (base / name).write_bytes(payload)
+        script = self.export("scanlist", "dupscan")
+        self.assertNotIn("adgod_hashed", script)
+        self.assertIn("} | awk -F", script)
+        self.assertIn("$T/hashfail", script)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", result.stdout)
+        items = self.parse_scan_items(result.stdout)
+        self.assertEqual(len(items), 3, items)
+        # 注入 sha256sum 失败：整次扫描失败不报完成。
+        real_sha = shutil.which("sha256sum")
+        bindir, log = self.wrappers("sha256sum")
+        sw = bindir / "sha256sum"
+        sw.write_text("#!/bin/sh\nexit 1\n")
+        sw.chmod(0o755)
+        bad = self.run_script(script, bindir)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertNotIn("ADGOD_SCAN_DONE", bad.stdout)
+        self.assertEqual(self.parse_scan_items(bad.stdout), set())
+
     def test_round515_restore_output_captured_without_fout_temp_cat(self):
         # 第 515 轮：恢复第二遍 awk 正常/跳过文案直接命令替换入变量、汇总只写单行 fsum；
         # 不再写/读 fout 文件，错误文案仍经 ferr 写 stderr；失败仍走慢速回退。
