@@ -13488,3 +13488,27 @@
 ### 后续
 
 - 第 438 轮：在 64 根上限下继续验证高命中率目录的 worker 分块与总预算交互，评估是否需要按候选规模自适应拆批，避免单批候选过多时延迟增大。
+
+
+## Round 438：高命中率下验证 Android/data 64 根批次，无需自适应拆批
+
+### 调研
+
+- 精读 Toybox（0BSD，提交 `887dc65`）`toys/posix/xargs.c`：`-n` 限定每个 worker 的参数数，`-P` 限定同时运行的 worker 数。上游 find 根目录分组变化不会放大每个 worker 的 256 项参数上限；高命中率时总 worker 数仍由候选文件数量决定。
+- 用真实 `scan` 脚本构造 384 个缓存根、每根 100 个待删 `.tmp` 文件（38,400 个候选），交错测 32/64 根各 3 次。两者均输出 `STAT=38400|38400`；32 根中位数/最大值 3,100.9/3,398.0 ms，64 根 2,794.1/3,122.0 ms，64 根中位数约快 10%。
+- 32/64 根下外层 `xargs -n 256` worker 数分别 13/7，内层 rm xargs 数分别 157/151；减少的 driver/worker 启动仍带来收益，高命中率下收益小于低命中率结果。每批 10 秒 find 超时及总预算保持有效，无需再加候选规模预扫描或自适应分支。
+
+### 改动
+
+- 无生产代码变更。本轮为 Toybox xargs 分块行为对照与高命中率基准，记录 64 根批次在密集命中负载下的收益和边界。
+- 未复制 Toybox 代码。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 332、code_quality 11（含 `SuArgLengthRegressionTest`，脚本经 stdin 喂入 su 且参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过；Toybox 调研克隆与 Python 缓存已清理。
+- 未做 Android/真机验收，未改版本、不发包、不 push。
+
+### 后续
+
+- 第 439 轮：检查清理 worker 在 256 项批次中的元数据/预算守卫成本，寻找能在高命中率下减少每个 worker 固定开销、又保留逐文件失败回退的改进。
