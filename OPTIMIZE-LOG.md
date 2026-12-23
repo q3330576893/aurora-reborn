@@ -11388,3 +11388,20 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 262（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 523 轮（2026-12-23）— 主题 A：勾选命中计算在同一次 awk 内比对 chosen 与 current、去掉 allowed 中间文件与第二个 awk
+
+### 调研
+
+- 第 522 轮后勾选删除仍先扫描 `current` 把 `ADGOD_ITEM_B64` 路径写入 `allowed` 临时文件，再启动第二个 awk 读取 `allowed` 与 `chosen` 生成逐项命中标记 `hits`；每次勾选删除都多写读一份 `allowed`，并多起一个 awk 进程与一次文件扫描。
+
+### 改动
+
+- `Cleaner.java` `deleteSelectedScript`：`chosen` 生成后直接启动一次 awk（`ARGV[1]=chosen` 读入顺序列表，第二文件 `current` 校验 `ADGOD_SCAN_DONE` 并收集允许路径，END 按 `chosen` 顺序输出 1/0），删除 `allowed` 中间文件与第二个 awk；无有效勾选项时仍单独校验完成标记。matched/未匹配/重复路径语义不变，失败文案仍为「候选复验不完整」。
+- `tools/test_cleanup_perf.py`：新增 round523 回归（脚本无 allowed 引用、单次 awk 比对 chosen/current、重复路径与缺失路径按旧口径得到 `STAT=2|8`）；同步 round242 的 awk 调用数（2 → 1）与 round522 的脚本断言。
+- `tools/test_core_logic.py`：同步勾选范围测试中命中 awk 片段断言。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 263（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

@@ -1467,6 +1467,30 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn("while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_lines=$((adgod_lines+1))", sel)
             self.assertIn('adgod_line_count "$adgod_dup"; adgod_lines=$ADGOD_LINE_COUNT;', sel)
 
+    def test_round523_delete_selected_combines_chosen_and_current_in_single_awk(self):
+        # 第 523 轮：勾选命中计算在同一次 awk 内读取 chosen 与 current，不再生成
+        # allowed 中间文件、也不再启动第二个 awk；重复路径与非候选路径仍按旧口径。
+        download = self.sd / "Download"
+        download.mkdir()
+        names = ["x.apk", "y.apk"]
+        device = []
+        for n in names:
+            (download / n).write_bytes(b"k" * 4)
+            device.append("/storage/emulated/0/Download/" + n)
+        script = self.export("delete", "apkclean", *(device + [device[0], device[1] + ".miss"]))
+        self.assertNotIn('"$ADGOD_SELECTION_DIR/allowed"', script)
+        self.assertIn("FILENAME==ARGV[1]{a[++kn]=$0; next}", script)
+        self.assertIn("for(i=1;i<=kn;i++) print ((a[i] in allow)?1:0)", script)
+        script = self.sandbox(script)
+        for dev, n in zip(device, names):
+            script = script.replace(base64.b64encode(dev.encode()).decode(),
+                                    base64.b64encode(str(download / n).encode()).decode())
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|8", result.stdout)
+        self.assertFalse((download / "x.apk").exists())
+        self.assertFalse((download / "y.apk").exists())
+
     def test_round522_delete_selected_merges_done_marker_check_into_allowed_awk(self):
         # 第 522 轮：勾选复验的 ADGOD_SCAN_DONE 检查与 allowed 路径提取合并为一次 awk，
         # 不再先 grep 读一遍再由 awk 读一遍；缺完成标记仍报「候选复验不完整」且不删文件。
@@ -1477,7 +1501,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         dev = "/storage/emulated/0/Download/r522.apk"
         script = self.export("delete", "apkclean", dev)
         self.assertNotIn("grep -Fxq 'ADGOD_SCAN_DONE'", script)
-        self.assertIn('END{exit !adgod_done}', script)
+        self.assertIn('if(!adgod_done) exit 1', script)
         self.assertIn('$0=="ADGOD_SCAN_DONE"{adgod_done=1}', script)
         script = self.sandbox(script)
         script = script.replace(base64.b64encode(dev.encode()).decode(),
@@ -4913,7 +4937,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("adgod_allowed", script)
         self.assertNotIn('grep -Fxq "$e"', script)
         self.assertIn('adgod_hit=0; IFS= read -r adgod_hit <&4 || adgod_hit=0;', script)
-        self.assertIn("FILENAME==ARGV[1]{a[$0]=1;next}{print (($0 in a)?1:0)}", script)
+        self.assertIn("FILENAME==ARGV[1]{a[++kn]=$0; next}", script)
+        self.assertNotIn('"$ADGOD_SELECTION_DIR/allowed"', script)
         self.assertIn('exec 4< "$ADGOD_SELECTION_DIR/hits" || exit 1;', script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -4924,7 +4949,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         greps = [l for l in calls if l.startswith("grep ")]
         self.assertEqual(len(greps), 0, greps)
         awks = [l for l in calls if l.startswith("awk ")]
-        self.assertEqual(len(awks), 2, awks)
+        self.assertEqual(len(awks), 1, awks)
 
         # 小批量同样走单次 awk：2 个候选删除，1 个非候选跳过
         small = self.sd / "Download" / "small"
@@ -4952,7 +4977,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(c.exists())
         calls2 = log2.read_text().splitlines()
         self.assertEqual(len([l for l in calls2 if l.startswith("grep ")]), 0, calls2)
-        self.assertEqual(len([l for l in calls2 if l.startswith("awk ")]), 2, calls2)
+        self.assertEqual(len([l for l in calls2 if l.startswith("awk ")]), 1, calls2)
 
 
     def test_round243_delete_selected_function_driven_script_and_batch_verify(self):

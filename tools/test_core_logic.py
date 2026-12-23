@@ -855,7 +855,7 @@ class CoreLogicTest(unittest.TestCase):
         ]
         for dev, actual in replacements:
             script = script.replace(b64(dev), b64(str(actual)))
-        self.assertIn("FILENAME==ARGV[1]{a[$0]=1;next}", script)
+        self.assertIn("FILENAME==ARGV[1]{a[++kn]=$0; next}", script)
         self.assertIn('exec 4< "$ADGOD_SELECTION_DIR/hits" || exit 1;', script)
         self.assertNotIn('grep -Fxq "$e"', script)
         self.assertNotIn('$(adgod_disp "$f")', script)
@@ -898,7 +898,7 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(len(set(readlinks)), 1, readlinks)
 
         big = self.java("delete", "apkclean", *([b64(device_paths[0])] * 300))
-        self.assertIn("FILENAME==ARGV[1]{a[$0]=1;next}", big)
+        self.assertIn("FILENAME==ARGV[1]{a[++kn]=$0; next}", big)
         self.assertNotIn('grep -Fxq "$e"', big)
         self.assertNotIn("adgod_allowed='|'", big)
 

@@ -3500,8 +3500,7 @@ public final class Cleaner {
                 .append(trash ? "; adgod_cleanup_work" : "")
                 .append("' EXIT; trap 'exit 1' HUP INT TERM; ");
         sb.append("if ( ").append(scanListScript(c, id, cfgCache, false)).append(" ) > \"$ADGOD_SELECTION_DIR/current\"; then :; else echo '候选复验失败，未处理文件' >&2; exit 1; fi; ");
-        // 第 522 轮：完成标记校验与 allowed 路径提取合并为一次 awk 扫描，不再另起 grep 再读一遍。
-        sb.append("awk -F'\\t' '$0==\"ADGOD_SCAN_DONE\"{adgod_done=1} $1==\"ADGOD_ITEM_B64\" && NF==3 {print $3} END{exit !adgod_done}' \"$ADGOD_SELECTION_DIR/current\" > \"$ADGOD_SELECTION_DIR/allowed\" || { echo '候选复验不完整' >&2; exit 1; }; n=0; b=0; i=0; adgod_selection_failed=0; ");
+        sb.append("n=0; b=0; i=0; adgod_selection_failed=0; ");
         if (trash) sb.append("adgod_stamp=$(date +%Y%m%d%H%M%S); ");
         java.util.Set<String> seen = new java.util.HashSet<String>();
         java.util.LinkedHashMap<String, String> rootVars = new java.util.LinkedHashMap<String, String>();
@@ -3514,14 +3513,11 @@ public final class Cleaner {
                 rootVars.put(root, "adgod_root_real_" + rootVars.size());
             }
         }
-        // 同一任务根的 realpath 全批只需解析一次，避免每个勾选项重复 readlink root。
-        for (java.util.Map.Entry<String, String> e : rootVars.entrySet()) {
-            sb.append("adgod_selection_realpath ").append(q(e.getKey())).append(" && ")
-                    .append(e.getValue()).append("=$ADGOD_REAL || ")
-                    .append(e.getValue()).append("=''; ");
-        }
-        // 勾选编码与 allowed 编入一次 awk 生成逐项命中标记，避免每项一次 grep 或长串 case 扫描。
-        if (!entries.isEmpty()) {
+        // 第 523 轮：chosen 与 current 直接在一次 awk 内比对生成命中标记，
+        // 不再先写 allowed 中间文件再启动第二个 awk；完成标记缺失仍失败退出。
+        if (entries.isEmpty()) {
+            sb.append("awk -F'\\t' '$0==\"ADGOD_SCAN_DONE\"{adgod_done=1} END{exit !adgod_done}' \"$ADGOD_SELECTION_DIR/current\" > /dev/null || { echo '候选复验不完整' >&2; exit 1; }; ");
+        } else {
             sb.append("printf '%s\\n'");
             for (String[] entry : entries) {
                 String encodedChosen = android.util.Base64.encodeToString(
@@ -3529,8 +3525,14 @@ public final class Cleaner {
                 sb.append(' ').append(q(encodedChosen));
             }
             sb.append(" > \"$ADGOD_SELECTION_DIR/chosen\" || exit 1; ");
-            sb.append("awk 'FILENAME==ARGV[1]{a[$0]=1;next}{print (($0 in a)?1:0)}' \"$ADGOD_SELECTION_DIR/allowed\" \"$ADGOD_SELECTION_DIR/chosen\" > \"$ADGOD_SELECTION_DIR/hits\" || exit 1; ");
+            sb.append("awk -F'\\t' 'FILENAME==ARGV[1]{a[++kn]=$0; next} $0==\"ADGOD_SCAN_DONE\"{adgod_done=1} $1==\"ADGOD_ITEM_B64\" && NF==3 {allow[$3]=1} END{if(!adgod_done) exit 1; for(i=1;i<=kn;i++) print ((a[i] in allow)?1:0)}' \"$ADGOD_SELECTION_DIR/chosen\" \"$ADGOD_SELECTION_DIR/current\" > \"$ADGOD_SELECTION_DIR/hits\" || { echo '候选复验不完整' >&2; exit 1; }; ");
             sb.append("exec 4< \"$ADGOD_SELECTION_DIR/hits\" || exit 1; ");
+        }
+        // 同一任务根的 realpath 全批只需解析一次，避免每个勾选项重复 readlink root。
+        for (java.util.Map.Entry<String, String> e : rootVars.entrySet()) {
+            sb.append("adgod_selection_realpath ").append(q(e.getKey())).append(" && ")
+                    .append(e.getValue()).append("=$ADGOD_REAL || ")
+                    .append(e.getValue()).append("=''; ");
         }
         boolean batchStat = !trash && !dirs && !link;
         boolean batchDu = !trash && dirs;
