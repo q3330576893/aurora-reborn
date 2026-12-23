@@ -3122,8 +3122,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         import base64
         bindir, log = self.wrappers("du", "sh")
         script = self.export("trashlist")
-        self.assertIn('xargs -0 -n 256 du -sb < "$adgod_tl.d" 2>/dev/null | adgod_tl_fmt "$adgod_tn"; adgod_frc=$?;', script)
-        self.assertIn('adgod_tl_fmt "$adgod_tn"; adgod_frc=$?;', script)
+        self.assertIn('xargs -0 -n 256 du -sb < "$adgod_tl.d" 2>/dev/null | adgod_tl_fmt "$adgod_tn" 3<<EOF', script)
+        self.assertIn('adgod_tl_fmt "$adgod_tn" 3<<EOF', script)
         self.assertIn('if [ "$adgod_frc" = 3 ]; then xargs -0 -n 256 sh -c ', script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -3292,10 +3292,12 @@ class CleanupPerfTest(CleanerSandboxTest):
 
     def test_round215_trash_list_keeps_open_append_fds_for_index_scan(self):
         script = self.export("trashlist")
-        self.assertIn('exec 3>> "$adgod_tl.d" && exec 4>> "$adgod_tl.m"', script)
+        # 第 416 轮：回退路径只保留 FD3 写 .tl.d，元数据改存 shell 变量。
+        self.assertIn('exec 3>> "$adgod_tl.d"', script)
+        self.assertNotIn('exec 4>> "$adgod_tl.m"', script)
         self.assertIn("printf '%s\\000' \"$dest\" >&3", script)
-        self.assertIn("printf '%s\\t%s\\n' \"$adgod_d64\" \"$adgod_o64\" >&4", script)
-        self.assertIn('done < "$ADGOD_INDEX_FILE"; exec 3>&- 4>&-;', script)
+        self.assertIn('adgod_tl_meta="$adgod_tl_meta$ADGOD_LF$adgod_d64$ADGOD_TAB$adgod_o64"', script)
+        self.assertIn('done < "$ADGOD_INDEX_FILE"; exec 3>&-; adgod_tn=$adgod_tl_n;', script)
         expected = self._trash_list_fixture(70)
         result = self.run_script(script)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -3981,15 +3983,16 @@ class CleanupPerfTest(CleanerSandboxTest):
         trash_list = self.export("trashlist")
         # 第 341 轮：行数比对并入最终格式 awk，打印/回退都不再调用 adgod_line_count / wc -l。
         self.assertNotIn(helper, trash_list)
-        self.assertIn('-v mf="$adgod_tl.m"', trash_list)
-        self.assertIn('print (f[2] "\\t" f[3]) > mf', trash_list)
+        # 第 416 轮：状态 awk 直接 stdout 输出元数据行 + 计数，格式 awk 经 FD3 heredoc 读 meta。
+        self.assertNotIn('.work.$$.tl.m', trash_list)
+        self.assertIn('print (f[2] "\\t" f[3]); c++', trash_list)
         self.assertIn('print c+0 }', trash_list)
         self.assertNotIn('$adgod_tl.n', trash_list)
-        self.assertIn('adgod_tl_fmt() { awk -F"$ADGOD_TAB" -v nrec="$1" -v mf="$adgod_tl.m"', trash_list)
+        self.assertIn('adgod_tl_fmt() { awk -F"$ADGOD_TAB" -v nrec="$1" -v mf="/proc/self/fd/3"', trash_list)
         self.assertIn('if (nrec > 0 && ns != nrec) exit 3', trash_list)
-        self.assertIn('adgod_tl_fmt "$adgod_tn"; adgod_frc=$?;', trash_list)
+        self.assertIn('adgod_tl_fmt "$adgod_tn" 3<<EOF', trash_list)
         self.assertIn('if [ "$adgod_frc" = 3 ]; then xargs -0 -n 256 sh -c ', trash_list)
-        self.assertIn('adgod_tl_fmt 0; adgod_frc=$?; fi;', trash_list)
+        self.assertIn('adgod_tl_fmt 0 3<<EOF', trash_list)
         self.assertNotIn('adgod_line_count', trash_list)
         for old in ('adgod_tn=$((adgod_tn+1))', 'adgod_tsn=$((adgod_tsn+1))'):
             self.assertNotIn(old, trash_list)
@@ -4484,9 +4487,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("trashlist")
         self.assertNotIn('.work.$$.tl.all', script)
         self.assertNotIn('printf "%s\\t%s\\n", d, o > all', script)
-        self.assertIn('| awk -F"$ADGOD_TAB" -v idx="$ADGOD_INDEX_FILE" -v mf="$adgod_tl.m" ', script)
+        self.assertIn('| awk -F"$ADGOD_TAB" -v idx="$ADGOD_INDEX_FILE" ', script)
         self.assertIn('"$ADGOD_INDEX_FILE"; printf', script)
-        self.assertIn('print (f[2] "\\t" f[3]) > mf', script)
+        self.assertIn('print (f[2] "\\t" f[3]); c++', script)
         self.assertIn('s[na]=="1"', script)
         self.assertNotIn('adgod_fast_seen', script)
 
@@ -4783,8 +4786,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         from test_common import record as _record
         import shutil as _shutil
         script = self.export("trashlist")
-        self.assertIn('adgod_tl_fmt() { awk -F"$ADGOD_TAB" -v nrec="$1" -v mf="$adgod_tl.m"', script)
-        self.assertIn('BEGIN { while ((getline line < mf) > 0) meta[++nm]=line; close(mf) } { sz[++ns]=$0 } END { if (nrec > 0 && ns != nrec) exit 3; ', script)
+        self.assertIn('adgod_tl_fmt() { awk -F"$ADGOD_TAB" -v nrec="$1" -v mf="/proc/self/fd/3"', script)
+        self.assertIn('BEGIN { while ((getline line < mf) > 0) { if (line != "") meta[++nm]=line }; close(mf) } { sz[++ns]=$0 } END { if (nrec > 0 && ns != nrec) exit 3; ', script)
         self.assertIn("}' 2>/dev/null; }; ", script)
         self.assertIn('if [ "$adgod_frc" != 0 ]; then ', script)
         self.assertNotIn('$ADGOD_INDEX_DIR/.work.$$.tl.out', script)
@@ -8105,10 +8108,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         from test_common import record
         script = self.export("trashlist")
         self.assertNotIn('.work.$$.tl.n', script)
-        self.assertIn('-v mf="$adgod_tl.m"', script)
-        self.assertIn('print (f[2] "\\t" f[3]) > mf', script)
+        self.assertNotIn('.work.$$.tl.m', script)
+        self.assertIn('adgod_fast_n=${adgod_fast_c##*"$ADGOD_LF"}', script)
+        self.assertIn('print (f[2] "\\t" f[3]); c++', script)
         self.assertIn('print c+0 }', script)
-        self.assertIn('adgod_tn=$adgod_fast_c', script)
+        self.assertIn('adgod_tn=$adgod_fast_n', script)
         self.assertIn('adgod_tn=$adgod_tl_n', script)
         for label, extra in (("fast", ""), ("fallback", "legacy-335-row\n")):
             import shutil
@@ -8191,9 +8195,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("trashlist")
         self.assertNotIn(".work.$$.tl.all", script)
         self.assertNotIn("> all", script)
-        self.assertIn('-v mf="$adgod_tl.m"', script)
+        self.assertIn('| awk -F"$ADGOD_TAB" -v idx="$ADGOD_INDEX_FILE" ', script)
         self.assertIn('"$ADGOD_INDEX_FILE"; printf', script)
-        self.assertIn('print (f[2] "\\t" f[3]) > mf', script)
+        self.assertIn('print (f[2] "\\t" f[3]); c++', script)
         expected = self._trash_list_fixture(70)
         bindir, log = self.wrappers("awk")
         result = self.run_script(script, bindir)
@@ -8285,9 +8289,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("trashlist")
         self.assertNotIn("adgod_line_count", script)
         self.assertIn("if (nrec > 0 && ns != nrec) exit 3", script)
-        self.assertIn('adgod_tl_fmt "$adgod_tn"; adgod_frc=$?;', script)
+        self.assertIn('adgod_tl_fmt "$adgod_tn" 3<<EOF', script)
         self.assertIn("if [ \"$adgod_frc\" = 3 ]; then xargs -0 -n 256 sh -c ", script)
-        self.assertIn("adgod_tl_fmt 0; adgod_frc=$?; fi;", script)
+        self.assertIn("adgod_tl_fmt 0 3<<EOF", script)
         self.assertIn('if [ "$adgod_frc" != 0 ]; then ', script)
         expected = self._trash_list_fixture(70)
         bindir, log = self.wrappers("wc", "awk")
@@ -9525,11 +9529,13 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn(': > "$L"', scan, task)
             self.assertNotIn('sh < "$L"', scan, task)
         tl = self.export("trashlist")
-        self.assertEqual(tl.count(': > "$adgod_tl.m" || { adgod_unlock_index; exit 1; }; '), 1, tl)
+        # 第 416 轮：.tl.m 临时文件整体移除，元数据走 shell 变量 + FD3 heredoc。
+        self.assertEqual(tl.count(': > "$adgod_tl.m"'), 0, tl)
+        self.assertNotIn('.work.$$.tl.m', tl)
         # 第 388 轮：起始不再预建 .tl.d（快路径分支内按需截断，回退分支保留唯一一处兜底创建）。
         self.assertEqual(tl.count(': > "$adgod_tl.d" || { adgod_unlock_index; exit 1; }; '), 1, tl)
         self.assertIn(': > "$adgod_tl.d" && : > "$adgod_tl.brc" && exec 9>> "$adgod_tl.brc" || adgod_fast_ok=0; ', tl)
-        self.assertIn('adgod_tl="$ADGOD_INDEX_DIR/.work.$$.tl"; adgod_fast_ok=1;', tl)
+        self.assertIn("adgod_tl=\"$ADGOD_INDEX_DIR/.work.$$.tl\"; adgod_fast_ok=1; adgod_tn=0; adgod_tl_meta=''; adgod_tl_small=0;", tl)
         # 小索引回退路径仍正常构建 .tl.m 并输出列表。
         import base64
         expected = self._trash_list_fixture(2)
@@ -9548,13 +9554,14 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("trashlist")
         self.assertNotIn(".work.$$.tl.n", script)
         self.assertNotIn("$adgod_tl.n", script)
-        self.assertIn('adgod_fast_ok=1; adgod_tn=0; adgod_tl_small=0; ', script)
+        self.assertIn('adgod_fast_ok=1; adgod_tn=0; adgod_tl_meta=\'\'; adgod_tl_small=0; ', script)
         self.assertIn('adgod_fast_c=$({ awk -F"$ADGOD_TAB" ', script)
-        self.assertIn('| awk -F"$ADGOD_TAB" -v idx="$ADGOD_INDEX_FILE" -v mf="$adgod_tl.m" ', script)
-        self.assertIn('print (f[2] "\\t" f[3]) > mf; c++', script)
+        self.assertIn('| awk -F"$ADGOD_TAB" -v idx="$ADGOD_INDEX_FILE" ', script)
+        self.assertIn('print (f[2] "\\t" f[3]); c++', script)
         self.assertIn('if(bad||na!=ns||na<64) exit 1; print c+0', script)
-        self.assertIn('then case "$adgod_fast_c" in \'\'|*[!0-9]*) adgod_fast_ok=0;; *) adgod_tn=$adgod_fast_c;; esac; fi; ', script)
-        self.assertIn('done < "$ADGOD_INDEX_FILE"; exec 3>&- 4>&-; adgod_tn=$adgod_tl_n; ', script)
+        self.assertIn('adgod_fast_n=${adgod_fast_c##*"$ADGOD_LF"}; case "$adgod_fast_n" in', script)
+        self.assertIn('adgod_tn=$adgod_fast_n', script)
+        self.assertIn('done < "$ADGOD_INDEX_FILE"; exec 3>&-; adgod_tn=$adgod_tl_n; ', script)
         expected = self._trash_list_fixture(70)
         r = self.run_script(script)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -9719,7 +9726,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 不创建 .tl.b64、不跑预扫描 awk，直接逐条回退；>=64 条仍走批量快路径。
         import base64
         script = self.export("trashlist")
-        self.assertIn('adgod_fast_ok=1; adgod_tn=0; adgod_tl_small=0; ', script)
+        self.assertIn("adgod_fast_ok=1; adgod_tn=0; adgod_tl_meta=''; adgod_tl_small=0; ", script)
         self.assertIn('while [ "$adgod_tl_ln" -lt 64 ]; do ', script)
         self.assertIn('if [ "$adgod_tl_small" != 1 ] && [ -x "$adgod_self" ]', script)
         self.assertIn(': > "$adgod_tl.d" && : > "$adgod_tl.brc" && exec 9>> "$adgod_tl.brc" || adgod_fast_ok=0; ', script)
@@ -10261,12 +10268,12 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn('> "$adgod_tl.s"', script)
         self.assertNotIn('$adgod_tl.s"', script)
         self.assertNotIn('$adgod_tl.s ', script)
-        self.assertIn('xargs -0 -n 256 du -sb < "$adgod_tl.d" 2>/dev/null | adgod_tl_fmt "$adgod_tn"; adgod_frc=$?;', script)
-        self.assertIn('BEGIN { while ((getline line < mf) > 0) meta[++nm]=line; close(mf) } { sz[++ns]=$0 } END { if (nrec > 0 && ns != nrec) exit 3; ', script)
+        self.assertIn('xargs -0 -n 256 du -sb < "$adgod_tl.d" 2>/dev/null | adgod_tl_fmt "$adgod_tn" 3<<EOF', script)
+        self.assertIn('BEGIN { while ((getline line < mf) > 0) { if (line != "") meta[++nm]=line }; close(mf) } { sz[++ns]=$0 } END { if (nrec > 0 && ns != nrec) exit 3; ', script)
         self.assertIn('xargs -0 -n 256 sh -c ', script)
-        self.assertIn('| adgod_tl_fmt 0; adgod_frc=$?; fi;', script)
-        self.assertIn('| { exec 4<&0; while IFS= read -r adgod_meta', script)
-        self.assertIn('done < "$adgod_tl.m"; exec 4<&-; }; fi; ', script)
+        self.assertIn('| adgod_tl_fmt 0 3<<EOF', script)
+        self.assertIn('| { exec 4<&0; while IFS= read -r adgod_meta <&3', script)
+        self.assertIn('done; exec 4<&-; } 3<<EOF', script)
         expected = self._trash_list_fixture(70)
         bindir, log = self.wrappers("du")
         log.write_text("")
@@ -10443,7 +10450,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("trashlist")
         self.assertNotIn(".work.$$.tl.st", script)
         self.assertNotIn("$adgod_tl.st", script)
-        self.assertIn('adgod "$adgod_tl.d" 2>/dev/null | awk -F"$ADGOD_TAB" -v idx="$ADGOD_INDEX_FILE" -v mf="$adgod_tl.m" ', script)
+        self.assertIn('adgod "$adgod_tl.d" 2>/dev/null | awk -F"$ADGOD_TAB" -v idx="$ADGOD_INDEX_FILE" ', script)
         self.assertIn("BEGIN{c=0;bad=0} { if($0!=\"0\" && $0!=\"1\")bad=1; s[++ns]=$0 } END{ na=0;", script)
         self.assertIn('if(bad||na!=ns||na<64) exit 1; print c+0', script)
         self.assertIn('adgod_dl=$1; shift; exec 7>> "$adgod_dl" || exit 1;', script)
@@ -10850,6 +10857,57 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len([l for l in out4 if l.startswith("已永久删除 ")]), 40, out4)
         self.assertEqual([l for l in out4 if l.startswith("STAT=")], ["STAT=40|820"], out4)
         self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), "")
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
+    def test_416_trash_list_meta_via_shell_var_and_fd3_without_tl_m(self):
+        # 第 416 轮：回收站列表元数据改存 shell 变量，格式 awk/壳回退经 FD3 heredoc 读取，
+        # 彻底去掉 .tl.m 临时文件（快路径/小索引回退/awk 失败回退）。
+        import base64
+        import shlex
+        import shutil
+        script = self.export("trashlist")
+        self.assertNotIn(".work.$$.tl.m", script)
+        self.assertNotIn('$adgod_tl.m', script)
+        self.assertIn("adgod_tl_meta=''", script)
+        self.assertIn('adgod_tl_fmt() { awk -F"$ADGOD_TAB" -v nrec="$1" -v mf="/proc/self/fd/3"', script)
+        self.assertIn('adgod_tl_fmt "$adgod_tn" 3<<EOF', script)
+        self.assertIn('done; exec 4<&-; } 3<<EOF', script)
+
+        # 70 项快路径 + 2 项小索引回退：都输出正确且无 .work 残留。
+        for count in (70, 2):
+            import shutil as _sh
+            _sh.rmtree(self.sd, ignore_errors=True)
+            self.sd.mkdir(parents=True)
+            _sh.rmtree(self.index_dir, ignore_errors=True)
+            expected = self._trash_list_fixture(count)
+            r = self.run_script(script)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                       for l in r.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+            self.assertEqual(decoded, expected, count)
+            self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [], count)
+
+        # 仅让格式 awk 失败：壳回退路径经 FD3 读 meta + FD4 读大小流，仍正确输出全部项。
+        import shutil as _sh
+        _sh.rmtree(self.sd, ignore_errors=True)
+        self.sd.mkdir(parents=True)
+        _sh.rmtree(self.index_dir, ignore_errors=True)
+        expected = self._trash_list_fixture(70)
+        bindir, log = self.wrappers("awk")
+        real_awk = shutil.which("awk")
+        wrapper = bindir / "awk"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"case \"$*\" in *\"-v nrec=\"*) exit 1;; esac\n"
+            f"exec {shlex.quote(real_awk)} \"$@\"\n"
+        )
+        wrapper.chmod(0o755)
+        r2 = self.run_script(script, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        decoded2 = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                    for l in r2.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(decoded2, expected)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 

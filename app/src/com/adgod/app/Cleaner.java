@@ -955,7 +955,8 @@ public final class Cleaner {
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.fb64\" \"$ADGOD_INDEX_DIR/.work.$$.fres\" ");
         }
         if (list) {
-            names.append("\"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" ")
+            // 第 416 轮：列表元数据改用 shell 变量 + FD3 heredoc，去掉 .tl.m 临时文件。
+            names.append("\"$ADGOD_INDEX_DIR/.work.$$.tl.d\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.brc\" ");
         }
         return "adgod_cleanup_work() { "
@@ -3973,7 +3974,7 @@ public final class Cleaner {
             + "adgod_tl=\"$ADGOD_INDEX_DIR/.work.$$.tl\"; "
             // 第 388 轮：先纯 shell 读至多 64 行判定大小索引；小索引（<64 条）跳过预扫描 awk 与
             // 预扫描流式管道，直接走逐条回退；.tl.d 只在快路径分支内按需截断（失败仍回退）。
-            + "adgod_fast_ok=1; adgod_tn=0; adgod_tl_small=0; "
+            + "adgod_fast_ok=1; adgod_tn=0; adgod_tl_meta=''; adgod_tl_small=0; "
             + "if [ -r \"$ADGOD_INDEX_FILE\" ]; then if exec 3< \"$ADGOD_INDEX_FILE\"; then "
             + "adgod_tl_ln=0; while [ \"$adgod_tl_ln\" -lt 64 ]; do adgod_tl_x=''; IFS= read -r adgod_tl_x <&3 || [ -n \"$adgod_tl_x\" ] || break; adgod_tl_ln=$((adgod_tl_ln+1)); done; exec 3<&-; "
             + "[ \"$adgod_tl_ln\" -lt 64 ] && adgod_tl_small=1; "
@@ -3985,49 +3986,45 @@ public final class Cleaner {
             // 管道消费。预扫描与 base64 -d 各自把退出码写入 FD 9 的 .tl.brc（两行都须为 0），
             // 失败或行数短缺回退旧逐条路径。
             + ": > \"$adgod_tl.d\" && : > \"$adgod_tl.brc\" && exec 9>> \"$adgod_tl.brc\" || adgod_fast_ok=0; "
-            + "if [ \"$adgod_fast_ok\" = 1 ]; then adgod_fast_c=$({ awk -F\"$ADGOD_TAB\" " + q(trashListPreAwkScript()) + " \"$ADGOD_INDEX_FILE\"; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | { base64 -d; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 256 \"$adgod_self\" -c " + q(trashListWorkerSh()) + " adgod \"$adgod_tl.d\" 2>/dev/null | awk -F\"$ADGOD_TAB\" -v idx=\"$ADGOD_INDEX_FILE\" -v mf=\"$adgod_tl.m\" '"
-            + "BEGIN{c=0;bad=0} { if($0!=\"0\" && $0!=\"1\")bad=1; s[++ns]=$0 } END{ na=0; printf \"\" > mf; close(mf); if(!bad){ while((getline line < idx)>0){ na++; if(na>ns){bad=1;break} if(s[na]==\"1\"){ if(split(line,f,FS)!=3 || f[1]!=\"ADGOD_TRASH_V2\"){bad=1;break} print (f[2] \"\\t\" f[3]) > mf; c++ } } close(idx) } if(bad||na!=ns||na<64) exit 1; print c+0 }'"
+            + "if [ \"$adgod_fast_ok\" = 1 ]; then adgod_fast_c=$({ awk -F\"$ADGOD_TAB\" " + q(trashListPreAwkScript()) + " \"$ADGOD_INDEX_FILE\"; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | { base64 -d; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 256 \"$adgod_self\" -c " + q(trashListWorkerSh()) + " adgod \"$adgod_tl.d\" 2>/dev/null | awk -F\"$ADGOD_TAB\" -v idx=\"$ADGOD_INDEX_FILE\" '"
+            + "BEGIN{c=0;bad=0} { if($0!=\"0\" && $0!=\"1\")bad=1; s[++ns]=$0 } END{ na=0; if(!bad){ while((getline line < idx)>0){ na++; if(na>ns){bad=1;break} if(s[na]==\"1\"){ if(split(line,f,FS)!=3 || f[1]!=\"ADGOD_TRASH_V2\"){bad=1;break} print (f[2] \"\\t\" f[3]); c++ } } close(idx) } if(bad||na!=ns||na<64) exit 1; print c+0 }'"
             + " ) || adgod_fast_ok=0; exec 9>&-; adgod_bcnt=0; adgod_brc=''; while IFS= read -r adgod_brc || [ -n \"$adgod_brc\" ]; do adgod_bcnt=$((adgod_bcnt+1)); [ \"$adgod_brc\" = 0 ] || adgod_fast_ok=0; done < \"$adgod_tl.brc\"; [ \"$adgod_bcnt\" = 2 ] || adgod_fast_ok=0; fi; "
-            + "if [ \"$adgod_fast_ok\" = 1 ]; then case \"$adgod_fast_c\" in ''|*[!0-9]*) adgod_fast_ok=0;; *) adgod_tn=$adgod_fast_c;; esac; fi; "
+            + "if [ \"$adgod_fast_ok\" = 1 ]; then adgod_fast_n=${adgod_fast_c##*\"$ADGOD_LF\"}; case \"$adgod_fast_n\" in ''|*[!0-9]*) adgod_fast_ok=0;; *) if [ \"$adgod_fast_c\" = \"$adgod_fast_n\" ]; then adgod_tl_meta=''; else adgod_tl_meta=${adgod_fast_c%\"$ADGOD_LF\"*}; fi; adgod_tn=$adgod_fast_n;; esac; fi; "
             + "else adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then :; else "
             + ": > \"$adgod_tl.d\" || { adgod_unlock_index; exit 1; }; "
-            + ": > \"$adgod_tl.m\" || { adgod_unlock_index; exit 1; }; "
-            + "exec 3>> \"$adgod_tl.d\" && exec 4>> \"$adgod_tl.m\" || { adgod_unlock_index; exit 1; }; "
+            + "exec 3>> \"$adgod_tl.d\" || { adgod_unlock_index; exit 1; }; "
             + "adgod_tl_n=0; while IFS= read -r adgod_raw || [ -n \"$adgod_raw\" ]; do "
             + "adgod_parse_index_line \"$adgod_raw\" || continue; dest=$ADGOD_PARSED_DEST; orig=$ADGOD_PARSED_ORIG; "
             + "adgod_path_present \"$dest\" || continue; "
             + "adgod_d64=$ADGOD_PARSED_DEST_B64; if [ -z \"$adgod_d64\" ]; then if adgod_b64_fill \"$dest\"; then adgod_d64=$ADGOD_B64_RESULT; fi; fi; "
             + "adgod_o64=$ADGOD_PARSED_ORIG_B64; if [ -z \"$adgod_o64\" ]; then if adgod_b64_fill \"$orig\"; then adgod_o64=$ADGOD_B64_RESULT; fi; fi; "
             + "printf '%s\\000' \"$dest\" >&3 || { adgod_unlock_index; exit 1; }; "
-            + "printf '%s\\t%s\\n' \"$adgod_d64\" \"$adgod_o64\" >&4 || { adgod_unlock_index; exit 1; }; "
+            + "if [ -n \"$adgod_tl_meta\" ]; then adgod_tl_meta=\"$adgod_tl_meta$ADGOD_LF$adgod_d64$ADGOD_TAB$adgod_o64\"; else adgod_tl_meta=\"$adgod_d64$ADGOD_TAB$adgod_o64\"; fi; "
             + "adgod_tl_n=$((adgod_tl_n+1)); "
-            + "done < \"$ADGOD_INDEX_FILE\"; exec 3>&- 4>&-; adgod_tn=$adgod_tl_n; "
+            + "done < \"$ADGOD_INDEX_FILE\"; exec 3>&-; adgod_tn=$adgod_tl_n; "
             + "fi; "
-            + "if [ -s \"$adgod_tl.m\" ]; then "
-            // 第 402 轮：去掉 .tl.s 临时大小文件；du/worker 输出直接流式管道入格式 awk，
-            // awk 先把标准输入行读入 sz 数组、meta 从 .tl.m 读入，BEGIN/END 在同一进程比对并输出。
-            // 第 341 轮：最终 awk 读大小流时顺便比对行数（nrec>0），
-            // 行数不一致 exit 3 才回退逐项 du worker 并重试格式；其它 awk 失败仍走旧 shell 格式化回退。
-            // 第 342 轮：格式 awk 直接写 stdout，去掉 .tl.out 全量中转文件与 cat；
-            // END 行数检查在输出前完成，失败时不会输出任何 ADGOD_ITEM 行，回退结果不重复。
-            +   "adgod_tl_fmt() { awk -F\"$ADGOD_TAB\" -v nrec=\"$1\" -v mf=\"$adgod_tl.m\" '"
-            +     "BEGIN { while ((getline line < mf) > 0) meta[++nm]=line; close(mf) } "
+            + "if [ \"$adgod_tn\" -gt 0 ]; then "
+            // 第 402/416 轮：去掉 .tl.s/.tl.m 临时文件；du/worker 输出直接流式管道入格式 awk，
+            // meta 通过 FD3 heredoc 读入，BEGIN 忽略空行；END 先比对行数再输出。
+            // 第 342 轮：格式 awk 直接写 stdout，去掉 .tl.out 全量中转文件与 cat。
+            +   "adgod_tl_fmt() { awk -F\"$ADGOD_TAB\" -v nrec=\"$1\" -v mf=\"/proc/self/fd/3\" '"
+            +     "BEGIN { while ((getline line < mf) > 0) { if (line != \"\") meta[++nm]=line }; close(mf) } "
             +     "{ sz[++ns]=$0 } "
             +     "END { if (nrec > 0 && ns != nrec) exit 3; "
             +     "for (k=1; k<=nm; k++) { s=sz[k]; if (s == \"\") s=0; else { sub(/[^0-9].*/, \"\", s); if (s == \"\") s=0 } "
             +     "d=meta[k]; i=index(d, FS); "
             +     "if (i == 0) printf \"ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n\", s, d, d; "
             +     "else printf \"ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n\", s, substr(d,1,i-1), substr(d,i+1) } }' 2>/dev/null; }; "
-            +   "xargs -0 -n 256 du -sb < \"$adgod_tl.d\" 2>/dev/null | adgod_tl_fmt \"$adgod_tn\"; adgod_frc=$?; "
-            +   "if [ \"$adgod_frc\" = 3 ]; then xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$adgod_tl.d\" 2>/dev/null | adgod_tl_fmt 0; adgod_frc=$?; fi; "
+            +   "xargs -0 -n 256 du -sb < \"$adgod_tl.d\" 2>/dev/null | adgod_tl_fmt \"$adgod_tn\" 3<<EOF\n$adgod_tl_meta\nEOF\nadgod_frc=$?; "
+            +   "if [ \"$adgod_frc\" = 3 ]; then xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$adgod_tl.d\" 2>/dev/null | adgod_tl_fmt 0 3<<EOF\n$adgod_tl_meta\nEOF\nadgod_frc=$?; fi; "
             +   "if [ \"$adgod_frc\" != 0 ]; then "
             +   "xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$adgod_tl.d\" 2>/dev/null | { exec 4<&0; "
-            +   "while IFS= read -r adgod_meta || [ -n \"$adgod_meta\" ]; do "
+            +   "while IFS= read -r adgod_meta <&3 || [ -n \"$adgod_meta\" ]; do "
             +     "adgod_sz=''; IFS= read -r adgod_sz <&4 || adgod_sz=0; adgod_sz=${adgod_sz%%[!0-9]*}; case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "
             +     "adgod_d64=${adgod_meta%%\"$ADGOD_TAB\"*}; adgod_o64=${adgod_meta#*\"$ADGOD_TAB\"}; "
             +     "printf 'ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n' \"$adgod_sz\" \"$adgod_d64\" \"$adgod_o64\"; "
-            +   "done < \"$adgod_tl.m\"; exec 4<&-; }; fi; "
+            +   "done; exec 4<&-; } 3<<EOF\n$adgod_tl_meta\nEOF\nfi; "
             + "fi; "
             + "adgod_unlock_index; echo 'STAT=0|0'";
     }

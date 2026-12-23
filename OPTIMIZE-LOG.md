@@ -12934,3 +12934,32 @@
 ### 后续
 
 - 第 416 轮候选：主题 A —— 恢复/清空 `.fout/.ferr` 临时输出文件继续压缩；或 trashList `.tl.m` 临时文件/`.tl.brc` 状态传递简化；或轮换主题 B/D/F/G。
+
+
+## Round 416：trashList 元数据改用 shell 变量 + FD3 heredoc，去掉 .tl.m 临时文件
+
+### 调研
+
+- 回收站列表快路径状态 awk 将选中项元数据逐行写入 `.work.$$.tl.m`，随后格式 awk 在 BEGIN 读回整份文件；小索引回退路径也在索引循环里写 `.tl.m`，失败回退 shell 同样再读 `.tl.m`。三处都围绕一份只为传递元数据的临时文件产生创建/写入/回读/清理开销。
+- 快路径状态 awk 的命令替换本就把最终计数打到 stdout，扩展为「先输出元数据行，最后输出计数」即可由 shell 命令替换一次捕获：最后一行是计数，其余是元数据；失败（exit 1）时 shell 丢弃整段输出，语义不变。
+- 回退路径在 shell 循环里直接拼接 `adgod_tl_meta` 变量；格式 awk 与 shell 格式化回退通过 `3<<EOF` here-doc 注入 FD3，并用 `/proc/self/fd/3`（与现有 purgeOutput/heredoc 用法一致）读入元数据，BEGIN 忽略空行。`.tl.m` 从 cleanup 清单移除。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `cleanupWorkFn(list)` 清理名单移除 `.work.$$.tl.m`。
+  - `trashListScript` 初始化 `adgod_tl_meta=''`；状态 awk 去掉 `-v mf`，改为 `print (f[2] "\t" f[3]); c++` 输出到 stdout；捕获后按 `adgod_fast_n=${adgod_fast_c##*"$ADGOD_LF"}` 分离计数与元数据（单行时元数据为空）。
+  - 快路径条件从 `[ -s "$adgod_tl.m" ]` 改为 `[ "$adgod_tn" -gt 0 ]`。
+  - 回退路径去掉 `: > .tl.m` 与 `exec 4>> .tl.m`，循环内把 `d64\to64` 拼入 `adgod_tl_meta`，收尾只 `exec 3>&-`。
+  - `adgod_tl_fmt` 改 `-v mf="/proc/self/fd/3"`，BEGIN 忽略空行；du/worker 两处调用都加 `3<<EOF` 注入元数据；shell 回退循环改 `read -r adgod_meta <&3` 且外层 `3<<EOF`。
+- `tools/test_cleanup_perf.py`：更新 round205/215/250/257/290/335/337/341/380/381/388/402/407 等断言；新增 `test_416_trash_list_meta_via_shell_var_and_fd3_without_tl_m`：70 项快路径与 2 项小索引回退均正确无残留，再用 awk 包装器只让格式 awk 失败，验证壳回退经 FD3/FD4 仍输出全部项。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 314、code_quality 11（含 SuArgLengthRegressionTest，su 脚本 stdin 喂入、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 417 轮候选：主题 A —— trashList `.tl.brc` 状态文件压缩/状态传递简化；或恢复/清空 `.fout/.ferr` 输出缓冲/临时文件继续压缩；或回收站其他脚本临时文件/外进程再压缩，或轮换主题 B/D/F/G。
