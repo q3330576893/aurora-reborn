@@ -12261,3 +12261,26 @@
 ### 后续
 
 - 第 389 轮候选：主题 A —— `adgod_rmdir_list` 执行 worker 的 rd/rdm 临时清单流式化，或 `adgod_rm_list` 删除批次临时文件压缩；或轮换主题 B/D/F/G。
+
+
+## 第 389 轮（2026-12-20）— 主题 A：回收站恢复/清空小索引跳过预扫描 awk 与 .fb64/.marks
+
+### 调研
+
+- `trashConsumeCore`（恢复/清空/勾选删除）对任意非空索引都先创建 `.fb64`（勾选还创建 `.marks`）、跑一遍全量 `consumeDecodeAwkScript` 预扫描并写出 Base64 解码流，之后才按 `fast_n -ge 32` 决定是否走批量快路径；<32 条的小索引永远走逐条回退循环，这次全量 awk 解码与临时文件写入纯属开销（清空模式还会额外创建三个 purge 临时文件但回退分支本来就需要它们）。
+- 改为在空索引短路后先用一次 `wc -l` 判定小索引：`<32` 条标记 `adgod_cs=1`，跳过预扫描 awk、`.fb64` 与勾选 `.marks` 创建，直接进入原有逐条回退；`>=32` 条保持原批量快路径（恢复分片/删除 purge 流程不变）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`trashConsumeCore` 增加 `adgod_cs` 小索引判定（`wc -l` 一次），`adgod_jok` 预扫描资格在小索引时短路，保留后续 all/selected 分支与回退循环语义。
+- `tools/test_cleanup_perf.py`：新增 `test_round389_trash_consume_small_index_skips_prescan_and_fb64`（静态断言小索引判定与预扫描短路；动态 3 条小索引恢复无 awk/无 .fb64，3 条清空仅剩 purge 汇总 awk 且无预扫描/第二遍/ fb64；32 条边界走快路径 2 次 awk + base64 -d）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 287、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 390 轮候选：主题 A —— `adgod_rmdir_list` 执行 worker 的 rd/rdm 临时清单流式化，或 `adgod_rm_list` 删除批次 pf 临时文件流式化；或轮换主题 B/D/F/G。

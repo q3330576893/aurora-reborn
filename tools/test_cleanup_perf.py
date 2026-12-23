@@ -9692,6 +9692,84 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(any(l.startswith("base64 -d") for l in calls2), calls2)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
+    def test_round389_trash_consume_small_index_skips_prescan_and_fb64(self):
+        # 第 389 轮：回收站恢复/清空先用一次 wc -l 判断小索引；<32 条跳过
+        # 预扫描 awk、.fb64 与勾选 .marks 临时文件直接逐条回退；>=32 条仍走批量快路径。
+        import base64
+        import shutil
+        from test_common import record as _record
+        for name in ("trashrestore", "trashempty"):
+            script = self.export(name)
+            self.assertIn('adgod_cs=1;[ "$(wc -l < "$ADGOD_INDEX_FILE" 2>/dev/null||echo 0)" -ge 32 ]&&adgod_cs=0; ', script)
+            self.assertIn('if [ "$adgod_cs" = 1 ]; then :', script)
+
+        def seed(count):
+            shutil.rmtree(self.sd, ignore_errors=True)
+            self.sd.mkdir(parents=True)
+            shutil.rmtree(self.index_dir, ignore_errors=True)
+            self.index_dir.mkdir(parents=True)
+            trash = self.sd / ".adgod-trash"
+            trash.mkdir(parents=True)
+            recs, pairs = [], []
+            for i in range(count):
+                dest = trash / f"c389-{i}"
+                orig = self.sd / f"c389-{i}.txt"
+                dest.write_bytes(b"v" * (i + 1))
+                recs.append(_record(dest, orig))
+                pairs.append((dest, orig))
+            (self.index_dir / "index.tsv").write_text("".join(recs), encoding="utf-8")
+            return pairs
+
+        # 3 条小索引恢复：无预扫描/第二遍 awk，无 .fb64 调用，全部恢复。
+        pairs = seed(3)
+        bindir, log = self.wrappers("awk", "base64")
+        log.write_text("")
+        r = self.run_script(self.export("trashrestore"), bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=3|0", r.stdout)
+        for dest, orig in pairs:
+            self.assertFalse(dest.exists())
+            self.assertEqual(orig.read_bytes(), b"v" * (int(dest.name.split("-")[1]) + 1))
+        calls = log.read_text().splitlines()
+        self.assertEqual([l for l in calls if l.startswith("awk ")], [], calls)
+        self.assertFalse(any(".fb64" in l for l in calls), calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 3 条小索引清空：同样跳过预扫描/第二遍 awk 与 .fb64，对象删除并清空索引。
+        pairs = seed(3)
+        total = sum(i + 1 for i in range(3))
+        log.write_text("")
+        r2 = self.run_script(self.export("trashempty"), bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn(f"STAT=3|{total}", r2.stdout)
+        for dest, _orig in pairs:
+            self.assertFalse(dest.exists())
+        calls2 = log.read_text().splitlines()
+        awk2 = [l for l in calls2 if l.startswith("awk ")]
+        # 小索引清空只剩清理阶段的 purge 汇总 awk，无预扫描（marksf/outok）或第二遍（fres）。
+        self.assertEqual(len(awk2), 1, awk2)
+        self.assertIn("sfile=", awk2[0])
+        self.assertFalse(any(("marksf=" in l or "outok=1" in l or "fres=" in l) for l in calls2), calls2)
+        self.assertFalse(any(".fb64" in l for l in calls2), calls2)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 32 条边界：进入批量快路径，预扫描与第二遍合并 awk 各一次并 base64 解码。
+        pairs = seed(32)
+        log.write_text("")
+        r3 = self.run_script(self.export("trashrestore"), bindir)
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        self.assertIn("STAT=32|0", r3.stdout)
+        for dest, orig in pairs:
+            self.assertFalse(dest.exists())
+            self.assertTrue(orig.exists())
+        calls3 = log.read_text().splitlines()
+        awk3 = [l for l in calls3 if l.startswith("awk ")]
+        self.assertEqual(len(awk3), 2, awk3)
+        self.assertTrue(any("marksf=" in l for l in awk3), awk3)
+        self.assertTrue(any("fres=" in l for l in awk3), awk3)
+        self.assertTrue(any(l.startswith("base64 -d") for l in calls3), calls3)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1235,6 +1235,9 @@ public final class Cleaner {
             // 第 376 轮：索引不存在/为空时恢复/清空/勾选都无事可做，直接解锁返回 0 项，
             // 不再创建 next/purge 临时文件或跑预扫描 awk。lock_index 已负责旧索引迁移/建空索引。
             + "    if [ ! -s \"$ADGOD_INDEX_FILE\" ]; then adgod_unlock_index; echo '处理 0 项'; echo 'STAT=0|0'; return 0; fi\n"
+            // 第 389 轮：先用一次 wc -l 判定小索引（<32 条永远不会进入快路径），
+            // 小索引跳过预扫描 awk、.fb64 与勾选 .marks 临时文件，直接走逐条回退循环。
+            + "adgod_cs=1;[ \"$(wc -l < \"$ADGOD_INDEX_FILE\" 2>/dev/null||echo 0)\" -ge 32 ]&&adgod_cs=0; "
             + "    adgod_next=$(mktemp \"$ADGOD_INDEX_DIR/.index.XXXXXX\") || { adgod_unlock_index; return 1; }\n"
             + "    exec 8>> \"$adgod_next\" || { rm -f \"$adgod_next\"; adgod_unlock_index; return 1; }\n"
             + (delete ? "    adgod_pw=\"$ADGOD_INDEX_DIR/.work.$$.purge\"; adgod_purge=0\n"
@@ -1246,7 +1249,8 @@ public final class Cleaner {
             // 少一次全量 awk 读取；bad=1 时仍保留完整 marks 供慢速逐条回退。
             + (restore && delete ? "    adgod_cv=''; if [ \"$adgod_mode\" = restore ]; then adgod_cv=128; fi\n" : "")
             + "    adgod_jok=0; adgod_j1=/dev/null\n"
-            + "    if [ \"$adgod_all\" = 1 ]; then adgod_jok=1\n"
+            + "if [ \"$adgod_cs\" = 1 ]; then :\n"
+            + "elif [ \"$adgod_all\" = 1 ]; then adgod_jok=1\n"
             + "    elif [ \"$adgod_use_fast\" = 1 ] && [ -n \"${ADGOD_SEL_CHOSEN:-}\" ] && [ -r \"$ADGOD_SEL_CHOSEN\" ] && : > \"$ADGOD_INDEX_DIR/.work.$$.marks\" 2>/dev/null; then adgod_marks_file=\"$ADGOD_INDEX_DIR/.work.$$.marks\"; adgod_j1=\"$ADGOD_SEL_CHOSEN\"; adgod_jok=1; fi\n"
             + "    if [ \"$adgod_jok\" = 1 ] && [ -r \"$ADGOD_INDEX_FILE\" ] && " + (restore && delete ? "{ [ \"$adgod_mode\" = restore ] || [ \"$adgod_purge\" = 1 ]; }" : restore ? "[ \"$adgod_mode\" = restore ]" : "[ \"$adgod_purge\" = 1 ]") + " && : > \"$adgod_fb64\" 2>/dev/null; then\n"
             + "        if adgod_pre_sum=$(awk -F\"$ADGOD_TAB\" -v marksf=\"$adgod_marks_file\" -v out=\"$adgod_fb64\" " + (restore && delete ? "-v chunkv=\"$adgod_cv\"" : restore ? "-v chunkv=128" : "-v chunkv=''") + " -v outok=1 " + q(consumeDecodeAwkScript()) + " \"$adgod_j1\" \"$ADGOD_INDEX_FILE\" 2>/dev/null); then\n"
