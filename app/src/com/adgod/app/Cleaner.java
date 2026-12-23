@@ -1457,20 +1457,24 @@ public final class Cleaner {
             + "    if [ \"$adgod_purge\" = 1 ] && [ -s \"$adgod_pw.m\" ]; then\n"
             // 第 404 轮：去掉 .purge.s 临时大小文件；du 输出存入变量并 here-doc 计数，
             // 通过 FD3 here-doc 分别供 purge awk 与 shell 回退读取。
+            // 第 443 轮：去掉两遍 shell 逐行计数循环（dash 下 600 行约 32ms），du 行数由 purge
+            // 汇总 awk 读 sfile 时校验（ns != need 时 exit 3），不齐先重跑 purgeSizeWorker 再重试；
+            // 汇总 awk 提前到批量 rm 之前，失败时已写 pout 丢弃并由壳回退重打文案。
             + "        adgod_ps_raw=$(xargs -0 -n 256 du -sb < \"$adgod_pw.d\" 2>/dev/null)\n"
-            + "        adgod_psn=0; if [ -n \"$adgod_ps_raw\" ]; then while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do adgod_psn=$((adgod_psn+1)); done <<EOF\n$adgod_ps_raw\nEOF\nfi\n"
-            + "        if [ \"$adgod_psn\" != \"$adgod_pn\" ]; then adgod_ps_raw=$(xargs -0 -n 256 sh -c " + q(purgeSizeWorker()) + " sh < \"$adgod_pw.d\" 2>/dev/null); "
-            + "adgod_psn=0; if [ -n \"$adgod_ps_raw\" ]; then while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do adgod_psn=$((adgod_psn+1)); done <<EOF\n$adgod_ps_raw\nEOF\nfi; fi\n"
+            + "        adgod_pout=\"$ADGOD_INDEX_DIR/.work.$$.pout\"; adgod_sz_ok=0; adgod_pvalid=0; adgod_psum=''\n"
+            + "        adgod_purge_fmt() { awk -v sfile=\"/proc/self/fd/3\" -v outf=\"$adgod_pout\" -v need=\"$adgod_pn\" " + q(purgeOutputAwkScript()) + " \"$adgod_pw.m\" 2>/dev/null; }\n"
+            + "        if : > \"$adgod_pout\" 2>/dev/null; then adgod_psum=$(adgod_purge_fmt 3<<EOF\n$adgod_ps_raw\nEOF\n); adgod_frc=$?; else adgod_frc=1; fi\n"
+            + "        if [ \"$adgod_frc\" = 3 ]; then adgod_ps_raw=$(xargs -0 -n 256 sh -c " + q(purgeSizeWorker()) + " sh < \"$adgod_pw.d\" 2>/dev/null); adgod_psum=$(adgod_purge_fmt 3<<EOF\n$adgod_ps_raw\nEOF\n); adgod_frc=$?; fi\n"
+            + "        if [ \"$adgod_frc\" != 3 ]; then adgod_sz_ok=1; fi\n"
+            + "        if [ \"$adgod_sz_ok\" = 1 ]; then adgod_pcn=${adgod_psum%%|*}; adgod_pcb=${adgod_psum#*|}; adgod_pvalid=1\n"
+            + "            case \"$adgod_pcn\" in ''|*[!0-9]*) adgod_pvalid=0;; esac\n"
+            + "            case \"$adgod_pcb\" in ''|*[!0-9]*) adgod_pvalid=0;; esac\n"
+            + "        fi\n"
             + "        adgod_prc=0\n"
             + "        xargs -0 -n 256 rm -rf -- < \"$adgod_pw.d\" 2>/dev/null || adgod_prc=1\n"
-            + "        if [ \"$adgod_prc\" = 0 ] && [ \"$adgod_psn\" = \"$adgod_pn\" ]; then\n"
-            + "            adgod_pok=0; adgod_pout=\"$ADGOD_INDEX_DIR/.work.$$.pout\"\n"
-            + "            if : > \"$adgod_pout\" 2>/dev/null && adgod_psum=$(awk -v sfile=\"/proc/self/fd/3\" -v outf=\"$adgod_pout\" " + q(purgeOutputAwkScript()) + " \"$adgod_pw.m\" 3<<EOF 2>/dev/null\n$adgod_ps_raw\nEOF\n); then\n"
-            + "                adgod_pcn=${adgod_psum%%|*}; adgod_pcb=${adgod_psum#*|}; adgod_pvalid=1\n"
-            + "                case \"$adgod_pcn\" in ''|*[!0-9]*) adgod_pvalid=0;; esac\n"
-            + "                case \"$adgod_pcb\" in ''|*[!0-9]*) adgod_pvalid=0;; esac\n"
-            + "                if [ \"$adgod_pvalid\" = 1 ]; then n=$((n+adgod_pcn)); b=$((b+adgod_pcb)); cat \"$adgod_pout\"; adgod_pok=1; fi\n"
-            + "            fi\n"
+            + "        adgod_pok=0\n"
+            + "        if [ \"$adgod_prc\" = 0 ] && [ \"$adgod_sz_ok\" = 1 ]; then\n"
+            + "            if [ \"$adgod_pvalid\" = 1 ]; then n=$((n+adgod_pcn)); b=$((b+adgod_pcb)); cat \"$adgod_pout\" 2>/dev/null; adgod_pok=1; fi\n"
             + "            rm -f \"$adgod_pout\" 2>/dev/null\n"
             + "            if [ \"$adgod_pok\" != 1 ]; then\n"
             + "                while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do\n"
@@ -1481,6 +1485,7 @@ public final class Cleaner {
             + "                done 3<<EOF < \"$adgod_pw.m\"\n$adgod_ps_raw\nEOF\n"
             + "            fi\n"
             + "        else\n"
+            + "            rm -f \"$adgod_pout\" 2>/dev/null\n"
             + "            exec 4< \"$adgod_pw.m\"; exec 5< \"$adgod_pw.r\"\n"
             + "            adgod_mline=''; IFS= read -r adgod_mline <&4 || adgod_mline=''\n"
             + "            adgod_rline=''; IFS= read -r adgod_rline <&5 || adgod_rline=''\n"
@@ -3866,6 +3871,8 @@ public final class Cleaner {
     private static String purgeOutputAwkScript() {
         return "BEGIN {\n"
             + "  while ((getline line < sfile) > 0) sz[++ns]=line; close(sfile)\n"
+            // 第 443 轮：大小流行数在此校验，不再由壳预先把整份 du 输出逐行计数。
+            + "  if (ns != need + 0) exit 3\n"
             + "  n=0; b=0\n"
             + "}\n"
             + "{\n"

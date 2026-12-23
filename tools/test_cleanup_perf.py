@@ -3991,7 +3991,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn('adgod_pw.s', trash_empty)
         self.assertNotIn('.work.$$.purge.s', trash_empty)
         self.assertIn('adgod_ps_raw=$(xargs -0 -n 256 du -sb < "$adgod_pw.d" 2>/dev/null)', trash_empty)
-        self.assertIn('adgod_psn=0; if [ -n "$adgod_ps_raw" ]; then while IFS= read -r adgod_pl || [ -n "$adgod_pl" ]; do adgod_psn=$((adgod_psn+1)); done <<EOF', trash_empty)
+        # 第 443 轮：du 行数改由 purge 汇总 awk 读 sfile 时校验（ns != need exit 3），
+        # 壳不再用逐行计数循环统计 adgod_psn。
+        self.assertIn('if (ns != need + 0) exit 3', trash_empty)
+        self.assertNotIn('adgod_psn=$((adgod_psn+1))', trash_empty)
         for old in ('adgod_pn=$((adgod_pn+1))', 'adgod_psn=$((adgod_psn+1))'):
             self.assertNotIn(old, trash_script)
         trash_list = self.export("trashlist")
@@ -11847,6 +11850,73 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(out[-2:], ["处理 300 项", "STAT=300|0"], out)
         cats = [l for l in log.read_text().splitlines() if l.startswith("cat ")]
         self.assertEqual(len([c for c in cats if ".fres." in c]), 3, cats)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
+    def test_round443_purge_validates_du_count_in_awk_and_retries_before_rm(self):
+        # 第 443 轮：去掉 purge 阶段两遍 shell 逐行计数循环；du 行数改由汇总 awk 读 sfile 时校验
+        # （ns != need exit 3），不齐先重跑 purgeSizeWorker 再重试；汇总 awk 提前到批量 rm 之前。
+        from test_common import record as _record
+        import shlex
+        import shutil as _shutil
+        script = self.export("trashempty")
+        self.assertNotIn("adgod_psn", script)
+        self.assertNotIn('done <<EOF\n$adgod_ps_raw\nEOF', script)
+        self.assertIn('adgod_purge_fmt() { awk -v sfile="/proc/self/fd/3" -v outf="$adgod_pout" -v need="$adgod_pn"', script)
+        self.assertIn("if (ns != need + 0) exit 3", script)
+        self.assertIn('if [ "$adgod_frc" = 3 ]; then adgod_ps_raw=$(xargs -0 -n 256 sh -c ', script)
+        self.assertLess(script.index("adgod_purge_fmt 3<<EOF"),
+                        script.index('xargs -0 -n 256 rm -rf -- < "$adgod_pw.d"'))
+
+        def seed(tag):
+            _shutil.rmtree(self.index_dir, ignore_errors=True)
+            self.index_dir.mkdir(parents=True)
+            records = []
+            total = 0
+            for i in range(40):
+                dest = self.sd / ".adgod-trash" / f"p443{tag}_{i}"
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                payload = b"q" * (i + 2)
+                dest.write_bytes(payload)
+                total += len(payload)
+                records.append(_record(dest, self.sd / f"orig443{tag}_{i}.txt"))
+            (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+            return total
+
+        total = seed("a")
+        bindir, log = self.wrappers("awk")
+        log.write_text("")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"STAT=40|{total}", r.stdout)
+        self.assertEqual(r.stdout.count("已永久删除 "), 40)
+        merges = [l for l in log.read_text().splitlines()
+                  if l.startswith("awk ") and " -v sfile=" in l]
+        self.assertEqual(len(merges), 1, merges)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 批量 du -sb 丢输出（只丢多参数调用）：汇总 awk exit 3 -> purgeSizeWorker 逐项 du
+        # 重试后仍正确计数与删除；汇总 awk 失败造成的 pout 不重复输出。
+        total = seed("b")
+        bindir, log = self.wrappers("du", "awk")
+        real_du = _shutil.which("du")
+        du = bindir / "du"
+        du.write_text(
+            "#!/bin/sh\n"
+            f"printf 'du %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "if [ $# -gt 5 ]; then exit 0; fi\n"
+            f"exec {shlex.quote(real_du)} \"$@\"\n"
+        )
+        du.chmod(0o755)
+        log.write_text("")
+        r2 = self.run_script(script, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn(f"STAT=40|{total}", r2.stdout)
+        self.assertEqual(r2.stdout.count("已永久删除 "), 40)
+        lines = log.read_text().splitlines()
+        merges2 = [l for l in lines if l.startswith("awk ") and " -v sfile=" in l]
+        self.assertEqual(len(merges2), 2, merges2)
+        self.assertGreater(len([l for l in lines if l.startswith("du ")]), 40, lines[:5])
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 

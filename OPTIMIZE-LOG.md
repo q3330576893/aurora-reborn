@@ -13617,3 +13617,30 @@
 ### 后续
 
 - 第 443 轮：同路径继续压缩——恢复第二遍 awk 现在读分片后仍在 BEGIN 里把整份结果读进 `rs` 数组，评估改为流式按需读取（保持 `need` 行数校验与失败回退），或转去 `trashempty` 的 `pout`/`ferr` 与 `.purge.m` 写出/回读成本（需守第 415 轮不重复契约）。
+
+## Round 443：purge 汇总 awk 校验 du 行数，去掉两遍 shell 逐行计数循环
+
+### 调研
+
+- 用分段标记给 `trashempty` 600 项夹具计时（宿主 4 核，负载约 4）：锁+小索引检查+临时 fd 初始化约 9 ms，预扫描+删除 worker 约 34 ms，第二遍 awk 约 6 ms，purge 阶段约 66 ms；其中 `xargs du -sb` 约 9 ms、`xargs rm -rf` 约 18 ms、合并 awk 约 7.5 ms，而 `while IFS= read ... done <<EOF` 对 600 行 du 输出逐行计数就占了约 32 ms（dash 下 here-doc 读取逐行 fork/subshell 成本高，且条目数线性增长；2000 项时更明显）。这是第 404 轮为去掉 `.purge.s` 引入的两段计数循环（主 du 与回退 du 各一段）。
+- 同类先例：`trashListScript` 第 341/416 轮已把行数校验并入格式 awk（`if (nrec > 0 && ns != nrec) exit 3` + FD3 here-doc 重试 `xargs -0 -n 256 sh -c worker`），不再由壳计数。purge 汇总 awk 本来就把 `sfile` 的 du 大小流行读入 `sz[]` 且按 `purge.m` 逐行消费，可在 `BEGIN` 里直接校验 `ns == need`（`need=adgod_pn`，即 `purge.m` 写入时自增的条目数）。
+- 校验必须在批量 `rm -rf` 之前（删除后无法再算大小），因此把汇总 awk 提前到 rm 之前：awk 失败/行数不符时已写的 `pout` 丢弃，回退分支重打文案——与第 415 轮「第二遍 awk 完整写完再失败不得重复输出」的契约一致；awk 返回 3 先重跑 `purgeSizeWorker` 逐项 du 再重试一次，仍不齐则走原逐项 rm 回退；awk 其它失败（如 exit 1）按旧口径仍用已有大小流走仅输出回退。
+
+### 改动
+
+- `Cleaner.java` `adgod_consume_index` purge 段：删除两段 `adgod_psn` 逐行计数循环；新增 `adgod_purge_fmt()` 壳函数（与 `adgod_tl_fmt` 同写法，`-v sfile="/proc/self/fd/3" -v outf="$adgod_pout" -v need="$adgod_pn"`），经 FD3 here-doc 读大小流；`adgod_frc=3` 时用 `purgeSizeWorker` 重新 du 再重试一次；`adgod_sz_ok=1` 才在批量 rm 成功后加汇总并 `cat pout`，否则走既有逐项回退（并在两个分支都清理 `pout`）。
+- `Cleaner.java` `purgeOutputAwkScript()`：`BEGIN` 读 `sfile` 后增加 `if (ns != need + 0) exit 3`。
+- `tools/test_cleanup_perf.py`：更新第 241 轮对旧 `adgod_psn` 计数循环的断言为第 443 轮 awk 校验契约；新增 `test_round443_purge_validates_du_count_in_awk_and_retries_before_rm`：静态断言无 `adgod_psn`/无计数 here-doc、`adgod_purge_fmt` 带 `-v need`、awk 校验先于批量 rm；动态 40 项正常路径断言仅 1 次 `-v sfile=` 汇总 awk；再让批量 `du -sb` 丢输出（多参数调用直接 exit 0），断言汇总 awk 被调用 2 次、`du` 逐项回退 >40 次、40 项全部删除且 `STAT=40|<总大小>` 正确、无 `.work.*` 残留。
+
+### 验证
+
+- 目标回归：第 443、241、258、259、389、404、415 轮与相关 trash 测试通过。
+- 本机交错 A/B（`HEAD` 编译基线 vs 当前，随机交替）：600 项 10 轮中位数 314 -> 233 ms（-25.8%），2000 项 5 轮 810 -> 566 ms（-30.1%）；调用计数 `awk=3 cat=2 rm=8 du=3 xargs=3 base64=2 sh=3`、输出摘要 `out=1dbc1a82c8` 与基线一致；600 项夹具 4 轮 `scratch_bench` 对比也是 `410.1 -> 260.9 ms`。宿主 4 核、负载 4-7.4，数值只代表该宿主合成夹具。
+- `trashempty` 脚本体积 31181 -> 31201 字节（上限 32500）；`trashrestore` 未变（30007）。
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 336、code_quality 11（含 `SuArgLengthRegressionTest`，su 只经 stdin 喂脚本、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+### 后续
+
+- 第 444 轮：同路径继续看 `trashrestore` 的 `tr` 挤压 NUL 是否必要，或 `trashempty`/`trashrestore` 第二遍 awk 的 `fres` 读取（delete 路径仍是整份 `fres` 文件 + `getline`），也可转向 `trashListScript` 或 `dupscan` 的剩余固定开销。
