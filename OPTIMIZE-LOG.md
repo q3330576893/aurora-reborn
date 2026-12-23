@@ -13669,3 +13669,30 @@
 ### 后续
 
 - 第 445 轮：继续检查清理引擎中 restore/empty 成功路径的外部进程与状态文件开销，优先验证 empty 第二遍 AWK 空警告缓冲的 `cat` 是否可按同一条件跳过；保持失败警告和逐项回退完整。
+
+
+## Round 445：empty/delete 成功路径跳过空 ferr cat
+
+### 调研
+
+- 复用并精读 Toybox（0BSD 风格许可，提交 `887dc6590e76e48f0f0d114730883ca2a3631cde`）`toys/posix/xargs.c` 与 `toys/pending/awk.c`：worker 数由 `-P` 有界，AWK 文件输出只在 `print > errf` 首次发生时需要实际警告文件；`deleteSecondPassAwkScript` 仅对回收站对象不存在的状态写 `errf`。
+- 复核 empty/delete 成功事务顺序：第二遍 AWK 统计和索引更新成功后才输出，`ferr` 仍由 cleanup trap 删除；本轮只把无条件 `cat "$adgod_ferr"` 改为 `-s` 条件，缺失对象仍完整输出 stderr。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：empty/delete 快路径无警告时跳过空 `.ferr` 的外部 `cat`；有缺失对象时照常 cat 警告。
+- `tools/test_cleanup_perf.py`：新增第 445 轮动态回归。512 条全成功记录确认只剩 purge 文案的 1 次 `cat` 且没有 `.ferr` 调用；40 条含一个缺失对象确认 stderr、统计、保留索引和 `.ferr` cat 均正确。
+
+### 测量
+
+- 同一 host、同一生成 `trashempty`、同一隔离夹具交错测量：512 条 baseline/current 中位 **197.61→192.13 ms**，外部 `cat` **2→1**；1024 条中位 **292.29→317.67 ms**，外部 `cat` 仍 **2→1**。wall time 受合成树和调度噪声影响，未把本轮写成端到端延迟胜利；确定收益是成功路径少一个外部进程。
+
+### 验证
+
+- 串行全部 `tools/*.py` 通过：`test_battery_background` 14、`test_cleanup_perf` 337、`test_code_quality` 11（含 `SuArgLengthRegressionTest` 与 stdin 喂入 `su` 参数长度检查）、`test_core_logic` 75、`test_glass_render` ALL PASS、`test_module_installer` 7、`test_security_safety` 12、`test_size_startup` 3、`test_trash_legacy_warnings` 13、`test_ui_details` 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py`、隔离 fake APK 的 `build_module.py --apk <temp> --check` 与 `git diff --check` 通过。
+- Toybox 临时克隆、调研报告、Python 缓存和图标生成物已清理；未做 Android/Kotlin 编译或真机验收，未改版本、不发包、不 push。
+
+### 后续
+
+- 第 446 轮：继续检查清理引擎成功路径的固定 shell 进程与状态文件开销，优先从 purge/restore 共用输出缓冲和外部工具能力探测中寻找可重复收益，保留所有失败回退与 `su` stdin 约束。

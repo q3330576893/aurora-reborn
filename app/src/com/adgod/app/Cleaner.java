@@ -1363,7 +1363,8 @@ public final class Cleaner {
             + "            else adgod_arc=$?; adgod_awk_ok=0; if [ \"$adgod_arc\" = 3 ]; then adgod_dtry=0; adgod_del_fast=0; fi; fi\n"
             + "        else adgod_awk_ok=0; fi\n"
             + "        if [ \"$adgod_awk_ok\" = 1 ]; then\n"
-            + "            cat \"$adgod_ferr\" >&2 2>/dev/null || :\n"
+            // 第 445 轮：empty/delete 成功路径没有警告时跳过空 ferr 的 cat；缺失对象仍延迟输出。
+            + "            if [ -s \"$adgod_ferr\" ]; then cat \"$adgod_ferr\" >&2 2>/dev/null; fi\n"
             + "        fi\n"
             + "        rm -f \"$adgod_ferr\" 2>/dev/null\n"
             + "        if [ \"$adgod_dtry\" = 1 ]; then\n"

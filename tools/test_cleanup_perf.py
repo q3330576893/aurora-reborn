@@ -11881,6 +11881,60 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), records[0])
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
+    def test_round445_empty_skips_cat_for_empty_stderr_buffer(self):
+        # 第 445 轮：empty/delete 快路径无警告时不启动空 ferr 的 cat；缺失回收对象仍输出警告。
+        import shutil
+        from test_common import record as _record
+        script = self.export("trashempty")
+        self.assertIn('if [ -s "$adgod_ferr" ]; then cat "$adgod_ferr" >&2 2>/dev/null; fi', script)
+        self.assertNotIn('cat "$adgod_ferr" >&2 2>/dev/null || :', script)
+
+        def build(count, missing=None):
+            shutil.rmtree(self.sd, ignore_errors=True)
+            self.sd.mkdir(parents=True)
+            shutil.rmtree(self.index_dir, ignore_errors=True)
+            self.index_dir.mkdir(parents=True)
+            trash = self.sd / ".adgod-trash"
+            trash.mkdir()
+            records = []
+            names = []
+            total = 0
+            for i in range(count):
+                dest = trash / f"r445-{i:04}"
+                orig = self.sd / "discarded" / f"r445-{i:04}.txt"
+                payload = b"x" * (i + 1)
+                records.append(_record(dest, orig))
+                names.append(str(orig))
+                total += len(payload)
+                if i != missing:
+                    dest.write_bytes(payload)
+            (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+            return trash, records, names, total
+
+        bindir, log = self.wrappers("cat")
+        trash, records, names, total = build(512)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=512|{total}", result.stdout)
+        self.assertEqual(result.stderr, "")
+        cat_calls = [line for line in log.read_text().splitlines() if line.startswith("cat ")]
+        self.assertEqual(len(cat_calls), 1, cat_calls)
+        self.assertFalse(any(".ferr" in line for line in cat_calls), cat_calls)
+        self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), "")
+        self.assertEqual(list(trash.iterdir()), [])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        trash, records, names, total = build(40, missing=0)
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=39|{total - 1}", result.stdout)
+        self.assertEqual(result.stderr.splitlines(), [f"跳过（回收站对象不存在）{names[0]}"])
+        cat_calls = [line for line in log.read_text().splitlines() if line.startswith("cat ")]
+        self.assertEqual(sum(".ferr" in line for line in cat_calls), 1, cat_calls)
+        self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), records[0])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
