@@ -3968,7 +3968,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn('adgod_line_count "$adgod_pw.m"', trash_script)
         trash_empty = self.export("trashempty")
         self.assertIn('adgod_line_count "$adgod_pw.m"; adgod_pn=$ADGOD_LINE_COUNT', trash_empty)
-        self.assertIn('adgod_line_count "$adgod_pw.s"; adgod_psn=$ADGOD_LINE_COUNT', trash_empty)
+        # 第 404 轮：去掉 .purge.s 临时文件，du 输出变量化并用 here-doc 计数。
+        self.assertNotIn('adgod_pw.s', trash_empty)
+        self.assertNotIn('.work.$$.purge.s', trash_empty)
+        self.assertIn('adgod_ps_raw=$(xargs -0 -n 256 du -sb < "$adgod_pw.d" 2>/dev/null)', trash_empty)
+        self.assertIn('adgod_psn=0; if [ -n "$adgod_ps_raw" ]; then while IFS= read -r adgod_pl || [ -n "$adgod_pl" ]; do adgod_psn=$((adgod_psn+1)); done <<EOF', trash_empty)
         for old in ('adgod_pn=$((adgod_pn+1))', 'adgod_psn=$((adgod_psn+1))'):
             self.assertNotIn(old, trash_script)
         trash_list = self.export("trashlist")
@@ -4988,7 +4992,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         import shutil as _shutil
         script = self.export("trashempty")
         for needle in (
-            '-v sfile="$adgod_pw.s" -v outf="$adgod_pout"',
+            '-v sfile="/proc/self/fd/3" -v outf="$adgod_pout"',
             'print "已永久删除 " name > outf',
             'END { print n "|" b }',
             'adgod_pcn=${adgod_psum%%|*}',
@@ -10297,6 +10301,51 @@ class CleanupPerfTest(CleanerSandboxTest):
         calls = log.read_text().splitlines()
         self.assertEqual(sum(1 for l in calls if l.startswith("base64 -d")), 1, calls[:5])
         self.assertEqual(len([l for l in calls if l.startswith("awk ")]), 3, calls[:5])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
+    def test_404_trash_empty_purge_streams_sizes_without_purge_s(self):
+        # 第 404 轮：回收站清空/删除 purge 去掉 .purge.s；du 输出存变量并用 here-doc 计数，
+        # purge awk 与两个 shell 回退分支都从 FD3 here-doc 读取大小流。
+        import base64
+        from test_common import record
+        script = self.export("trashempty")
+        self.assertNotIn(".work.$$.purge.s", script)
+        self.assertNotIn("$adgod_pw.s", script)
+        self.assertIn('adgod_ps_raw=$(xargs -0 -n 256 du -sb < "$adgod_pw.d" 2>/dev/null)', script)
+        self.assertIn('-v sfile="/proc/self/fd/3" -v outf="$adgod_pout"', script)
+        self.assertIn('done 3<<EOF < "$adgod_pw.m"', script)
+        self.assertIn('done 3<<EOF\n', script)
+        expected_total = 0
+        for i in range(40):
+            dest = self.sd / ".adgod-trash" / f"p404_{i}"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"z" * (i + 2))
+            expected_total += i + 2
+            self.index_dir.mkdir(parents=True, exist_ok=True)
+            with open(self.index_dir / "index.tsv", "a", encoding="utf-8") as f:
+                f.write(record(dest, self.sd / f"orig404_{i}.txt"))
+        r = self.run_script(script)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"STAT=40|{expected_total}", r.stdout)
+        self.assertEqual(r.stdout.count("已永久删除 "), 40)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+        # awk 失败时：purge 输出回退分支仍用 FD3 here-doc 逐项输出。
+        self.index_dir.mkdir(parents=True, exist_ok=True)
+        (self.index_dir / "index.tsv").write_text("", encoding="utf-8")
+        expected_total = 0
+        for i in range(40):
+            dest = self.sd / ".adgod-trash" / f"p404b_{i}"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"w" * (i + 3))
+            expected_total += i + 3
+            with open(self.index_dir / "index.tsv", "a", encoding="utf-8") as f:
+                f.write(record(dest, self.sd / f"orig404b_{i}.txt"))
+        bindir, _log = self._awk_wrapper_conditional("-v outf=")
+        r2 = self.run_script(script, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn(f"STAT=40|{expected_total}", r2.stdout)
+        self.assertEqual(r2.stdout.count("已永久删除 "), 40)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 

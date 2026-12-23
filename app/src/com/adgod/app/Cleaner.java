@@ -942,7 +942,7 @@ public final class Cleaner {
         }
         if (consume) {
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.purge.s\" \"$ADGOD_INDEX_DIR/.work.$$.purge.b\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.purge.b\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.fout\" \"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.fnext\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.fradd\" \"$ADGOD_INDEX_DIR/.work.$$.fmadd\" \"$ADGOD_INDEX_DIR/.work.$$.pout\" ")
@@ -1435,15 +1435,17 @@ public final class Cleaner {
             + (delete ? "    if [ \"$adgod_purge\" = 1 ]; then exec 6>&- 7>&- 4>&-; fi\n"
             + "    if [ \"$adgod_purge\" = 1 ] && [ -s \"$adgod_pw.m\" ]; then\n"
             + "        adgod_line_count \"$adgod_pw.m\"; adgod_pn=$ADGOD_LINE_COUNT\n"
-            + "        xargs -0 -n 256 du -sb < \"$adgod_pw.d\" > \"$adgod_pw.s\" 2>/dev/null\n"
-            + "        adgod_line_count \"$adgod_pw.s\"; adgod_psn=$ADGOD_LINE_COUNT\n"
-            + "        if [ \"$adgod_psn\" != \"$adgod_pn\" ]; then xargs -0 -n 256 sh -c " + q(purgeSizeWorker()) + " sh < \"$adgod_pw.d\" > \"$adgod_pw.s\" 2>/dev/null; "
-            + "adgod_line_count \"$adgod_pw.s\"; adgod_psn=$ADGOD_LINE_COUNT; fi\n"
+            // 第 404 轮：去掉 .purge.s 临时大小文件；du 输出存入变量并 here-doc 计数，
+            // 通过 FD3 here-doc 分别供 purge awk 与 shell 回退读取。
+            + "        adgod_ps_raw=$(xargs -0 -n 256 du -sb < \"$adgod_pw.d\" 2>/dev/null)\n"
+            + "        adgod_psn=0; if [ -n \"$adgod_ps_raw\" ]; then while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do adgod_psn=$((adgod_psn+1)); done <<EOF\n$adgod_ps_raw\nEOF\nfi\n"
+            + "        if [ \"$adgod_psn\" != \"$adgod_pn\" ]; then adgod_ps_raw=$(xargs -0 -n 256 sh -c " + q(purgeSizeWorker()) + " sh < \"$adgod_pw.d\" 2>/dev/null); "
+            + "adgod_psn=0; if [ -n \"$adgod_ps_raw\" ]; then while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do adgod_psn=$((adgod_psn+1)); done <<EOF\n$adgod_ps_raw\nEOF\nfi; fi\n"
             + "        adgod_prc=0\n"
             + "        xargs -0 -n 256 rm -rf -- < \"$adgod_pw.d\" 2>/dev/null || adgod_prc=1\n"
             + "        if [ \"$adgod_prc\" = 0 ] && [ \"$adgod_psn\" = \"$adgod_pn\" ]; then\n"
             + "            adgod_pok=0; adgod_pout=\"$ADGOD_INDEX_DIR/.work.$$.pout\"\n"
-            + "            if : > \"$adgod_pout\" 2>/dev/null && adgod_psum=$(awk -v sfile=\"$adgod_pw.s\" -v outf=\"$adgod_pout\" " + q(purgeOutputAwkScript()) + " \"$adgod_pw.m\" 2>/dev/null); then\n"
+            + "            if : > \"$adgod_pout\" 2>/dev/null && adgod_psum=$(awk -v sfile=\"/proc/self/fd/3\" -v outf=\"$adgod_pout\" " + q(purgeOutputAwkScript()) + " \"$adgod_pw.m\" 3<<EOF 2>/dev/null\n$adgod_ps_raw\nEOF\n); then\n"
             + "                adgod_pcn=${adgod_psum%%|*}; adgod_pcb=${adgod_psum#*|}; adgod_pvalid=1\n"
             + "                case \"$adgod_pcn\" in ''|*[!0-9]*) adgod_pvalid=0;; esac\n"
             + "                case \"$adgod_pcb\" in ''|*[!0-9]*) adgod_pvalid=0;; esac\n"
@@ -1451,17 +1453,15 @@ public final class Cleaner {
             + "            fi\n"
             + "            rm -f \"$adgod_pout\" 2>/dev/null\n"
             + "            if [ \"$adgod_pok\" != 1 ]; then\n"
-            + "                exec 3< \"$adgod_pw.s\"\n"
             + "                while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do\n"
             + "                    adgod_sz=''; IFS= read -r adgod_sz <&3 || adgod_sz=0; adgod_sz=${adgod_sz%%[!0-9]*}\n"
             + "                    case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac\n"
             + "                    adgod_name=${adgod_pl#*\"$ADGOD_TAB\"}\n"
             + "                    n=$((n+1)); b=$((b+adgod_sz)); echo \"已永久删除 $adgod_name\"\n"
-            + "                done < \"$adgod_pw.m\"\n"
-            + "                exec 3<&-\n"
+            + "                done 3<<EOF < \"$adgod_pw.m\"\n$adgod_ps_raw\nEOF\n"
             + "            fi\n"
             + "        else\n"
-            + "            exec 3< \"$adgod_pw.s\"; exec 4< \"$adgod_pw.m\"; exec 5< \"$adgod_pw.r\"\n"
+            + "            exec 4< \"$adgod_pw.m\"; exec 5< \"$adgod_pw.r\"\n"
             + "            adgod_mline=''; IFS= read -r adgod_mline <&4 || adgod_mline=''\n"
             + "            adgod_rline=''; IFS= read -r adgod_rline <&5 || adgod_rline=''\n"
             + "            while [ -n \"$adgod_mline\" ]; do\n"
@@ -1482,8 +1482,8 @@ public final class Cleaner {
             + "                fi\n"
             + "                IFS= read -r adgod_mline <&4 || adgod_mline=''\n"
             + "                IFS= read -r adgod_rline <&5 || adgod_rline=''\n"
-            + "            done\n"
-            + "            exec 3<&-; exec 4<&-; exec 5<&-\n"
+            + "            done 3<<EOF\n$adgod_ps_raw\nEOF\n"
+            + "            exec 4<&-; exec 5<&-\n"
             + "        fi\n"
             + "    fi\n" : "")
             + "    exec 8>&-\n"

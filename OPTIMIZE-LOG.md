@@ -12620,3 +12620,30 @@
 ### 后续
 
 - 第 404 轮候选：主题 A —— trashList 快路径 `.tl.d`/`.tl.m`/`.tl.st` 合并；或回收站恢复/清空 worker 临时文件压缩；或轮换主题 B/D/F/G。
+
+
+## Round 404：回收站 purge 大小统计变量化 + here-doc FD3，去掉 `.purge.s` 临时文件
+
+### 调研
+
+- 回收站清空/删除的 purge 阶段把 `xargs du -sb < .purge.d` 写入 `.work.$$.purge.s`，再用两次 `wc -l` 核对行数，然后 purge awk 用 `getline < sfile` 读回，shell 回退分支也各自 `exec 3< .purge.s`；cleanup 清单还保留该文件名。
+- 与第 394/400/402 轮相同，du 输出是一行一数字流：命令替换存入变量，shell here-doc 循环计数（去掉对 `.purge.s` 的 `wc -l`），purge awk 与两个 shell 回退分支通过 FD3 here-doc（`/proc/self/fd/3`）读取同一变量即可，无需落盘。
+- 语义保持不变：行数与 `.purge.m` 不符仍走 `purgeSizeWorker` 逐项 du 回退；awk 失败仍走 shell 逐项输出回退；rm 失败仍保留索引。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `cleanupWorkFn` 的 consume 组去掉 `.work.$$.purge.s`。
+  - `trashConsumeCore` purge 段：`adgod_ps_raw=$(xargs -0 -n 256 du -sb < "$adgod_pw.d" 2>/dev/null)`，用 `while read ... done <<EOF` here-doc 数行；行数不符时 worker 输出同样存入变量并计数；purge awk 改用 `-v sfile="/proc/self/fd/3"` 并以 `3<<EOF` 注入；awk 失败回退 `done 3<<EOF < "$adgod_pw.m"`；rm 失败回退 `done 3<<EOF` 读大小、FD4/FD5 读 meta/索引。
+- `tools/test_cleanup_perf.py`：更新 round398 相关断言；round259 预期 sfile 改为 `/proc/self/fd/3`；新增 `test_404_trash_empty_purge_streams_sizes_without_purge_s`（静态确认无 `.purge.s`/`$adgod_pw.s`、变量 du 与 FD3 here-doc；动态 40 项正常路径 + awk 失败回退路径输出/统计一致且无 `.work.*` 残留）。
+- `tools/test_core_logic.py`：round206 静态断言改为变量 du 且确认无 `adgod_pw.s`。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 302、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（含 build_module `--check`）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98 全部通过。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理临时文件与 `__pycache__`；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 405 轮候选：主题 A —— 回收站恢复第二遍 `.fout/.ferr/.fnext` 合并或 `.fres` 改动；或 trashList `/tmp` 压缩；或轮换主题 B/D/F/G。
