@@ -942,7 +942,6 @@ public final class Cleaner {
         }
         if (consume) {
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.purge.b\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.fout\" \"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.fnext\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.fradd\" \"$ADGOD_INDEX_DIR/.work.$$.fmadd\" \"$ADGOD_INDEX_DIR/.work.$$.pout\" ")

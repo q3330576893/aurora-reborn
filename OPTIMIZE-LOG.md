@@ -12670,3 +12670,26 @@
 ### 后续
 
 - 第 406 轮候选：主题 A —— 回收站 purge/restore 行数统计去 wc 或 `.purge.m` 计数变量化；或恢复第二遍 `.fout/.ferr/.fnext` 合并；或轮换主题 B/D/F/G。
+
+
+## Round 406：cleanup 清单去掉从未创建的 `.work.$$.purge.b` 死项
+
+### 调研
+
+- `cleanupWorkFn` 的 consume 组列出 `.work.$$.purge.b`，但全仓代码从未创建或读取该文件（purge 只用 .purge.d/.r/.m）；`grep` 全源码仅清单一处命中。
+- 每个恢复/清空/勾选脚本的 EXIT trap 都会把这个不存在的路径传给 `rm -f`，既增加脚本体积也增加每次清理的无用参数。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`cleanupWorkFn` 的 consume 组去掉 `.work.$$.purge.b` 拼接，保留 `.purge.d/.r/.m` 与其余清理名。
+- `tools/test_cleanup_perf.py`：新增 `test_406_cleanup_work_drops_dead_purge_b_entry`（静态确认恢复/清空脚本无 `.purge.b` 且仍保留 `.purge.d/.r/.m` 清理）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 304、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（含 build_module `--check`）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98 全部通过。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理临时文件与 `__pycache__`；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 407 轮候选：主题 A —— trashList `.tl.st` 状态文件流式变量化或恢复第二遍输出临时文件压缩；或轮换主题 B/D/F/G。

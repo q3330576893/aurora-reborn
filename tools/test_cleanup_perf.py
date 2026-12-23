@@ -10384,5 +10384,17 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_406_cleanup_work_drops_dead_purge_b_entry(self):
+        # 第 406 轮：cleanup 清单里的 .work.$$.purge.b 从未被任何路径创建，删除该死项；
+        # 其余 purge.d/r/m 与列表/移动组清理名保持不变。
+        for name in ("trashrestore", "trashempty"):
+            script = self.export(name)
+            self.assertNotIn(".work.$$.purge.b", script)
+            for keep in (".work.$$.purge.d", ".work.$$.purge.r", ".work.$$.purge.m"):
+                self.assertIn(keep, script)
+        script = self.export("trashempty")
+        self.assertIn('rm -f "$ADGOD_INDEX_DIR/.work.$$.purge.d"', script)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
