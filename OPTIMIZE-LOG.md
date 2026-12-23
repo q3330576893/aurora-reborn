@@ -13673,3 +13673,37 @@
 ### 后续
 
 - 第 445 轮：沿同一路径把 `trashempty` 删除快路径的索引预扫描从“写 `.fb64` 再解码 worker”改为 awk stdout 直接流入 `base64 -d/tr/xargs deleteWorker` 的流式管道（仍保留 `.brc` 退出码与行数/回退契约），去掉整份 `.fb64` 临时文件的写入与回读。
+
+## Round 445：删除快路径索引预扫描改为流式管道，去掉 .fb64 临时文件
+
+### 调研
+
+- 第 444 轮后 `trashempty` 删除快路径仍分两段：预扫描 awk 把整份索引的 base64 文本写入 `.work.$$.fb64`，随后 shell 再启动 `base64 -d < .fb64 | tr | xargs deleteWorker` 读回并生成 `fres`，第二遍 awk 再读 `fres` 与索引写 `purge.m`/`purge.r`。`.fb64` 是整份索引的临时中转文件，先写满再读回，无法让 awk 编码、base64 解码与 worker 校验流水并行，还要在成功/失败/清理清单里维护。
+- 同路径先例：`trashListScript` 第 340/404 轮已把列表预扫描 awk 的 stdout 直接流入 `base64 -d/tr/xargs`。删除快路径可以复用同一形态，同时保留勾选路径（`marksf`）与慢速回退；新状态文件 `.work.$$.fbrc` 汇总 `S n|bad` 以及 awk/base64 的 `A`/`B` 退出码，任一行缺失、重复或非 0 即丢弃流式结果回退慢速逐条循环。
+- 关键约束：索引锁使用 shell FD9（`exec 9>> lock` + `flock`），状态文件必须改用当时空闲的 FD5，避免覆盖 FD9 提前释放锁；慢速回退读取 `fres` 的 `exec 5<` 只发生在状态文件关闭之后，不冲突。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashConsumeCore` 增加 `streamDelete = delete && !restore`，仅对 `trashempty` 走新分支；`trashrestore` 保留分片 `.fb64.N` 并发路径不动。
+  - 删除快路径预扫描改为 `awk ... -v out="/proc/self/fd/1" -v sumf="/proc/self/fd/5" ... | { base64 -d; printf 'B%s\n' "$?" >&5; } | tr -s '\000' '\000' | xargs -0 -n 512 deleteWorker > fres`；awk 结束后写 `A%s`，状态文件以 `exec 5>> .fbrc` 打开并由 shell 逐行校验 `S`/`A`/`B`。
+  - `consumeDecodeAwkScript` 的 `END` 改为 `if (sumf != "") print "S" n "|" bad >> sumf; else print n "|" bad`，恢复路径不传 `sumf` 时仍输出到 stdout。
+  - 快路径判定改为 `adgod_pre_ok=1 && adgod_dstream=1 && -s fres && n>=32`；失败时清空 `purge.d`/`fres` 走原慢速循环。
+  - 工作文件清理清单、`rm -f` 列表去掉 `.fb64`，加入 `.fbrc`。
+- `tools/test_cleanup_perf.py`：
+  - 更新第 273/285/290/414/254 轮静态断言（无 `.fb64`，改认流式管道、`sumf` 的 `END` 与 `.fbrc`）。
+  - 新增 `test_round445_streaming_delete_prescan_without_fb64`：静态断言无 `adgod_fb64`/`.fb64`、状态文件走 FD5 而非 FD9；动态覆盖正常 40 项（一次 `base64 -d`、`flock -n` 在 base64 阶段仍显示锁被父 shell 持有、无 `.work.*`）、`base64 -d` 写完返回 1 回退、预扫描 awk 写完返回 1 回退、awk 未启动导致缺 `S` 且重复 `A` 回退、awk 成功但额外重复 `A` 回退，全部输出不重复且统计正确。
+- `tools/test_core_logic.py`：更新第 252 轮流式管道断言，混入旧格式行的回退场景改为允许一次被丢弃的流式预扫描 `base64 -d`，并断言不存在 `.fb64`。
+
+### 验证
+
+- 目标回归：第 445、254、252、259、273、285、290、291、389、404、413、414、443、444 轮测试全部通过。
+- 交错 A/B（`HEAD` 第 444 轮编译基线 vs 当前，随机交替，同夹具）：600 项 15 轮中位数 84.5 -> 77.7 ms（-8.0%），2000 项 7 轮 204.8 -> 189.7 ms（-7.4%）；输出摘要一致（600 项 `bafd15990e`、2000 项 `1d44dc762d`）。工具包装器计数两版一致 `base64=2 awk=3 tr=1 cat=1 rm=7 du=3`，但 `.work.$$.fb64` 文件不再创建，`fres` 与流式解码重叠执行。宿主 4 核合成夹具结果，不代表 Android/FUSE 真机收益。
+- 脚本体积：`trashrestore` 30007 -> 30057 字节（上限 31400），`trashempty` 31247 -> 32490 字节（上限 32500，仅余 10 字节，后续改动删除脚本前需先压缩/复用片段腾出余量）。
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 338、code_quality 11（含 `SuArgLengthRegressionTest`，su 只经 stdin 喂脚本、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过；临时基准脚本、回归日志与 Python 缓存已清理。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+### 后续
+
+- 第 446 轮：优先转 `trashrestore` 路径——第二遍 awk 仍先把全部分片读入 `rs[]` 再处理索引，评估改为按索引流式读取/按需取分片结果（保持 `need` 行数校验与失败回退），同时为 `trashempty` 寻找可复用的壳片段以恢复体积余量，之后再继续清理 `.fbrc`/`ferr` 固定开销。

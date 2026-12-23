@@ -2694,13 +2694,15 @@ class CoreLogicTest(unittest.TestCase):
         script = self.sandbox(self.java("trashempty"))
         for needle in (
             'adgod_del_fast=0',
-            'base64 -d < "$adgod_fb64"',
+            '-v out="/proc/self/fd/1"',
+            '-v sumf="/proc/self/fd/5"',
             'xargs -0 -n 512 "$adgod_self" -c',
             'adgod_dfile=$1; shift; exec 6>> "$adgod_dfile"',
-            '.work.$$.fb64',
+            '.work.$$.fbrc',
             '.work.$$.fres',
         ):
             self.assertIn(needle, script)
+        self.assertNotIn('.work.$$.fb64', script)
         log.write_text("")
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -2787,7 +2789,10 @@ class CoreLogicTest(unittest.TestCase):
             self.assertFalse(dest.exists())
         self.assertEqual(index.read_text(encoding="utf-8"), legacy)
         calls3 = log.read_text().splitlines()
-        self.assertEqual(sum(1 for l in calls3 if l.startswith("base64 -d")), 0, calls3)
+        # 第 445 轮：预扫描已改为流式直通 base64/worker，混入旧格式行时该流式预扫描会跑一次
+        # 并在校验失败后丢弃结果，随后慢速逐条循环重新处理；不再存在 .fb64 中转。
+        self.assertEqual(sum(1 for l in calls3 if l.startswith("base64 -d")), 1, calls3)
+        self.assertNotIn(".work.$$.fb64", script)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 

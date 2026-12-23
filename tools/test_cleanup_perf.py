@@ -4638,7 +4638,7 @@ class CleanupPerfTest(CleanerSandboxTest):
             'function canon(s,',
             'sel=(($2 FS $3) in m)?1:0',
             'printf "%sAAAA%sAAAA", d, o > out',
-            'END { print n "|" bad; if (marksf == "" && bad) exit 1 }',
+            'END { if (sumf != "") print "S" n "|" bad >> sumf; else print n "|" bad; if (marksf == "" && bad) exit 1 }',
         ):
             self.assertIn(needle, restore)
 
@@ -6893,7 +6893,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("adgod_dfile=$1", restore)
         # 清空/删除专用：保留删除 worker 与 purge 清理，不带恢复快路径/恢复分支。
         self.assertIn("adgod_dfile=$1", empty)
-        self.assertIn('adgod_pre_sum=$(awk -F"$ADGOD_TAB" -v marksf="$adgod_marks_file"', empty)
+        self.assertIn('-v out="/proc/self/fd/1"', empty)
+        self.assertIn('-v sumf="/proc/self/fd/5"', empty)
+        self.assertIn('| { base64 -d 2>/dev/null;', empty)
+        self.assertIn('} | tr -s \'\\000\' \'\\000\' | xargs -0 -n 512', empty)
         self.assertIn("adgod_purge", empty)
         self.assertIn("xargs -0 -n 256 du -sb", empty)
         self.assertIn("已永久删除 $adgod_name", empty)
@@ -7051,8 +7054,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         for miss in (".work.$$.fout", ".work.$$.fb64.\"*", ".work.$$.fres.\"*",
                      ".work.$$.fradd", ".work.$$.fmadd", ".work.$$.fnext"):
             self.assertNotIn(miss, empty, f"trashempty:{miss}")
+        self.assertIn(".work.$$.fb64", restore, "trashrestore")
+        self.assertNotIn(".work.$$.fb64", empty, "trashempty")
+        self.assertIn(".work.$$.fbrc", empty, "trashempty")
         for s, name in ((restore, "trashrestore"), (empty, "trashempty")):
-            self.assertIn(".work.$$.fb64", s, name)
+            self.assertIn(".work.$$.fres", s, name)
             for miss in (".work.$$.tb.in", ".work.$$.tl.d"):
                 self.assertNotIn(miss, s, f"{name}:{miss}")
         self.assertLess(len(restore), 31400)
@@ -10909,14 +10915,16 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("adgod_cleanup_work() { rm -f", restore)
         self.assertIn("adgod_cleanup_work() { rm -f", empty)
         for name in (".work.$$.chosen", ".work.$$.marks", ".work.$$.ferr",
-                     ".work.$$.fb64", ".work.$$.fres"):
+                     ".work.$$.fres"):
             self.assertIn(name, restore, name)
             self.assertIn(name, empty, name)
+        self.assertIn(".work.$$.fb64", restore)
+        self.assertIn(".work.$$.fbrc", empty)
         for miss in (".work.$$.purge.d", ".work.$$.purge.r", ".work.$$.purge.m",
                      ".work.$$.pout", ".work.$$.fradd", ".work.$$.fmadd",
                      ".work.$$.fnext"):
             self.assertNotIn(miss, restore, miss)
-        for miss in (".work.$$.fout", ".work.$$.fb64.\"*", ".work.$$.fres.\"*",
+        for miss in (".work.$$.fout", ".work.$$.fb64", ".work.$$.fb64.\"*", ".work.$$.fres.\"*",
                      ".work.$$.pout", ".work.$$.fradd", ".work.$$.fmadd", ".work.$$.fnext"):
             self.assertNotIn(miss, empty, miss)
         self.assertIn(".work.$$.fout", restore)
@@ -12001,6 +12009,143 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(r3.returncode, 0, r3.stderr)
         self.assertEqual(r3.stdout.splitlines(), expected + ["处理 40 项", f"STAT=40|{total}"])
         self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), "")
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+    def test_round445_streaming_delete_prescan_without_fb64(self):
+        # 第 445 轮：trashempty 删除快路径的索引预扫描 awk 直接流入 base64/tr/deleteWorker，
+        # 去掉 .work.$$.fb64 整份临时文件的写盘与回读；awk 汇总和 A/B 退出码写入 FD5 状态文件，
+        # 结束后校验 fbrc 再决定是否走快路径；FD9 留给索引 flock 锁，不能被覆盖。
+        from test_common import record as _record
+        import shlex
+        import shutil as _shutil
+        script = self.export("trashempty")
+        self.assertNotIn(".work.$$.fb64", script)
+        self.assertNotIn("adgod_fb64", script)
+        self.assertIn('.work.$$.fbrc', script)
+        self.assertIn('if { exec 5>> "$adgod_fbrc"; } 2>/dev/null; then', script)
+        self.assertNotIn('exec 9>> "$adgod_fbrc"', script)
+        self.assertIn('-v out="/proc/self/fd/1"', script)
+        self.assertIn('-v sumf="/proc/self/fd/5"', script)
+        self.assertIn("printf 'A%s\\n' \"$?\" >&5", script)
+        self.assertIn("printf 'B%s\\n' \"$?\" >&5", script)
+        self.assertIn('| tr -s \'\\000\' \'\\000\' | xargs -0 -n 512', script)
+
+        def seed(tag):
+            _shutil.rmtree(self.sd, ignore_errors=True)
+            self.sd.mkdir(parents=True)
+            _shutil.rmtree(self.index_dir, ignore_errors=True)
+            self.index_dir.mkdir(parents=True)
+            trash = self.sd / ".adgod-trash"
+            trash.mkdir(parents=True)
+            records = []
+            expected = []
+            total = 0
+            for i in range(40):
+                dest = trash / f"o445{tag}_{i}"
+                orig = self.sd / f"orig445{tag}_{i}.txt"
+                payload = b"w" * (i + 4)
+                dest.write_bytes(payload)
+                total += len(payload)
+                records.append(_record(dest, orig))
+                expected.append(f"已永久删除 {orig}")
+            (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+            return expected, total
+
+        # 正常快路径：一次流式 base64 -d，无 .fb64；base64 阶段 flock 仍由父 shell FD9 持有。
+        expected, total = seed("a")
+        bindir, log = self.wrappers("base64")
+        real_base64 = _shutil.which("base64")
+        real_flock = _shutil.which("flock")
+        wrapper = bindir / "base64"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'base64 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \"$*\" in *-d*)\n"
+            f"  if '{real_flock}' -n {shlex.quote(str(self.index_dir / 'lock'))} true 2>/dev/null; then "
+            f"printf 'lock unlocked\\n' >> {shlex.quote(str(log))}; "
+            f"else printf 'lock locked\\n' >> {shlex.quote(str(log))}; fi;;\n"
+            "esac\n"
+            f"exec {shlex.quote(real_base64)} \"$@\"\n"
+        )
+        wrapper.chmod(0o755)
+        log.write_text("")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), expected + ["处理 40 项", f"STAT=40|{total}"])
+        calls = log.read_text().splitlines()
+        self.assertEqual(sum(1 for l in calls if l.startswith("base64 -d")), 1, calls)
+        self.assertIn("lock locked", calls)
+        self.assertNotIn("lock unlocked", calls)
+        self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), "")
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # base64 -d 写完数据后返回失败：B 非 0，丢弃流式结果回退慢速循环，只删除并输出一次。
+        expected, total = seed("b")
+        bindir, log = self.wrappers("base64")
+        wrapper = bindir / "base64"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'base64 %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \"$*\" in *-d*) " + shlex.quote(real_base64) + " \"$@\"; exit 1;; esac\n"
+            f"exec {shlex.quote(real_base64)} \"$@\"\n"
+        )
+        wrapper.chmod(0o755)
+        log.write_text("")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), expected + ["处理 40 项", f"STAT=40|{total}"])
+        calls = log.read_text().splitlines()
+        self.assertEqual(sum(1 for l in calls if l.startswith("base64 -d")), 1, calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 预扫描 awk 写出部分数据后返回 1（A 非 0）：回退慢速循环，输出不重复。
+        expected, total = seed("c")
+        bindir, log = self.wrappers("awk")
+        real_awk = _shutil.which("awk")
+        wrapper = bindir / "awk"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'awk %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "case \"$*\" in *out=/proc/self/fd/1*) " + shlex.quote(real_awk) + " \"$@\"; exit 1;; esac\n"
+            f"exec {shlex.quote(real_awk)} \"$@\"\n"
+        )
+        wrapper.chmod(0o755)
+        log.write_text("")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), expected + ["处理 40 项", f"STAT=40|{total}"])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 预扫描 awk 未能启动（没有 S 汇总行）且 fbrc 出现重复 A 记录：校验失败回退慢速循环。
+        expected, total = seed("d")
+        bindir, log = self.wrappers("awk")
+        wrapper = bindir / "awk"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            "case \"$*\" in *out=/proc/self/fd/1*) printf 'A7\\n' >&5; exit 127;; esac\n"
+            f"exec {shlex.quote(real_awk)} \"$@\"\n"
+        )
+        wrapper.chmod(0o755)
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), expected + ["处理 40 项", f"STAT=40|{total}"])
+        self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), "")
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 预扫描 awk 输出后立即失败，但额外写一条重复 A 记录：即使数据有效也判 fbrc 异常回退。
+        expected, total = seed("e")
+        bindir, log = self.wrappers("awk")
+        wrapper = bindir / "awk"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            "case \"$*\" in *out=/proc/self/fd/1*) printf 'A7\\n' >&5; "
+            + shlex.quote(real_awk) + " \"$@\"; exit 0;; esac\n"
+            f"exec {shlex.quote(real_awk)} \"$@\"\n"
+        )
+        wrapper.chmod(0o755)
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), expected + ["处理 40 项", f"STAT=40|{total}"])
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
