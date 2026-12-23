@@ -3268,7 +3268,7 @@ class CoreLogicTest(unittest.TestCase):
         self.write_cfg("config.md", "回收站=0\n")
         scan = self.java("script", "scan")
         self.assertEqual(scan.count("stat -c %s -- \"$@\" > \"$adgod_sf\" 2>/dev/null; "), 1, scan)
-        self.assertIn("adgod_pf=\"$ADGOD_RM_TMP/rm.$$\"; adgod_mf=\"$ADGOD_RM_TMP/meta.$$\"; adgod_n=$#; adgod_bok=0; adgod_idx=0; stat -c %s", scan)
+        self.assertIn("adgod_sf=\"$ADGOD_RM_TMP/sz.$$\"; adgod_mf=\"$ADGOD_RM_TMP/meta.$$\"; adgod_n=$#; adgod_bok=0; adgod_idx=0; stat -c %s", scan)
 
     def test_round303_du_size_workers_single_template(self):
         # 第 303 轮（纯 Java 源去重，生成脚本文本与第 302 轮逐字节一致）：

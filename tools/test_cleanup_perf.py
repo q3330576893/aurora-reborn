@@ -3393,12 +3393,13 @@ class CleanupPerfTest(CleanerSandboxTest):
 
 
     def test_round220_rm_list_delete_reuses_append_fds_for_batch_lists(self):
+        # 第 391 轮：路径清单 rm.$$ 已流式管道化，保留 meta.$$ 元数据清单的单次追加 FD。
         self.write_cfg("config.md", "回收站=0\n")
         script = self.export("script", "trash1")
-        self.assertIn('else exec 6>> "$adgod_pf"; exec 7>> "$adgod_mf"; fi;', script)
-        self.assertIn('"$f" >&6 2>/dev/null && printf', script)
-        self.assertIn('"$adgod_idx" "$adgod_sz" >&7 2>/dev/null; then :;', script)
-        self.assertIn("exec 3<&- 6>&- 7>&-; adgod_rrc=0;", script)
+        self.assertIn('if ! : > "$adgod_mf" 2>/dev/null; then adgod_bok=0; else exec 7>> "$adgod_mf"; fi;', script)
+        self.assertIn('"$adgod_idx" "$adgod_sz" >&7 2>/dev/null; then printf', script)
+        self.assertIn('done; } | xargs -r -0 -n 256 rm -f -- >/dev/null 2>&1; adgod_rrc=$?; exec 3<&- 7>&-;', script)
+        self.assertNotIn('adgod_pf=', script)
         self.assertNotIn('>> "$adgod_pf" 2>/dev/null', script)
         self.assertNotIn('>> "$adgod_mf" 2>/dev/null', script)
         thumb = self.sd / ".thumbnails"
@@ -6329,7 +6330,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 预估/分析脚本恒 ADGOD_EST=1：只保留三张列表函数的预估 worker，
         # 删除/移动执行 worker 与 uniqueMvFunction 定义不再注入。
         exec_workers = (
-            'adgod_pf="$ADGOD_RM_TMP/rm.$$"',  # adgod_rm_list 删除 worker
+            'adgod_mf="$ADGOD_RM_TMP/meta.$$"',  # adgod_rm_list 删除 worker
             "adgod_rdn=",                      # adgod_rmdir_list 执行 worker
             "adgod_mc=0",                      # adgod_mv_list 执行 worker
             "adgod_unique_dest() {",           # 只为执行 worker 服务
@@ -9808,6 +9809,51 @@ class CleanupPerfTest(CleanerSandboxTest):
         rmdir_calls = [l for l in log.read_text().splitlines() if l.startswith("rmdir ")]
         self.assertEqual(len(rmdir_calls), 1, rmdir_calls)
         self.assertEqual([p.name for p in self.restricted.glob("rd*")], [])
+
+    def test_391_rm_list_delete_streams_candidates_without_rm_temp(self):
+        # 第 391 轮：rm_list 删除 worker 去掉 rm.$$ 路径清单，过滤后候选直接输出 NUL
+        # 管道入 xargs -r rm -f；meta.$$ 保留用于批量计数与 xargs 失败时的逐项回退。
+        import shlex
+        import shutil
+        self.write_cfg("config.md", "回收站=0\n")
+        script = self.export("script", "trash1")
+        self.assertNotIn("adgod_pf=", script)
+        self.assertNotIn("rm.$$", script)
+        self.assertIn('{ for f in "$@"; do ', script)
+        self.assertIn('done; } | xargs -r -0 -n 256 rm -f -- >/dev/null 2>&1; adgod_rrc=$?; exec 3<&- 7>&-; ', script)
+        self.assertIn('rm -f "$adgod_sf" "$adgod_mf" 2>/dev/null; ', script)
+        thumb = self.sd / ".thumbnails"
+        thumb.mkdir()
+        total = 0
+        for i in range(70):
+            (thumb / f"s391-{i}.tmp").write_bytes(b"x" * (i + 1))
+            total += i + 1
+        r = self.run_script(script)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"STAT=70|{total}", r.stdout)
+        self.assertEqual(list(thumb.iterdir()), [])
+        self.assertEqual([p.name for p in self.restricted.glob("*rm.*")], [])
+        # 内层 xargs rm 失败时按 meta.$$ 索引回退逐项 rm -f，计数与字节仍一致。
+        bulk = self.sd / ".thumbnails" / "fail391"
+        bulk.mkdir(parents=True)
+        payload = 0
+        for i in range(5):
+            (bulk / f"g{i}.tmp").write_bytes(b"y" * (i + 2))
+            payload += i + 2
+        bindir, log = self.wrappers("xargs")
+        real_xargs = shutil.which("xargs")
+        wrapper = bindir / "xargs"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'xargs %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "[ \"$1\" = \"-r\" ] && exit 1\n"
+            f"exec {shlex.quote(real_xargs)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        r2 = self.run_script(script, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn(f"STAT=5|{payload}", r2.stdout)
+        self.assertEqual(list(bulk.iterdir()), [])
+        self.assertTrue(any(l.startswith("xargs -r -0 -n 256 rm -f --") for l in log.read_text().splitlines()))
 
 
 if __name__ == "__main__":

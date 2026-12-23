@@ -606,28 +606,27 @@ public final class Cleaner {
     }
 
     /**
-     * 删除路径的按批执行：先一次批量 stat 对齐大小，再按 SKIP_CASE 过滤并把合格路径写入
-     * NUL 清单，每 16 项一次 `rm -f --`（xargs），去揉每文件一个 rm 进程；批内 rm 任一失败
-     * （xargs 非零）则按索引回退逐项 rm -f，字节与计数口径与旧逐文件实现一致。
+     * 删除路径的按批执行：先一次批量 stat 对齐大小，再按 SKIP_CASE 过滤；第 391 轮起
+     * 去掉 rm 临时路径清单，过滤后的合格路径直接输出 NUL 管道入 xargs -r rm -f，
+     * meta 元数据索引保留用于批量计数与 xargs 失败时的逐项 rm -f 回退，字节与计数口径不变。
      */
     private static String rmListDeleteBody(boolean white, boolean wlLib) {
         return rmDeadlineGuardSh()
             + skipWorkerPrelude(white, wlLib)
-            + rmBatchStatHeadSh("adgod_pf=\"$ADGOD_RM_TMP/rm.$$\"; adgod_mf=\"$ADGOD_RM_TMP/meta.$$\"; ", " adgod_idx=0;")
+            + rmBatchStatHeadSh("adgod_mf=\"$ADGOD_RM_TMP/meta.$$\"; ", " adgod_idx=0;")
             + "if [ \"$adgod_bok\" = 1 ]; then "
-            +   "if ! { : > \"$adgod_pf\" && : > \"$adgod_mf\"; } 2>/dev/null; then adgod_bok=0; else exec 6>> \"$adgod_pf\"; exec 7>> \"$adgod_mf\"; fi; "
+            +   "if ! : > \"$adgod_mf\" 2>/dev/null; then adgod_bok=0; else exec 7>> \"$adgod_mf\"; fi; "
             + "fi; "
             + "if [ \"$adgod_bok\" = 1 ]; then "
             +   "exec 3< \"$adgod_sf\"; "
-            +   "for f in \"$@\"; do "
+            +   "{ for f in \"$@\"; do "
             +     "IFS= read -r adgod_sz <&3 || adgod_sz=0; adgod_idx=$((adgod_idx+1)); "
             +     "[ -f \"$f\" ] || continue; " + skipCall()
             +     "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "
-            +     "if printf '%s\\000' \"$f\" >&6 2>/dev/null && printf '%s %s\\n' \"$adgod_idx\" \"$adgod_sz\" >&7 2>/dev/null; then :; "
-            +     "elif rm -f -- \"$f\" 2>/dev/null; then adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); fi; "
-            +   "done; "
-            +   "exec 3<&- 6>&- 7>&-; adgod_rrc=0; "
-            +   "if [ -s \"$adgod_pf\" ]; then xargs -0 -n 256 rm -f -- < \"$adgod_pf\" 2>/dev/null || adgod_rrc=1; fi; "
+            +     "if printf '%s %s\\n' \"$adgod_idx\" \"$adgod_sz\" >&7 2>/dev/null; then printf '%s\\0' \"$f\" 2>/dev/null || exit 0; "
+            +     "elif rm -f -- \"$f\" 2>/dev/null; then printf '1 %s\\n' \"$adgod_sz\" >> \"$ADGOD_RM_RES\" 2>/dev/null; fi; "
+            +   "done; } | xargs -r -0 -n 256 rm -f -- >/dev/null 2>&1; adgod_rrc=$?; "
+            +   "exec 3<&- 7>&-; "
             +   "if [ \"$adgod_rrc\" = 0 ]; then "
             +     "while IFS=' ' read -r adgod_mi adgod_msz || [ -n \"$adgod_mi\" ]; do "
             +       "case \"$adgod_msz\" in ''|*[!0-9]*) adgod_msz=0;; esac; adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_msz)); "
@@ -649,7 +648,7 @@ public final class Cleaner {
             +   "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "
             +   "if rm -f -- \"$f\" 2>/dev/null; then adgod_on=$((adgod_on+1)); adgod_ob=$((adgod_ob+adgod_sz)); fi; done; fi; "
             + "if [ \"$adgod_on\" -gt 0 ]; then printf '%s %s\\n' \"$adgod_on\" \"$adgod_ob\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|%s\\n' \"$adgod_on\" \"$adgod_ob\"; fi; "
-            + "rm -f \"$adgod_sf\" \"$adgod_pf\" \"$adgod_mf\" 2>/dev/null; ";
+            + "rm -f \"$adgod_sf\" \"$adgod_mf\" 2>/dev/null; ";
     }
 
     /**

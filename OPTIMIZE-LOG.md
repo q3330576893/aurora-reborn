@@ -12307,3 +12307,26 @@
 ### 后续
 
 - 第 391 轮候选：主题 A —— `adgod_rm_list` 删除批次 pf 临时清单流式化，或 trashList 回退路径去掉 `.tl.d` 中间清单；或轮换主题 B/D/F/G。
+
+## 第 391 轮（2026-12-20）— 主题 A：rm_list 删除 worker 去 rm 临时路径清单，候选流式管道入 xargs -r rm
+
+### 调研
+
+- `adgod_rm_list` 删除 worker 每批（最多 256 项）先创建 `rm.$$`（NUL 候选路径）与 `meta.$$`（序号+大小）两个临时文件，过滤循环写完后再 `xargs rm < rm.$$` 二次读取并删除两个文件；路径清单的创建/写入/回读/删除是额外磁盘 IO。
+- 改为保留 `meta.$$` 用于批量计数与 xargs 失败时的逐项回退，过滤后的候选直接由上游组输出 NUL 管道入 `xargs -r -0 -n 256 rm -f --`，以管道退出码判定是否需要 meta 回退；元数据写入失败的极少数分支直接 rm 并把计数行追加结果文件，批量 stat 失配仍走原逐文件 stat 回退。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`rmListDeleteBody` 去掉 `adgod_pf`/`rm.$$` 创建、FD 6 写入与回读，改为 `{ 过滤循环输出 NUL } | xargs -r -0 -n 256 rm -f --`，保留 `meta.$$` 批量计数、xargs 失败逐项回退与批量 stat 失配回退。
+- `tools/test_cleanup_perf.py`：新增 `test_391_rm_list_delete_streams_candidates_without_rm_temp`（静态无 `rm.$$`/含流式管道与 `rm -f "$adgod_sf" "$adgod_mf"`；动态 70 文件计数正确全删，内层 xargs 失败时按 meta 回退逐项删除且计数一致）；同步 round220 与 round280 执行 worker 标记断言。
+- `tools/test_core_logic.py`：同步 round302 删除 worker 批量 stat 前奏的脚本文本断言（改为 `sz.$$` + `meta.$$`）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 289、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 392 轮候选：主题 A —— trashList 回退路径去掉 `.tl.d` 中间清单（元数据与 du 输入合一），或 `adgod_rm_list` 预估批次 `sz.$$` 临时文件压缩；或轮换主题 B/D/F/G。
