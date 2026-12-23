@@ -12772,3 +12772,27 @@
 ### 后续
 
 - 第 410 轮候选：主题 A —— restore 第二遍 `.fout/.ferr/.fnext` 输出临时文件压缩或 `.fres` 计数去 wc；或轮换主题 B/D/F/G。
+
+
+## Round 410：回收站勾选删除 dest 批编码输出变量化 + here-doc FD5，去掉 `dest.raw` 临时文件
+
+### 调研
+
+- `deleteSelectedScript` 回收站勾选删除先循环把各目标 dest 路径（NUL 补到 3 字节倍数）写入临时 `dest.in`，再 `base64 -w 4 < dest.in > dest.raw`，用 `adgod_line_count dest.raw`（wc）核对组数，随后 `exec 5< dest.raw` 逐项读 4 字符组拼 dest base64。
+- 与第 400 轮移动批 raw 变量化相同：`base64 -w 4` 输出可命令替换存变量，用 here-doc shell 循环数行（去掉 wc 外进程），组数匹配后用 here-doc 注入 FD5；`dest.in` 仍需保留（NUL 字节流无法存 shell 变量）。失败回退与逐项逻辑不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 回收站勾选删除去掉 `adgod_draw` 路径文件，改为 `adgod_draw=$(base64 -w 4 < "$adgod_din" 2>/dev/null)`；新增 here-doc `while read` 计数 `adgod_ln`，匹配 `adgod_dgroups` 后 `exec 5<<EOF` 注入变量并置 `adgod_dfd=1; adgod_dbatch=1`。
+- `tools/test_cleanup_perf.py`：更新 round241 断言（静态无 dest.raw/无 adgod_line_count，含变量捕获与 here-doc；动态确认 wc 调用归零）；新增 `test_410_trash_selected_dest_batch_drops_dest_raw_temp`（5 项勾选删除：输出 STAT、索引 5 条 dest/orig 可解码、零 wc、无 dest.raw 引用）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 308、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（含 build_module `--check`）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98 全部通过。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理临时文件与 `__pycache__`；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 411 轮候选：主题 A —— 非回收站勾选删除 `stats.out` 行数去 wc 或 SWAP；或 trashList `.tl.m`/restore `.fres` 临时文件压缩；或轮换主题 B/D/F/G。

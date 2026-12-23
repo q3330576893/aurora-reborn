@@ -4047,7 +4047,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         wc_l = [l for l in log.read_text().splitlines() if l.startswith("wc -l")]
         self.assertGreaterEqual(len(wc_l), 1, wc_l)
 
-        # 回收站勾选删除：dest.raw 行数用 wc -l，批量解码与索引写入不变
+        # 回收站勾选删除：第 410 轮起 dest 编码输出变量化 + here-doc 计数，不再写 dest.raw/wc。
         self.write_cfg("config.md", "回收站=1\n")
         (self.index_dir / "index.tsv").write_text("", encoding="utf-8")
         download2 = self.sd / "Download" / "trashsel"
@@ -4067,7 +4067,11 @@ class CleanupPerfTest(CleanerSandboxTest):
             old = base64.b64encode(dev.encode()).decode()
             new = base64.b64encode(str(download2 / f"t{i}.apk").encode()).decode()
             script = script.replace(old, new)
-        self.assertIn('adgod_line_count "$adgod_draw"; adgod_ln=$ADGOD_LINE_COUNT;', script)
+        self.assertNotIn('dest.raw', script)
+        self.assertNotIn('adgod_line_count "$adgod_draw"', script)
+        self.assertIn('adgod_draw=$(base64 -w 4 < "$adgod_din" 2>/dev/null)', script)
+        self.assertIn('while IFS= read -r adgod_drl || [ -n "$adgod_drl" ]; do adgod_ln=$((adgod_ln+1)); done <<EOF', script)
+        self.assertIn('then exec 5<<EOF', script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STAT=4|0", result.stdout)
@@ -4075,7 +4079,7 @@ class CleanupPerfTest(CleanerSandboxTest):
                  if l.startswith("ADGOD_TRASH_V2\t")]
         self.assertEqual(len(lines), 4, lines)
         wc_l = [l for l in log.read_text().splitlines() if l.startswith("wc -l")]
-        self.assertGreaterEqual(len(wc_l), 1, wc_l)
+        self.assertEqual(len(wc_l), 0, wc_l)
 
         # 残留报告：第 360 轮起 found 写入时自增，只有 mt/szs 行数用 wc -l（2 次），统计与体积输出不变
         bindir, log = self._corpse_fixture()
@@ -10485,6 +10489,46 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(r2.stdout.count("已永久删除 "), 40)
         self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), "")
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
+    def test_410_trash_selected_dest_batch_drops_dest_raw_temp(self):
+        # 第 410 轮：回收站勾选删除去掉 dest.raw 临时文件；base64 -w 4 输出存变量，
+        # here-doc 数行后注入 FD5 供逐项拼 dest base64，不再调用 wc -l。
+        import base64
+        import shlex
+        import shutil
+        self.write_cfg("config.md", "回收站=1\n")
+        self.index_dir.mkdir(parents=True, exist_ok=True)
+        (self.index_dir / "index.tsv").write_text("", encoding="utf-8")
+        dl = self.sd / "Download" / "sel410"
+        dl.mkdir(parents=True)
+        dev_paths = []
+        for i in range(5):
+            (dl / f"f{i}.apk").write_bytes(b"x" * (i + 3))
+            dev_paths.append(f"/storage/emulated/0/Download/sel410/f{i}.apk")
+        script = self.export("delete", "apkclean", *dev_paths)
+        self.assertNotIn("dest.raw", script)
+        self.assertIn('adgod_draw=$(base64 -w 4 < "$adgod_din" 2>/dev/null)', script)
+        self.assertIn('then exec 5<<EOF', script)
+        self.assertNotIn('adgod_line_count "$adgod_draw"', script)
+        script = self.sandbox(script)
+        for i in range(5):
+            old = base64.b64encode(dev_paths[i].encode()).decode()
+            new = base64.b64encode(str(dl / f"f{i}.apk").encode()).decode()
+            script = script.replace(old, new)
+        bindir, log = self.wrappers("wc", "base64", "flock", "date", "mv")
+        log.write_text("")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=5|0", r.stdout)
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 5, records)
+        decoded = [tuple(base64.b64decode(x).decode() for x in l.split("\t")[1:3])
+                   for l in records]
+        self.assertEqual(sorted(orig for _d, orig in decoded),
+                         sorted(str(dl / f"f{i}.apk") for i in range(5)))
+        self.assertEqual([l for l in log.read_text().splitlines() if l.startswith("wc ")], [])
 
 
 if __name__ == "__main__":
