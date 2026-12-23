@@ -1427,6 +1427,27 @@ class CleanupPerfTest(CleanerSandboxTest):
         if log.exists():
             self.assertFalse([l for l in log.read_text().splitlines() if l.startswith("wc ")])
 
+    def test_round518_selection_worker_bare_stat_count_uses_single_wc(self):
+        # 第 518 轮：勾选 worker 裸路径回退统计 stat 输出行数改用一次 wc，
+        # 不再在 Shell 里逐行循环；.selib 协议库带上该辅助函数。
+        self.write_cfg("config.md", "回收站=0\n")
+        dl = self.sd / "Download"
+        dl.mkdir()
+        names = set()
+        for name in ("a b.apk", "x.apk"):
+            p = dl / name
+            p.write_text("k")
+            names.add(str(p))
+        script = self.export("scanlist", "apkclean")
+        self.assertNotIn("adgod_szline", script)
+        self.assertIn('adgod_line_count "$adgod_rec_szf"; adgod_rec_ln=$ADGOD_LINE_COUNT;', script)
+        self.assertIn("adgod_line_count() {", script)
+        self.assertIn("ADGOD_LINE_COUNT", script)
+        fallback = self.run_script("ADGOD_PF=0; " + script)
+        self.assertEqual(fallback.returncode, 0, fallback.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", fallback.stdout)
+        self.assertEqual(self.parse_scan_items(fallback.stdout), names)
+
     def test_round517_dupscan_report_streams_hash_shards_into_awk(self):
         # 第 517 轮：报告版 dupscan 的哈希输出直接管道进输出 awk，不再整份存入变量；
         # 哈希失败写 hashfail 标记并整次失败，不输出 STAT。

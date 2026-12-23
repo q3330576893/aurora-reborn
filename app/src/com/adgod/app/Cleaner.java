@@ -3017,7 +3017,8 @@ public final class Cleaner {
     }
 
     private static String selectionProtocolFunctions() {
-        return "ADGOD_CR='\r'; " + base64CanonOnlyFunction() + base64DecodeFunction() + "adgod_read_var() { adgod_rv=''; { if IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; then adgod_rv=$adgod_rl; "
+        // 第 518 轮：协议函数库带上单次 wc 行数统计，勾选 worker 裸路径基准不再逐行 shell 循环。
+        return lineCountSh() + "ADGOD_CR='\r'; " + base64CanonOnlyFunction() + base64DecodeFunction() + "adgod_read_var() { adgod_rv=''; { if IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; then adgod_rv=$adgod_rl; "
             + "while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do adgod_rv=\"$adgod_rv\n$adgod_rl\"; done; fi; } < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }; "
             // 第 496 轮：支持 `base64 -w 0` 时直接用命令替换管道取编码结果，
             // 不再为每条候选路径写/读 .b64.in 与 .b64.out；老 base64 仍走原临时文件回退。
@@ -3297,7 +3298,7 @@ public final class Cleaner {
                 +   "if [ \"$adgod_enc_wfd\" = 1 ]; then exec 6>&-; adgod_enc_wfd=0; fi; "
                 +   "if [ \"$adgod_rec_fd\" = 1 ]; then exec 7>&-; adgod_rec_fd=0; fi; "
                 +   "if [ \"$adgod_rec_n\" -gt 0 ] && [ \"$adgod_rec_bok\" = 1 ]; then xargs -0 -n 256 stat -c %s -- < \"$adgod_rec_bare\" > \"$adgod_rec_szf\" 2>/dev/null; "
-                +     "adgod_rec_ln=0; while IFS= read -r adgod_szline; do adgod_rec_ln=$((adgod_rec_ln+1)); done < \"$adgod_rec_szf\"; "
+                +     "adgod_line_count \"$adgod_rec_szf\"; adgod_rec_ln=$ADGOD_LINE_COUNT; "
                 +     "if [ \"$adgod_rec_ln\" = \"$adgod_rec_n\" ]; then exec 3< \"$adgod_rec_szf\"; adgod_rec_open=1; fi; fi; fi; "
                 + "if [ \"$adgod_enc_on\" = 1 ]; then "
                 +   "if base64 -w 4 < \"$adgod_enc_in\" > \"$adgod_enc_raw\" 2>/dev/null; then exec 4< \"$adgod_enc_raw\"; adgod_enc_fd=1; else adgod_enc_on=0; fi; "

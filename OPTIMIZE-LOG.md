@@ -11298,3 +11298,21 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 256（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 518 轮（2026-12-23）— 主题 A：勾选 worker 裸路径回退统计改单次 wc、协议库复用 line_count 辅助
+
+### 调研
+
+- 勾选扫描 `selectionWorker` 在 `ADGOD_PF=0`（find 不支持 `-printf`）的裸路径分支里，对整批 `xargs stat -c %s` 输出用 Shell `while read` 逐行累加行数再与参数数比对；每批 256 条做 256 次 Shell 循环，且这段统计代码存在于每个勾选 worker 脚本中。
+- 项目已有 `adgod_line_count`（单次 `wc -l` + 数字清洗）并被报告/回收站等路径使用；勾选协议函数库 `selectionProtocolFunctions()` 之前未带该函数。
+
+### 改动
+
+- `Cleaner.java` `selectionProtocolFunctions`：在协议库前注入 `lineCountSh()`，导出给 `.selib` 的所有勾选 worker。
+- `Cleaner.java` 勾选 worker 裸路径基准统计：删除逐行 `adgod_szline` 循环，改为 `adgod_line_count "$adgod_rec_szf"; adgod_rec_ln=$ADGOD_LINE_COUNT;`。
+- `tools/test_cleanup_perf.py`：新增 round518 回归（协议库含 `adgod_line_count`、无 `adgod_szline`、`ADGOD_PF=0` 回退仍正确输出扫描候选）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 257（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
