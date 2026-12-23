@@ -12879,3 +12879,32 @@
 ### 后续
 
 - 第 414 轮候选：主题 B —— 回收站列表 `.tl.m` 临时文件压缩或 `.tl.brc` 状态传递简化；或 restore/delete `.fout/.ferr/.fnext` 临时文件继续压缩；或轮换主题 D/F/G。
+
+
+## Round 414：回收站清理清单按恢复/清空模式拆分，去掉交叉多余的临时文件名与 rm 参数
+
+### 调研
+
+- 上轮后恢复（trashrestore）与清空（trashempty）仍共用同一份 `cleanup_work` 文件名清单：恢复脚本会无条件 `rm -f` purge.d/r/m、pout、fradd、fmadd，清空脚本会无条件 `rm -f` fout、fb64.*/fres.* 分块 glob，均为另一条路径从不创建的文件。
+- 拆分 `cleanupWorkFn` 为 `consumeRestore` / `consumeDelete` 两个标志：恢复只列 chosen/marks/fout/ferr/fnext/fb64/fres 及分块 glob；清空/删除只列 purge.d/r/m/chosen/marks/ferr/fnext/fradd/fmadd/pout/fb64/fres。tb 批移动与回收站列表分组保持不变。
+- 清理清单每入口减少 6 个不必要参数，缩小脚本体积并减少退出 trap 时的无效 `rm` 参数/stat 调用；动态清理能力不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashCoreFunctions` 与 `cleanupWorkFn` 签名从 `(move, consume, list)` 改为 `(move, consumeRestore, consumeDelete, list)`。
+  - `cleanupWorkFn` 按恢复/清空分别生成 `.work.$$.*` 清单；`trashShellFunctions(boolean restore)` 传入 `restore, !restore`；回收站列表入口传 `false,false,false,true`。
+  - `trashShellFunctions()` 测试帮助函数传 `true,true,true,true`。
+- `tools/test_cleanup_perf.py`：更新 round 断言与 406 断言；新增 `test_414_cleanup_work_lists_split_between_restore_and_empty`（校验恢复/清空各自清单拆分，并动态验证恢复与清空后索引目录无 `.work.*` 残留）。
+- `tools/test_common.py`：`trash_shell_helper` 正则同步新签名。
+- `tools/test_core_logic.py`：round293 源码切分签名同步新签名。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 312、code_quality 11（含 SuArgLengthRegressionTest，su 脚本 stdin 喂入、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 415 轮候选：主题 B —— 回收站列表 `.tl.m` 临时文件压缩或 `.tl.brc` 状态传递简化；或 restore/delete `.fout/.ferr/.fnext` 临时文件继续压缩；或轮换主题 D/F/G。

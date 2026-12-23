@@ -7007,9 +7007,19 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 第 412/413 轮：恢复与清空/删除的行数校验都并入第二遍 awk，消费脚本都不再携带 adgod_line_count。
         self.assertNotIn("adgod_line_count() {", restore, "trashrestore")
         self.assertNotIn("adgod_line_count() {", empty, "trashempty")
+        # 第 414 轮：cleanup 清单按恢复/清空模式拆分，各自只保留本路径实际创建的临时文件。
+        self.assertIn(".work.$$.fout", restore, "trashrestore")
+        self.assertIn(".work.$$.fb64.\"*", restore, "trashrestore")
+        for miss in (".work.$$.purge.d", ".work.$$.purge.r", ".work.$$.purge.m",
+                     ".work.$$.pout", ".work.$$.fradd", ".work.$$.fmadd"):
+            self.assertNotIn(miss, restore, f"trashrestore:{miss}")
+        self.assertIn(".work.$$.purge.d", empty, "trashempty")
+        self.assertIn(".work.$$.pout", empty, "trashempty")
+        self.assertIn(".work.$$.fradd", empty, "trashempty")
+        for miss in (".work.$$.fout", ".work.$$.fb64.\"*", ".work.$$.fres.\"*"):
+            self.assertNotIn(miss, empty, f"trashempty:{miss}")
         for s, name in ((restore, "trashrestore"), (empty, "trashempty")):
-            self.assertIn(".work.$$.purge.d", s, name)
-            self.assertIn(".work.$$.fb64.", s, name)
+            self.assertIn(".work.$$.fb64", s, name)
             for miss in (".work.$$.tb.in", ".work.$$.tl.d"):
                 self.assertNotIn(miss, s, f"{name}:{miss}")
         self.assertLess(len(restore), 31400)
@@ -10415,11 +10425,13 @@ class CleanupPerfTest(CleanerSandboxTest):
     def test_406_cleanup_work_drops_dead_purge_b_entry(self):
         # 第 406 轮：cleanup 清单里的 .work.$$.purge.b 从未被任何路径创建，删除该死项；
         # 其余 purge.d/r/m 与列表/移动组清理名保持不变。
+        # 第 414 轮：purge.* 只出现在清空/删除脚本，恢复脚本的 cleanup 不再带 purge 名。
         for name in ("trashrestore", "trashempty"):
             script = self.export(name)
             self.assertNotIn(".work.$$.purge.b", script)
-            for keep in (".work.$$.purge.d", ".work.$$.purge.r", ".work.$$.purge.m"):
-                self.assertIn(keep, script)
+        for keep in (".work.$$.purge.d", ".work.$$.purge.r", ".work.$$.purge.m"):
+            self.assertIn(keep, self.export("trashempty"))
+            self.assertNotIn(keep, self.export("trashrestore"))
         script = self.export("trashempty")
         self.assertIn('rm -f "$ADGOD_INDEX_DIR/.work.$$.purge.d"', script)
 
@@ -10722,6 +10734,45 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(any("adgod_dfile" in l for l in log2.read_text().splitlines()))
         self.assertEqual((self.index_dir / "index.tsv").read_text(), "")
         self.assertEqual(list(trash.iterdir()), [])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
+    def test_414_cleanup_work_lists_split_between_restore_and_empty(self):
+        # 第 414 轮：cleanup_work 的 .work.$$.* 清理名按恢复/清空模式拆分，恢复不带 purge/pout/fradd/fmadd，
+        # 清空不带 fout 与分块 glob；同时保留各自实际需要的名字与动态清理能力。
+        restore = self.export("trashrestore")
+        empty = self.export("trashempty")
+        self.assertIn("adgod_cleanup_work() { rm -f", restore)
+        self.assertIn("adgod_cleanup_work() { rm -f", empty)
+        for name in (".work.$$.chosen", ".work.$$.marks", ".work.$$.ferr",
+                     ".work.$$.fnext", ".work.$$.fb64", ".work.$$.fres"):
+            self.assertIn(name, restore, name)
+            self.assertIn(name, empty, name)
+        for miss in (".work.$$.purge.d", ".work.$$.purge.r", ".work.$$.purge.m",
+                     ".work.$$.pout", ".work.$$.fradd", ".work.$$.fmadd"):
+            self.assertNotIn(miss, restore, miss)
+        for miss in (".work.$$.fout", ".work.$$.fb64.\"*", ".work.$$.fres.\"*"):
+            self.assertNotIn(miss, empty, miss)
+        self.assertIn(".work.$$.fout", restore)
+        self.assertIn(".work.$$.pout", empty)
+        # 动态：恢复/清空后索引目录无 .work 残留（含分块文件）。
+        (self.sd / ".adgod-trash").mkdir(parents=True, exist_ok=True)
+        self.index_dir.mkdir(parents=True, exist_ok=True)
+        from test_common import record
+        dest = self.sd / ".adgod-trash" / "r414"
+        orig = self.sd / "r414.txt"
+        dest.write_bytes(b"abc")
+        (self.index_dir / "index.tsv").write_text(record(dest, orig), encoding="utf-8")
+        r = self.run_script(restore)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(orig.exists())
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+        dest2 = self.sd / ".adgod-trash" / "e414"
+        dest2.write_bytes(b"defg")
+        (self.index_dir / "index.tsv").write_text(record(dest2, self.sd / "e414.txt"), encoding="utf-8")
+        r2 = self.run_script(empty)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertFalse(dest2.exists())
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 

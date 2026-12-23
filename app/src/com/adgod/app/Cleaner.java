@@ -904,12 +904,12 @@ public final class Cleaner {
 
     private static String trashShellFunctions() {
         // 测试帮助函数：带全部 work 文件名（move/consume/list 全开）。
-        return trashCoreFunctions(true, true, true) + trashConsumeFunction();
+        return trashCoreFunctions(true, true, true, true) + trashConsumeFunction();
     }
 
     /** 单模式消费函数：恢复脚本只带恢复路径，清空/删除脚本只带删除与清理路径。 */
     private static String trashShellFunctions(boolean restore) {
-        return trashCoreFunctions(false, true, false) + trashConsumeFunction(restore);
+        return trashCoreFunctions(false, restore, !restore, false) + trashConsumeFunction(restore);
     }
 
     /**
@@ -917,8 +917,8 @@ public final class Cleaner {
      * 当前 shell 与 xargs 移动 worker 都 source 该文件，避免前奏再内嵌第二份（约 20KB）。
      */
     private static String trashLibPrelude(boolean includeMove) {
-        String lib = includeMove ? trashCoreFunctions(true, false, false) + trashMoveFunctions()
-                                 : trashCoreFunctions(false, false, false);
+        String lib = includeMove ? trashCoreFunctions(true, false, false, false) + trashMoveFunctions()
+                                 : trashCoreFunctions(false, false, false, false);
         return "adgod_tl_src=" + q(lib) + "; "
             + "ADGOD_TRASH_LIB=/data/local/tmp/.adgod-tl.$$; "
             + "rm -f \"$ADGOD_TRASH_LIB\" 2>/dev/null; "
@@ -932,21 +932,27 @@ public final class Cleaner {
 
     /**
      * 回收站 .work.$$.* 清理清单（第 290 轮）：按脚本入口只列出可能创建的文件名。
-     * base（b64 编解码 in/out/dec）所有回收站脚本都需要；move=tb 批移动、consume=恢复/清空/删除、
+     * base（b64 编解码 in/out/dec）所有回收站脚本都需要；move=tb 批移动、恢复、清空/删除、
      * list=回收站列表各自一组，不再无条件全列（约 1KB）。
      */
-    private static String cleanupWorkFn(boolean move, boolean consume, boolean list) {
+    private static String cleanupWorkFn(boolean move, boolean consumeRestore, boolean consumeDelete, boolean list) {
         StringBuilder names = new StringBuilder();
         if (move) {
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.tb.in\" \"$ADGOD_INDEX_DIR/.work.$$.tb.mk\" ");
         }
-        if (consume) {
-            names.append("\"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" ")
+        // 第 414 轮：恢复与清空/删除各自只清理本路径实际创建的临时文件，去掉交叉多余名与多余 rm 参数。
+        if (consumeRestore) {
+            names.append("\"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.fout\" \"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.fnext\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.fradd\" \"$ADGOD_INDEX_DIR/.work.$$.fmadd\" \"$ADGOD_INDEX_DIR/.work.$$.pout\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.fb64\" \"$ADGOD_INDEX_DIR/.work.$$.fres\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.fb64.\"* \"$ADGOD_INDEX_DIR/.work.$$.fres.\"* ");
+        }
+        if (consumeDelete) {
+            names.append("\"$ADGOD_INDEX_DIR/.work.$$.purge.d\" \"$ADGOD_INDEX_DIR/.work.$$.purge.r\" \"$ADGOD_INDEX_DIR/.work.$$.purge.m\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.fnext\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.fradd\" \"$ADGOD_INDEX_DIR/.work.$$.fmadd\" \"$ADGOD_INDEX_DIR/.work.$$.pout\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.fb64\" \"$ADGOD_INDEX_DIR/.work.$$.fres\" ");
         }
         if (list) {
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" ")
@@ -1032,8 +1038,8 @@ public final class Cleaner {
     }
 
     /** 回收站核心：路径校验、Base64 编码、索引锁/追加与移动；回收站各入口与移动 worker 共用。 */
-    private static String trashCoreFunctions(boolean move, boolean consume, boolean list) {
-        // 第 290 轮：adgod_line_count 与 cleanup_work 的文件名清单按入口裁剪（move/tb、consume、list/tl）。
+    private static String trashCoreFunctions(boolean move, boolean consumeRestore, boolean consumeDelete, boolean list) {
+        // 第 290/414 轮：adgod_line_count 与 cleanup_work 的文件名清单按入口裁剪（move/恢复/删除/list）。
         return displayShFunction()
             + "ADGOD_TRASH_DIR='/storage/emulated/0/.adgod-trash'\n"
             + "ADGOD_INDEX_DIR='/data/data/com.adgod.app/files/.adgod-recycle'\n"
@@ -1042,7 +1048,7 @@ public final class Cleaner {
             + base64Probe() + "\n"
             + base64CanonOnlyFunction() + "\n"
             + base64DecodeFunction() + "\n"
-            + cleanupWorkFn(move, consume, list)
+            + cleanupWorkFn(move, consumeRestore, consumeDelete, list)
             + "trap 'adgod_cleanup_work' EXIT\n"
             + "adgod_b64_fill() { ADGOD_B64_RESULT=''; "
             + "if [ \"$ADGOD_B64W\" = 1 ]; then adgod_encoded=$(printf '%s' \"$1\" | base64 -w 0 2>/dev/null) || return 1; "
@@ -3962,7 +3968,7 @@ public final class Cleaner {
         // 一批交给 shell worker 校验 pair_safe 与存在性；非 V2/非法行或任一校验失败回退旧逐条循环。
         // 第 303 轮：与回收站永久删除回退共用同一 du 回退 worker 模板。
         String worker = purgeSizeWorker();
-        return trashCoreFunctions(false, false, true)
+        return trashCoreFunctions(false, false, false, true)
             + "adgod_lock_index || exit 1; "
             // 第 376 轮：空索引（含刚迁移/创建的空索引）直接解锁返回 STAT=0|0，
             // 不再创建 .work.$$.tl.* 临时文件或跑预扫描/du 管线。

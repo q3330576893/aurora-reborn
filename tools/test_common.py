@@ -258,7 +258,7 @@ def trash_shell_helper(include_move: bool = True) -> str:
         r"    private static String deleteSecondPassAwkScript\(\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
-    # 第 290 轮：trashCoreFunctions(move, consume, list) 按需拼 cleanup_work 文件名清单。
+    # 第 290/414 轮：trashCoreFunctions(move, consumeRestore, consumeDelete, list) 按需拼 cleanup_work 文件名清单。
     # 第 293 轮：路径守卫函数（root/parent/pair_safe/path_present）抽成共用 Java 帮助方法。
     path_helpers = "\n".join(
         re.search(pat, source, re.M | re.S).group()
@@ -270,10 +270,10 @@ def trash_shell_helper(include_move: bool = True) -> str:
         )
     )
     core = path_helpers + "\n" + re.search(
-        r"    private static String cleanupWorkFn\(boolean move, boolean consume, boolean list\) \{\n.*?^    \}",
+        r"    private static String cleanupWorkFn\(boolean move, boolean consumeRestore, boolean consumeDelete, boolean list\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group() + "\n" + re.search(
-        r"    private static String trashCoreFunctions\(boolean move, boolean consume, boolean list\) \{\n.*?^    \}",
+        r"    private static String trashCoreFunctions\(boolean move, boolean consumeRestore, boolean consumeDelete, boolean list\) \{\n.*?^    \}",
         source, re.M | re.S,
     ).group()
     # 第 285 轮：trashConsumeFunction 拆成两个包装 + trashConsumeCore(true,true) 生成器，

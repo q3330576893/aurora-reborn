@@ -3046,7 +3046,7 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(source.count('"adgod_pair_safe() {\\n"'), 1)
         self.assertEqual(source.count('"adgod_parent_safe() {\\n"'), 1)
         self.assertEqual(source.count('"adgod_path_present() { [ -e \\"$1\\" ] || [ -L \\"$1\\" ]; }"'), 1)
-        core = source.split("private static String trashCoreFunctions(boolean move, boolean consume, boolean list)", 1)[1].split("\n    }", 1)[0]
+        core = source.split("private static String trashCoreFunctions(boolean move, boolean consumeRestore, boolean consumeDelete, boolean list)", 1)[1].split("\n    }", 1)[0]
         for call in ("pathPresentSh(\"\\n\")", "rootForPathSh(\"}\\n\")", "parentSafeSh()", "pairSafeSh(\"}\\n\")"):
             self.assertIn(call, core)
         delete_w = source.split("private static String deleteWorkerSh()", 1)[1].split("\n    }", 1)[0]
