@@ -1501,7 +1501,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         xargs_calls = [l for l in calls if l.startswith("xargs ")]
         # rm worker + rmdir worker + nested batched rmdir (round 152/168).
         self.assertEqual(len(xargs_calls), 3, calls)
-        self.assertEqual(len([l for l in xargs_calls if l.startswith("xargs -0 -n 256 rmdir --")]), 1, calls)
+        self.assertEqual(len([l for l in xargs_calls if l.startswith("xargs -r -0 -n 256 rmdir --")]), 1, calls)
 
     # ------------------------------------------------ round 93 empty dir single find pass
 
@@ -3415,11 +3415,13 @@ class CleanupPerfTest(CleanerSandboxTest):
 
 
     def test_round221_rmdir_list_worker_reuses_append_fds_for_lists(self):
+        # 第 390 轮：路径清单 rd.$$ 已流式管道化，保留 rdm.$$ 索引清单的单次追加 FD 与第二趟计数。
         script = self.export("script", "empty")
-        self.assertIn('then exec 6>> "$adgod_rd"; exec 7>> "$adgod_rm"; ', script)
-        self.assertIn('"$d" >&6 2>/dev/null && printf', script)
-        self.assertIn('"$adgod_idx" >&7 2>/dev/null; then :;', script)
-        self.assertIn("fi; done; exec 6>&- 7>&-; if [ -s \"$adgod_rd\" ];", script)
+        self.assertIn('if : > "$adgod_rm" 2>/dev/null; then exec 7>> "$adgod_rm"; ', script)
+        self.assertIn('"$adgod_idx" >&7 2>/dev/null; then printf', script)
+        self.assertIn('} | xargs -r -0 -n 256 rmdir -- >/dev/null 2>&1; exec 7>&-; ', script)
+        self.assertIn('rm -f "$adgod_rm" 2>/dev/null; ', script)
+        self.assertNotIn("adgod_rd=", script)
         self.assertNotIn('>> "$adgod_rd" 2>/dev/null', script)
         self.assertNotIn('>> "$adgod_rm" 2>/dev/null', script)
         parent = self.sd / ".cache"
@@ -9769,6 +9771,43 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(any("fres=" in l for l in awk3), awk3)
         self.assertTrue(any(l.startswith("base64 -d") for l in calls3), calls3)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+    def test_390_rmdir_list_worker_streams_candidates_without_rd_temp(self):
+        # 第 390 轮：rmdir_list 执行 worker 去掉 rd.$$ 路径清单，过滤后候选直接输出 NUL
+        # 管道入 xargs -r rmdir；rmd.$$ 索引清单继续用于去重计数与替换成文件的判定。
+        import shlex
+        import shutil
+        script = self.export("script", "empty")
+        self.assertNotIn("adgod_rd=", script)
+        self.assertNotIn("rd.$$", script)
+        self.assertIn('if : > "$adgod_rm" 2>/dev/null; then exec 7>> "$adgod_rm"; { for d in "$@"; do ', script)
+        self.assertIn('} | xargs -r -0 -n 256 rmdir -- >/dev/null 2>&1; exec 7>&-; ', script)
+        self.assertIn('rm -f "$adgod_rm" 2>/dev/null; ', script)
+        cache = self.sd / ".cache"
+        dirs = []
+        for i in range(40):
+            d = cache / f"s390-{i}"
+            d.mkdir(parents=True)
+            dirs.append(d)
+        protected = cache / ".trash-storage"
+        protected.mkdir(parents=True)
+        bindir, log = self.wrappers("rmdir")
+        real_rmdir = shutil.which("rmdir")
+        wrapper = bindir / "rmdir"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'rmdir %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            f"exec {shlex.quote(real_rmdir)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=40|0", r.stdout)
+        for d in dirs:
+            self.assertFalse(d.exists())
+        self.assertTrue(protected.exists())
+        rmdir_calls = [l for l in log.read_text().splitlines() if l.startswith("rmdir ")]
+        self.assertEqual(len(rmdir_calls), 1, rmdir_calls)
+        self.assertEqual([p.name for p in self.restricted.glob("rd*")], [])
 
 
 if __name__ == "__main__":

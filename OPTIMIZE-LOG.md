@@ -12284,3 +12284,26 @@
 ### 后续
 
 - 第 390 轮候选：主题 A —— `adgod_rmdir_list` 执行 worker 的 rd/rdm 临时清单流式化，或 `adgod_rm_list` 删除批次 pf 临时文件流式化；或轮换主题 B/D/F/G。
+
+
+## 第 390 轮（2026-12-20）— 主题 A：rmdir_list 执行 worker 去 rd.$$ 路径清单，候选流式管道入 xargs -r rmdir
+
+### 调研
+
+- `adgod_rmdir_list` 执行 worker 每批（最多 256 项）先创建 `rd.$$`（NUL 候选路径）与 `rdm.$$`（候选序号）两个临时文件，过滤循环写完后再 `xargs rmdir < rd.$$` 二次读取，并删除两个文件；路径清单的创建/写入/回读/删除是额外磁盘 IO。
+- 改为保留 `rdm.$$` 用于第二趟按序号去重计数（重复路径只计一次、被替换为文件不计），过滤后的候选路径直接由上游组输出 NUL 管道入 `xargs -r -0 -n 256 rmdir --`；索引写入失败的极少数分支仍直接 rmdir 并把计数行追加到结果文件，所有临时文件失败兜底与 `rdm.$$` 不存在时的逐项回退保持原语义。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`adgod_rmdir_list` 执行分支去掉 `adgod_rd`/`rd.$$` 创建、FD 6 写入与回读，改为 `{ 过滤循环输出 NUL } | xargs -r -0 -n 256 rmdir --`；保留 `rdm.$$` 索引清单、第二趟去重计数与失败回退。
+- `tools/test_cleanup_perf.py`：新增 `test_390_rmdir_list_worker_streams_candidates_without_rd_temp`（静态无 `rd.$$`/含流式管道与 `rdm.$$` 保留；动态 40 目录仍单次批量 rmdir、保护目录留存、无临时残留）；同步 round221 与 empty xargs 断言。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 288、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 391 轮候选：主题 A —— `adgod_rm_list` 删除批次 pf 临时清单流式化，或 trashList 回退路径去掉 `.tl.d` 中间清单；或轮换主题 B/D/F/G。

@@ -841,12 +841,14 @@ public final class Cleaner {
             ?   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + skipWorkerPrelude(white, wlLib) + "adgod_rcn=0; for d in \"$@\"; do f=$d; " + RMDIR_SKIP_CASE + (wlLib ? "adgod_skipf && continue; " : whiteSkip(white))
             +     "adgod_rcn=$((adgod_rcn+1)); done; if [ \"$adgod_rcn\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_rcn\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_rcn\"; fi") + " sh < \"$adgod_l\" 2>/dev/null; "
             +     "adgod_sum_count \"$T/cnt.$$\"; ADGOD_LIST_COUNT=$ADGOD_COUNT_SUM; return 0; "
-            :   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + rmdirSkipFn(white) + "adgod_rdn=0; adgod_tmp=$1; shift; adgod_rd=\"$adgod_tmp/rd.$$\"; adgod_rm=\"$adgod_tmp/rdm.$$\"; adgod_idx=0; "
-            +     "if : > \"$adgod_rd\" 2>/dev/null && : > \"$adgod_rm\" 2>/dev/null; then exec 6>> \"$adgod_rd\"; exec 7>> \"$adgod_rm\"; "
-            +       "for d in \"$@\"; do adgod_idx=$((adgod_idx+1)); [ -d \"$d\" ] || continue; f=$d; " + rmdirSkipCall()
-            +       "if printf '%s\\0' \"$d\" >&6 2>/dev/null && printf '%s\\n' \"$adgod_idx\" >&7 2>/dev/null; then :; "
-            +       "else rmdir \"$d\" 2>/dev/null && adgod_rdn=$((adgod_rdn+1)); fi; done; exec 6>&- 7>&-; "
-            +       "if [ -s \"$adgod_rd\" ]; then xargs -0 -n 256 rmdir -- < \"$adgod_rd\" >/dev/null 2>&1; fi; "
+            :   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + rmdirSkipFn(white) + "adgod_rdn=0; adgod_tmp=$1; shift; adgod_rm=\"$adgod_tmp/rdm.$$\"; adgod_idx=0; "
+            // 第 390 轮：去掉 rd.$$ 临时路径清单，过滤后的候选直接作为上游组输出 NUL 管道入 xargs -r rmdir；
+            // 原 rdm.$$ 索引清单保留用于第二趟计数（重复路径只计一次、被换成文件不计）。
+            +     "if : > \"$adgod_rm\" 2>/dev/null; then exec 7>> \"$adgod_rm\"; "
+            +       "{ for d in \"$@\"; do adgod_idx=$((adgod_idx+1)); [ -d \"$d\" ] || continue; f=$d; " + rmdirSkipCall()
+            +         "if printf '%s\\n' \"$adgod_idx\" >&7 2>/dev/null; then printf '%s\\0' \"$d\" 2>/dev/null || exit 0; "
+            +         "else rmdir \"$d\" 2>/dev/null && printf '1 0\\n' >> \"$ADGOD_RM_RES\" 2>/dev/null; fi; done; } | xargs -r -0 -n 256 rmdir -- >/dev/null 2>&1; "
+            +       "exec 7>&-; "
             +       "if [ -s \"$adgod_rm\" ]; then exec 3< \"$adgod_rm\"; adgod_next=''; IFS= read -r adgod_next <&3 || adgod_next=''; "
             +       "adgod_nl=$(printf '\\nx'); adgod_nl=${adgod_nl%x}; adgod_seen=\"$adgod_nl\"; adgod_idx=0; "
             +       "for d in \"$@\"; do adgod_idx=$((adgod_idx+1)); [ -n \"$adgod_next\" ] || break; "
@@ -854,7 +856,7 @@ public final class Cleaner {
             +       "if [ ! -e \"$d\" ] && [ ! -L \"$d\" ]; then "
             +       "case \"$adgod_seen\" in *\"$adgod_nl$d$adgod_nl\"*) ;; *) adgod_seen=\"$adgod_seen$d$adgod_nl\"; adgod_rdn=$((adgod_rdn+1));; esac; "
             +       "fi; IFS= read -r adgod_next <&3 || adgod_next=''; fi; done; exec 3<&-; fi; "
-            +       "rm -f \"$adgod_rd\" \"$adgod_rm\" 2>/dev/null; "
+            +       "rm -f \"$adgod_rm\" 2>/dev/null; "
             +     "else for d in \"$@\"; do f=$d; " + rmdirSkipCall() + "rmdir \"$d\" 2>/dev/null && adgod_rdn=$((adgod_rdn+1)); done; fi; "
             +     "if [ \"$adgod_rdn\" -gt 0 ]; then printf '%s 0\\n' \"$adgod_rdn\" >> \"$ADGOD_RM_RES\"; printf 'PARTIAL=%s|0\\n' \"$adgod_rdn\"; fi")
             +     " sh \"$T\" < \"$adgod_l\" 2>/dev/null; "
