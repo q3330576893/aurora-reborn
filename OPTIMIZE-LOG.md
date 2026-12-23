@@ -11405,3 +11405,22 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 263（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 524 轮（2026-12-23）— 主题 A：corpse 的 pm 输出校验与包名索引合并为单次读取、去掉 grep 与二次管道
+
+### 调研
+
+- `corpseScan` 与可勾选 `corpse` 扫描每次都先 `printf '%s\n' "$adgod_pm_out" | grep -q '^package:'` 校验 pm 输出，再 `printf '%s\n' "$adgod_pm_out" | adgod_pkg_index -` 构建 `|pkg|pkg|` 索引；同一份 `pm list packages --user 0` 输出被读取两遍，并多起一个 grep 进程与两次 printf 管道子进程。
+- `packageIndexSh` 里 `adgod_pkg_index` 还保留已无调用方的文件名分支，函数体积与维护面偏大。
+
+### 改动
+
+- `Cleaner.java` `packageIndexSh`：`adgod_pkg_index` 改为只读 stdin，循环内用 `case "$adgod_pl" in package:*) adgod_pmv=1;; esac` 同步校验至少一个 `package:` 行并构建索引；无有效行时 `return 1`，有效时输出索引，删除未使用的文件名分支。
+- `Cleaner.java` `corpseScan`：删除 grep 校验与第二次 printf 管道，改为 `installed=$(adgod_pkg_index <<ADGOD_PM_EOF\n$adgod_pm_out\nADGOD_PM_EOF\n)`，失败时仍输出原失败文案与 `STAT=0|0` 并退出 1。
+- `Cleaner.java` 可勾选 `corpse` 扫描：同样用单次 here-doc `adgod_pkg_index` 读取，失败直接 `|| exit 1`，不输出 `ADGOD_SCAN_DONE`。
+- `tools/test_cleanup_perf.py`：新增 round524 回归（脚本无 grep 校验、单次 here-doc 读取、成功与失败口径不变）；同步 corpse 相关测试的 grep 调用数断言（1 → 0），并在无 wrapper 调用时兼容 calls.log 不存在。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 264（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

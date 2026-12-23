@@ -1057,8 +1057,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("a.b", result.stdout)
         self.assertNotIn("com.keep.app", result.stdout)
         self.assertNotIn("com..bad", result.stdout)
-        greps = [l for l in log.read_text().splitlines() if l.startswith("grep ")]
-        self.assertEqual(len(greps), 1, greps)
+        calls = log.read_text().splitlines() if log.exists() else []
+        greps = [l for l in calls if l.startswith("grep ")]
+        self.assertEqual(len(greps), 0, greps)
 
     def test_batch_line_counts_use_shell_read_not_awk(self):
         bindir, log = self._corpse_fixture()
@@ -1095,8 +1096,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         expected = {str(self.sd / "Android" / "data" / n)
                     for n in ("com.stale.one", "com.stale.two", "a.b")}
         self.assertEqual(self.parse_scan_items(result.stdout), expected)
-        greps = [l for l in log.read_text().splitlines() if l.startswith("grep ")]
-        self.assertEqual(len(greps), 1, greps)
+        calls = log.read_text().splitlines() if log.exists() else []
+        greps = [l for l in calls if l.startswith("grep ")]
+        self.assertEqual(len(greps), 0, greps)
 
     # ------------------------------------------------ round 102 corpse report batched stat
 
@@ -1378,13 +1380,41 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("Fail\\nName\\tX", result.stdout)
         self.assertIn("不可读或测量失败（du退出码 1）", result.stdout)
 
+    def test_round524_corpse_pm_validation_folds_into_single_package_index_pass(self):
+        # 第 524 轮：pm 输出校验与索引构建合并为一次 here-doc 输入读取，
+        # 不再起 grep 校验进程、也不再二次管道 printf 构建索引；无 package: 行仍失败。
+        bindir, log = self._corpse_fixture()
+        script = self.export("script", "corpse")
+        self.assertNotIn("grep -q '^package:'", script)
+        self.assertIn("installed=$(adgod_pkg_index <<ADGOD_PM_EOF", script)
+        self.assertIn("adgod_pmv=1", script)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("疑似残留 3 处", result.stdout)
+        calls = log.read_text().splitlines() if log.exists() else []
+        self.assertEqual([l for l in calls if l.startswith("grep ")], [])
+        sel = self.run_script(self.export("scanlist", "corpse"), bindir)
+        self.assertEqual(sel.returncode, 0, sel.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", sel.stdout)
+        bad_pm = bindir / "pm"
+        bad_pm.write_text("#!/bin/sh\nprintf 'no-package-prefix\\n'\n")
+        bad_pm.chmod(0o755)
+        report_bad = self.run_script(script, bindir)
+        self.assertNotEqual(report_bad.returncode, 0)
+        self.assertIn("包名查询失败或结果为空", report_bad.stdout)
+        self.assertNotIn("最后修改", report_bad.stdout)
+        sel_bad = self.run_script(self.export("scanlist", "corpse"), bindir)
+        self.assertNotEqual(sel_bad.returncode, 0)
+        self.assertNotIn("ADGOD_SCAN_DONE", sel_bad.stdout)
+
     def test_round499_corpse_pm_output_piped_into_package_index_without_temp_file(self):
         # 第 499 轮：corpse 报告/勾选把 `pm list packages --user 0` 输出直接送入
         # adgod_pkg_index（stdin 模式），不再落 $T/packages 或 grep 临时文件。
         for task in ("corpse",):
             script = self.export("script", task)
             self.assertIn('adgod_pm_out=$(pm list packages --user 0 2>/dev/null)', script)
-            self.assertIn("installed=$(printf '%s\\n' \"$adgod_pm_out\" | adgod_pkg_index -)", script)
+            self.assertIn("installed=$(adgod_pkg_index <<ADGOD_PM_EOF", script)
+            self.assertNotIn("grep -q '^package:'", script)
             self.assertNotIn('pm list packages --user 0 > \"$T/packages\"', script)
             self.assertNotIn('$T/packages', script)
         import shlex
@@ -2067,7 +2097,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         expected = {str(self.sd / "Android" / "data" / n)
                     for n in ("com.stale.one", "com.stale.two", "a.b")}
         self.assertEqual(self.parse_scan_items(result.stdout), expected)
-        calls = log.read_text().splitlines()
+        calls = log.read_text().splitlines() if log.exists() else []
         self.assertFalse([l for l in calls if l.startswith(("sed ", "tr "))], calls)
 
     def test_app_package_list_parsing_uses_shell_without_sed_tr(self):

@@ -457,10 +457,13 @@ public final class Cleaner {
     }
 
     private static String packageIndexSh() {
+        // 第 524 轮：读 pm 输出时同步校验至少一个 package: 行并构建索引，
+        // 单次 here-doc 输入取代 grep 校验与第二次 printf 管道。
         return "adgod_pcr=$(printf '\\r'); "
-            + "adgod_pkg_index() { adgod_pi='|'; if [ \"${1:-}\" = \"-\" ]; then while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do "
-            + "adgod_pl=${adgod_pl#package:}; adgod_pl=${adgod_pl%\"$adgod_pcr\"}; adgod_pi=\"$adgod_pi$adgod_pl|\"; done; else while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do "
-            + "adgod_pl=${adgod_pl#package:}; adgod_pl=${adgod_pl%\"$adgod_pcr\"}; adgod_pi=\"$adgod_pi$adgod_pl|\"; done < \"$1\"; fi; ADGOD_PKGS=$adgod_pi; [ \"${1:-}\" = \"-\" ] && printf '%s\\n' \"$adgod_pi\"; }; ";
+            + "adgod_pkg_index() { adgod_pi='|'; adgod_pmv=0; while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do "
+            + "case \"$adgod_pl\" in package:*) adgod_pmv=1;; esac; "
+            + "adgod_pl=${adgod_pl#package:}; adgod_pl=${adgod_pl%\"$adgod_pcr\"}; adgod_pi=\"$adgod_pi$adgod_pl|\"; done; "
+            + "ADGOD_PKGS=$adgod_pi; [ \"$adgod_pmv\" = 1 ] || return 1; printf '%s\\n' \"$adgod_pi\"; }; ";
     }
 
     /**
@@ -2609,9 +2612,8 @@ public final class Cleaner {
             + "T=$(mktemp -d /data/local/tmp/.adgod-corpse.XXXXXX 2>/dev/null) || T=$(mktemp -d /tmp/.adgod-corpse.XXXXXX) || exit 1; "
             + "trap 'rm -rf \"$T\"' EXIT; trap 'exit 1' HUP INT TERM; "
             + "adgod_pm_out=$(pm list packages --user 0 2>/dev/null); "
-            + "if ! printf '%s\\n' \"$adgod_pm_out\" | grep -q '^package:'; then "
+            + "if ! installed=$(adgod_pkg_index <<ADGOD_PM_EOF\n$adgod_pm_out\nADGOD_PM_EOF\n); then "
             + "echo '包名查询失败或结果为空，无法判断归属；未生成残留结论，未删除文件。'; echo 'STAT=0|0'; exit 1; fi; "
-            + "installed=$(printf '%s\\n' \"$adgod_pm_out\" | adgod_pkg_index -); "
             + "echo '范围：主用户（user 0）的 Android/data、Android/obb 和 /data/data 一级包名目录；不跟随符号链接。'; "
             + "echo '依据：目录名与 user 0 已安装包名精确比对；未匹配不代表可安全删除，可能是保留数据、其他用户数据或自定义目录。'; "
             + "echo '体积口径：du -sk 已分配空间估算；测量失败显示未知，不计入已知体积。'; "
@@ -3434,8 +3436,7 @@ public final class Cleaner {
         } else if ("corpse".equals(id)) {
             body = packageIndexSh()
                     + "adgod_pm_out=$(pm list packages --user 0 2>/dev/null); "
-                    + "printf '%s\\n' \"$adgod_pm_out\" | grep -q '^package:' || exit 1; "
-                    + "installed=$(printf '%s\\n' \"$adgod_pm_out\" | adgod_pkg_index -); "
+                    + "installed=$(adgod_pkg_index <<ADGOD_PM_EOF\n$adgod_pm_out\nADGOD_PM_EOF\n) || exit 1; "
                     + ": > \"$T/dirs\" || exit 1; exec 6>> \"$T/dirs\"; "
                     + "for base in '" + SD + "/Android/data' '" + SD + "/Android/obb' /data/data; do "
                     + "[ -d \"$base\" ] || continue; for f in \"$base\"/*; do [ -d \"$f\" ] && [ ! -L \"$f\" ] || continue; "
