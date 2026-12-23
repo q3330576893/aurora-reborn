@@ -12238,3 +12238,26 @@
 ### 后续
 
 - 第 388 轮候选：主题 A —— trashList 小索引免预扫描评估或 `adgod_rmdir_list`/`adgod_rm_list` 临时文件进一步压缩；或轮换主题 B/D/F/G。
+
+
+## 第 388 轮（2026-12-20）— 主题 A：回收站列表小索引纯 shell 预判，跳过预扫描 awk 与 .tl.b64
+
+### 调研
+
+- `trashListScript` 对任意非空索引都先创建 `.tl.b64`、跑一遍预扫描 awk 写全量 Base64 字段，再检查 `fast_n -ge 64`；<64 条的小索引永远不会走批量快路径，这次 awk 全量扫描、`.tl.b64` 写入与起始 `.tl.d` 截断都是纯开销（输出列表时随后只走逐条回退循环）。
+- 改为先纯 shell 用 FD 3 读至多 64 行（到 64 行即停，无外进程）判断大小索引：<64 条直接标记 `adgod_tl_small=1`，不创建 `.tl.b64`、不跑预扫描 awk，直接进入逐条回退；`>=64` 条路径与原有批量流水线完全一致。`.tl.d` 的起始截断移入快路径分支内与 `.tl.st/.tl.brc` 同一行按需执行，回退分支仍保留自身兜底截断。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`trashListScript` 增加 64 行纯 shell 预判（`adgod_tl_small`），快路径资格增加 `[ "$adgod_tl_small" != 1 ]`，去掉起始无条件 `.tl.d` 截断并把而改到快路径分支内 `: > "$adgod_tl.d" && : > "$adgod_tl.st" && exec 9>> ...`。
+- `tools/test_cleanup_perf.py`：新增 `test_round388_trashlist_small_index_skips_prescan_and_tl_b64`（静态断言 64 行预判/资格分支/快路径截断顺序；动态 63 条仅 1 次格式 awk 且无 `.tl.b64` 调用，64 条走快路径 3 次 awk 且有 `.tl.b64`/`base64 -d`）；同步 round380 中 `.tl.d` 截断位置断言。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 286、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 389 轮候选：主题 A —— `adgod_rmdir_list` 执行 worker 的 rd/rdm 临时清单流式化，或 `adgod_rm_list` 删除批次临时文件压缩；或轮换主题 B/D/F/G。

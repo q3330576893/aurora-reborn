@@ -3961,13 +3961,16 @@ public final class Cleaner {
             // 不再创建 .work.$$.tl.* 临时文件或跑预扫描/du 管线。
             + "if [ ! -s \"$ADGOD_INDEX_FILE\" ]; then adgod_unlock_index; echo 'STAT=0|0'; exit 0; fi; "
             + "adgod_tl=\"$ADGOD_INDEX_DIR/.work.$$.tl\"; "
-            // 第 380 轮：快路径状态过滤 awk 会以 > 重建 .tl.m，回退分支也重新截断，
-            // 起始不再多余预建一次空 .tl.m（只保留快路径 worker 需要的 .tl.d 截断）。
-            + ": > \"$adgod_tl.d\" || { adgod_unlock_index; exit 1; }; "
-            + "adgod_fast_ok=1; adgod_fast_n=0; adgod_tn=0; "
+            // 第 388 轮：先纯 shell 读至多 64 行判定大小索引；小索引（<64 条）跳过预扫描 awk 与
+            // .tl.b64 写入，直接走逐条回退；.tl.d 只在快路径分支内按需截断（失败仍回退）。
+            + "adgod_fast_ok=1; adgod_fast_n=0; adgod_tn=0; adgod_tl_small=0; "
+            + "if [ -r \"$ADGOD_INDEX_FILE\" ]; then if exec 3< \"$ADGOD_INDEX_FILE\"; then "
+            + "adgod_tl_ln=0; while [ \"$adgod_tl_ln\" -lt 64 ]; do adgod_tl_x=''; IFS= read -r adgod_tl_x <&3 || [ -n \"$adgod_tl_x\" ] || break; adgod_tl_ln=$((adgod_tl_ln+1)); done; exec 3<&-; "
+            + "[ \"$adgod_tl_ln\" -lt 64 ] && adgod_tl_small=1; "
+            + "else adgod_tl_small=1; fi; else adgod_tl_small=1; fi; "
             // 第 325 轮：直接用 /proc/$$/exe 作为 xargs 批处理的 shell 路径，去掉一次 readlink 外进程。
             + "adgod_self=/proc/$$/exe; "
-            + "if [ -x \"$adgod_self\" ] && [ -r \"$ADGOD_INDEX_FILE\" ] && : > \"$adgod_tl.b64\" 2>/dev/null; then "
+            + "if [ \"$adgod_tl_small\" != 1 ] && [ -x \"$adgod_self\" ] && [ -r \"$ADGOD_INDEX_FILE\" ] && : > \"$adgod_tl.b64\" 2>/dev/null; then "
             + "if adgod_fast_n=$(awk -F\"$ADGOD_TAB\" -v b64=\"$adgod_tl.b64\" " + q(trashListPreAwkScript()) + " \"$ADGOD_INDEX_FILE\"); then case \"$adgod_fast_n\" in ''|*[!0-9]*) adgod_fast_ok=0;; esac; else adgod_fast_ok=0; fi; "
             + "else adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ] && [ \"$adgod_fast_n\" -ge 64 ]; then "
@@ -3975,7 +3978,7 @@ public final class Cleaner {
             // 退出码写入 FD 9 的 .tl.brc（与解码流分离），成功才继续，失败仍回退旧路径。
             // 第 351 轮：去掉 .tl.cnt 计数文件与 shell 求和；worker 少处理/中断由下一次
             // awk 对 .tl.st 行数与 fast_n 的严格比对（ns!=nrec）判定并回退旧路径。
-            + ": > \"$adgod_tl.st\" && exec 9>> \"$adgod_tl.brc\" || adgod_fast_ok=0; "
+            + ": > \"$adgod_tl.d\" && : > \"$adgod_tl.st\" && exec 9>> \"$adgod_tl.brc\" || adgod_fast_ok=0; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then { base64 -d < \"$adgod_tl.b64\"; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 256 \"$adgod_self\" -c " + q(trashListWorkerSh()) + " adgod \"$adgod_tl.st\" \"$adgod_tl.d\" 2>/dev/null || adgod_fast_ok=0; exec 9>&-; adgod_brc=''; IFS= read -r adgod_brc < \"$adgod_tl.brc\" 2>/dev/null || adgod_brc=''; [ \"$adgod_brc\" = 0 ] || adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then "
             // 第 335/337 轮：状态过滤 awk 直读已校验索引并写 .tl.m；第 381 轮改为 awk 自己写 .tl.m、

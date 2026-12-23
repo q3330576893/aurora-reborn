@@ -9466,8 +9466,10 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn('sh < "$L"', scan, task)
         tl = self.export("trashlist")
         self.assertEqual(tl.count(': > "$adgod_tl.m" || { adgod_unlock_index; exit 1; }; '), 1, tl)
-        self.assertEqual(tl.count(': > "$adgod_tl.d" || { adgod_unlock_index; exit 1; }; '), 2, tl)
-        self.assertIn('adgod_tl="$ADGOD_INDEX_DIR/.work.$$.tl"; : > "$adgod_tl.d" || { adgod_unlock_index; exit 1; }; adgod_fast_ok=1;', tl)
+        # 第 388 轮：起始不再预建 .tl.d（快路径分支内按需截断，回退分支保留唯一一处兜底创建）。
+        self.assertEqual(tl.count(': > "$adgod_tl.d" || { adgod_unlock_index; exit 1; }; '), 1, tl)
+        self.assertIn(': > "$adgod_tl.d" && : > "$adgod_tl.st" && exec 9>> "$adgod_tl.brc" || adgod_fast_ok=0; ', tl)
+        self.assertIn('adgod_tl="$ADGOD_INDEX_DIR/.work.$$.tl"; adgod_fast_ok=1;', tl)
         # 小索引回退路径仍正常构建 .tl.m 并输出列表。
         import base64
         expected = self._trash_list_fixture(2)
@@ -9649,6 +9651,46 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue((self.sd / ".thumbnails").exists())
         self.assertIn("STAT=2|0", r.stdout)
         self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
+
+
+    def test_round388_trashlist_small_index_skips_prescan_and_tl_b64(self):
+        # 第 388 轮：回收站列表先纯 shell 读至多 64 行判定大小索引；<64 条小索引
+        # 不创建 .tl.b64、不跑预扫描 awk，直接逐条回退；>=64 条仍走批量快路径。
+        import base64
+        script = self.export("trashlist")
+        self.assertIn('adgod_fast_ok=1; adgod_fast_n=0; adgod_tn=0; adgod_tl_small=0; ', script)
+        self.assertIn('while [ "$adgod_tl_ln" -lt 64 ]; do ', script)
+        self.assertIn('if [ "$adgod_tl_small" != 1 ] && [ -x "$adgod_self" ]', script)
+        self.assertIn(': > "$adgod_tl.d" && : > "$adgod_tl.st" && exec 9>> "$adgod_tl.brc" || adgod_fast_ok=0; ', script)
+        # 63 条小索引：只剩最终格式 awk 一次，无 .tl.b64 预扫描/解码，输出与清理正确。
+        expected = self._trash_list_fixture(63)
+        bindir, log = self.wrappers("awk", "base64")
+        log.write_text("")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        decoded = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in r.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(decoded, expected)
+        calls = log.read_text().splitlines()
+        awk_calls = [l for l in calls if l.startswith("awk ")]
+        self.assertEqual(len(awk_calls), 1, awk_calls)
+        self.assertFalse(any(".tl.b64" in l for l in calls), calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+        # 64 条边界：走批量快路径，预扫描/状态过滤/格式 awk 共三次并 base64 解码。
+        import shutil
+        shutil.rmtree(self.sd / ".adgod-trash", ignore_errors=True)
+        expected64 = self._trash_list_fixture(64)
+        log.write_text("")
+        r2 = self.run_script(script, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        decoded2 = [(base64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                    for l in r2.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(decoded2, expected64)
+        calls2 = log.read_text().splitlines()
+        self.assertEqual(len([l for l in calls2 if l.startswith("awk ")]), 3, calls2)
+        self.assertTrue(any(".tl.b64" in l for l in calls2), calls2)
+        self.assertTrue(any(l.startswith("base64 -d") for l in calls2), calls2)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
 if __name__ == "__main__":
