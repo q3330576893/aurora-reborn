@@ -12746,3 +12746,29 @@
 ### 后续
 
 - 第 409 轮候选：主题 A —— 回收站恢复/清空行数统计去 wc 或 restore 第二遍输出临时文件压缩；或轮换主题 B/D/F/G。
+
+
+## Round 409：purge 元数据行数写入时自增，去掉 `.purge.m` 的 `wc -l` 外进程
+
+### 调研
+
+- 回收站清空/删除的 purge 阶段在 `[ -s "$adgod_pw.m" ]` 后用 `adgod_line_count "$adgod_pw.m"` 统计 meta 行数，每次 purge 多一次 wc 外进程；小索引清空（<32 项）唯一 wc 就是这里。
+- `.purge.m` 的写入点只有三处：delete 第二遍 awk（写 fmadd 后 cat 到 FD4）、awk 失败后的 shell 回退循环、以及非快路径主循环。改为写入时自增 `adgod_pn`，awk 在 END 额外返回 `mc`（madd 计数），即可彻底去掉该 wc，且与 du 行数严格对齐校验保持不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - delete 分支初始化 `adgod_pn=0`；`deleteSecondPassAwkScript` BEGIN 增加 `mc=0`，写 madd 时 `mc++`，END 输出 `fi "|" nr "|" mc`。
+  - 快路径解析新增第三段 `adgod_pn` 并校验数字；awk 失败回退循环先把 `adgod_pn=0` 再在每个 madd 写入成功处自增；主循环 purge 写入成功处同样自增。
+  - 删除 `adgod_line_count "$adgod_pw.m"; adgod_pn=$ADGOD_LINE_COUNT`。
+- `tools/test_cleanup_perf.py`：更新 round241/258 静态断言；新增 `test_409_purge_counts_metadata_while_writing_without_wc`（静态无 `adgod_line_count "$adgod_pw.m"`、含写入自增与 awk mc；动态 3 项小索引清空零 wc 调用且统计/索引正确，40 项大索引快路径 STAT/删除文案/索引正确且无 `.work.*` 残留）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 307、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（含 build_module `--check`）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98 全部通过。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理临时文件与 `__pycache__`；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 410 轮候选：主题 A —— restore 第二遍 `.fout/.ferr/.fnext` 输出临时文件压缩或 `.fres` 计数去 wc；或轮换主题 B/D/F/G。

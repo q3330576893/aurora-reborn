@@ -3967,7 +3967,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 移动路径只带核心函数：$adgod_pw 计数属于 consume（恢复/清空脚本）。
         self.assertNotIn('adgod_line_count "$adgod_pw.m"', trash_script)
         trash_empty = self.export("trashempty")
-        self.assertIn('adgod_line_count "$adgod_pw.m"; adgod_pn=$ADGOD_LINE_COUNT', trash_empty)
+        # 第 409 轮：purge.m 行数不再用 wc -l，改为写入时自增 adgod_pn（快路径 awk 计数/回退分支）。
+        self.assertNotIn('adgod_line_count "$adgod_pw.m"', trash_empty)
+        self.assertIn('adgod_keep=0; adgod_pn=$((adgod_pn+1))', trash_empty)
+        self.assertIn('END { print fi "|" nr "|" mc }', trash_empty)
         # 第 404 轮：去掉 .purge.s 临时文件，du 输出变量化并用 here-doc 计数。
         self.assertNotIn('adgod_pw.s', trash_empty)
         self.assertNotIn('.work.$$.purge.s', trash_empty)
@@ -4922,7 +4925,7 @@ class CleanupPerfTest(CleanerSandboxTest):
             '-v fres="$adgod_fres" -v mf="$adgod_mf2" -v nextf="$adgod_fnext" -v radd=',
             'if ! cat "$adgod_fnext" >&8 2>/dev/null; then',
             'print d64 "\\t" name > madd',
-            'END { print fi "|" nr }',
+            'END { print fi "|" nr "|" mc }',
         ):
             self.assertIn(needle, script)
 
@@ -10438,6 +10441,50 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("STAT=2|0", r.stdout)
         self.assertFalse((self.sd / "a408" / "b").exists())
         self.assertTrue((self.sd / "a408").exists())
+
+
+    def test_409_purge_counts_metadata_while_writing_without_wc(self):
+        # 第 409 轮：容器清空/删除 purge 不再用 wc -l 统计 .purge.m 行数；小索引路径
+        # 主循环写入时自增 adgod_pn，大索引快路径由 deleteSecondPass awk 返回 mc。
+        import base64
+        from test_common import record
+        script = self.export("trashempty")
+        self.assertNotIn('adgod_line_count "$adgod_pw.m"', script)
+        self.assertIn('adgod_keep=0; adgod_pn=$((adgod_pn+1))', script)
+        self.assertIn('END { print fi "|" nr "|" mc }', script)
+        # 小索引（3 项）：清空全程零 wc 调用，仍正确统计体积与删除并清索引。
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        total = 0
+        for i in range(3):
+            dest = trash / f"p409_{i}"
+            dest.write_bytes(b"q" * (i + 5))
+            total += i + 5
+            with open(self.index_dir / "index.tsv", "a", encoding="utf-8") as f:
+                f.write(record(dest, self.sd / f"orig409_{i}.txt"))
+        bindir, log = self.wrappers("wc")
+        log.write_text("")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"STAT=3|{total}", r.stdout)
+        self.assertEqual([l for l in log.read_text().splitlines() if l.startswith("wc ")], [])
+        self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), "")
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+        # 大索引（40 项）快路径：awk 返回 mc 用于 du 对齐，统计正确。
+        total2 = 0
+        for i in range(40):
+            dest = trash / f"p409b_{i}"
+            dest.write_bytes(b"r" * (i + 2))
+            total2 += i + 2
+            with open(self.index_dir / "index.tsv", "a", encoding="utf-8") as f:
+                f.write(record(dest, self.sd / f"orig409b_{i}.txt"))
+        r2 = self.run_script(script)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn(f"STAT=40|{total2}", r2.stdout)
+        self.assertEqual(r2.stdout.count("已永久删除 "), 40)
+        self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), "")
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
 if __name__ == "__main__":
