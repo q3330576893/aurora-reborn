@@ -13642,3 +13642,30 @@
 ### 后续
 
 - 第 444 轮：继续从清理引擎的实际热点寻找可重复收益，优先检查恢复/清空第二遍 AWK 的失败恢复分支是否仍有可删除的成功路径状态工作，并保留完整回退与 `su` stdin 约束。
+
+
+## Round 444：restore 警告缓冲按需创建，跳过成功路径空 ferr 初始化
+
+### 调研
+
+- 克隆并精读 Toybox（0BSD 风格许可，提交 `887dc6590e76e48f0f0d114730883ca2a3631cde`）`toys/pending/awk.c`：输出重定向通过 `fopen()` 建立文件，首次 `print > file` 会自动创建；`close(file)` 负责显式关闭。restore 第二遍 AWK 只有在回收站对象缺失、原位置冲突或恢复失败时才写 `errf`，因此成功路径的 `: > "$adgod_ferr"` 是无用初始化。没有复制上游代码。
+- 复核当前事务顺序：AWK 先完整校验并写 `.fout/.ferr`，索引提交成功后才 `cat` 输出；本轮只移除空 `.ferr` 预创建，保留 `-s` 警告输出、失败回退、`rm -f` 清理与 `su` stdin 调用边界。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：restore 快路径只预创建 `.fout`；`.ferr` 延迟到 AWK 真正写警告时创建，成功路径少一次文件初始化和截断。
+- `tools/test_cleanup_perf.py`：新增第 444 轮动态回归。512 条无警告恢复在清理阶段确认 `ferr` 始终不存在；40 条含一个缺失对象时确认 `ferr` 已创建、stderr 警告准确、索引只保留失败记录且无 `.work.*` 残留。
+
+### 测量
+
+- 同一 host、同一生成 `trashrestore`、同一隔离夹具交错测量：512 条 baseline/current 中位 **1100.44→1031.98 ms**（约 **6.2%**），1024 条 **2479.39→2198.57 ms**（约 **11.3%**）；输出均为完整 `STAT=n|0`。这是宿主合成树结果，不能替代 Android/FUSE 真机测量。
+
+### 验证
+
+- 串行全部 `tools/*.py` 通过：`test_battery_background` 14、`test_cleanup_perf` 336、`test_code_quality` 11（含 `SuArgLengthRegressionTest` 与 stdin 喂入 `su` 参数长度检查）、`test_core_logic` 75、`test_glass_render` ALL PASS、`test_module_installer` 7、`test_security_safety` 12、`test_size_startup` 3、`test_trash_legacy_warnings` 13、`test_ui_details` 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py`、隔离 fake APK 的 `build_module.py --apk <temp> --check` 与 `git diff --check` 通过。
+- Toybox 临时克隆、调研报告、Python 缓存和图标生成物已清理；未做 Android/Kotlin 编译或真机验收，未改版本、不发包、不 push。
+
+### 后续
+
+- 第 445 轮：继续检查清理引擎中 restore/empty 成功路径的外部进程与状态文件开销，优先验证 empty 第二遍 AWK 空警告缓冲的 `cat` 是否可按同一条件跳过；保持失败警告和逐项回退完整。

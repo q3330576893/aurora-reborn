@@ -1295,7 +1295,8 @@ public final class Cleaner {
             // 去掉 adgod_line_count wc 调用；恢复脚本不再需要 lineCountSh。
             + "        adgod_ftry=1; adgod_awk_ok=1; adgod_mf2=''; if [ \"$adgod_rp_marks\" = 1 ]; then adgod_mf2=\"$adgod_marks_file\"; fi\n"
             + "        adgod_fout=\"$ADGOD_INDEX_DIR/.work.$$.fout\"; adgod_ferr=\"$ADGOD_INDEX_DIR/.work.$$.ferr\"\n"
-            + "        if : > \"$adgod_fout\" 2>/dev/null && : > \"$adgod_ferr\" 2>/dev/null; then\n"
+            // 第 444 轮：AWK 只有真正写出缺失/失败警告时才创建 ferr；成功路径不再预创建空文件。
+            + "        if : > \"$adgod_fout\" 2>/dev/null; then\n"
             + "            if adgod_sum=$(awk -v fres=\"$adgod_fres\" -v mf=\"$adgod_mf2\" -v nextf=\"/proc/$$/fd/8\" -v outf=\"$adgod_fout\" -v errf=\"$adgod_ferr\" -v need=\"$adgod_fast_n\" " + q(restoreSecondPassAwkScript()) + " \"$ADGOD_INDEX_FILE\" 2>/dev/null); then\n"
             + "                adgod_sn=${adgod_sum%%|*}; adgod_sf=${adgod_sum#*|}\n"
             + "                case \"$adgod_sn\" in ''|*[!0-9]*) adgod_awk_ok=0;; esac\n"

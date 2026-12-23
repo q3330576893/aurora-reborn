@@ -11819,6 +11819,68 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), records[0])
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
+    def test_round444_restore_creates_ferr_only_when_awk_writes_warning(self):
+        # 第 444 轮：restore 成功路径不预创建空 ferr；AWK 真正写出缺失对象警告时仍创建，
+        # 事务校验、延迟输出和索引回退语义保持不变。
+        import shlex
+        import shutil
+        from test_common import record as _record
+        script = self.export("trashrestore")
+        self.assertIn('if : > "$adgod_fout" 2>/dev/null; then', script)
+        self.assertNotIn('&& : > "$adgod_ferr" 2>/dev/null', script)
+
+        def build(count, missing=None):
+            shutil.rmtree(self.sd, ignore_errors=True)
+            self.sd.mkdir(parents=True)
+            shutil.rmtree(self.index_dir, ignore_errors=True)
+            self.index_dir.mkdir(parents=True)
+            trash = self.sd / ".adgod-trash"
+            trash.mkdir()
+            records = []
+            names = []
+            for i in range(count):
+                dest = trash / f"r444-{i:04}"
+                orig = self.sd / "restored" / f"r444-{i:04}.txt"
+                records.append(_record(dest, orig))
+                names.append(str(orig))
+                if i != missing:
+                    dest.write_bytes(b"x")
+            (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+            return trash, records, names
+
+        bindir, log = self.wrappers("rm")
+        real_rm = shutil.which("rm")
+        wrapper = bindir / "rm"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"for arg do case \"$arg\" in *.ferr) if [ -e \"$arg\" ]; then printf 'ferr-present\\n' >> {shlex.quote(str(log))}; else printf 'ferr-absent\\n' >> {shlex.quote(str(log))}; fi;; esac; done\n"
+            f"exec {shlex.quote(real_rm)} \"$@\"\n"
+        )
+        wrapper.chmod(0o755)
+
+        trash, records, names = build(512)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=512|0", result.stdout)
+        self.assertEqual(result.stderr, "")
+        ferr_events = [line for line in log.read_text().splitlines() if line.startswith("ferr-")]
+        self.assertTrue(ferr_events)
+        self.assertTrue(all(line == "ferr-absent" for line in ferr_events), ferr_events)
+        self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), "")
+        self.assertEqual(list(trash.iterdir()), [])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        trash, records, names = build(40, missing=0)
+        log.write_text("")
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=39|0", result.stdout)
+        self.assertEqual(result.stderr.splitlines(), [f"跳过（回收站对象不存在）{names[0]}"])
+        ferr_events = [line for line in log.read_text().splitlines() if line.startswith("ferr-")]
+        self.assertIn("ferr-present", ferr_events)
+        self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), records[0])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
