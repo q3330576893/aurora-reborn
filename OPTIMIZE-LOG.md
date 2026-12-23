@@ -13291,3 +13291,28 @@
 ### 后续
 
 - 第 430 轮候选：继续评估 dupscan 分阶段哈希预筛的实际 I/O/进程成本与 Android 工具兼容性；仅在基准证明净收益后采用。
+
+
+## Round 430：dupscan 哈希输入改为候选流重放，去掉路径清单与命中标记临时文件
+
+### 调研
+
+- 精读 fdupes（MIT，Adrian Lopez，仓库提交 942e570）的重复识别流程：先按文件大小收窄候选，再以部分签名和完整签名逐级比较；这支持保留现有 size 分组与 SHA-256 正确性边界，本轮没有直接移植其实现。
+- 复核 adgod 第 308/417 轮哈希 worker：.hlst.$k 保存合格 NUL 路径、.hmk.$k 保存逐候选命中标志；其后 xargs -0 -n 256 sha256sum -- 批量计算，再用行数与格式检查后按序回填。
+- 位置参数累积方案会把所有候选路径塞入 shell argv，长扫描可触发 ARG_MAX，故不采用。改为先数候选行，再按候选文件原顺序流式重放：校验/解码合格路径后直接经 NUL 管道输入有界 xargs；校验失败或哈希输出错位时仍回退原逐文件路径。
+- 对 88 个 1.1 MB 稀疏文件做基线/当前交替 7 次测量，dupscan 报告版中位数 181.2 ms / 134.3 ms，勾选扫描 214.6 ms / 215.8 ms。样本波动较大，不能据此宣称稳定速度提升；确认结果摘要一致，后续应在 Android 目标机复测。
+
+### 改动
+
+- app/src/com/adgod/app/Cleaner.java：删除 dup hash worker 的 .hmk/.hlst 两个临时文件；候选顺序重读生成 NUL 路径流，保留 xargs -n 256 限额、批量哈希输出校验、特殊换行路径处理和逐文件回退。
+- tools/test_cleanup_perf.py：更新第 417 轮断言；新增第 430 轮 1,032 个大稀疏重复文件回归，覆盖 4 个哈希分片、每片跨两个 xargs 批次、输入总数/参数上限及无哈希清单临时文件。
+
+### 验证
+
+- 串行全部 tools/test_*.py 通过：battery_background 14、cleanup_perf 328、code_quality 11（含 SuArgLengthRegressionTest）、core_logic 75、glass_render ALL PASS、module_installer 7（--check）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；test_common.py 正常退出。
+- tools/bench_cleanup.py --repeat 1 通过；tools/make_icon.py 通过；git diff --check 通过。
+- fdupes 调研克隆目录和 Python 缓存已清理；未做 Android/真机验收，未改版本、不发包、不 push。
+
+### 后续
+
+- 第 431 轮候选：审查清理引擎的工具探测与兼容回退是否存在重复启动/多余全盘遍历；结合 bench_cleanup.py 找可复现的性能热点，不以单次噪声结果引入退化。

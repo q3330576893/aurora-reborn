@@ -10972,7 +10972,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         for script in (report, scan):
             self.assertNotIn(".hout.", script)
             self.assertNotIn("adgod_hout", script)
-            self.assertIn('adgod_hraw=$(xargs -0 -n 256 sha256sum -- < "$adgod_hlst" 2>/dev/null)', script)
+            self.assertNotIn(".hlst.", script)
+            self.assertNotIn(".hmk.", script)
+            self.assertNotIn('set -- "$@" "$f"', script)
+            self.assertIn('} | xargs -0 -n 256 sha256sum -- 2>/dev/null', script)
             self.assertIn('done <<EOF\n$adgod_hraw\nEOF\n', script)
             self.assertIn('} 4<<EOF\n$adgod_hraw\nEOF\n', script)
 
@@ -11007,6 +11010,37 @@ class CleanupPerfTest(CleanerSandboxTest):
         sres = self.run_script(scan)
         self.assertEqual(sres.returncode, 0, sres.stderr)
         self.assertIn("ADGOD_SCAN_DONE", sres.stdout)
+
+    def test_430_dupscan_streams_selected_paths_without_list_temp_or_shell_arg_growth(self):
+        import shlex
+        script = self.export("script", "dupscan")
+        self.assertNotIn(".hlst.", script)
+        self.assertNotIn(".hmk.", script)
+        self.assertNotIn('set -- "$@" "$f"', script)
+        self.assertIn('} | xargs -0 -n 256 sha256sum -- 2>/dev/null', script)
+
+        # Force each shard past one xargs batch without allocating file contents;
+        # the hash wrapper keeps this focused on path batching and alignment.
+        count = 1032
+        for i in range(count):
+            with (self.sd / f"round430-{i:04d}.bin").open("wb") as fh:
+                fh.truncate(1_100_000)
+        bindir, log = self.wrappers("sha256sum")
+        wrapper = bindir / "sha256sum"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"$#\" >> {shlex.quote(str(log))}\n"
+            "shift\n"
+            "for f do printf '0000000000000000000000000000000000000000000000000000000000000000  %s\\n' \"$f\"; done\n"
+        )
+        wrapper.chmod(0o755)
+        result = self.run_script(script, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1031|1134100000", result.stdout)
+        calls = [int(value) for value in log.read_text().splitlines()]
+        self.assertEqual(len(calls), 8, calls)
+        self.assertTrue(all(value <= 257 for value in calls), calls)
+        self.assertEqual(sum(value - 1 for value in calls), count, calls)
 
 
     def test_418_rm_list_delete_stats_via_var_heredoc_without_sz_temp(self):

@@ -494,12 +494,12 @@ public final class Cleaner {
     }
 
     /**
-     * 第 308 轮：dupscan 哈希 worker 单源模板（报告版裸路径 / 勾选版 Base64 路径共用）——
-     * 第一趟对分片逐条做原有校验，合格路径写 NUL 清单并逐条记 1/0 标记；随后整批一次
-     * `xargs -0 -n 256 sha256sum --` 求哈希，输出行数与哈希格式全部合法才按序回填
-     * $T/hashed.$k（标记为 1 的记录各取一行，GNU 对含换行文件名的 `\` 前缀先剥掉）；
-     * 任一不合即退回原逐文件 sha256sum 口径（含「哈希失败但文件仍存在且可读则 exit 1」的
-     * 错误语义），不产生部分或错位输出。单条合格记录不启批，直接走逐文件口径。
+     * 第 308/430 轮：dupscan 哈希 worker 单源模板（报告版裸路径 / 勾选版 Base64 路径共用）——
+     * 先数分片候选，再按原顺序重放候选并执行原有校验，合格路径直接进入 NUL 管道，交给
+     * `xargs -0 -n 256 sha256sum --` 分批哈希。输出行数与哈希格式全部合法才按序回填
+     * $T/hashed.$k（GNU 对含换行文件名的 `\` 前缀先剥掉）；任一不合即退回原逐文件
+     * sha256sum 口径（含「哈希失败但文件仍存在且可读则 exit 1」的错误语义），不产生部分或
+     * 错位输出。单条候选不启批，直接走逐文件口径；路径不放入 shell 变量或参数。
      */
     private static String dupHashWorkerSh(String candFile, boolean encoded) {
         String rvars = encoded ? "sz e" : "sz f";
@@ -508,38 +508,30 @@ public final class Cleaner {
                 : "[ -f \"$f\" ] || continue; ";
         String third = encoded ? "$e" : "$f";
         // 第 417 轮：去掉 .hout 临时文件，xargs sha256sum 输出存变量，校验与回填都经 FD4 here-doc。
-        return "adgod_hmk=\"$T/.hmk.$k\"; adgod_hlst=\"$T/.hlst.$k\"; adgod_hok=1; adgod_hacc=0; adgod_hbatch=0; adgod_hraw=''; "
-            + ": > \"$adgod_hmk\" 2>/dev/null && : > \"$adgod_hlst\" 2>/dev/null || adgod_hok=0; "
-            + "if [ \"$adgod_hok\" = 1 ] && ! { exec 4>> \"$adgod_hmk\" && exec 5>> \"$adgod_hlst\"; }; then adgod_hok=0; fi; "
-            + "if [ \"$adgod_hok\" = 1 ]; then "
-            +   "while IFS=\"$ADGOD_TAB\" read -r " + rvars + "; do adgod_hit=0; "
+        // 第 430 轮：不落 .hmk/.hlst，也不把路径累积进 shell 参数；候选按序重读，NUL 管道仍由 xargs 分批。
+        return "adgod_hlines=0; adgod_hbatch=0; adgod_hraw=''; "
+            + "while IFS=\"$ADGOD_TAB\" read -r " + rvars + "; do adgod_hlines=$((adgod_hlines+1)); done < \"" + candFile + ".$k\"; "
+            + "if [ \"$adgod_hlines\" -gt 1 ] && "
+            +   "adgod_hraw=$({ while IFS=\"$ADGOD_TAB\" read -r " + rvars + "; do adgod_hit=0; "
             +     "for adgod_once in 1; do " + pre + "adgod_hit=1; done; "
-            +     "if [ \"$adgod_hit\" = 1 ] && ! printf '%s\\0' \"$f\" >&5 2>/dev/null; then adgod_hit=0; fi; "
-            +     "if [ \"$adgod_hit\" = 1 ]; then adgod_hacc=$((adgod_hacc+1)); fi; "
-            +     "printf '%s\\n' \"$adgod_hit\" >&4 2>/dev/null || { adgod_hok=0; break; }; "
-            +   "done < \"" + candFile + ".$k\"; exec 4>&- 5>&-; "
-            + "fi; "
-            + "if [ \"$adgod_hok\" = 1 ] && [ \"$adgod_hacc\" -gt 1 ] && "
-            +   "adgod_hraw=$(xargs -0 -n 256 sha256sum -- < \"$adgod_hlst\" 2>/dev/null); then "
+            +     "[ \"$adgod_hit\" = 1 ] || continue; printf '%s\\0' \"$f\" || exit 1; "
+            +   "done < \"" + candFile + ".$k\"; } | xargs -0 -n 256 sha256sum -- 2>/dev/null); then "
             +   "adgod_hl=0; adgod_hlv=1; "
             +   "while IFS= read -r adgod_he || [ -n \"$adgod_he\" ]; do adgod_hl=$((adgod_hl+1)); "
             +     "case \"$adgod_he\" in \\\\*) adgod_he=${adgod_he#?};; esac; adgod_hh=${adgod_he%% *}; "
             +     "[ \"${#adgod_hh}\" -eq 64 ] || { adgod_hlv=0; break; }; "
             +     "case \"$adgod_hh\" in *[!a-f0-9]*) adgod_hlv=0; break;; esac; "
             +   "done <<EOF\n$adgod_hraw\nEOF\n"
-            +   "if [ \"$adgod_hlv\" = 1 ] && [ \"$adgod_hl\" = \"$adgod_hacc\" ]; then adgod_hbatch=1; fi; "
+            +   "if [ \"$adgod_hlv\" = 1 ] && [ \"$adgod_hl\" = \"$adgod_hlines\" ]; then adgod_hbatch=1; fi; "
             + "fi; "
-            + "if [ \"$adgod_hbatch\" = 1 ]; then exec 5< \"$adgod_hmk\"; "
-            +   "{ while IFS=\"$ADGOD_TAB\" read -r " + rvars + "; do "
-            +     "IFS= read -r adgod_hit <&5 || exit 1; [ \"$adgod_hit\" = 1 ] || continue; "
+            + "if [ \"$adgod_hbatch\" = 1 ]; then adgod_hmi=0; "
+            +   "{ while IFS=\"$ADGOD_TAB\" read -r " + rvars + "; do adgod_hmi=$((adgod_hmi+1)); "
             +     "IFS= read -r adgod_he <&4 || exit 1; "
             +     "case \"$adgod_he\" in \\\\*) adgod_he=${adgod_he#?};; esac; "
             +     "printf '%s\\t%s\\t%s\\n' \"${adgod_he%% *}\" \"$sz\" \"" + third + "\" >&6 || exit 1; "
-            +   "done < \"" + candFile + ".$k\"; } 4<<EOF\n$adgod_hraw\nEOF\n"
-            +   "exec 5<&-; "
-            +   "rm -f \"$adgod_hmk\" \"$adgod_hlst\" 2>/dev/null; exec 6>&-; exit 0; "
+            +   "done < \"" + candFile + ".$k\"; [ \"$adgod_hmi\" = \"$adgod_hlines\" ] || exit 1; } 4<<EOF\n$adgod_hraw\nEOF\n"
+            +   "exec 6>&-; exit 0; "
             + "fi; "
-            + "rm -f \"$adgod_hmk\" \"$adgod_hlst\" 2>/dev/null; "
             + "while IFS=\"$ADGOD_TAB\" read -r " + rvars + "; do " + pre + dupHashEmitSh(third)
             + "done < \"" + candFile + ".$k\"; ";
     }
