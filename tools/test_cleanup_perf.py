@@ -1467,6 +1467,33 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn("while IFS= read -r adgod_ln || [ -n \"$adgod_ln\" ]; do adgod_lines=$((adgod_lines+1))", sel)
             self.assertIn('adgod_line_count "$adgod_dup"; adgod_lines=$ADGOD_LINE_COUNT;', sel)
 
+    def test_round522_delete_selected_merges_done_marker_check_into_allowed_awk(self):
+        # 第 522 轮：勾选复验的 ADGOD_SCAN_DONE 检查与 allowed 路径提取合并为一次 awk，
+        # 不再先 grep 读一遍再由 awk 读一遍；缺完成标记仍报「候选复验不完整」且不删文件。
+        download = self.sd / "Download"
+        download.mkdir()
+        p = download / "r522.apk"
+        p.write_bytes(b"z" * 9)
+        dev = "/storage/emulated/0/Download/r522.apk"
+        script = self.export("delete", "apkclean", dev)
+        self.assertNotIn("grep -Fxq 'ADGOD_SCAN_DONE'", script)
+        self.assertIn('END{exit !adgod_done}', script)
+        self.assertIn('$0=="ADGOD_SCAN_DONE"{adgod_done=1}', script)
+        script = self.sandbox(script)
+        script = script.replace(base64.b64encode(dev.encode()).decode(),
+                                base64.b64encode(str(p).encode()).decode())
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=1|9", result.stdout)
+        self.assertFalse(p.exists())
+        p.write_bytes(b"z" * 9)
+        broken = script.replace("printf 'ADGOD_SCAN_DONE\\n'; ", "")
+        self.assertNotEqual(broken, script)
+        bad = self.run_script(broken)
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("候选复验不完整", bad.stderr)
+        self.assertTrue(p.exists())
+
     def test_round521_trash1_exact_cache_roots_skip_all_dedupe_sort(self):
         # 第 521 轮：显式一级 Android/data cache 根在文件阶段已剔除、空目录阶段互不嵌套，
         # 单/多个显式一级缓存根不再触发任何 sort -z -u；嵌套缓存子路径仍触发去重。
@@ -4895,7 +4922,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(any(download.glob("sel*.apk")))
         calls = log.read_text().splitlines()
         greps = [l for l in calls if l.startswith("grep ")]
-        self.assertEqual(len(greps), 1, greps)
+        self.assertEqual(len(greps), 0, greps)
         awks = [l for l in calls if l.startswith("awk ")]
         self.assertEqual(len(awks), 2, awks)
 
@@ -4924,7 +4951,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(b.exists())
         self.assertTrue(c.exists())
         calls2 = log2.read_text().splitlines()
-        self.assertEqual(len([l for l in calls2 if l.startswith("grep ")]), 1, calls2)
+        self.assertEqual(len([l for l in calls2 if l.startswith("grep ")]), 0, calls2)
         self.assertEqual(len([l for l in calls2 if l.startswith("awk ")]), 2, calls2)
 
 

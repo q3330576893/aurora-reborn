@@ -11371,3 +11371,20 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 261（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 522 轮（2026-12-23）— 主题 A：勾选复验完成标记校验并入 allowed 提取 awk、去掉 grep 二次读取
+
+### 调研
+
+- `deleteSelectedScript` 把勾选扫描结果写到 `$ADGOD_SELECTION_DIR/current` 后，先 `grep -Fxq 'ADGOD_SCAN_DONE'` 读一遍确认完成标记，再由 `awk` 读第二遍提取 `ADGOD_ITEM_B64` 路径到 `allowed`；每次勾选删除都多一个 grep 进程与一次整文件读取。
+
+### 改动
+
+- `Cleaner.java` `deleteSelectedScript`：删除独立 grep，改为单个 awk 在提取 allowed 路径的同时记录 `ADGOD_SCAN_DONE`，`END{exit !adgod_done}` 返回失败；失败文案仍为「候选复验不完整」并立即退出、不处理文件。
+- `tools/test_cleanup_perf.py`：新增 round522 回归（删除脚本无 grep 复验、正常删除成功、移除扫描完成标记时退出码 1 且输出「候选复验不完整」、文件保留）；同步 round242 的 grep 调用数断言。
+- `tools/test_core_logic.py`：同步勾选范围测试中 grep 调用数断言（1 → 0）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 262（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
