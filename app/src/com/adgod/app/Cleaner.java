@@ -3577,7 +3577,7 @@ public final class Cleaner {
             // 行数对齐才逐项消费，否则回退逐项命令，保持字节统计与错误口径不变。
             // 合格路径同时写入 NUL 清单，循环结束后整批一次 xargs rm，再按记录复核回退。
             sb.append("adgod_rmb=0; adgod_rmfile=\"$ADGOD_SELECTION_DIR/rmlist\"; if : > \"$adgod_rmfile\" 2>/dev/null; then exec 6>> \"$adgod_rmfile\"; adgod_rmb=1; fi; ");
-            sb.append("adgod_sfile=\"$ADGOD_SELECTION_DIR/stats\"; adgod_sout=\"$ADGOD_SELECTION_DIR/stats.out\"; adgod_sok=0; adgod_sfd=0; adgod_sn=1; ");
+            sb.append("adgod_sfile=\"$ADGOD_SELECTION_DIR/stats\"; adgod_sraw=''; adgod_sok=0; adgod_sfd=0; adgod_sn=1; ");
             sb.append("if : > \"$adgod_sfile\" 2>/dev/null; then ");
             sb.append("printf '%s\\000'");
             for (String[] entry : entries) {
@@ -3585,10 +3585,11 @@ public final class Cleaner {
             }
             sb.append(" > \"$adgod_sfile\" 2>/dev/null || adgod_sn=0; ");
             sb.append("if [ \"$adgod_sn\" = 1 ]; then ");
-            if (batchDu) sb.append("xargs -0 -n 256 du -sk -- < \"$adgod_sfile\" > \"$adgod_sout\" 2>/dev/null; ");
-            else sb.append("xargs -0 -n 256 stat -c %s -- < \"$adgod_sfile\" > \"$adgod_sout\" 2>/dev/null; ");
-            sb.append("adgod_line_count \"$adgod_sout\"; adgod_sl=$ADGOD_LINE_COUNT; ");
-            sb.append("if [ \"$adgod_sl\" = ").append(entries.size()).append(" ]; then exec 7< \"$adgod_sout\"; adgod_sok=1; adgod_sfd=1; fi; fi; fi; ");
+            // 第 411 轮：去掉 stats.out 临时文件；xargs stat/du 输出存变量，here-doc 数行后注入 FD7。
+            if (batchDu) sb.append("adgod_sraw=$(xargs -0 -n 256 du -sk -- < \"$adgod_sfile\" 2>/dev/null); ");
+            else sb.append("adgod_sraw=$(xargs -0 -n 256 stat -c %s -- < \"$adgod_sfile\" 2>/dev/null); ");
+            sb.append("adgod_sl=0; if [ -n \"$adgod_sraw\" ]; then while IFS= read -r adgod_srl || [ -n \"$adgod_srl\" ]; do adgod_sl=$((adgod_sl+1)); done <<EOF\n$adgod_sraw\nEOF\nfi; ");
+            sb.append("if [ \"$adgod_sl\" = ").append(entries.size()).append(" ]; then exec 7<<EOF\n$adgod_sraw\nEOF\nadgod_sok=1; adgod_sfd=1; fi; fi; fi; ");
         }
         if (trash && !entries.isEmpty()) {
             sb.append("adgod_lock_index || exit 1; adgod_index_append_open || { adgod_unlock_index; exit 1; }; ");
@@ -3612,7 +3613,7 @@ public final class Cleaner {
             sb.append("fi; fi; fi; ");
         }
         if (batchSize && !entries.isEmpty()) {
-            sb.append("adgod_meta=\"$ADGOD_SELECTION_DIR/meta\"; if [ \"$adgod_rmb\" = 1 ]; then if : > \"$adgod_meta\" 2>/dev/null && exec 3>> \"$adgod_meta\"; then :; else adgod_rmb=0; exec 6>&-; fi; fi; ");
+            sb.append("adgod_meta=\"$ADGOD_SELECTION_DIR/meta\"; adgod_meta_n=0; if [ \"$adgod_rmb\" = 1 ]; then if : > \"$adgod_meta\" 2>/dev/null && exec 3>> \"$adgod_meta\"; then :; else adgod_rmb=0; exec 6>&-; fi; fi; ");
             sb.append(base64DecodeFunction());
             sb.append("adgod_read_var() { adgod_rv=''; { if IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; then adgod_rv=$adgod_rl; while IFS= read -r adgod_rl || [ -n \"$adgod_rl\" ]; do adgod_rv=\"$adgod_rv\\n$adgod_rl\"; done; fi; } < \"$1\"; ADGOD_READ_RESULT=$adgod_rv; }; ");
         }
@@ -3647,7 +3648,7 @@ public final class Cleaner {
                         .append("else sz=$(stat -c %s \"$f\" 2>/dev/null); case \"$sz\" in ''|*[!0-9]*) sz=0;; esac; fi; ");
             }
             // 合格路径写入 NUL 清单并记入元数据（编码路径/大小/显示名），整批 xargs rm 后再按元数据验证输出。
-            sb.append("if [ \"$adgod_rmb\" = 1 ] && printf '%s\\000' \"$f\" >&6 2>/dev/null && printf '%s\\t%s\\t%s\\n' \"$e\" \"$sz\" \"$adgod_name\" >&3 2>/dev/null; then :; ")
+            sb.append("if [ \"$adgod_rmb\" = 1 ] && printf '%s\\000' \"$f\" >&6 2>/dev/null && printf '%s\\t%s\\t%s\\n' \"$e\" \"$sz\" \"$adgod_name\" >&3 2>/dev/null; then adgod_meta_n=$((adgod_meta_n+1)); ")
                     .append("else if ").append(batchRmCmd).append(" \"$f\" 2>/dev/null && [ ! -e \"$f\" ] && [ ! -L \"$f\" ]; then ")
                     .append("n=$((n+1)); b=$((b+sz)); printf '已删除 %s\\n' \"$adgod_name\"; ")
                     .append("else adgod_selection_failed=1; printf '删除失败 %s\\n' \"$adgod_name\" >&2; fi; fi; ");
@@ -3674,11 +3675,10 @@ public final class Cleaner {
             else sb.append("if [ \"$adgod_rmb\" = 1 ] && [ -s \"$adgod_rmfile\" ]; then xargs -0 -n 256 rm -f -- < \"$adgod_rmfile\" 2>/dev/null; fi; ");
             // 验证阶段：批量检查/补删 rmlist 中的路径得到逐行 0/1 结果，再与元数据按序配对；
             // 结果行数不对齐时（罕见）才逐条解码复核。
-            sb.append("adgod_rmres=\"$ADGOD_SELECTION_DIR/rmres\"; ");
             sb.append("if [ -s \"$adgod_rmfile\" ] && [ -s \"$adgod_meta\" ]; then ");
-            sb.append("xargs -0 -n 256 sh -c ").append(q("for adgod_rf do if [ ! -e \"$adgod_rf\" ] && [ ! -L \"$adgod_rf\" ]; then printf \"1\\n\"; elif " + batchRmCmd + " -- \"$adgod_rf\" 2>/dev/null && [ ! -e \"$adgod_rf\" ] && [ ! -L \"$adgod_rf\" ]; then printf \"1\\n\"; else printf \"0\\n\"; fi; done")).append(" sh < \"$adgod_rmfile\" > \"$adgod_rmres\" 2>/dev/null; ");
-            sb.append("adgod_line_count \"$adgod_rmres\"; adgod_rn=$ADGOD_LINE_COUNT; adgod_line_count \"$adgod_meta\"; adgod_mn=$ADGOD_LINE_COUNT; ");
-            sb.append("if [ \"$adgod_rn\" = \"$adgod_mn\" ]; then exec 7< \"$adgod_rmres\"; ");
+            sb.append("adgod_rraw=$(xargs -0 -n 256 sh -c ").append(q("for adgod_rf do if [ ! -e \"$adgod_rf\" ] && [ ! -L \"$adgod_rf\" ]; then printf \"1\\n\"; elif " + batchRmCmd + " -- \"$adgod_rf\" 2>/dev/null && [ ! -e \"$adgod_rf\" ] && [ ! -L \"$adgod_rf\" ]; then printf \"1\\n\"; else printf \"0\\n\"; fi; done")).append(" sh < \"$adgod_rmfile\" 2>/dev/null); ");
+            sb.append("adgod_rn=0; if [ -n \"$adgod_rraw\" ]; then while IFS= read -r adgod_rrl || [ -n \"$adgod_rrl\" ]; do adgod_rn=$((adgod_rn+1)); done <<EOF\n$adgod_rraw\nEOF\nfi; ");
+            sb.append("if [ \"$adgod_rn\" = \"$adgod_meta_n\" ]; then exec 7<<EOF\n$adgod_rraw\nEOF\n");
             sb.append("while IFS= read -r adgod_line || [ -n \"$adgod_line\" ]; do IFS= read -r adgod_rf <&7 || adgod_rf=0; ");
             sb.append("adgod_rest=${adgod_line#*\"$ADGOD_TAB\"}; adgod_msz=${adgod_rest%%\"$ADGOD_TAB\"*}; adgod_name=${adgod_rest#*\"$ADGOD_TAB\"}; ");
             sb.append("case \"$adgod_msz\" in ''|*[!0-9]*) adgod_msz=0;; esac; ");

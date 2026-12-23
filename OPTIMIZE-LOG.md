@@ -12796,3 +12796,30 @@
 ### 后续
 
 - 第 411 轮候选：主题 A —— 非回收站勾选删除 `stats.out` 行数去 wc 或 SWAP；或 trashList `.tl.m`/restore `.fres` 临时文件压缩；或轮换主题 B/D/F/G。
+
+
+## Round 411：非回收站勾选删除去掉 `stats.out`/`rmres` 临时文件与全部 `wc` 调用
+
+### 调研
+
+- 非回收站勾选删除（apkclean 等批量路径）预取大小写 `stats.out`，用 `adgod_line_count`（wc）核对行数后 `exec 7< stats.out`；批次验证写 `rmres` 再用两次 `adgod_line_count` 分别数 `rmres` 与 `meta`。
+- 与第 410 轮同思路：xargs 输出行数不多（每勾选项一行），可整体存入 shell 变量，here-doc 循环数行并注入 FD7；`meta` 行数在写入成功时自增 `adgod_meta_n`，不再读回临时文件数行。失败回退（行数不齐、解码复核）语义保持不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 去掉 `adgod_sout`/`stats.out`：`adgod_sraw=$(xargs ... stat|du ...)`；here-doc 循环计 `adgod_sl`；对齐后 `exec 7<<EOF` 注入 FD7。
+  - `meta` 写入成功时 `adgod_meta_n=$((adgod_meta_n+1))`。
+  - 去掉 `adgod_rmres`：验证 xargs 输出存 `adgod_rraw`；here-doc 计 `adgod_rn` 并与 `adgod_meta_n` 比较；对齐后 `exec 7<<EOF` 注入 FD7 配对输出，否则仍走逐条解码复核回退。
+  - 非回收站勾选删除脚本不再引用 `adgod_line_count`，前奏自动裁剪该辅助定义。
+- `tools/test_cleanup_perf.py`：更新 round241（非回收站勾选删除零 wc、无 stats.out/rmres）、round283（回收站=0 删除脚本不含 line_count 定义）、round203 断言；新增 `test_411_selected_delete_stats_and_verify_stream_without_temp_or_wc`（5 项 apk：STAT 正确、文件删净、零 wc、无临时文件引用）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 309、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 完整清理收尾：删除 /tmp/reg_out.txt、/tmp/pi-bash-*.log、仓库 `__pycache__`/`*.pyc`、临时测试目录；日志 1.1M < 50M 未截断。未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 412 轮候选：主题 A —— 回收站恢复 `fres` 行数确认去 wc 或 `.fout/.ferr/.fnext` 压缩；或 trashList `.tl.m`/restore 临时文件继续压缩；或轮换主题 B/D/F/G。

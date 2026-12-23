@@ -4039,13 +4039,18 @@ class CleanupPerfTest(CleanerSandboxTest):
             old = base64.b64encode(dev.encode()).decode()
             new = base64.b64encode(str(download / f"d{i}.apk").encode()).decode()
             script = script.replace(old, new)
-        self.assertIn('adgod_line_count "$adgod_sout"; adgod_sl=$ADGOD_LINE_COUNT;', script)
+        # 第 411 轮：非回收站勾选删除统计输出变量化 + here-doc 计数/FD7，rmres/meta 行数也改跟踪。
+        self.assertNotIn('adgod_sout', script)
+        self.assertNotIn('stats.out', script)
+        self.assertIn('adgod_sraw=$(xargs -0 -n 256 stat -c %s -- < "$adgod_sfile" 2>/dev/null)', script)
+        self.assertIn('while IFS= read -r adgod_srl || [ -n "$adgod_srl" ]; do adgod_sl=$((adgod_sl+1)); done <<EOF', script)
+        self.assertIn('then exec 7<<EOF', script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"STAT=5|{total}", result.stdout)
         self.assertFalse(any(download.glob("d*.apk")))
         wc_l = [l for l in log.read_text().splitlines() if l.startswith("wc -l")]
-        self.assertGreaterEqual(len(wc_l), 1, wc_l)
+        self.assertEqual(len(wc_l), 0, wc_l)
 
         # 回收站勾选删除：第 410 轮起 dest 编码输出变量化 + here-doc 计数，不再写 dest.raw/wc。
         self.write_cfg("config.md", "回收站=1\n")
@@ -4193,7 +4198,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         for name, dev in zip(names, device_paths):
             script = script.replace(base64.b64encode(dev.encode()).decode(),
                                     base64.b64encode(str(download / name).encode()).decode())
-        self.assertIn("adgod_rmres=\"$ADGOD_SELECTION_DIR/rmres\"", script)
+        self.assertNotIn("rmres", script)
+        self.assertIn('adgod_rraw=$(xargs -0 -n 256 sh -c ', script)
+        self.assertIn('then exec 7<<EOF', script)
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"STAT=6|{total}", result.stdout)
@@ -6549,9 +6556,12 @@ class CleanupPerfTest(CleanerSandboxTest):
             scan = self.export("script", "scan")
             self.assertIn(rm_def, scan, f"scan:{trash}")
             self.assertIn(sumv_def, scan, f"scan:{trash}")
-            # 勾选删除脚本只用 line_count/pf/tab 与勾选协议库，不再携带其余前奏。
+            # 第 411 轮：非回收站勾选删除已不再调用 line_count（回收站库源仍自带该定义）。
             delete = self.export("delete", "apkclean", "/storage/emulated/0/Download/x.apk")
-            self.assertIn(line_def, delete, f"delete:{trash}")
+            if trash == "1":
+                self.assertIn(line_def, delete, f"delete:{trash}")
+            else:
+                self.assertNotIn(line_def, delete, f"delete:{trash}")
             self.assertIn(pf_def, delete, f"delete:{trash}")
             self.assertIn(tab_set, delete, f"delete:{trash}")
             for miss in (rm_def, sumv_def, timeout_def, unique_def, rmdir_def, countv_def):
@@ -10528,6 +10538,42 @@ class CleanupPerfTest(CleanerSandboxTest):
                    for l in records]
         self.assertEqual(sorted(orig for _d, orig in decoded),
                          sorted(str(dl / f"f{i}.apk") for i in range(5)))
+        self.assertEqual([l for l in log.read_text().splitlines() if l.startswith("wc ")], [])
+
+
+    def test_411_selected_delete_stats_and_verify_stream_without_temp_or_wc(self):
+        # 第 411 轮：非回收站勾选删除去掉 stats.out/rmres 临时文件；xargs 输出存变量，
+        # here-doc 数行后注入 FD7；meta 行数写入时自增 adgod_meta_n，全程零 wc 调用。
+        import base64
+        self.write_cfg("config.md", "回收站=0\n")
+        dl = self.sd / "Download" / "sel411"
+        dl.mkdir(parents=True)
+        dev_paths = []
+        total = 0
+        for i in range(5):
+            size = i + 3
+            (dl / f"f{i}.apk").write_bytes(b"m" * size)
+            total += size
+            dev_paths.append(f"/storage/emulated/0/Download/sel411/f{i}.apk")
+        script = self.export("delete", "apkclean", *dev_paths)
+        self.assertNotIn("stats.out", script)
+        self.assertNotIn("adgod_sout", script)
+        self.assertNotIn("rmres", script)
+        self.assertIn('adgod_sraw=$(xargs -0 -n 256 stat -c %s -- < "$adgod_sfile" 2>/dev/null)', script)
+        self.assertIn('then adgod_meta_n=$((adgod_meta_n+1));', script)
+        self.assertIn('adgod_rraw=$(xargs -0 -n 256 sh -c ', script)
+        script = self.sandbox(script)
+        for i in range(5):
+            old = base64.b64encode(dev_paths[i].encode()).decode()
+            new = base64.b64encode(str(dl / f"f{i}.apk").encode()).decode()
+            script = script.replace(old, new)
+        bindir, log = self.wrappers("wc")
+        log.write_text("")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"STAT=5|{total}", r.stdout)
+        self.assertEqual(r.stdout.count("已删除 "), 5)
+        self.assertEqual(list(dl.iterdir()), [])
         self.assertEqual([l for l in log.read_text().splitlines() if l.startswith("wc ")], [])
 
 
