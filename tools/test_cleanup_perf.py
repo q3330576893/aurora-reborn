@@ -1427,6 +1427,30 @@ class CleanupPerfTest(CleanerSandboxTest):
         if log.exists():
             self.assertFalse([l for l in log.read_text().splitlines() if l.startswith("wc ")])
 
+    def test_round517_dupscan_report_streams_hash_shards_into_awk(self):
+        # 第 517 轮：报告版 dupscan 的哈希输出直接管道进输出 awk，不再整份存入变量；
+        # 哈希失败写 hashfail 标记并整次失败，不输出 STAT。
+        import shutil
+        self.write_cfg("scan.md", "重复最小MB=1\n")
+        base = self.sd / "dup517"
+        base.mkdir()
+        payload = b"q" * 1200000
+        for name in ("a.bin", "b.bin", "c.bin"):
+            (base / name).write_bytes(payload)
+        script = self.export("script", "dupscan")
+        self.assertNotIn("adgod_hashed", script)
+        self.assertIn("$T/hashfail", script)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=2|2400000", result.stdout)
+        bindir, log = self.wrappers("sha256sum")
+        sw = bindir / "sha256sum"
+        sw.write_text("#!/bin/sh\nexit 1\n")
+        sw.chmod(0o755)
+        bad = self.run_script(script, bindir)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertNotIn("STAT=", bad.stdout)
+
     def test_round516_dupscan_selection_streams_hash_shards_into_awk(self):
         # 第 516 轮：勾选 dupscan 的哈希输出直接管道进输出 awk，不再整份存入 Shell 变量；
         # 任一分片失败时写 hashfail 标记并整次失败，不输出半截候选。

@@ -11281,3 +11281,20 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 255（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 517 轮（2026-12-23）— 主题 A：报告版重复扫描哈希分组直管输出 awk、不再整份暂存变量
+
+### 调研
+
+- 报告版 `dupscan` 与勾选版（第 516 轮）同源：把 `hashShards` 的全部哈希分组输出先存进 `adgod_hashed` 变量，再 `printf '%s' "$adgod_hashed" | awk` 生成报告；候选多时常驻内存且多一次中转。
+- 改为 `{ hashShards ...; [ ! -e "$T/hashfail" ] && printf 'ADGOD_HASH_DONE\n'; } | awk ...`：失败写 `$T/hashfail` 标记且不输出结束哨兵；输出 awk 仅在收到结束哨兵时打印 STAT 汇总，失败时整次退出非零、不输出 STAT，从而保持原失败口径。
+
+### 改动
+
+- `Cleaner.java` `dupScan`：删除 `adgod_hashed` 与 `adgod_hash_rc`；`hashShards` 失败分支写 `$T/hashfail`，成功才输出 `ADGOD_HASH_DONE` 哨兵；awk 在 BEGIN 初始化计数、遇到哨兵打印 `STAT=%d|%d` 并跳过；管道后检查标记，失败时 `rm -rf "$T"; exit 1`。
+- `tools/test_cleanup_perf.py`：新增 round517 回归（无 `adgod_hashed`、3 文件重复组 STAT 正确、sha256sum 失败时非零退出且不输出 STAT）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 256（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

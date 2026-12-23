@@ -2509,11 +2509,17 @@ public final class Cleaner {
             + collectSizes(findArgs, "$T/sized")
             + budgetNoticeSh("[ \"${adgod_expired:-0}\" = 1 ]")
             + dupCandidateGroupSh("$T/sized", "{ " + onFail + "; }")
-            + "adgod_hashed=$( { " + hashShards("$T/cand", false, onFail) + " } ); adgod_hash_rc=$?; [ \"$adgod_hash_rc\" -eq 0 ] || { " + onFail + "; }; printf '%s' \"$adgod_hashed\" | awk -F'\\t' '$1 !~ /^[a-f0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^\\// {next} "
+            // 第 517 轮：报告版哈希分组也直管输出 awk（不再整份存变量）；
+            // 失败写 hashfail 标记，管道结束后统一清理临时目录并失败退出。
+            + "{ " + hashShards("$T/cand", false, ": > \"$T/hashfail\"; exit 1")
+            + " [ ! -e \"$T/hashfail\" ] && printf 'ADGOD_HASH_DONE\\n'; }"
+            + " | awk -F'\\t' 'BEGIN{n=0; b=0} "
+            + "$1==\"ADGOD_HASH_DONE\"{printf \"STAT=%d|%d\\n\", n, b; next} "
+            + "$1 !~ /^[a-f0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^\\// {next} "
             + "{if($1==ph){if(!shown){print \"组 \"substr(ph,1,12)\"… 首份保留: \"pf; shown=1} "
             + "n++; b+=$2; print \"  重复: \"$3\" (\"$2\" 字节)\"} "
-            + "else {ph=$1; pf=$3; shown=0}} "
-            + "END{printf \"STAT=%d|%d\\n\", n, b}'; "
+            + "else {ph=$1; pf=$3; shown=0}}' || : > \"$T/hashfail\"; "
+            + "[ ! -e \"$T/hashfail\" ] || { rm -rf \"$T\"; exit 1; }; "
             + "echo '只报告未删除；保留每组首份，点「处理」可勾选删除其余'; rm -rf \"$T\"";
     }
 
