@@ -1270,7 +1270,7 @@ public final class Cleaner {
             + "        if [ \"$adgod_all\" != 1 ]; then adgod_rp_marks=1; adgod_mf=\"$adgod_marks_file\"; fi\n"
             + "        if [ \"$adgod_fast_n\" -ge 32 ]; then\n"
             + "            adgod_chunks=$(( (adgod_fast_n + 127) / 128 )); adgod_cok=1\n"
-            + "            : > \"$adgod_fres\" 2>/dev/null || adgod_cok=0\n"
+            // 第 446 轮：外层 restore 快路径门控已初始化 fres；worker 只需初始化各分片。
             + "            adgod_ci=0\n"
             + "            while [ \"$adgod_ci\" -lt \"$adgod_chunks\" ] && [ \"$adgod_cok\" = 1 ]; do\n"
             + "                adgod_cj=0\n"

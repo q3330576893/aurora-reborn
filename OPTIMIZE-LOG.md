@@ -13696,3 +13696,30 @@
 ### 后续
 
 - 第 446 轮：继续检查清理引擎成功路径的固定 shell 进程与状态文件开销，优先从 purge/restore 共用输出缓冲和外部工具能力探测中寻找可重复收益，保留所有失败回退与 `su` stdin 约束。
+
+
+## Round 446：restore aggregate fres 只初始化一次
+
+### 调研
+
+- 克隆并精读 Toybox（0BSD 风格许可，提交 `887dc6590e76e48f0f0d114730883ca2a3631cde`）`toys/posix/xargs.c` 与 `toys/pending/awk.c`：xargs worker 的输入/输出文件由调用方明确管理，AWK 的文件输出只需在真正消费前建立；没有理由在同一成功门控内重复截断同一个 aggregate 文件。
+- 审查 restore 快路径：外层条件 `... && : > "$adgod_fres"` 已成功才进入批处理；随后 `adgod_fast_n >= 32` 分支再次 `: > "$adgod_fres"`，但 worker 只写 `.fres.N`，第二次截断不承担独立校验或回退语义。每个分片的初始化失败守卫和不完整状态慢速回退均保留。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：删除 restore 快路径对 aggregate `.fres` 的第二次 `: >`，保留外层门控和每个 `.fres.N` 分片初始化。
+- `tools/test_cleanup_perf.py`：新增第 446 轮静态/动态回归，要求生成脚本只初始化 aggregate `.fres` 一次，并以 512 条记录验证恢复、索引提交和临时文件清理。
+
+### 测量
+
+- 同一 host、同一生成 `trashrestore`、同一隔离夹具五次交错：512 条 baseline/current 中位 **984.67→1008.54 ms**（无稳定 wall gain）；1024 条 **2811.48→2409.60 ms**；2048 条 **5077.28→4192.66 ms**。样本受并发和合成树调度影响，未宣称端到端加速；确定收益是成功路径少一次 aggregate 文件 `open/truncate`，且状态校验与回退不变。
+
+### 验证
+
+- 串行全部 `tools/*.py` 通过：`test_battery_background` 14、`test_cleanup_perf` 338、`test_code_quality` 11（含 `SuArgLengthRegressionTest` 与 stdin 喂入 `su` 参数长度检查）、`test_core_logic` 75、`test_glass_render` ALL PASS、`test_module_installer` 7、`test_security_safety` 12、`test_size_startup` 3、`test_trash_legacy_warnings` 13、`test_ui_details` 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py`、隔离 fake APK 的 `build_module.py --apk <temp> --check` 与 `git diff --check` 通过。
+- Toybox 临时克隆、调研报告、Python 缓存和图标生成物已清理；未做 Android/Kotlin 编译或真机验收，未改版本、不发包、不 push。
+
+### 后续
+
+- 第 447 轮：继续审查清理引擎中 worker 状态文件和 purge 输出阶段的固定初始化，寻找可量化且不改变失败回退的单点；保持 `su` stdin 与参数长度回归。

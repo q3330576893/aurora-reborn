@@ -11935,6 +11935,37 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), records[0])
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
+    def test_round446_restore_initializes_aggregate_fres_once(self):
+        # 第 446 轮：外层快路径门控已经截断 aggregate fres，>=32 分支不再重复初始化同一文件；
+        # 每个 fres.N 分片仍逐一初始化，失败回退与最终恢复结果不变。
+        from test_common import record as _record
+        import shutil
+        script = self.export("trashrestore")
+        self.assertEqual(script.count(': > "$adgod_fres" 2>/dev/null'), 1, script)
+        self.assertIn('if [ "$adgod_mode" = restore ] && [ "$adgod_pre_ok" = 1 ] && : > "$adgod_fres" 2>/dev/null; then', script)
+        self.assertIn('adgod_chunks=$(( (adgod_fast_n + 127) / 128 )); adgod_cok=1', script)
+
+        shutil.rmtree(self.sd, ignore_errors=True)
+        self.sd.mkdir(parents=True)
+        shutil.rmtree(self.index_dir, ignore_errors=True)
+        self.index_dir.mkdir(parents=True)
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir()
+        records = []
+        total = 512
+        for i in range(total):
+            dest = trash / f"r446-{i:04}"
+            orig = self.sd / "restored" / f"r446-{i:04}.txt"
+            dest.write_bytes(b"x")
+            records.append(_record(dest, orig))
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT={total}|0", result.stdout)
+        self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), "")
+        self.assertEqual(list(trash.iterdir()), [])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
