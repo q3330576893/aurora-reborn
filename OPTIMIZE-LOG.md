@@ -11460,3 +11460,19 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 266（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 527 轮（2026-12-23）— 主题 A：回收站恢复分片合并改单次 cat、分片临时文件一次清理
+
+### 调研
+
+- `adgod_consume_core` 恢复快路径（索引记录 >= 32）把结果写到 `$adgod_fres.0..N`，合并时循环 `cat "$adgod_fres.$ci" >> "$adgod_fres"`，每个分片一个 cat 进程；随后又循环 `rm -f` 删除 `$adgod_fb64.$ci` 与 `$adgod_fres.$ci`，分片越多进程越多。
+
+### 改动
+
+- `Cleaner.java` `trashConsumeCore` 恢复快路径：用一次 `set --` 收集全部分片路径，改为单次 `cat "$@" >> "$adgod_fres"` 合并（保持分片顺序）；清理改为一次 `rm -f "$adgod_fb64".* "$adgod_fres".*`。
+- `tools/test_cleanup_perf.py`：新增 round527 回归（200 条恢复 = 2 分片，一次合并后全部按序恢复，cat 仅 3 次：分片合并 + fnext/ferr 输出，无 .work 残留）；同步 round260 的分片合并断言。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 267（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

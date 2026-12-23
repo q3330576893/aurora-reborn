@@ -5924,7 +5924,9 @@ class CleanupPerfTest(CleanerSandboxTest):
             'adgod_chunks=$(( (adgod_fast_n + 127) / 128 ))',
             '( base64 -d < "$adgod_fb64.$adgod_ci" 2>/dev/null | tr -s \'\\000\' \'\\000\' | xargs -0 -n 512',
             'adgod_cj=$((adgod_cj+1))',
-            'while [ "$adgod_ci" -lt "$adgod_chunks" ]; do cat "$adgod_fres.$adgod_ci" >> "$adgod_fres" 2>/dev/null; adgod_ci=$((adgod_ci+1)); done',
+            'while [ "$adgod_ci" -lt "$adgod_chunks" ]; do set -- "$@" "$adgod_fres.$adgod_ci"; adgod_ci=$((adgod_ci+1)); done',
+            'cat "$@" >> "$adgod_fres" 2>/dev/null',
+            'rm -f "$adgod_fb64".* "$adgod_fres".* 2>/dev/null',
             'adgod_chunks=0',
         ):
             self.assertIn(needle, restore)
@@ -8391,6 +8393,37 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("MB -> ", result.stdout)
         self.assertIn("STAT=0|0", result.stdout)
         self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
+
+    def test_round527_restore_concats_chunks_with_single_cat(self):
+        # 第 527 轮：回收站恢复快路径把各 chunk 结果用一次 cat 合并，临时分片一次 rm 清理；
+        # 合并顺序与恢复结果不变。
+        from test_common import record as _record
+        restore = self.export("trashrestore")
+        self.assertNotIn('cat "$adgod_fres.$adgod_ci"', restore)
+        self.assertIn('cat "$@" >> "$adgod_fres" 2>/dev/null', restore)
+        self.assertIn('rm -f "$adgod_fb64".* "$adgod_fres".* 2>/dev/null', restore)
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        records, pairs = [], []
+        for i in range(200):
+            dest = trash / f"k{i}"
+            orig = self.sd / "restored" / f"f{i}.txt"
+            dest.write_bytes(b"k%d" % i)
+            records.append(_record(dest, orig))
+            pairs.append((dest, orig, b"k%d" % i))
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        bindir, log = self.wrappers("base64", "cat")
+        log.write_text("")
+        result = self.run_script(restore, bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=200|0", result.stdout)
+        for dest, orig, payload in pairs:
+            self.assertFalse(dest.exists(), dest)
+            self.assertEqual(orig.read_bytes(), payload)
+        cats = [l for l in log.read_text().splitlines() if l.startswith("cat ")]
+        self.assertEqual(len(cats), 3, cats)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
     def test_round526_trash_list_drops_worker_count_file_and_sum_loop(self):
         # 第 526 轮：回收站列表快路径不再让每个 worker 写 tl.cnt、父 shell 再求和；
