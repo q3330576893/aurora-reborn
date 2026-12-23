@@ -1212,7 +1212,7 @@ public final class Cleaner {
     }
 
     private static String trashConsumeCore(boolean restore, boolean delete) {
-        return lineCountSh() + "adgod_index_key() {\n"
+        return (delete ? lineCountSh() : "") + "adgod_index_key() {\n"
             + "    adgod_kd=$ADGOD_PARSED_DEST_B64; adgod_ko=$ADGOD_PARSED_ORIG_B64\n"
             + "    if [ -z \"$adgod_kd\" ]; then adgod_b64_fill \"$ADGOD_PARSED_DEST\" || return 1; adgod_kd=$ADGOD_B64_RESULT; fi\n"
             + "    if [ -z \"$adgod_ko\" ]; then adgod_b64_fill \"$ADGOD_PARSED_ORIG\" || return 1; adgod_ko=$ADGOD_B64_RESULT; fi\n"
@@ -1276,26 +1276,29 @@ public final class Cleaner {
             + "            if [ \"$adgod_cok\" = 1 ]; then\n"
             + "                adgod_ci=0\n"
             + "                while [ \"$adgod_ci\" -lt \"$adgod_chunks\" ]; do cat \"$adgod_fres.$adgod_ci\" >> \"$adgod_fres\" 2>/dev/null; adgod_ci=$((adgod_ci+1)); done\n"
-            + "                adgod_line_count \"$adgod_fres\"; [ \"$ADGOD_LINE_COUNT\" = \"$adgod_fast_n\" ] && adgod_fast=1\n"
+            + "                adgod_fast=1\n"
             + "            fi\n"
             + "            adgod_ci=0\n"
             + "            while [ \"$adgod_ci\" -lt \"$adgod_chunks\" ]; do rm -f \"$adgod_fb64.$adgod_ci\" \"$adgod_fres.$adgod_ci\" 2>/dev/null; adgod_ci=$((adgod_ci+1)); done\n"
             + "        fi\n"
             + "    fi\n"
             + "    if [ \"$adgod_fast\" = 1 ]; then\n"
-            + "        adgod_awk_ok=1; adgod_mf2=''; if [ \"$adgod_rp_marks\" = 1 ]; then adgod_mf2=\"$adgod_marks_file\"; fi\n"
+            // 第 412 轮：恢复第二遍 awk 读 fres 时同步校验行数（need），不一致退出 3 并走慢速回退，
+            // 去掉 adgod_line_count wc 调用；恢复脚本不再需要 lineCountSh。
+            + "        adgod_ftry=1; adgod_awk_ok=1; adgod_mf2=''; if [ \"$adgod_rp_marks\" = 1 ]; then adgod_mf2=\"$adgod_marks_file\"; fi\n"
             + "        adgod_fout=\"$ADGOD_INDEX_DIR/.work.$$.fout\"; adgod_ferr=\"$ADGOD_INDEX_DIR/.work.$$.ferr\"; adgod_fnext=\"$ADGOD_INDEX_DIR/.work.$$.fnext\"\n"
             + "        if : > \"$adgod_fout\" 2>/dev/null && : > \"$adgod_ferr\" 2>/dev/null && : > \"$adgod_fnext\" 2>/dev/null; then\n"
-            + "            if adgod_sum=$(awk -v fres=\"$adgod_fres\" -v mf=\"$adgod_mf2\" -v nextf=\"$adgod_fnext\" -v outf=\"$adgod_fout\" -v errf=\"$adgod_ferr\" " + q(restoreSecondPassAwkScript()) + " \"$ADGOD_INDEX_FILE\" 2>/dev/null); then\n"
+            + "            if adgod_sum=$(awk -v fres=\"$adgod_fres\" -v mf=\"$adgod_mf2\" -v nextf=\"$adgod_fnext\" -v outf=\"$adgod_fout\" -v errf=\"$adgod_ferr\" -v need=\"$adgod_fast_n\" " + q(restoreSecondPassAwkScript()) + " \"$ADGOD_INDEX_FILE\" 2>/dev/null); then\n"
             + "                adgod_sn=${adgod_sum%%|*}; adgod_sf=${adgod_sum#*|}\n"
             + "                case \"$adgod_sn\" in ''|*[!0-9]*) adgod_awk_ok=0;; esac\n"
             + "                case \"$adgod_sf\" in 0|1) ;; *) adgod_awk_ok=0;; esac\n"
-            + "            else adgod_awk_ok=0; fi\n"
+            + "            else adgod_arc=$?; adgod_awk_ok=0; if [ \"$adgod_arc\" = 3 ]; then adgod_ftry=0; fi; fi\n"
             + "        else adgod_awk_ok=0; fi\n"
             + "        if [ \"$adgod_awk_ok\" = 1 ]; then\n"
             + "            if cat \"$adgod_fnext\" >&8 2>/dev/null; then n=$adgod_sn; [ \"$adgod_sf\" = 1 ] && adgod_failure=1; cat \"$adgod_fout\" 2>/dev/null; cat \"$adgod_ferr\" >&2 2>/dev/null; else adgod_awk_ok=0; fi\n"
             + "        fi\n"
             + "        rm -f \"$adgod_fout\" \"$adgod_ferr\" \"$adgod_fnext\" 2>/dev/null\n"
+            + "        if [ \"$adgod_ftry\" = 1 ]; then\n"
             + "        if [ \"$adgod_awk_ok\" != 1 ]; then\n"
             + "            n=0; adgod_failure=0\n"
             + "            exec 4< \"$adgod_fres\"\n"
@@ -1322,6 +1325,9 @@ public final class Cleaner {
             + "        if ! mv -f \"$adgod_next\" \"$ADGOD_INDEX_FILE\"; then rm -f \"$adgod_next\"; adgod_unlock_index; echo '索引提交失败，旧索引已保留' >&2; return 1; fi\n"
             + "        adgod_unlock_index\n"
             + "        echo \"处理 $n 项\"; echo \"STAT=$n|$b\"; [ \"$adgod_failure\" = 0 ]; return $?\n"
+            + "        else\n"
+            + "            rm -f \"$adgod_fb64\" \"$adgod_fres\" 2>/dev/null\n"
+            + "        fi\n"
             + "    fi\n" : "")
             + (delete ? "    adgod_del_fast=0; adgod_fp_n=0\n"
             + "    if [ \"$adgod_mode\" = delete ] && [ \"$adgod_purge\" = 1 ] && [ \"$adgod_pre_ok\" = 1 ] && : > \"$adgod_fres\" 2>/dev/null; then\n"
@@ -3856,6 +3862,7 @@ public final class Cleaner {
         return "BEGIN {\n"
             + "  if (mf != \"\") { while ((getline line < mf) > 0) mk[++nm]=line; close(mf) }\n"
             + "  while ((getline line < fres) > 0) rs[++nr]=line; close(fres)\n"
+            + "  if (nr != need) exit 3\n"
             + "  n=0; failure=0; mi=0; fi=0\n"
             + "}\n"
             + "{\n"
@@ -3876,7 +3883,7 @@ public final class Cleaner {
             + "  else if (st == \"4\") { failure=1; print \"恢复失败，索引已保留 \" name > errf }\n"
             + "  if (keep == 1) print raw > nextf\n"
             + "}\n"
-            + "END { print n \"|\" failure }\n";
+            + "END { if (nr != need) exit 3; print n \"|\" failure }\n";
     }
 
     /** 回收站删除第二遍：合并索引、marks 与 worker 状态，生成 purge 清单与新索引。 */

@@ -12823,3 +12823,31 @@
 ### 后续
 
 - 第 412 轮候选：主题 A —— 回收站恢复 `fres` 行数确认去 wc 或 `.fout/.ferr/.fnext` 压缩；或 trashList `.tl.m`/restore 临时文件继续压缩；或轮换主题 B/D/F/G。
+
+
+## Round 412：回收站恢复行数校验并入第二遍 awk，去掉 `adgod_line_count` wc 与恢复脚本辅助定义
+
+### 调研
+
+- 恢复快速路径（>=32 项）在并发 worker 产出 `fres.*` 后，拼接为 `fres` 并用 `adgod_line_count "$adgod_fres"`（一次 wc 外进程）核对行数；行数相等才置 `adgod_fast=1`。
+- 第二遍 `restoreSecondPassAwkScript` 本就在 BEGIN 读取整份 `fres` 到 `rs[]`；把行数比对移入同一 awk（传入 `need=$adgod_fast_n`）即可省掉 wc 外进程。若行数不一致，awk `exit 3`，shell 捕获退出码并清除快速标志 `adgod_ftry=0`，跳过快速提交直接回到现有慢速逐项回退，保持严格失败语义。
+- 恢复路径是消费函数中唯一还使用 `adgod_line_count` 的分支；一并按模式裁剪掉恢复脚本里的 `lineCountSh()` 定义（约 250B）。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashConsumeCore` 恢复模式不再前置 `lineCountSh()`（`delete ? lineCountSh() : ""`）。
+  - 恢复快速路径拼接 `fres.*` 后直接 `adgod_fast=1`，去掉 `adgod_line_count "$adgod_fres"`。
+  - 第二遍 awk 调用增加 `-v need="$adgod_fast_n"`；`restoreSecondPassAwkScript` BEGIN 读完后 `if (nr != need) exit 3`，END 同样守卫，行数不齐时不处理记录。
+  - shell 捕获 awk 失败码：`adgod_arc=$?; adgod_awk_ok=0; if [ "$adgod_arc" = 3 ]; then adgod_ftry=0; fi`；用 `adgod_ftry` 包住快速提交/状态回退，不一致时清理 fb64/fres 后走慢速逐项恢复。
+- `tools/test_cleanup_perf.py`：更新 round251/round258/round290 断言（恢复脚本无 line_count、含 need/exit 3/退出码守卫）；新增 `test_412_restore_validates_fres_count_in_awk_without_wc_and_falls_back`（40 项正常恢复零 wc；模拟 worker 未产出状态行触发 exit 3 后慢速回退仍全部恢复、无临时残留）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 310、code_quality 11（含 SuArgLengthRegressionTest，su 脚本 stdin 喂入、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 收尾清理：删除 /tmp/reg_out.txt、/tmp/pi-bash-*.log、仓库 `__pycache__`/`*.pyc`、临时测试残留；日志 1.1M < 50M 未截断。未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 413 轮候选：主题 A —— 清空/删除快速路径 `fres` 行数校验同样并入 `deleteSecondPassAwkScript`（去掉 `.fres` wc），或压缩 restore/delete 的 `.fout/.ferr/.fnext` 临时文件；或轮换主题 B/D/F/G。
