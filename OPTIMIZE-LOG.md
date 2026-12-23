@@ -12721,3 +12721,28 @@
 ### 后续
 
 - 第 408 轮候选：主题 A —— 恢复第二遍 `.fout/.ferr/.fnext` 输出临时文件压缩；或回收站 purge/restore 行数统计去 wc；或轮换主题 B/D/F/G。
+
+
+## Round 408：emptydir/trash1 目录上爬候选流忽略 SIGPIPE，xargs 早退不截断第一趟过滤
+
+### 调研
+
+- `emptyDirWorkerSh` 与 `trashDirClimbWorker` 第一趟都把合格目录 `printf '%s\000'` 管道给 `xargs -r -0 -n 256 rmdir`；与第 401 轮 rm/rmdir/mv 同类，下游 xargs 早退时上游 printf 会收到 SIGPIPE 直接终止子 shell。
+- 这类 worker 删除后还有第二趟统计“已不存在目录并写父目录候选”；第一趟被 SIGPIPE 中断虽然通常不写 meta，但失去完整过滤语义且可能输出 broken pipe 干扰。统一加 `trap '' PIPE` 与 `printf ... || :`，保持与第 401 轮相同的可靠性边界。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `trashDirClimbWorker`：候选循环前加 `trap '' PIPE`，NUL printf 失败改为 `|| :`。
+  - `emptyDirWorkerSh`：同样加 `trap '' PIPE` 与 `printf '%s\000' "$adgod_ed" || :`。
+- `tools/test_cleanup_perf.py`：更新 round386/387 静态断言；新增 `test_408_emptydir_and_trash1_streams_ignore_sigpipe_on_xargs_early_exit`（静态确认两个 worker 都有 trap 与 `|| :`、无未保护 printf；动态确认 emptydir 嵌套空目录仍正确删除计数）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 306、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（含 build_module `--check`）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98 全部通过。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理临时文件与 `__pycache__`；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 409 轮候选：主题 A —— 回收站恢复/清空行数统计去 wc 或 restore 第二遍输出临时文件压缩；或轮换主题 B/D/F/G。

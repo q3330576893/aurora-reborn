@@ -9644,7 +9644,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "emptydir")
         self.assertNotIn("$adgod_eb", script)
         self.assertNotIn(".eb.$$", script)
-        self.assertIn('{ for adgod_ed in "$@"; do adgod_ep "$adgod_ed" || continue; [ -d "$adgod_ed" ] || continue; ', script)
+        self.assertIn("{ trap '' PIPE; for adgod_ed in \"$@\"; do adgod_ep \"$adgod_ed\" || continue; [ -d \"$adgod_ed\" ] || continue; ", script.replace("'\\''", "'"))
         self.assertIn('} | xargs -r -0 -n 256 rmdir -- 2>/dev/null; ', script)
         root = self.sd / "a386" / "b" / "c"
         root.mkdir(parents=True)
@@ -9665,7 +9665,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "trash1")
         self.assertNotIn("$adgod_eb", script)
         self.assertNotIn(".eb.$$", script)
-        self.assertIn('{ for adgod_td in "$@"; do adgod_tok "$adgod_td" || continue; [ -d "$adgod_td" ] || continue; ', script)
+        self.assertIn("{ trap '' PIPE; for adgod_td in \"$@\"; do adgod_tok \"$adgod_td\" || continue; [ -d \"$adgod_td\" ] || continue; ", script.replace("'\\''", "'"))
         self.assertIn('} | xargs -r -0 -n 256 rmdir -- 2>/dev/null; ', script)
         nested = self.sd / ".thumbnails" / "a387" / "b"
         nested.mkdir(parents=True)
@@ -10421,6 +10421,23 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len([l for l in calls if l.startswith("awk ")]), 3, calls)
         self.assertEqual(sum(1 for l in calls if l.startswith("base64 -d")), 1, calls)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+
+    def test_408_emptydir_and_trash1_streams_ignore_sigpipe_on_xargs_early_exit(self):
+        # 第 408 轮：emptydir/trash1 目录上爬 worker 的候选循环加 trap '' PIPE 且 printf 失败
+        # 用 || : 继续，xargs 早退时不因 SIGPIPE 提前终止第一趟过滤。
+        for task, var in (("emptydir", "adgod_ed"), ("trash1", "adgod_td")):
+            script = self.export("script", task).replace("'\\''", "'")
+            self.assertIn("{ trap '' PIPE; for %s in \"$@\"; do " % var, script)
+            self.assertIn("printf '%%s\\000' \"$%s\" || :; done; } | xargs -r -0 -n 256 rmdir -- 2>/dev/null; " % var, script)
+            self.assertNotIn("printf '%%s\\000' \"$%s\"; done; } |" % var, script)
+        root = self.sd / "a408" / "b" / "c"
+        root.mkdir(parents=True)
+        r = self.run_script(self.export("script", "emptydir"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=2|0", r.stdout)
+        self.assertFalse((self.sd / "a408" / "b").exists())
+        self.assertTrue((self.sd / "a408").exists())
 
 
 if __name__ == "__main__":
