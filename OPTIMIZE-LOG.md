@@ -12908,3 +12908,29 @@
 ### 后续
 
 - 第 415 轮候选：主题 B —— 回收站列表 `.tl.m` 临时文件压缩或 `.tl.brc` 状态传递简化；或 restore/delete `.fout/.ferr/.fnext` 临时文件继续压缩；或轮换主题 D/F/G。
+
+
+## Round 415：恢复/清空第二遍 awk 直写已打开 FD，去掉 .fnext/.fradd/.fmadd 临时文件
+
+### 调研
+
+- 恢复与清空快速路径的第二遍 awk 把新索引、purge 原始记录、purge 元数据分别写入 `.work.$$.fnext`、`.work.$$.fradd`、`.work.$$.fmadd`，awk 退出后再 `cat` 复制到已打开的 FD8（next）、FD7（purge.r）、FD4（purge.m），最后删除临时文件；每次快速恢复/清空多 3 次临时文件创建、写入、回读复制与 rm。
+- shell 已在消费前打开这些 FD（`exec 8>> "$adgod_next"`、`exec 7>> "$adgod_pw.r"`、`exec 4>> "$adgod_pw.m"`），awk 子进程继承 FD 且可直接写 `/proc/$$/fd/N`（与现有 `/proc/self/fd` 用法一致）。
+- 可靠性边界：若 awk 中途失败，直接写入已打开目标可能留下部分数据，回退前统一 `: > "$adgod_next"` / `: > "$adgod_pw.r"` / `: > "$adgod_pw.m"` 截断后再由慢速回退重建；O_APPEND FD 仍从文件末尾继续写，不丢不重。退出码 3（fres 行数不齐）在 BEGIN 就退出、未写入，仍按原路径走慢速回退。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - 恢复快速路径去掉 `adgod_fnext` 变量与预建，awk 传 `-v nextf="/proc/$$/fd/8"`；成功后不再 `cat fnext >&8`；失败回退前截断 `$adgod_next`；清理列表去掉 `.work.$$.fnext`。
+  - 清空/删除快速路径去掉 `adgod_fnext/fradd/fmadd` 变量与预建，awk 传 `-v nextf="/proc/$$/fd/8" -v radd="/proc/$$/fd/7" -v madd="/proc/$$/fd/4"`；成功后仅 `cat ferr`；失败回退前截断 next/purge.r/purge.m；清理列表去掉 `.fnext/.fradd/.fmadd`。
+- `tools/test_cleanup_perf.py`：更新 round258/290/414 断言；新增 `test_415_second_pass_writes_direct_to_open_fds_without_next_purge_temp`：静态确认直写 `/proc/$$/fd/4/7/8` 且无三临时文件名；动态 40 项正常恢复/清空无残留；再用 awk 包装器模拟第二遍完整写完后返回失败，验证截断后慢速回退结果不重复不丢项、输出与 STAT 正确。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 313、code_quality 11（含 SuArgLengthRegressionTest，su 脚本 stdin 喂入、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 416 轮候选：主题 A —— 恢复/清空 `.fout/.ferr` 临时输出文件继续压缩；或 trashList `.tl.m` 临时文件/`.tl.brc` 状态传递简化；或轮换主题 B/D/F/G。
