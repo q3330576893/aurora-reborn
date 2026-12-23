@@ -1261,11 +1261,15 @@ fun AdgodApp(state: AppState) {
     }
     val dockColors = remember { LiquidDockDefaults.colors() }
     val dockSelect = remember(state) { { index: Int -> state.switchTab(index) } }
+    val performanceRecordingEnabled = state.performanceRecordingEnabled
     MochiTheme(
         controller = controller,
         materials = remember { mochiGlassMaterials() },
     ) {
         SideEffect {
+            // Frame recording is opt-in; when disabled, skip building the page/overlay
+            // context strings that would otherwise be allocated on every recomposition.
+            if (!performanceRecordingEnabled) return@SideEffect
             val page = when (state.tab) {
                 0 -> "首页 / Column 滚动"
                 1 -> "深度优化 / Column 滚动"

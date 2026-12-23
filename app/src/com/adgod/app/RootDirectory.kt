@@ -81,10 +81,34 @@ internal object RootDirectory {
     }
 
     // 仅统计可见子目录，按参数顺序返回数字，不用 du 输出的文件名重新拼路径。
+    // 第 467 轮：一批（界面上最多 4 项）先一次 `du -skx --` 批量测量，du 进程数从 N 降到 1；
+    // 输出行数与参数个数不一致（缺失项、含换行名、超时）时回退逐项测量，'?' 表示未知。
+    // 单项批（1 个名字）没有批量收益，直接走逐项分支。
     fun sizes(directory: File, names: List<String>): Map<String, Long?> {
+        if (names.isEmpty()) return emptyMap()
         val args = names.joinToString(" ") { RootShell.quote("./$it") }
         val script = $$"""
             cd $${RootShell.quote(directory.path)} || exit 3
+            set -- $$args
+            if [ "$#" -gt 1 ]; then
+                adgod_ts=$(( $# * 2 ))
+                [ "$adgod_ts" -le 8 ] || adgod_ts=8
+                adgod_out=$(timeout "$adgod_ts" du -skx -- "$@" 2>/dev/null) || adgod_out=''
+                adgod_cnt=0
+                adgod_res=''
+                while IFS= read -r adgod_l; do
+                    case "$adgod_l" in [0-9]*) ;; *) adgod_cnt=-1; break;; esac
+                    adgod_res="$adgod_res${adgod_l%%[!0-9]*}
+"
+                    adgod_cnt=$((adgod_cnt+1))
+                done <<EOF
+$adgod_out
+EOF
+                if [ "$adgod_cnt" = "$#" ]; then
+                    printf '%s' "$adgod_res"
+                    exit 0
+                fi
+            fi
             for f in $$args; do
                 if size=$(timeout 2 du -skx "$f" 2>/dev/null); then
                     printf '%s\n' "${size%%[!0-9]*}"
