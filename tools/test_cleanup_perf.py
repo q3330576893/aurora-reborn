@@ -1465,8 +1465,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn(">> out", old)
         self.assertNotIn("$(adgod_sum", old)
         sjk = self.export("script", "sjk")
-        self.assertIn('| ADGOD_RM_TMP="$T" ADGOD_RM_RES="$T/cnt.$$" xargs -0 -n 256 sh -c ', sjk)
+        self.assertIn('| ADGOD_RM_TMP="$T" xargs -0 -n 256 sh -c ', sjk)
         self.assertIn("adgod_nt=$#", sjk)
+        self.assertNotIn("cnt.$$", sjk)
         self.assertNotIn("$T/db", sjk)
         self.assertNotIn("adgod_countv", sjk)
         self.assertNotIn("$(adgod_count", sjk)
@@ -5665,7 +5666,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         sjk = self.export("script", "sjk")
         self.assertIn("ADGOD_DEADLINE", sjk)
         self.assertIn("adgod_timeout 30 find", sjk)
-        self.assertIn('ADGOD_RM_TMP="$T" ADGOD_RM_RES="$T/cnt.$$" xargs -0 -n 256 sh -c', sjk)
+        self.assertIn('ADGOD_RM_TMP="$T" xargs -0 -n 256 sh -c', sjk)
         self.assertIn("PARTIAL=%s|0", sjk)
         self.assertIn(note, sjk)
         broken = self.export("script", "brokenlink")
@@ -11053,11 +11054,13 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn("$T/db", script)
         self.assertNotIn("adgod_countv", script)
         self.assertNotIn("adgod_sum_count", script)
-        self.assertIn('| ADGOD_RM_TMP="$T" ADGOD_RM_RES="$T/cnt.$$" xargs -0 -n 256 sh -c ', script)
+        self.assertIn('| ADGOD_RM_TMP="$T" xargs -0 -n 256 sh -c ', script)
         self.assertIn("adgod_nt=$#", script)
-        self.assertIn('"$adgod_dok" "$adgod_nt" >> "$ADGOD_RM_RES"', script)
-        self.assertIn("ok=0; total=0; if [ -r \"$T/cnt.$$\" ]; then while read -r adgod_x adgod_y;",
-                      script)
+        view = script.replace("'\\''", "'")
+        self.assertIn('printf \'%s %s\\n\' "$adgod_dok" "$adgod_nt";', view)
+        self.assertIn('printf \'PARTIAL=%s|0\\n\' "$adgod_dok" >&3;', view)
+        self.assertIn("exec 3>&1; adgod_dout=$(if [ -n \"$adgod_bases\" ]; then ", script)
+        self.assertNotIn("cnt.$$", script)
         bindir, log = self.wrappers("find", "timeout", "tr", "wc")
         sqlite = bindir / "sqlite3"
         sqlite.write_text(
@@ -11374,6 +11377,45 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue((custom / "sub" / ".nomedia").exists())
         self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
         self.assertTrue(any(l.startswith("sort ") and "-z" in l for l in log.read_text().splitlines()))
+
+
+    def test_427_sjk_streams_worker_counts_without_cnt_temp(self):
+        # 第 427 轮：sjk 去掉 $T/cnt.$$ 计数文件；worker 计数行走 stdout 被命令替换捕获，
+        # PARTIAL 走继承 FD3 实时输出；收尾 here-doc 读计数行累计成功数与扫描数。
+        script = self.export("script", "sjk")
+        self.assertNotIn("cnt.$$", script)
+        self.assertNotIn("ADGOD_RM_RES", script)
+        self.assertIn("exec 3>&1; adgod_dout=$(if [ -n \"$adgod_bases\" ]; then ", script)
+        self.assertIn("exec 3>&-; ok=0; total=0; while read -r adgod_x adgod_y; do ", script)
+        view = script.replace("'\\''", "'")
+        self.assertIn("printf '%s %s\\n' \"$adgod_dok\" \"$adgod_nt\"; fi; ", view)
+        self.assertIn("printf 'PARTIAL=%s|0\\n' \"$adgod_dok\" >&3; fi", view)
+
+        for base, names in ((self.user0, ("a.db", "b.sqlite")), (self.user_de, ("c.db",))):
+            d = base / "com.example.r427" / "files" / "databases"
+            d.mkdir(parents=True)
+            for name in names:
+                (d / name).write_bytes(b"SQLite format 3\x00" + b"x" * 8)
+        bindir, log = self.wrappers("xargs")
+        sq = bindir / "sqlite3"
+        sq.write_text("#!/bin/sh\ncase \"$1\" in *b.sqlite) exit 1;; esac\nexit 0\n")
+        sq.chmod(0o755)
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("扫描 3 个库, 优化成功 2 个", r.stdout)
+        self.assertIn("STAT=2|0", r.stdout)
+        self.assertIn("PARTIAL=2|0", r.stdout)
+        self.assertEqual([p.name for p in self.restricted.glob("cnt*")], [])
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
+        # 预算过期：worker 不调用 sqlite3，空计数命令替换仍输出 STAT=0|0。
+        self.write_cfg("config.md", "回收站=0\n")
+        bindir2, _ = self._incrementing_date_wrapper(start=1000, step=250)
+        sq2 = bindir2 / "sqlite3"
+        sq2.write_text("#!/bin/sh\nexit 0\n")
+        sq2.chmod(0o755)
+        r2 = self.run_script(script, bindir2)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("STAT=0|0", r2.stdout)
 
 
 if __name__ == "__main__":

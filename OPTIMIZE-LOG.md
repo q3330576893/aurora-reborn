@@ -13216,3 +13216,29 @@
 ### 后续
 
 - 第 427 轮候选：主题 A —— trashList `.tl.brc`、dupscan `.hmk/.hlst`、rm_list `meta.$$` 压缩；旧日志/缓存类脚本临时文件清理；或轮换主题 B/D/F/G。
+
+
+## Round 427：sjk 去掉 $T/cnt.$$ 计数文件，worker 计数走 stdout 捕获 + PARTIAL 走 FD3
+
+### 调研
+
+- `dbScript`（sjk 数据库优化）第 419 轮已去掉 `$T/db` 清单，但 worker 仍把每批 `dok nt` 写入 `$T/cnt.$$` 文件，收尾再 `[ -r ]` 读文件逐行累计；每批多一次临时文件追加写与收尾读。
+- 改法：外层先 `exec 3>&1` 保留实时输出 FD；用 `adgod_dout=$(find ... | ADGOD_RM_TMP="$T" xargs ... sh -c worker ...)` 捕获 worker 计数行（stdout 仅 `dok nt`），worker 的 `PARTIAL=%s|0` 经继承的 FD3 实时输出；命令替换结束 `exec 3>&-` 后通过 here-doc 读取 `$adgod_dout` 行累计 ok/total。`T` 只保留 `$T/stop` 预算标记职责，无 cnt 临时文件。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `dbScript` 执行版 worker 计数改 stdout，`PARTIAL` 改 `>&3`；外层用 `exec 3>&1; adgod_dout=$(...)` 捕获计数并 here-doc 累计，删除 `ADGOD_RM_RES`/`$T/cnt.$$`。
+- `tools/test_cleanup_perf.py`：
+  - 新增 `test_427_sjk_streams_worker_counts_without_cnt_temp`：静态断言无 `cnt.$$`/`ADGOD_RM_RES`、含 FD3 捕获结构与计数/ PARTIAL 输出；动态 3 库含 1 失败返回 STAT=2|0、PARTIAL=2|0、无 `cnt*`/`.adgod.*` 残留；预算过期不调用 sqlite3 输出 STAT=0|0。
+  - 更新 round419/prelude/round270 等旧断言为无 cnt 文件的新结构（`| ADGOD_RM_TMP="$T" xargs...`、FD3 捕获、stdout 计数）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 325、code_quality 11（含 SuArgLengthRegressionTest，su 脚本 stdin 喂入、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 428 轮候选：主题 A —— dupscan `.hmk/.hlst`、trashList `.tl.brc/.tl.d`、rm_list `meta.$$` 压缩；旧日志/缓存类脚本临时文件清理；或轮换主题 B/D/F/G。

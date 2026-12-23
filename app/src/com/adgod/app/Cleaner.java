@@ -2277,18 +2277,18 @@ public final class Cleaner {
             sb.append("echo \"预估可优化数据库 $total 个\"; echo \"STAT=$total|0\"; fi");
             return sb.toString();
         }
-        // 第 419 轮：去掉 $T/db 临时文件与 tr/wc 计数，find -print0 直通 xargs worker；
-        // worker 在结果文件第二个字段写入本批扫描总数，收尾一次 shell read 同时累计成功数与扫描数。
+        // 第 427 轮：去掉 $T/cnt.$$ 计数文件——worker 计数行走 stdout 由命令替换捕获，
+        // PARTIAL 行进继承的 FD3 直接实时输出；收尾 here-doc 读取计数行累计，T 仅剩 stop 标记职责。
         sb.append("T=/data/local/tmp/.adgod.$$; mkdir -p \"$T\" 2>/dev/null || T=/tmp/.adgod.$$; ");
         String ownStat = vacuum ? "own=$(stat -c %u:%g \"$db\" 2>/dev/null); " : "";
         String chownSafe = vacuum ? "case \"$own\" in *:*) chown \"$own\" \"$db\" 2>/dev/null;; esac; " : "";
         String dbWorker = rmDeadlineGuardSh()
             + "adgod_dok=0; sq=$1; shift; adgod_nt=$#; for db in \"$@\"; do [ -f \"$db\" ] || continue; " + ownStat
             + "if \"$sq\" \"$db\" \"" + sql + "\" >/dev/null 2>&1; then " + chownSafe + "adgod_dok=$((adgod_dok+1)); fi; done; "
-            + "if [ \"$adgod_nt\" -gt 0 ]; then printf '%s %s\\n' \"$adgod_dok\" \"$adgod_nt\" >> \"$ADGOD_RM_RES\"; fi; "
-            + "if [ \"$adgod_dok\" -gt 0 ]; then printf 'PARTIAL=%s|0\\n' \"$adgod_dok\"; fi";
-        sb.append("if [ -n \"$adgod_bases\" ]; then adgod_timeout 30 find $adgod_bases -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 2>/dev/null | ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c ").append(q(dbWorker)).append(" sh \"$SQLITE\" 2>/dev/null; fi; ");
-        sb.append("ok=0; total=0; if [ -r \"$T/cnt.$$\" ]; then while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; ok=$((ok+adgod_x)); case \"$adgod_y\" in ''|*[!0-9]*) adgod_y=0;; esac; total=$((total+adgod_y)); done < \"$T/cnt.$$\"; fi; ");
+            + "if [ \"$adgod_nt\" -gt 0 ]; then printf '%s %s\\n' \"$adgod_dok\" \"$adgod_nt\"; fi; "
+            + "if [ \"$adgod_dok\" -gt 0 ]; then printf 'PARTIAL=%s|0\\n' \"$adgod_dok\" >&3; fi";
+        sb.append("exec 3>&1; adgod_dout=$(if [ -n \"$adgod_bases\" ]; then adgod_timeout 30 find $adgod_bases -maxdepth 4 -type f \\( -name '*.db' -o -name '*.sqlite' \\) -print0 2>/dev/null | ADGOD_RM_TMP=\"$T\" xargs -0 -n 256 sh -c ").append(q(dbWorker)).append(" sh \"$SQLITE\" 2>/dev/null; fi); exec 3>&-; ");
+        sb.append("ok=0; total=0; while read -r adgod_x adgod_y; do case \"$adgod_x\" in ''|*[!0-9]*) continue;; esac; ok=$((ok+adgod_x)); case \"$adgod_y\" in ''|*[!0-9]*) adgod_y=0;; esac; total=$((total+adgod_y)); done <<EOF\n$adgod_dout\nEOF\n");
         sb.append(budgetNoticeSh("[ -e \"$T/stop\" ]") + "rm -rf \"$T\"; echo \"扫描 $total 个库, 优化成功 $ok 个\"; echo \"STAT=$ok|0\"; fi");
         return sb.toString();
     }
