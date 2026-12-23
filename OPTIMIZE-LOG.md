@@ -12539,3 +12539,30 @@
 ### 后续
 
 - 第 401 轮候选：主题 A —— trashList `.tl.d`/`.tl.m` 合并或 trashList 回退流式 du；或 `rmListDeleteBody` xargs 早退 SIGPIPE 导致 meta/回退不完整的可靠性修复；或轮换主题 B/D/F/G。
+
+
+## Round 401：rm/rmdir/mv worker 候选流在 xargs 早退时不再 exit 0，保留完整 meta/回退
+
+### 调研
+
+- `rmListDeleteBody`、`rmdirList` 执行分支与 `mvList` 快速移动的候选循环都先写索引/结果文件（FD3/FD7 或 `cnt.$$`），再把 NUL 候选 `printf '%s\0'` 通过管道喂给 `xargs`。
+- 管道下游 `xargs rm/rmdir/mv` 一旦提前退出（失败、提前关闭输入），上游 `printf` 会收到 SIGPIPE；shell 默认直接终止管道组，即使写了 `|| exit 0` 也只是显式提前退出。结果是后续索引行未写入、失败回退计数/候选流不完整。
+- 修正方向：管道上游子 shell 内 `trap '' PIPE` 忽略 SIGPIPE，`printf` 失败仅 `|| :` 继续循环；同时保留下游非零时不吞掉结果语义。su 脚本仍经 stdin 喂入，参数长度不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `rmListDeleteBody` 执行 worker：`{ for f in "$@"; ... }` 改为 `{ trap '' PIPE; for f in "$@"; ... }`，候选 `printf '%s\0' "$f" ... || exit 0` 改为 `|| :`，其余单文件删除/结果追加逻辑不变。
+  - `rmdirList` 执行 worker：同样加 `trap '' PIPE` 与 `|| :`，保证 `rdm.$$` 索引写全用于第二趟计数。
+  - `mvList` 快速移动过滤阶段：`adgod_fc_out=$( { ... } | xargs ...)` 内加 `trap '' PIPE`，候选 `printf ... || exit 0` 改为 `|| :`，避免下游 `mv` 早退导致候选清单截断。
+- `tools/test_cleanup_perf.py`：更新 round 相关静态断言；新增 `test_401_worker_candidate_streams_do_not_exit_on_xargs_pipe_close`（静态检查三个任务无 `|| exit 0` 且有 `trap '' PIPE`/`|| :`；动态用立即失败的 xargs wrapper 验证 5 个文件仍全部回退删除并输出 `STAT=5|总字节`，无残留）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 299、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（含 build_module `--check`）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98 全部通过。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理临时文件与 `__pycache__`；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 402 轮候选：主题 A —— trashList `.tl.d`/`.tl.m` 合并或 trashList 回退流式 du；或回收站 purge/worker 临时文件压缩；或轮换主题 B/D/F/G。

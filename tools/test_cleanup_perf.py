@@ -3452,7 +3452,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.write_cfg("file_sort.md",
                        "/storage/emulated/0/Download/src|/storage/emulated/0/Download/dst\n")
         script = self.export("script", "guilei")
-        self.assertIn('adgod_fc_out=$( { for f in "$@"; do ', script)
+        self.assertIn("adgod_fc_out=$( { trap '' PIPE; for f in \"$@\"; do ",
+                      script.replace("'\\''", "'"))
         self.assertIn('} | xargs -r -0 -n 256 sh -c ', script)
         self.assertIn('for adgod_fx in $adgod_fc_out; do ', script)
         self.assertNotIn('mvfast.$$', script)
@@ -9795,7 +9796,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "empty")
         self.assertNotIn("adgod_rd=", script)
         self.assertNotIn("rd.$$", script)
-        self.assertIn('if : > "$adgod_rm" 2>/dev/null; then exec 7>> "$adgod_rm"; { for d in "$@"; do ', script)
+        self.assertIn("if : > \"$adgod_rm\" 2>/dev/null; then exec 7>> \"$adgod_rm\"; { trap '' PIPE; for d in \"$@\"; do ",
+                      script.replace("'\\''", "'"))
         self.assertIn('} | xargs -r -0 -n 256 rmdir -- >/dev/null 2>&1; exec 7>&-; ', script)
         self.assertIn('rm -f "$adgod_rm" 2>/dev/null; ', script)
         cache = self.sd / ".cache"
@@ -9833,7 +9835,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "trash1")
         self.assertNotIn("adgod_pf=", script)
         self.assertNotIn("rm.$$", script)
-        self.assertIn('{ for f in "$@"; do ', script)
+        self.assertIn("{ trap '' PIPE; for f in \"$@\"; do ",
+                      script.replace("'\\''", "'"))
         self.assertIn('done; } | xargs -r -0 -n 256 rm -f -- >/dev/null 2>&1; adgod_rrc=$?; exec 3<&- 7>&-; ', script)
         self.assertIn('rm -f "$adgod_sf" "$adgod_mf" 2>/dev/null; ', script)
         thumb = self.sd / ".thumbnails"
@@ -9885,7 +9888,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "guilei")
         self.assertNotIn("mvfast.$$", script)
         self.assertNotIn("adgod_fast.c", script)
-        self.assertIn('adgod_fc_out=$( { for f in "$@"; do ', script)
+        self.assertIn("adgod_fc_out=$( { trap '' PIPE; for f in \"$@\"; do ",
+                      script.replace("'\\''", "'"))
         self.assertIn('} | xargs -r -0 -n 256 sh -c ', script)
         self.assertIn('for adgod_fx in $adgod_fc_out; do ', script)
         bindir, log = self.wrappers("mv")
@@ -10154,6 +10158,49 @@ class CleanupPerfTest(CleanerSandboxTest):
         for name in sources:
             self.assertEqual(Path(name).read_bytes(), b"q")
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+    def test_401_worker_candidate_streams_do_not_exit_on_xargs_pipe_close(self):
+        # 第 401 轮：rm/rmdir/mv 上游候选循环在 printf 遇 xargs 早退 SIGPIPE 时不再 exit 0，
+        # 改为 || : 继续写 meta/候选流，避免 meta.$$/rdm.$$ 截断导致失败回退漏项。
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/src|/storage/emulated/0/Download/dst\n")
+        for task in ("trash1", "empty", "guilei"):
+            view = self.export("script", task).replace("'\\''", "'")
+            self.assertNotIn('printf \'%s\\0\' "$f" 2>/dev/null || exit 0', view, task)
+            self.assertNotIn('printf \'%s\\0\' "$d" 2>/dev/null || exit 0', view, task)
+        self.assertIn('{ trap \'\' PIPE; for f in "$@"; do ',
+                      self.export("script", "trash1").replace("'\\''", "'"))
+        self.assertIn('printf \'%s\\0\' "$f" 2>/dev/null || :; ',
+                      self.export("script", "trash1").replace("'\\''", "'"))
+        self.assertIn('printf \'%s\\0\' "$d" 2>/dev/null || :; ',
+                      self.export("script", "empty").replace("'\\''", "'"))
+        self.assertIn('printf \'%s\\0\' "$f" 2>/dev/null || :; fi; done; } | ',
+                      self.export("script", "guilei").replace("'\\''", "'"))
+        # 动态：xargs -r rm 立即失败（关闭管道），上游仍写全 meta.$$，逐项回退删除并计数全部 5 项。
+        import shlex
+        import shutil
+        self.write_cfg("config.md", "回收站=0\n")
+        bulk = self.sd / ".thumbnails" / "fail401"
+        bulk.mkdir(parents=True)
+        payload = 0
+        for i in range(5):
+            (bulk / f"g{i}.tmp").write_bytes(b"y" * (i + 2))
+            payload += i + 2
+        bindir, log = self.wrappers("xargs")
+        real_xargs = shutil.which("xargs")
+        wrapper = bindir / "xargs"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'xargs %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "[ \"$1\" = \"-r\" ] && exit 1\n"
+            f"exec {shlex.quote(real_xargs)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        r = self.run_script(self.export("script", "trash1"), bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"STAT=5|{payload}", r.stdout)
+        self.assertEqual(list(bulk.iterdir()), [])
+        self.assertTrue(any(l.startswith("xargs -r -0 -n 256 rm -f --")
+                            for l in log.read_text().splitlines()))
 
 
 

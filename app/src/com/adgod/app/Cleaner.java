@@ -628,11 +628,11 @@ public final class Cleaner {
             + "fi; "
             + "if [ \"$adgod_bok\" = 1 ]; then "
             +   "exec 3< \"$adgod_sf\"; "
-            +   "{ for f in \"$@\"; do "
+            +   "{ trap '' PIPE; for f in \"$@\"; do "
             +     "IFS= read -r adgod_sz <&3 || adgod_sz=0; adgod_idx=$((adgod_idx+1)); "
             +     "[ -f \"$f\" ] || continue; " + skipCall()
             +     "case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "
-            +     "if printf '%s %s\\n' \"$adgod_idx\" \"$adgod_sz\" >&7 2>/dev/null; then printf '%s\\0' \"$f\" 2>/dev/null || exit 0; "
+            +     "if printf '%s %s\\n' \"$adgod_idx\" \"$adgod_sz\" >&7 2>/dev/null; then printf '%s\\0' \"$f\" 2>/dev/null || :; "
             +     "elif rm -f -- \"$f\" 2>/dev/null; then printf '1 %s\\n' \"$adgod_sz\" >> \"$ADGOD_RM_RES\" 2>/dev/null; fi; "
             +   "done; } | xargs -r -0 -n 256 rm -f -- >/dev/null 2>&1; adgod_rrc=$?; "
             +   "exec 3<&- 7>&-; "
@@ -853,8 +853,8 @@ public final class Cleaner {
             // 第 390 轮：去掉 rd.$$ 临时路径清单，过滤后的候选直接作为上游组输出 NUL 管道入 xargs -r rmdir；
             // 原 rdm.$$ 索引清单保留用于第二趟计数（重复路径只计一次、被换成文件不计）。
             +     "if : > \"$adgod_rm\" 2>/dev/null; then exec 7>> \"$adgod_rm\"; "
-            +       "{ for d in \"$@\"; do adgod_idx=$((adgod_idx+1)); [ -d \"$d\" ] || continue; f=$d; " + rmdirSkipCall()
-            +         "if printf '%s\\n' \"$adgod_idx\" >&7 2>/dev/null; then printf '%s\\0' \"$d\" 2>/dev/null || exit 0; "
+            +       "{ trap '' PIPE; for d in \"$@\"; do adgod_idx=$((adgod_idx+1)); [ -d \"$d\" ] || continue; f=$d; " + rmdirSkipCall()
+            +         "if printf '%s\\n' \"$adgod_idx\" >&7 2>/dev/null; then printf '%s\\0' \"$d\" 2>/dev/null || :; "
             +         "else rmdir \"$d\" 2>/dev/null && printf '1 0\\n' >> \"$ADGOD_RM_RES\" 2>/dev/null; fi; done; } | xargs -r -0 -n 256 rmdir -- >/dev/null 2>&1; "
             +       "exec 7>&-; "
             +       "if [ -s \"$adgod_rm\" ]; then exec 3< \"$adgod_rm\"; adgod_next=''; IFS= read -r adgod_next <&3 || adgod_next=''; "
@@ -874,8 +874,8 @@ public final class Cleaner {
             +   (est
             ?   "adgod_countv \"$adgod_l\"; ADGOD_LIST_COUNT=$ADGOD_COUNT; return 0; "
             :   "ADGOD_RM_TMP=\"$T\" ADGOD_RM_RES=\"$T/cnt.$$\" xargs -0 -n 256 sh -c " + q(rmDeadlineGuardSh() + uniqueMvFunction()
-            +     "dst=$1; shift; adgod_mc=0; adgod_fc_out=$( { for f in \"$@\"; do [ -f \"$f\" ] || continue; "
-            +       "d=\"$dst/${f##*/}\"; if [ ! -e \"$d\" ] && [ ! -L \"$d\" ]; then printf '%s\\0' \"$f\" 2>/dev/null || exit 0; fi; done; } | "
+            +     "dst=$1; shift; adgod_mc=0; adgod_fc_out=$( { trap '' PIPE; for f in \"$@\"; do [ -f \"$f\" ] || continue; "
+            +       "d=\"$dst/${f##*/}\"; if [ ! -e \"$d\" ] && [ ! -L \"$d\" ]; then printf '%s\\0' \"$f\" 2>/dev/null || :; fi; done; } | "
             +       "xargs -r -0 -n 256 sh -c 'dst=$1; shift; [ $# -gt 0 ] || exit 0; mv -n \"$@\" \"$dst\" 2>/dev/null; n=0; "
             +         "for f in \"$@\"; do [ ! -e \"$f\" ] && [ ! -L \"$f\" ] && { [ -e \"$dst/${f##*/}\" ] || [ -L \"$dst/${f##*/}\" ]; } && n=$((n+1)); done; "
             +         "if [ \"$n\" -gt 0 ]; then printf \"%s\\n\" \"$n\"; fi' sh \"$dst\" 2>/dev/null ); "
