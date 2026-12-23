@@ -1427,6 +1427,47 @@ class CleanupPerfTest(CleanerSandboxTest):
         if log.exists():
             self.assertFalse([l for l in log.read_text().splitlines() if l.startswith("wc ")])
 
+    def test_round514_purge_output_captured_without_pout_temp_cat(self):
+        # 第 514 轮：回收站清空/删除输出 awk 文案直入变量、汇总只落一行 psum 文件；
+        # 不再写/读整份 pout 文件，也不调 cat；awk 失败仍走逐项回退。
+        from test_common import record as _record
+        import shutil as _shutil
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        records = []
+        existing = []
+        for i in range(66):
+            dest = trash / f"q{i}"
+            dest.write_bytes(b"z" * (i + 2))
+            records.append(_record(dest, self.sd / f"q{i}.txt"))
+            existing.append(dest)
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        script = self.export("trashempty")
+        self.assertNotIn(".work.$$.pout", script)
+        self.assertNotIn('cat "$adgod_pout"', script)
+        self.assertIn("adgod_pout=$(awk -v sfile=\"$adgod_pw.s\" -v sumf=\"$adgod_psumf\"", script)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=66|", result.stdout)
+        deleted = [l for l in result.stdout.splitlines() if l.startswith("已永久删除 ")]
+        self.assertEqual(len(deleted), 66)
+        for d in existing:
+            self.assertFalse(d.exists(), d)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+        # 输出 awk 失败时回退循环仍输出完整结果。
+        for i in range(5):
+            d = trash / f"qfb{i}"
+            d.write_bytes(b"w")
+            records.append(_record(d, self.sd / f"qfb{i}.txt"))
+            existing.append(d)
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        bindir, log = self._awk_wrapper_conditional("-v sumf=\"$adgod_psumf\"")
+        fb = self.run_script(script, bindir)
+        self.assertEqual(fb.returncode, 0, fb.stderr)
+        self.assertIn("STAT=5|", fb.stdout)
+        self.assertEqual(len([l for l in fb.stdout.splitlines() if l.startswith("已永久删除 ")]), 5)
+
     def test_round513_trash_list_output_captured_without_tl_out_temp(self):
         # 第 513 轮：trashlist 输出 awk 直接命令替换取值，去掉 tl.out 临时文件与 cat；
         # awk 失败时丢弃半截输出并由回退循环输出完整结果。
@@ -5521,9 +5562,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         import shutil as _shutil
         script = self.export("trashempty")
         for needle in (
-            '-v sfile="$adgod_pw.s" -v outf="$adgod_pout"',
-            'print "已永久删除 " name > outf',
-            'END { print n "|" b }',
+            '-v sfile="$adgod_pw.s" -v sumf="$adgod_psumf"',
+            'print "已永久删除 " name',
+            'END { print n "|" b > sumf }',
             'adgod_pcn=${adgod_psum%%|*}',
         ):
             self.assertIn(needle, script)
@@ -5576,17 +5617,17 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), expected_out)
         self.assertEqual(result.stderr.splitlines(), expected_err)
-        self.assertTrue(any(" -v outf=" in l for l in log.read_text().splitlines()))
+        self.assertTrue(any(" -v sumf=" in l for l in log.read_text().splitlines()))
         check(kept, existing, missing)
 
         kept, expected_out, expected_err, existing, missing = build()
-        bindir, log = self._awk_wrapper_conditional("-v outf=")
+        bindir, log = self._awk_wrapper_conditional("-v sumf=")
         log.write_text("")
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), expected_out)
         self.assertEqual(result.stderr.splitlines(), expected_err)
-        self.assertTrue(any(" -v outf=" in l for l in log.read_text().splitlines()))
+        self.assertTrue(any(" -v sumf=" in l for l in log.read_text().splitlines()))
         check(kept, existing, missing)
 
     def test_round260_restore_splits_chunks_concurrently_in_order(self):

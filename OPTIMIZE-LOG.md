@@ -11230,3 +11230,20 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 252（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 514 轮（2026-12-23）— 主题 A：回收站清空/删除输出直接入变量、汇总只写单行 psum 文件
+
+### 调研
+
+- 回收站清空/删除的 purge 输出 awk 把逐项「已永久删除」文案全部写入 `$adgod_pout`，成功后 `cat` 该文件；汇总 `n|b` 由 stdout 交给命令替换。整份文案多一次写盘、读盘和 cat 子进程，工作清理清单还带 `pout`。
+- 改为文案直接走 stdout 命令替换进 `adgod_pout`（awk 失败则半截输出丢弃走原回退），汇总 `n|b` 只写一行到 `$adgod_psumf` 并用内建 read 取值；校验通过后再 `printf` 文案，空文案不打印。`cleanupWorkFn` 把 `pout` 换成 `psum`。
+
+### 改动
+
+- `Cleaner.java` `purgeOutputAwkScript` 与 `trashConsumeCore` 删除分支：文案不再写 `outf`，`END { print n "|" b > sumf }`；调用点改用 `adgod_pout=$(awk ...)` + `psumf` 单行读取 + `printf` 输出；删除 `cat "$adgod_pout"`；清理清单同步。
+- `tools/test_cleanup_perf.py`：新增 round514 回归（无 `pout` 文件与 cat、66 项清空输出正确、工作目录无残留、awk 失败回退仍输出 5 项）；同步 round259 静态断言与失败注入参数（`-v sumf=`）。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 253（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

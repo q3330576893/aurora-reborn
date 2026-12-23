@@ -986,7 +986,7 @@ public final class Cleaner {
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.purge.s\" \"$ADGOD_INDEX_DIR/.work.$$.purge.b\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.chosen\" \"$ADGOD_INDEX_DIR/.work.$$.marks\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.fout\" \"$ADGOD_INDEX_DIR/.work.$$.ferr\" \"$ADGOD_INDEX_DIR/.work.$$.fnext\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.fradd\" \"$ADGOD_INDEX_DIR/.work.$$.fmadd\" \"$ADGOD_INDEX_DIR/.work.$$.pout\" ")
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.fradd\" \"$ADGOD_INDEX_DIR/.work.$$.fmadd\" \"$ADGOD_INDEX_DIR/.work.$$.psum\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.fb64\" \"$ADGOD_INDEX_DIR/.work.$$.fres\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.fb64.\"* \"$ADGOD_INDEX_DIR/.work.$$.fres.\"* ");
         }
@@ -1487,14 +1487,17 @@ public final class Cleaner {
             + "        adgod_prc=0\n"
             + "        xargs -0 -n 256 rm -rf -- < \"$adgod_pw.d\" 2>/dev/null || adgod_prc=1\n"
             + "        if [ \"$adgod_prc\" = 0 ] && [ \"$adgod_psn\" = \"$adgod_pn\" ]; then\n"
-            + "            adgod_pok=0; adgod_pout=\"$ADGOD_INDEX_DIR/.work.$$.pout\"\n"
-            + "            if : > \"$adgod_pout\" 2>/dev/null && adgod_psum=$(awk -v sfile=\"$adgod_pw.s\" -v outf=\"$adgod_pout\" " + q(purgeOutputAwkScript()) + " \"$adgod_pw.m\" 2>/dev/null); then\n"
+            // 第 514 轮：输出文案直接命令替换取值（失败丢弃半截走回退），汇总只写一行 psum 文件；
+            // 不再把整份文案写到 pout 再 cat。
+            + "            adgod_pok=0; adgod_psumf=\"$ADGOD_INDEX_DIR/.work.$$.psum\"; adgod_pout=''\n"
+            + "            if : > \"$adgod_psumf\" 2>/dev/null && adgod_pout=$(awk -v sfile=\"$adgod_pw.s\" -v sumf=\"$adgod_psumf\" " + q(purgeOutputAwkScript()) + " \"$adgod_pw.m\" 2>/dev/null); then\n"
+            + "                adgod_psum=''; IFS= read -r adgod_psum < \"$adgod_psumf\" || adgod_psum=''\n"
             + "                adgod_pcn=${adgod_psum%%|*}; adgod_pcb=${adgod_psum#*|}; adgod_pvalid=1\n"
             + "                case \"$adgod_pcn\" in ''|*[!0-9]*) adgod_pvalid=0;; esac\n"
             + "                case \"$adgod_pcb\" in ''|*[!0-9]*) adgod_pvalid=0;; esac\n"
-            + "                if [ \"$adgod_pvalid\" = 1 ]; then n=$((n+adgod_pcn)); b=$((b+adgod_pcb)); cat \"$adgod_pout\"; adgod_pok=1; fi\n"
+            + "                if [ \"$adgod_pvalid\" = 1 ]; then n=$((n+adgod_pcn)); b=$((b+adgod_pcb)); if [ -n \"$adgod_pout\" ]; then printf '%s\\n' \"$adgod_pout\"; fi; adgod_pok=1; fi\n"
             + "            fi\n"
-            + "            rm -f \"$adgod_pout\" 2>/dev/null\n"
+            + "            rm -f \"$adgod_psumf\" 2>/dev/null\n"
             + "            if [ \"$adgod_pok\" != 1 ]; then\n"
             + "                exec 3< \"$adgod_pw.s\"\n"
             + "                while IFS= read -r adgod_pl || [ -n \"$adgod_pl\" ]; do\n"
@@ -3755,9 +3758,9 @@ public final class Cleaner {
             + "  s=sz[FNR]; if (s == \"\") s=\"0\"; else { sub(/[^0-9].*/, \"\", s); if (s == \"\") s=\"0\" }\n"
             + "  p=index($0, \"\\t\"); name=(p > 0) ? substr($0,p+1) : $0\n"
             + "  n++; b=b+s\n"
-            + "  print \"已永久删除 \" name > outf\n"
+            + "  print \"已永久删除 \" name\n"
             + "}\n"
-            + "END { print n \"|\" b }\n";
+            + "END { print n \"|\" b > sumf }\n";
     }
 
     /** 回收站恢复第二遍：合并索引、marks 与 worker 状态，生成新索引与逐项文案。 */
