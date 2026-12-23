@@ -10911,5 +10911,52 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
+    def test_417_dupscan_hash_worker_uses_var_heredoc_without_hout_temp(self):
+        # 第 417 轮：dupscan 哈希 worker 去掉 .hout 临时文件，xargs sha256sum 输出存变量，
+        # 校验与回填都经 FD4 here-doc；xargs 失败时仍回退逐文件 sha256sum 口径。
+        import shlex
+        import shutil
+        report = self.export("script", "dupscan")
+        scan = self.export("scanlist", "dupscan")
+        for script in (report, scan):
+            self.assertNotIn(".hout.", script)
+            self.assertNotIn("adgod_hout", script)
+            self.assertIn('adgod_hraw=$(xargs -0 -n 256 sha256sum -- < "$adgod_hlst" 2>/dev/null)', script)
+            self.assertIn('done <<EOF\n$adgod_hraw\nEOF\n', script)
+            self.assertIn('} 4<<EOF\n$adgod_hraw\nEOF\n', script)
+
+        data = b"R" * 1_200_000
+        dups = []
+        for i in range(5):
+            p = self.sd / f"dup417{i}.bin"
+            p.write_bytes(data)
+            dups.append(p)
+        (self.sd / "uniq417.bin").write_bytes(b"S" * 1_300_000)
+        r = self.run_script(report)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=4|4800000", r.stdout)
+        self.assertIn(str(dups[0]), r.stdout)
+
+        # 批量 sha256sum 失败（带参数调用）时逐文件 sha256sum 回退仍检出重复。
+        bindir, log = self.wrappers("sha256sum")
+        real = shutil.which("sha256sum")
+        wrapper = bindir / "sha256sum"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'sha256sum %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            "if [ \"$#\" -gt 0 ]; then exit 1; fi\n"
+            f"exec {shlex.quote(real)} \"$@\"\n"
+        )
+        wrapper.chmod(0o755)
+        r2 = self.run_script(report, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("STAT=4|4800000", r2.stdout)
+        calls = [l for l in log.read_text().splitlines() if l.startswith("sha256sum ")]
+        self.assertTrue(any(l != "sha256sum " for l in calls), calls)
+        sres = self.run_script(scan)
+        self.assertEqual(sres.returncode, 0, sres.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", sres.stdout)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

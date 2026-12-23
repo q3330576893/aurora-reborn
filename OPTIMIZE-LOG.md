@@ -12963,3 +12963,27 @@
 ### 后续
 
 - 第 417 轮候选：主题 A —— trashList `.tl.brc` 状态文件压缩/状态传递简化；或恢复/清空 `.fout/.ferr` 输出缓冲/临时文件继续压缩；或回收站其他脚本临时文件/外进程再压缩，或轮换主题 B/D/F/G。
+
+
+## Round 417：dupscan 哈希 worker 去掉 .hout 临时文件，改用变量 + FD4 here-doc
+
+### 调研
+
+- `dupHashWorkerSh`（dupscan 报告/勾选扫描共用，最多 4 分片）在批量哈希时把 `xargs -0 -n 256 sha256sum -- < "$adgod_hlst"` 输出重定向到 `$T/.hout.$k`，随后先读一遍校验哈希格式/行数，再 `exec 4<` 回读一次按序回填 `hashed.$k`，最后 rm；每个分片多一次临时文件创建、写入、两次回读与清理。
+- 哈希输出可命令替换存 shell 变量（与第 394/404/411 轮同思路）；校验循环经 `<<EOF` 读取变量并计数，回填循环用 `{ while ...; } 4<<EOF` 把同一变量经 FD4 注入，候选表仍从 `cand.$k` 读、hmk 仍从 FD5 读；失败（xargs 非零、格式非法、行数不齐）仍回退原逐文件 sha256sum 口径，错误语义不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `dupHashWorkerSh` 去掉 `adgod_hout` 变量、创建、重定向、两处回读与 rm；改为 `adgod_hraw=$(xargs ... 2>/dev/null)`；校验循环 `done <<EOF\n$adgod_hraw\nEOF`；回填用 `{ while ...; } 4<<EOF\n$adgod_hraw\nEOF` 并从 `&4` 读哈希行；成功后只清理 `.hmk/.hlst`。
+- `tools/test_cleanup_perf.py`：新增 `test_417_dupscan_hash_worker_uses_var_heredoc_without_hout_temp`：静态确认两入口无 `.hout.`/`adgod_hout` 且含命令替换与 FD4 here-doc；动态 5 个同内容大文件 + 1 个唯一文件，报告 STAT=4|4800000；再用 sha256sum 包装器令带参数批量调用失败，验证逐文件回退仍检出重复，勾选扫描正常完成。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 315、code_quality 11（含 SuArgLengthRegressionTest，su 脚本 stdin 喂入、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 418 轮候选：主题 A —— trashList `.tl.brc` 状态传简化；或恢复/清空 `.fout/.ferr` 输出缓冲压缩；或 dupscan `.hmk/.hlst` 临时清单再压缩/其他脚本临时文件与外进程评估；或轮换主题 B/D/F/G。
