@@ -9991,6 +9991,24 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(len([l for l in calls if l.startswith("base64 -w 4")]), 1, calls[:5])
         self.assertEqual(list(Path(self.restricted).glob(".adgod-selection.*")), [])
 
+    def test_396_b64_batch_open_var_heredoc_without_b64raw_file(self):
+        # 第 396 轮：cachetop/corpse 共用批编码预计算不再写 .b64raw.$$ 临时文件，
+        # base64 -w 4 输出经命令替换存变量后用 here-doc 注入 FD5（函数库源码内）。
+        for task in ("cachetop", "corpse"):
+            script = self.export("scanlist", task)
+            self.assertNotIn(".b64raw", script)
+            self.assertIn('if adgod_b64_batch_raw=$(base64 -w 4 < "$adgod_b64_batch_in" 2>/dev/null); then exec 5<<EOF', script)
+            self.assertIn('adgod_b64_batch_fd=1; else adgod_b64_batch_ok=0; fi;', script)
+            self.assertIn('rm -f "$adgod_b64_batch_in" 2>/dev/null; }; ', script)
+        cache = self.data / "data" / "com.r396.app" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "blob.bin").write_bytes(b"x" * (1600 * 1024))
+        r = self.run_script(self.export("scanlist", "cachetop"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ADGOD_SCAN_DONE", r.stdout)
+        self.assertEqual(self.parse_scan_items(r.stdout), {str(cache)})
+        self.assertEqual(list(Path(self.restricted).glob(".adgod-selection.*")), [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

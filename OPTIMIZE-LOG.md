@@ -12420,3 +12420,25 @@
 ### 后续
 
 - 第 396 轮候选：主题 A —— `adgod_b64_batch_open`（cachetop/corpse 共用批编码）`.b64raw.$$` 文件变量化/here-doc；或 trashList `.tl.d`/`.tl.m` 合并；或轮换主题 B/D/F/G。
+
+## 第 396 轮（2026-12-20）— 主题 A：勾选批编码预计算 .b64raw.$$ 变量化 here-doc 注入 FD5
+
+### 调研
+
+- `adgod_b64_batch_open`（cachetop/corpse 共用）先写 `.b64in.$$` 输入批，再 `base64 -w 4 < .b64in.$$ > .b64raw.$$`，随后 `exec 5< .b64raw.$$` 消费；每批多一份 `.b64raw` 临时文件写入、回读与删除。
+- 改为命令替换 `adgod_b64_batch_raw=$(base64 -w 4 < "$adgod_b64_batch_in" 2>/dev/null)` 捕获输出，用 here-doc `exec 5<<EOF` 注入 FD5；批编码读取按 4 字符行消费与失败回退逻辑不变，关闭函数只清理 `.b64in.$$`。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`selectionProtocolFunctions` 中 `adgod_b64_batch_open` 去掉 `.b64raw.$$` 路径/写入/重定向，改为变量捕获 + here-doc FD5；`adgod_b64_batch_close` 只删除 `.b64in.$$`。
+- `tools/test_cleanup_perf.py`：新增 `test_396_b64_batch_open_var_heredoc_without_b64raw_file`（静态 cachetop/corpse 无 `.b64raw`、含变量捕获/FD5 here-doc/关闭清理；动态 1.6MB cache 目录命中且无 selection 临时残留）。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 294、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 397 轮候选：主题 A —— trashList `.tl.d`/`.tl.m` 合并或 trashList 回退流式 du；或回收站 worker 临时文件压缩；或轮换主题 B/D/F/G。
