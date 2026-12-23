@@ -4309,7 +4309,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "empty")
         self.assertIn('then exec 6>> "$adgod_rd"; exec 7>> "$adgod_rm"; ', script)
         self.assertIn('"$d" >&6 2>/dev/null && printf', script)
-        self.assertIn('"$adgod_idx" >&7 2>/dev/null; then :;', script)
+        self.assertIn('"$adgod_idx" >&7 2>/dev/null; then c=$((c+1));', script)
         self.assertIn("fi; done; exec 6>&- 7>&-; if [ -s \"$adgod_rd\" ];", script)
         self.assertNotIn('>> "$adgod_rd" 2>/dev/null', script)
         self.assertNotIn('>> "$adgod_rm" 2>/dev/null', script)
@@ -8393,6 +8393,43 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("MB -> ", result.stdout)
         self.assertIn("STAT=0|0", result.stdout)
         self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
+
+    def test_round528_rmdir_list_skips_verify_loop_when_batch_succeeds(self):
+        # 第 528 轮：rmdir_list 执行 worker 在 xargs rmdir 全部成功时直接累加候选计数，
+        # 不再逐项检查存在性；任一 rmdir 失败（如竞态/权限）才回退原存在性校验。
+        import shutil
+        script = self.export("script", "empty")
+        self.assertIn("exec 7>> \"$adgod_rm\"; c=0; ", script)
+        self.assertIn('[ "$q" = 1 ] || adgod_rdn=$((adgod_rdn+c)); fi;', script)
+        self.assertIn('if [ "$q" = 1 ] && [ -s "$adgod_rm" ]; then', script)
+        parent = self.sd / ".cache"
+        ok_dirs = []
+        for i in range(5):
+            d = parent / f"ok{i}"
+            d.mkdir(parents=True)
+            ok_dirs.append(d)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=5|0", result.stdout)
+        for d in ok_dirs:
+            self.assertFalse(d.exists(), d)
+        # rmdir 失败：回退存在性校验，失败的目录保留且不计入成功数。
+        for name in ("a_ok", "keepme", "b_ok"):
+            d = parent / name
+            d.mkdir(parents=True)
+        bindir, _log = self.wrappers("rmdir")
+        real = shutil.which("rmdir")
+        wrapper = bindir / "rmdir"
+        wrapper.write_text("#!/bin/sh\nrc=0\nfor a in \"$@\"; do\n"
+                           "  case \"$a\" in --) ;; *keepme*) rc=1;; *) '" + real + "' -- \"$a\" || rc=1;; esac\n"
+                           "done\nexit $rc\n")
+        wrapper.chmod(0o755)
+        failed = self.run_script(script, bindir)
+        self.assertEqual(failed.returncode, 0, failed.stderr)
+        self.assertIn("STAT=2|0", failed.stdout)
+        self.assertTrue((parent / "keepme").exists())
+        self.assertFalse((parent / "a_ok").exists())
+        self.assertFalse((parent / "b_ok").exists())
 
     def test_round527_restore_concats_chunks_with_single_cat(self):
         # 第 527 轮：回收站恢复快路径把各 chunk 结果用一次 cat 合并，临时分片一次 rm 清理；

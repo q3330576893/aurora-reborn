@@ -11476,3 +11476,19 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 267（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 528 轮（2026-12-23）— 主题 A：rmdir_list 批量删除成功时直接按候选计数、跳过逐项存在性校验
+
+### 调研
+
+- `adgod_rmdir_list` 执行 worker 写入 `$adgod_rd`（NUL 候选目录）后执行 `xargs -0 -n 256 rmdir --`，无论 xargs 是否成功，随后都对全部输入参数逐项 `[ ! -e "$d" ]` 检查存在性并用字符串去重计数；成功批次中每个候选项都已被 rmdir 删除，这一步存在性检查是重复工作。
+
+### 改动
+
+- `Cleaner.java` `adgod_rmdir_list` 执行 worker：写 `rd`/`rm` 时累计候选数 `c`；`xargs rmdir` 成功（`q=0`）时直接 `adgod_rdn=$((adgod_rdn+c))`；失败（含重复路径/竞态/权限）才保留原逐项存在性校验与去重计数。
+- `tools/test_cleanup_perf.py`：新增 round528 回归（20 个空目录正常删除计数正确；注入 rmdir 单项失败时回退校验，成功 2 项、失败目录保留）；同步 round221 的 worker 片段断言。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 268（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
