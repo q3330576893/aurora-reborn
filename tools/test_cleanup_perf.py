@@ -3958,10 +3958,13 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.write_cfg("config.md", "回收站=1\n")
         trash_script = self.export("script", "trash1")
         tview = trash_script.replace("'\\''", "'")
+        # 第 400 轮：移动批编码 raw 行数改为 here-doc shell 计数，不再调用 adgod_line_count "$adgod_tb.raw"。
         self.assertIn(helper, tview)
+        self.assertNotIn('adgod_line_count "$adgod_tb.raw"', tview)
+        self.assertIn('adgod_tb_raw=$(base64 -w 4 < "$adgod_tb.in" 2>/dev/null)', tview)
+        self.assertIn('while IFS= read -r adgod_tbrl || [ -n "$adgod_tbrl" ]; do adgod_tbln=$((adgod_tbln+1)); done <<EOF', tview)
         # 移动路径只带核心函数：$adgod_pw 计数属于 consume（恢复/清空脚本）。
         self.assertNotIn('adgod_line_count "$adgod_pw.m"', trash_script)
-        self.assertIn('adgod_line_count "$adgod_tb.raw"; adgod_ln=$ADGOD_LINE_COUNT;', tview)
         trash_empty = self.export("trashempty")
         self.assertIn('adgod_line_count "$adgod_pw.m"; adgod_pn=$ADGOD_LINE_COUNT', trash_empty)
         self.assertIn('adgod_line_count "$adgod_pw.s"; adgod_psn=$ADGOD_LINE_COUNT', trash_empty)
@@ -6953,6 +6956,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.write_cfg("config.md", "回收站=1\n")
         move_script = self.export("script", "scan")
         self.assertIn(".work.$$.tb.in", move_script)
+        self.assertNotIn(".work.$$.tb.raw", move_script)
         self.assertIn("adgod_line_count() {", move_script)
         for miss in (".work.$$.tl.d", ".work.$$.purge.d", ".work.$$.fb64", ".work.$$.fres"):
             self.assertNotIn(miss, move_script, miss)
@@ -10113,6 +10117,42 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(r2.returncode, 0, r2.stderr)
         for name in names:
             self.assertEqual((bulk / name).read_bytes(), b"pair")
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+    def test_400_trash_move_batch_drops_tb_raw_with_var_heredoc(self):
+        # 第 400 轮：trashMoveBatchBody 的 base64 -w 4 输出改为变量捕获 + here-doc FD5，
+        # raw 行数用 shell here-doc 计数，不再写 .work.$$.tb.raw，也不再为它启动 wc。
+        self.write_cfg("config.md", "回收站=1\n")
+        script = self.export("script", "trash1")
+        view = script.replace("'\\''", "'")
+        self.assertNotIn(".work.$$.tb.raw", view)
+        self.assertNotIn("adgod_tb.raw", view)
+        self.assertIn('adgod_tb_raw=$(base64 -w 4 < "$adgod_tb.in" 2>/dev/null)', view)
+        self.assertIn('while IFS= read -r adgod_tbrl || [ -n "$adgod_tbrl" ]; do adgod_tbln=$((adgod_tbln+1)); done <<EOF', view)
+        self.assertIn('exec 5<<EOF\n$adgod_tb_raw\nEOF', view)
+        self.assertIn('rm -f "$adgod_tb.in" "$adgod_tb.mk" 2>/dev/null;', view)
+        self.assertNotIn('adgod_line_count "$adgod_tb.raw"', view)
+        # 动态：21 个批量移动候选走新 FD5，索引完整且无 .work 残留，再恢复回原路径。
+        import base64 as _b64
+        bulk = self.sd / ".thumbnails" / "bulk"
+        bulk.mkdir(parents=True)
+        sources = set()
+        for i in range(20):
+            p = bulk / f"f{i}.tmp"
+            p.write_bytes(b"q")
+            sources.add(str(p))
+        r = self.run_script(script)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=21|0", r.stdout)
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 20, records)
+        self.assertEqual({_b64.b64decode(l.split("\t")[2]).decode() for l in records}, sources)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+        rr = self.run_script(self.export("trashrestore"))
+        self.assertEqual(rr.returncode, 0, rr.stderr)
+        for name in sources:
+            self.assertEqual(Path(name).read_bytes(), b"q")
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 

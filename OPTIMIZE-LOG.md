@@ -12514,3 +12514,28 @@
 ### 后续
 
 - 第 400 轮候选：主题 A —— trashList `.tl.d`/`.tl.m` 合并或 trashList 回退流式 du；或回收站 purge/worker 临时文件压缩；或轮换主题 B/D/F/G。
+
+## Round 400：回收站批量移动去掉 `.work.$$.tb.raw`，base64 输出变量化 + here-doc FD5
+
+### 调研
+
+- `trashMoveBatchBody` 的批量移动把 dest/source 两个 b64 配对流写入 `.tb.in`，再 `base64 -w 4 < .tb.in > .tb.raw`，随后 `adgod_line_count` 读文件数行、`exec 5< .tb.raw` 逐块消费，最后清理三份 `.tb.*`。
+- 与 round 395/396 相同，raw 输出可放变量并用 here-doc 注入 FD5；行数可用 here-doc shell 循环统计，省去 `.tb.raw` 写入/回读/删除及对应 `wc -l` 进程。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `cleanupWorkFn` 的 move 组去掉 `.work.$$.tb.raw`，只保留 `.tb.in`/`.tb.mk`。
+  - `trashMoveBatchBody` 用 `adgod_tb_raw=$(base64 -w 4 < "$adgod_tb.in" 2>/dev/null)` 捕获输出；非空时 here-doc `while IFS= read -r adgod_tbrl` 数行并与 `adgod_groups` 对齐；成功时 `exec 5<<EOF` 注入 raw 到 FD5；结束只 `rm -f` `.tb.in`/`.tb.mk`。
+- `tools/test_cleanup_perf.py`：更新 round241/round290 断言；新增 `test_400_trash_move_batch_drops_tb_raw_with_var_heredoc`（静态无 `.tb.raw`、含变量捕获/here-doc 计数/FD5/清理；动态 20 个批量移动候选后索引与恢复均正确、无 `.work.*` 残留）。
+- `tools/test_core_logic.py`：round184 清理清单断言改为 `.tb.in`/`.tb.mk` 且确认无 `.tb.raw`，动态清理验证同步。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 298、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 401 轮候选：主题 A —— trashList `.tl.d`/`.tl.m` 合并或 trashList 回退流式 du；或 `rmListDeleteBody` xargs 早退 SIGPIPE 导致 meta/回退不完整的可靠性修复；或轮换主题 B/D/F/G。

@@ -2406,15 +2406,16 @@ class CoreLogicTest(unittest.TestCase):
 
     def test_round184_trash_cleanup_work_includes_batch_temp_files(self):
         script = self.java("trashfuncs")
-        for suffix in ("in", "raw", "mk"):
+        for suffix in ("in", "mk"):
             self.assertIn(f".work.$$.tb.{suffix}", script)
+        self.assertNotIn(".work.$$.tb.raw", script)
         trash = self.sd / ".adgod-trash"
         trash.mkdir(parents=True)
         self.index_dir.mkdir(parents=True)
         shell = self.sandbox(script) + chr(10) + (
-            'for adgod_s in in raw mk; do printf x > "$ADGOD_INDEX_DIR/.work.$$.tb.$adgod_s"; done' + chr(10) +
+            'for adgod_s in in mk; do printf x > "$ADGOD_INDEX_DIR/.work.$$.tb.$adgod_s"; done' + chr(10) +
             'adgod_cleanup_work' + chr(10) +
-            'for adgod_s in in raw mk; do [ ! -e "$ADGOD_INDEX_DIR/.work.$$.tb.$adgod_s" ] || exit 7; done' + chr(10))
+            'for adgod_s in in mk; do [ ! -e "$ADGOD_INDEX_DIR/.work.$$.tb.$adgod_s" ] || exit 7; done' + chr(10))
         result = self.run_script(shell)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
