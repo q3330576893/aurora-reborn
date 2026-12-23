@@ -12592,3 +12592,31 @@
 ### 后续
 
 - 第 403 轮候选：主题 A —— 回收站列表快路径 `.tl.d`/`.tl.m`/`.tl.st` 进一步合并或预扫描 `.tl.b64` 管道化；或回收站 purge/restore worker 临时文件压缩；或轮换主题 B/D/F/G。
+
+
+## Round 403：trashList 预扫描滚流直连 base64 -d，去掉 `.tl.b64` 临时文件
+
+### 调研
+
+- 回收站列表快路径先用预扫描 awk 把每条记录拼成 `dAAAAoAAAA` 写入 `.work.$$.tl.b64`，再用第二个进程 `base64 -d < .tl.b64` 解码，最后 `tr`/`xargs` 交给 worker；`.tl.b64` 同时出现在 cleanup 清单。
+- 预扫描 awk 原本还要把记录数打印到 stdout 供 `adgod_fast_n` 使用，因此不能直接把解码串写 stdout。改为流式管道后，预扫描 awk 直接输出解码串，`,` 与 `base64 -d` 的退出码各写一行到 `.tl.brc`（两行都须为 0）；状态过滤 awk 不再依赖计数，改为严格比较状态行数 `ns` 与索引行数 `na`（且 `na>=64`），同样能发现 worker 截断/预扫描失败并回退。
+- 失败语义不变：任何一行校验失败、base64 失败或行数不齐都回退逐条路径；输出不重复。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `cleanupWorkFn` 的 list 组去掉 `.work.$$.tl.b64`。
+  - `trashListPreAwkScript` 去掉 `-v b64` 文件输出与 `n++/print n`，改为直接 stdout `printf "%sAAAA%sAAAA", d, o`。
+  - `trashListScript` 快路径改为 `{ awk ...; printf '%s\n' "$?" >&9; } | { base64 -d; printf '%s\n' "$?" >&9; } | tr ... | xargs ...`，预创建并截断 `.tl.brc`；读取两行退出码且必须都为 0；状态 awk 改为 `END{if(bad||ns!=na||na<64) exit 1; print c+0}`，`adgod_fast_n` 不再使用。
+- `tools/test_cleanup_perf.py`：更新 round245/250/255/340/351/380/381/388 的静态与计数断言；新增 `test_403_trash_list_pipes_prescan_directly_without_tl_b64`（静态确认无 `.tl.b64`/`-v b64`、直连管道与双行 brc；动态 70 项确认 1 次 base64 -d、3 次 awk、无 `.work.*` 残留）。
+- `tools/test_core_logic.py`：round307 单源断言同步为 `awkV2EmitB64` 3 处与 trashlist stdout 输出。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 301、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（含 build_module `--check`）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98 全部通过。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理临时文件与 `__pycache__`；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 404 轮候选：主题 A —— trashList 快路径 `.tl.d`/`.tl.m`/`.tl.st` 合并；或回收站恢复/清空 worker 临时文件压缩；或轮换主题 B/D/F/G。

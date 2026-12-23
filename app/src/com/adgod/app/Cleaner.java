@@ -951,7 +951,7 @@ public final class Cleaner {
         }
         if (list) {
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.brc\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" ");
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.brc\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" ");
         }
         return "adgod_cleanup_work() { "
              + (names.length() > 0 ? "rm -f " + names + "2>/dev/null; " : "")
@@ -3905,7 +3905,7 @@ public final class Cleaner {
             + "END { print fi \"|\" nr }\n";
     }
 
-    /** 回收站列表预扫描：单次 awk 校验全部规范 V2 行并写出解码流（第 337 轮起不再写元数据中转）。 */
+    /** 回收站列表预扫描：单次 awk 校验全部规范 V2 行并直接向 stdout 写出解码流（第 403 轮去掉 .tl.b64 中转）。 */
     private static String trashListPreAwkScript() {
         return awkCanonFunction()
             + "{\n"
@@ -3913,10 +3913,8 @@ public final class Cleaner {
             + "  d=$2; o=$3\n"
             + "  if (" + awkV2CanonBadCond() + ") { bad=1; exit 1 }\n"
             + awkPadFixPair()
-            + "  " + awkV2EmitB64("b64") + "\n"
-            + "  n++\n"
-            + "}\n"
-            + "END { if (bad) exit 1; print n }\n";
+            + "  printf \"%sAAAA%sAAAA\", d, o\n"
+            + "}\n";
     }
 
     /** 回收站列表批量解码 worker：接收 NUL 分隔的解码路径对，校验后输出状态与仍存在的对象路径。 */
@@ -3952,28 +3950,25 @@ public final class Cleaner {
             + "if [ ! -s \"$ADGOD_INDEX_FILE\" ]; then adgod_unlock_index; echo 'STAT=0|0'; exit 0; fi; "
             + "adgod_tl=\"$ADGOD_INDEX_DIR/.work.$$.tl\"; "
             // 第 388 轮：先纯 shell 读至多 64 行判定大小索引；小索引（<64 条）跳过预扫描 awk 与
-            // .tl.b64 写入，直接走逐条回退；.tl.d 只在快路径分支内按需截断（失败仍回退）。
-            + "adgod_fast_ok=1; adgod_fast_n=0; adgod_tn=0; adgod_tl_small=0; "
+            // 预扫描流式管道，直接走逐条回退；.tl.d 只在快路径分支内按需截断（失败仍回退）。
+            + "adgod_fast_ok=1; adgod_tn=0; adgod_tl_small=0; "
             + "if [ -r \"$ADGOD_INDEX_FILE\" ]; then if exec 3< \"$ADGOD_INDEX_FILE\"; then "
             + "adgod_tl_ln=0; while [ \"$adgod_tl_ln\" -lt 64 ]; do adgod_tl_x=''; IFS= read -r adgod_tl_x <&3 || [ -n \"$adgod_tl_x\" ] || break; adgod_tl_ln=$((adgod_tl_ln+1)); done; exec 3<&-; "
             + "[ \"$adgod_tl_ln\" -lt 64 ] && adgod_tl_small=1; "
             + "else adgod_tl_small=1; fi; else adgod_tl_small=1; fi; "
             // 第 325 轮：直接用 /proc/$$/exe 作为 xargs 批处理的 shell 路径，去掉一次 readlink 外进程。
             + "adgod_self=/proc/$$/exe; "
-            + "if [ \"$adgod_tl_small\" != 1 ] && [ -x \"$adgod_self\" ] && [ -r \"$ADGOD_INDEX_FILE\" ] && : > \"$adgod_tl.b64\" 2>/dev/null; then "
-            + "if adgod_fast_n=$(awk -F\"$ADGOD_TAB\" -v b64=\"$adgod_tl.b64\" " + q(trashListPreAwkScript()) + " \"$ADGOD_INDEX_FILE\"); then case \"$adgod_fast_n\" in ''|*[!0-9]*) adgod_fast_ok=0;; esac; else adgod_fast_ok=0; fi; "
-            + "else adgod_fast_ok=0; fi; "
-            + "if [ \"$adgod_fast_ok\" = 1 ] && [ \"$adgod_fast_n\" -ge 64 ]; then "
-            // 第 340 轮：去掉 .tl.bin 全量中转文件；base64 -d 直接经管道喂 tr/xargs，
-            // 退出码写入 FD 9 的 .tl.brc（与解码流分离），成功才继续，失败仍回退旧路径。
-            // 第 351 轮：去掉 .tl.cnt 计数文件与 shell 求和；worker 少处理/中断由下一次
-            // awk 对 .tl.st 行数与 fast_n 的严格比对（ns!=nrec）判定并回退旧路径。
-            + ": > \"$adgod_tl.d\" && : > \"$adgod_tl.st\" && exec 9>> \"$adgod_tl.brc\" || adgod_fast_ok=0; "
-            + "if [ \"$adgod_fast_ok\" = 1 ]; then { base64 -d < \"$adgod_tl.b64\"; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 256 \"$adgod_self\" -c " + q(trashListWorkerSh()) + " adgod \"$adgod_tl.st\" \"$adgod_tl.d\" 2>/dev/null || adgod_fast_ok=0; exec 9>&-; adgod_brc=''; IFS= read -r adgod_brc < \"$adgod_tl.brc\" 2>/dev/null || adgod_brc=''; [ \"$adgod_brc\" = 0 ] || adgod_fast_ok=0; fi; "
+            + "if [ \"$adgod_tl_small\" != 1 ] && [ -x \"$adgod_self\" ] && [ -r \"$ADGOD_INDEX_FILE\" ]; then "
+            // 第 403 轮：去掉 .tl.b64 中转；预扫描 awk 直接 stdout 流出解码串，经 base64 -d/tr/xargs
+            // 管道消费。预扫描与 base64 -d 各自把退出码写入 FD 9 的 .tl.brc（两行都须为 0），
+            // 失败或行数短缺回退旧逐条路径。
+            + ": > \"$adgod_tl.d\" && : > \"$adgod_tl.st\" && : > \"$adgod_tl.brc\" && exec 9>> \"$adgod_tl.brc\" || adgod_fast_ok=0; "
+            + "if [ \"$adgod_fast_ok\" = 1 ]; then { awk -F\"$ADGOD_TAB\" " + q(trashListPreAwkScript()) + " \"$ADGOD_INDEX_FILE\"; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | { base64 -d; printf '%s\\n' \"$?\" >&9; } 2>/dev/null | tr -s '\\000' '\\000' | xargs -0 -n 256 \"$adgod_self\" -c " + q(trashListWorkerSh()) + " adgod \"$adgod_tl.st\" \"$adgod_tl.d\" 2>/dev/null || adgod_fast_ok=0; exec 9>&-; adgod_bcnt=0; adgod_brc=''; while IFS= read -r adgod_brc || [ -n \"$adgod_brc\" ]; do adgod_bcnt=$((adgod_bcnt+1)); [ \"$adgod_brc\" = 0 ] || adgod_fast_ok=0; done < \"$adgod_tl.brc\"; [ \"$adgod_bcnt\" = 2 ] || adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then "
             // 第 335/337 轮：状态过滤 awk 直读已校验索引并写 .tl.m；第 381 轮改为 awk 自己写 .tl.m、
             // 有效行数直接打印到 stdout 由命令替换存入 adgod_tn，去掉 .tl.n 临时文件的写入与回读。
-            + "if adgod_fast_c=$(awk -F\"$ADGOD_TAB\" -v nrec=\"$adgod_fast_n\" -v mf=\"$adgod_tl.m\" 'FILENAME==ARGV[1]{if($0!=\"0\" && $0!=\"1\") bad=1; s[++ns]=$0; next}{if(++na<=ns && s[na]==\"1\"){ if(NF!=3 || $1!=\"ADGOD_TRASH_V2\"){bad=1} else { print ($2 \"\\t\" $3) > mf; c++ } }} END{if(bad||ns!=nrec||na!=nrec) exit 1; print c+0}' \"$adgod_tl.st\" \"$ADGOD_INDEX_FILE\"); then case \"$adgod_fast_c\" in ''|*[!0-9]*) adgod_fast_ok=0;; *) adgod_tn=$adgod_fast_c;; esac; else adgod_fast_ok=0; fi; "
+            // 第 403 轮：不再依赖预扫描计数，改为状态行数 ns 必须等于索引行数 na（且 na>=64）。
+            + "if adgod_fast_c=$(awk -F\"$ADGOD_TAB\" -v mf=\"$adgod_tl.m\" 'FILENAME==ARGV[1]{if($0!=\"0\" && $0!=\"1\") bad=1; s[++ns]=$0; next}{if(++na<=ns && s[na]==\"1\"){ if(NF!=3 || $1!=\"ADGOD_TRASH_V2\"){bad=1} else { print ($2 \"\\t\" $3) > mf; c++ } }} END{if(bad||ns!=na||na<64) exit 1; print c+0}' \"$adgod_tl.st\" \"$ADGOD_INDEX_FILE\"); then case \"$adgod_fast_c\" in ''|*[!0-9]*) adgod_fast_ok=0;; *) adgod_tn=$adgod_fast_c;; esac; else adgod_fast_ok=0; fi; "
             + "fi; "
             + "else adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then :; else "
