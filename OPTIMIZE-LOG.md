@@ -13340,3 +13340,29 @@
 ### 后续
 
 - 第 432 轮：沿清理引擎工具调用与临时状态审查，选取有端到端基准收益且不会额外增加每文件进程数的改动。
+
+
+## Round 432：Android/data 清理 find 批次由 16 根调至 32 根
+
+### 调研
+
+- 精读 Toybox 上游（MIT，仓库提交 887dc65）的 find 实现；find_main 对多个起始路径逐个调用 dirtree 遍历，当前 Android 清理脚本的 find "$@" 多根用法与该实现匹配。
+- 评估 Android/data 每 16 个 cache/code_cache/files/cache 根执行一组有界 find 与清理 worker 的启动成本。以 128 个应用、每应用 3 个缓存根（共 384 个缓存根，加 1 个公共根）构造同一 synthetic tree，16/32 两种阈值交替运行 7 次。
+- 16 根批次中位数 403.5 ms、25 次 find、75 次 xargs；32 根批次中位数 222.2 ms、13 次 find、39 次 xargs；两种结果均为 STAT=384|384。32 根的中位耗时降低约 45%，批处理启动数约减半。
+- 64 根批次虽更快，但每次 find 的工作量和触及 10 秒单批超时的风险更高；本轮采用更保守的 32，并保留现有单批 10 秒超时、总预算与增量结果行为。勾选扫描使用另一条实现，仍保持 16 根批次。
+
+### 改动
+
+- app/src/com/adgod/app/Cleaner.java：androidDataCacheBatches 以 32 个根触发有界 find，更新 scan/empty 说明；其它选择扫描批次不变。
+- tools/test_cleanup_perf.py：新增第 432 轮 193 根回归，验证删除 192 个文件、7 次 find 与 21 次 xargs；更新扫描预算和 logfiles 批次边界测试。
+- tools/test_core_logic.py：同步 Android/data 批次阈值结构断言。
+
+### 验证
+
+- 串行全部 tools/test_*.py 通过：battery_background 14、cleanup_perf 329、code_quality 11（含 SuArgLengthRegressionTest 和 su 参数长度检查）、core_logic 75、glass_render ALL PASS、module_installer 7（--check）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；test_common.py 正常退出。
+- tools/bench_cleanup.py --repeat 1、tools/make_icon.py、git diff --check 通过。
+- Toybox 研究克隆和 Python 缓存已清理；未做 Android/真机验证，未改版本、不发包、不 push。
+
+### 后续
+
+- 第 433 轮：继续用真实生成脚本的基准审查清理引擎批处理边界，优先寻找能降低调用数且保持单批响应上限的热点。

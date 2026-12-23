@@ -5222,9 +5222,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         cache = self.sd / "Android" / "data" / "com.app" / "cache"
         cache.mkdir(parents=True)
         (cache / "b.tmp").write_bytes(b"b" * 100)
-        # 第 339 轮：公共根与缓存根合并为单次 find，用 15 个空 app cache 把首批凑满 16 根，
+        # 第 339/432 轮：公共根与缓存根合并为单次 find，用 31 个空 app cache 把首批凑满 32 根，
         # 首批删掉 a.tmp，第二批前预算到期跳过 b.tmp，仍覆盖增量 PARTIAL 行为。
-        for i in range(15):
+        for i in range(31):
             (self.sd / "Android" / "data" / f"com.a{i:02d}" / "cache").mkdir(parents=True)
         # 第 333 轮：首轮检查复用起始时间后少一次 date，步长调整为 35 保持第三段检查恰好到期。
         bindir, log = self._incrementing_date_wrapper(start=1000, step=35)
@@ -8071,7 +8071,7 @@ class CleanupPerfTest(CleanerSandboxTest):
 
     def test_round339_scan_merges_common_roots_into_cache_batch_and_reuses_clock(self):
         # 第 339 轮：scan 公共目录与 Android/data 缓存目录合并进同一次 find（2→1），
-        # 首轮预算检查复用起始时钟，批后刷新时间，保留公共+缓存根与 16 根有界分批。
+        # 首轮预算检查复用起始时钟，批后刷新时间，保留公共+缓存根与 32 根有界分批。
         (self.sd / ".cache").mkdir()
         (self.sd / ".cache" / "a.tmp").write_bytes(b"a" * 11)
         cache = self.sd / "Android" / "data" / "com.app" / "cache"
@@ -8426,8 +8426,8 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 1 次起始时间 + 1 次 xargs worker 预算守卫；清单层末轮预算检查复用起始时钟（旧实现 3 次）。
         self.assertEqual(len(dates), 2, dates)
         self.assertEqual(len(self.find_calls(log)), 1, self.find_calls(log))
-        # 超过 16 根触发一批后续根：批后刷新一次时间，末批复用刷新后的时间；共 2 次 date。
-        for i in range(15):
+        # 第 432 轮：超过 32 根后仍分两批，批后刷新一次时间，末批复用刷新后的时间；共 2 次 date。
+        for i in range(29):
             extra = self.sd / "Android" / "data" / f"com.batch344{i}" / "cache"
             extra.mkdir(parents=True)
             f = extra / "b.tmp"
@@ -8436,11 +8436,28 @@ class CleanupPerfTest(CleanerSandboxTest):
         log.write_text("")
         result2 = self.run_script(script, bindir)
         self.assertEqual(result2.returncode, 0, result2.stderr)
-        self.assertIn("STAT=19|61", result2.stdout)
+        self.assertIn("STAT=33|75", result2.stdout)
         dates2 = [l for l in log.read_text().splitlines() if l.startswith("date +%s")]
         # 1 次起始 + 1 次首批后刷新 + 2 批 xargs worker 守卫；旧实现多一次末轮检查（5 次）。
         self.assertEqual(len(dates2), 4, dates2)
         self.assertEqual(len(self.find_calls(log)), 2, self.find_calls(log))
+
+    def test_round432_scan_uses_32_cache_roots_per_find_batch(self):
+        # 第 432 轮：384 个缓存根按 32 根一批执行，减少 find/rm_list worker 启动，统计不变。
+        self.assertIn('if [ "$#" -ge 32 ]; then', self.export("script", "scan"))
+        for app in range(64):
+            for rel in ("cache", "code_cache", "files/cache"):
+                cache = self.sd / "Android" / "data" / f"com.r432.{app:03d}" / rel
+                cache.mkdir(parents=True, exist_ok=True)
+                (cache / "clean.tmp").write_bytes(b"x")
+        bindir, log = self.wrappers("find", "xargs")
+        result = self.run_script(self.export("script", "scan"), bindir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STAT=192|192", result.stdout)
+        finds = self.find_calls(log)
+        self.assertEqual(len(finds), 7, finds)  # 6 满批 + 1 个 /data/local/tmp 静态根
+        xargs_calls = [line for line in log.read_text().splitlines() if line.startswith("xargs ")]
+        self.assertEqual(len(xargs_calls), 21, xargs_calls)
 
     def test_round345_cachetop_scan_streams_worker_output_into_top_awk_without_top_temp(self):
         # 第 345 轮：cachetop 勾选扫描的 du/base64 worker 输出直接管道给 TOP30 awk，
