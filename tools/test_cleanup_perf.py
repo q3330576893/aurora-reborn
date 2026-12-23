@@ -3568,10 +3568,12 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 第 281 轮起回收站核心函数写入单引号库串（' 转义为 '\''），静态断言前还原。
         script = self.export("script", "trash1")
         view = script.replace("'\\''", "'")
-        self.assertIn("printf '\\000%s' \"$adgod_pb\" >> \"$adgod_pin\" 2>/dev/null || adgod_pw=0", view)
-        self.assertIn("printf '\\000\\000%s' \"$adgod_pb\" >> \"$adgod_pin\" 2>/dev/null || adgod_pw=0", view)
-        self.assertIn("else printf '%s' \"$adgod_pb\" >> \"$adgod_pin\" 2>/dev/null || adgod_pw=0; fi", view)
-        self.assertNotIn("if [ \"$adgod_pw\" = 1 ]; then printf '%s' \"$adgod_pb\" >> \"$adgod_pin\"", view)
+        self.assertIn("adgod_pfmt='%s%s'", view)
+        self.assertIn("adgod_pfmt='%s\\000%s'", view)
+        self.assertIn("adgod_pfmt='%s\\000\\000%s'", view)
+        self.assertIn('printf "$adgod_pfmt" "$adgod_pa" "$adgod_pb" | base64 -w 0 2>/dev/null', view)
+        self.assertNotIn("adgod_pin", view)
+        self.assertNotIn("adgod_pout", view)
         bulk = self.sd / ".thumbnails" / "bulk"
         bulk.mkdir(parents=True)
         names = ["a.tmp", "ab.tmp", "abc.tmp"]
@@ -3914,8 +3916,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.write_cfg("config.md", "回收站=1\n")
         trash_script = self.export("script", "trash1")
         tview = trash_script.replace("'\\''", "'")
-        self.assertIn('IFS= read -r adgod_encoded < "$adgod_bout" || [ -n "$adgod_encoded" ] || adgod_encoded=\'\'', tview)
-        self.assertIn('if [ "$ADGOD_B64W" = 1 ]; then IFS= read -r adgod_ps < "$adgod_pout" || [ -n "$adgod_ps" ] || adgod_ps=\'\'; else while', tview)
+        self.assertIn('adgod_encoded=$(printf', tview)
+        self.assertIn('while IFS= read -r adgod_ln || [ -n "$adgod_ln" ]; do adgod_ln=${adgod_ln%"$ADGOD_CR"}; adgod_encoded="$adgod_encoded$adgod_ln"; done <<EOF', tview)
+        self.assertIn('adgod_ps=$(printf "$adgod_pfmt" "$adgod_pa" "$adgod_pb" | base64 -w 0 2>/dev/null)', tview)
+        self.assertIn('while IFS= read -r adgod_pln || [ -n "$adgod_pln" ]; do adgod_pln=${adgod_pln%"$ADGOD_CR"}; adgod_ps="$adgod_ps$adgod_pln"; done <<EOF', tview)
         scan_script = self.export("scanlist", "apkclean")
         # 第 282 轮起勾选协议函数写入单引号库串，静态断言前还原。
         sview = scan_script.replace("'\\''", "'")
@@ -6954,7 +6958,9 @@ class CleanupPerfTest(CleanerSandboxTest):
             self.assertNotIn(miss, move_script, miss)
         for task in ("memtrim", "f2fs", "dex2", "sjk", "guilei", "mover", "emptydir"):
             s = self.export("script", task)
-            self.assertIn(".work.$$.in", s, task)
+            self.assertNotIn(".work.$$.in", s, task)
+            self.assertNotIn(".work.$$.out", s, task)
+            self.assertNotIn(".work.$$.dec", s, task)
             self.assertNotIn("adgod_line_count() {", s, task)
             for miss in (".work.$$.tb.in", ".work.$$.tl.d", ".work.$$.purge.d", ".work.$$.fres"):
                 self.assertNotIn(miss, s, f"{task}:{miss}")
@@ -10071,6 +10077,43 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(any(" -d" in c for c in calls), calls)
         self.assertFalse(any(c.startswith("base64 -d") for c in calls), calls)
         self.assertEqual(list(Path(self.restricted).glob(".adgod-selection.*")), [])
+
+    def test_399_trash_b64_pipe_without_work_temp_files(self):
+        # 第 399 轮：trashCoreFunctions 的 adgod_b64_fill / adgod_pair_b64 / adgod_decode_path
+        # 全部改为管道 + 命令替换/here-doc 或 /proc/self/fd/1，去掉 .work.$$.in/.out/.dec.out。
+        self.write_cfg("config.md", "回收站=1\n")
+        for task in ("trash1", "trashrestore", "trashempty", "trashlist"):
+            if task in ("trashrestore", "trashempty", "trashlist"):
+                script = self.export(task)
+            else:
+                script = self.export("script", task)
+            view = script.replace("'\\''", "'")
+            for miss in (".work.$$.in", ".work.$$.out", ".work.$$.dec.out"):
+                self.assertNotIn(miss, view, f"{task}:{miss}")
+            self.assertNotIn("adgod_pin", view, task)
+            self.assertNotIn('adgod_pout="$ADGOD_INDEX_DIR/.work.$$.out"', view, task)
+            self.assertIn('adgod_pfmt=\'%s%s\'', view, task)
+            self.assertIn('printf "$adgod_pfmt" "$adgod_pa" "$adgod_pb" | base64 -w 0 2>/dev/null', view, task)
+            self.assertIn('ADGOD_DECODED=$(adgod_b64_dec "$1" /proc/self/fd/1 1)', view, task)
+        # 动态：写入再恢复含特殊字符路径，配对编码/解码走新管线且无 .work 残留。
+        bulk = self.sd / ".thumbnails" / "bulk"
+        bulk.mkdir(parents=True)
+        names = ["a.tmp", "ab.tmp", "abc.tmp"]
+        for name in names:
+            (bulk / name).write_bytes(b"pair")
+        script = self.export("script", "trash1")
+        r = self.run_script(script)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=4|0", r.stdout)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+        records = [l for l in (self.index_dir / "index.tsv").read_text().splitlines()
+                   if l.startswith("ADGOD_TRASH_V2\t")]
+        self.assertEqual(len(records), 3, records)
+        r2 = self.run_script(self.export("trashrestore"))
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        for name in names:
+            self.assertEqual((bulk / name).read_bytes(), b"pair")
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
 

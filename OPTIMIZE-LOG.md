@@ -12487,3 +12487,30 @@
 ### 后续
 
 - 第 399 轮候选：主题 A —— trashList `.tl.d`/`.tl.m` 合并或 trashList 回退流式 du；或回收站 worker 临时文件压缩；或轮换主题 B/D/F/G。
+
+## Round 399：回收站编码/配对/解码管道化，去掉 `.work.$$.in/.out/.dec.out` 临时文件
+
+### 调研
+
+- `trashCoreFunctions` 的 `adgod_b64_fill`、`adgod_pair_b64` 与 `adgod_decode_path` 在每个路径编码/配对/解码时写 `.work.$$.in`、`.work.$$.out`、`.work.$$.dec.out`，再读回；`adgod_cleanup_work` 也因此无条件列出四个基础临时名。
+- 目录锁已保证私有写权限，但路径编码完全可以用 `printf | base64` + 命令替换/here-doc 聚合；配对编码的 NUL 补齐可用 `printf` 格式串（`%s\000%s`）直接管道；解码可复用第 398 轮的 `/proc/self/fd/1` + `.` 哨兵命令替换。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `cleanupWorkFn` 去掉已不再生成的 `.work.$$.in/.out/.dec/.dec.out` 四个基础名；无其他文件名时不再输出空 `rm -f`。
+  - `adgod_b64_fill` 去掉文件读写分支，`-w 0` 用 `printf | base64 -w 0` 命令替换，非 wrap 用变量捕获 + here-doc shell 聚合去 `\r`/换行（不再依赖 `tr`）。
+  - `adgod_pair_b64` 去掉 `adgod_pin`/`adgod_pout` 文件路径，按 `adgod_prem` 生成 `%s%s`/`%s\000%s`/`%s\000\000%s` 格式串，单次 `printf | base64` 管道编码后再按块切分；`-w 0`/非 wrap 行为与单次编码语义一致。
+  - `adgod_decode_path` 改为 `ADGOD_DECODED=$(adgod_b64_dec "$1" /proc/self/fd/1 1) || return 1` 后剥哨兵点，去掉 `.dec.out` 与 `adgod_read_var` 及外部 `base64 -d` 回退。
+- `tools/test_cleanup_perf.py`：更新 round228/round240/round290 静态断言；新增 `test_399_trash_b64_pipe_without_work_temp_files`（四个回收站入口无 `.work.$$.in/.out/.dec.out`/`adgod_pin`/pair `adgod_pout`、含新格式串和 `/proc/self/fd/1` 调用；动态移入再恢复 3 个文件成功且无 `.work.*` 残留）。
+- `tools/test_core_logic.py`：更新 round232 与 `test_trash_base64_uses_pipes_without_work_files_and_cleans_up_on_unlock` 断言，保留长路径/无 `-w` 恢复与无 `.work.*` 残留验证。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 297、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 400 轮候选：主题 A —— trashList `.tl.d`/`.tl.m` 合并或 trashList 回退流式 du；或回收站 purge/worker 临时文件压缩；或轮换主题 B/D/F/G。

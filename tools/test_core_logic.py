@@ -968,7 +968,7 @@ class CoreLogicTest(unittest.TestCase):
         self.assertEqual(sum(l.startswith("base64 -d") for l in list_calls), 0, list_calls)
         self.assertEqual(sum(l.startswith("base64 -w 0") for l in list_calls), 1, list_calls)
 
-    def test_trash_base64_uses_work_files_and_cleans_up_on_unlock(self):
+    def test_trash_base64_uses_pipes_without_work_files_and_cleans_up_on_unlock(self):
         import shutil
         trash = self.sd / ".adgod-trash"
         trash.mkdir(parents=True)
@@ -979,17 +979,19 @@ class CoreLogicTest(unittest.TestCase):
         dest.write_bytes(b"payload-special")
         index.write_text(record(dest, orig), encoding="utf-8")
         script = self.sandbox(self.java("trashrestore"))
-        self.assertIn('adgod_bin="$ADGOD_INDEX_DIR/.work.$$.in"', script)
-        self.assertIn('if printf \'%s\' "$1" > "$adgod_bin"', script)
-        self.assertIn('base64 -w 0 < "$adgod_bin"', script)
+        self.assertNotIn('adgod_bin="$ADGOD_INDEX_DIR/.work.$$.in"', script)
+        self.assertNotIn("adgod_bout", script)
+        self.assertIn("adgod_encoded=$(printf", script)
+        self.assertIn("base64 -w 0 2>/dev/null", script)
         self.assertIn("adgod_b64_dec", script)
         self.assertNotIn('base64 -d < "$adgod_din"', script)
         self.assertIn("adgod_read_var", script)
-        self.assertIn('adgod_b64_dec "$1" "$adgod_dout" 1', script)
-        self.assertNotIn('printf \'.\' >> "$adgod_dout"', script)
+        self.assertIn('ADGOD_DECODED=$(adgod_b64_dec "$1" /proc/self/fd/1 1)', script)
+        self.assertNotIn("adgod_dout", script)
         self.assertIn("adgod_cleanup_work", script)
-        self.assertIn(".work.$$.in", script)
-        self.assertIn(".work.$$.dec.out", script)
+        self.assertNotIn(".work.$$.in", script)
+        self.assertNotIn(".work.$$.out", script)
+        self.assertNotIn(".work.$$.dec.out", script)
         self.assertIn("trap 'adgod_cleanup_work' EXIT", script)
         self.assertIn("adgod_unlock_index() { exec 9>&-; }", script)
         result = self.run_script(script)
@@ -999,7 +1001,7 @@ class CoreLogicTest(unittest.TestCase):
         self.assertFalse(dest.exists())
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
-        # base64 without -w support still restores long paths via file input + read loop.
+        # base64 without -w support still restores long paths via pipe input + shell read loop.
         long_orig = self.sd / (("长" * 70) + ".txt")
         dest2 = trash / "obj-long"
         dest2.write_bytes(b"long-payload")
@@ -2213,7 +2215,7 @@ class CoreLogicTest(unittest.TestCase):
         from test_common import CLEANER
         source = CLEANER.read_text()
         self.assertIn(r"if [ \"$3\" = 1 ]; then printf '%b.' \"$adgod_out\" > \"$adgod_bo\"", source)
-        self.assertIn(r'adgod_b64_dec \"$1\" \"$adgod_dout\" 1', source)
+        self.assertIn(r'ADGOD_DECODED=$(adgod_b64_dec \"$1\" /proc/self/fd/1 1)', source)
         self.assertIn(r'adgod_b64_dec \"$adgod_encoded\" \"$T/p.$adgod_i\" 1', source)
         self.assertIn(r'adgod_b64_dec \"$1\" /proc/self/fd/1 1', source)
         self.assertNotIn('adgod_sdout', source)
