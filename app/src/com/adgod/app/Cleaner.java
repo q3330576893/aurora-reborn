@@ -2029,7 +2029,7 @@ public final class Cleaner {
 
     private static String logcatScript(boolean est) {
         StringBuilder sb = new StringBuilder();
-        // 第 421 轮：单次 find 直通 adgod_rm_list -（stdin 模式），去掉 L 临时清单。
+        // 第 421 轮：单次 find 直通 rm_list -（stdin 模式），去掉 L 临时清单。
         sb.append(head("日志缓存清理")).append(tmpDirInit()).append("R=\"$T/res\"; : > \"$R\"; ").append(deadlineInit(70));
         String[] crash = {"/data/tombstones", "/data/anr", "/data/system/dropbox"};
         // 第 330 轮：/data/log 合并进崩溃根同一次 find（-path 过滤只保留 mtime+0）。
@@ -2083,12 +2083,12 @@ public final class Cleaner {
 
     private static String appCacheScript() {
         StringBuilder sb = new StringBuilder();
-        sb.append(head("应用缓存清理")).append(tmpInit()).append(deadlineInit(150)).append(packageLinesSh());
+        // 第 422 轮：两个 base 的 find 输出合组直通 rm_list -（stdin 模式），去掉 L 临时清单。
+        sb.append(head("应用缓存清理")).append(tmpDirInit()).append("R=\"$T/res\"; : > \"$R\"; ").append(deadlineInit(150)).append(packageLinesSh());
         // 第 343 轮：pm 输出直接管道给 shell 行解析器流式写 PK，去掉 pkgs.raw 临时文件中转与二次读取。
         sb.append("PK=\"$T/pkgs\"; adgod_timeout 10 pm list packages -3 2>/dev/null | adgod_pkg_lines > \"$PK\"; ");
         sb.append(APP_DATA_BASES);
-        sb.append(": > \"$L\"; ");
-        sb.append("for base in $bases; do [ -e \"$T/stop\" ] && break; [ -d \"$base\" ] || continue; ");
+        sb.append("{ for base in $bases; do [ -e \"$T/stop\" ] && break; [ -d \"$base\" ] || continue; ");
         sb.append("if [ ! -s \"$PK\" ]; then ls -1 \"$base\" 2>/dev/null > \"$PK\"; fi; ");
         sb.append("adgod_dirs=''; ");
         sb.append("while IFS= read -r p; do [ -n \"$p\" ] || continue; ");
@@ -2101,11 +2101,10 @@ public final class Cleaner {
         sb.append("done < \"$PK\"; ");
         // 第 374 轮：先过滤为实际存在的 cache/code_cache 目录；一个都没有时不再启动 find。
         sb.append("adgod_existing=''; for adgod_d in $adgod_dirs; do [ -d \"$adgod_d\" ] || continue; adgod_existing=\"$adgod_existing $adgod_d\"; done; adgod_dirs=$adgod_existing; ");
-        sb.append("[ -n \"$adgod_dirs\" ] && adgod_timeout 45 find $adgod_dirs -mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
-        // 两个 base 的候选合并到同一清单，一次性进入 adgod_rm_list：回收站模式只需
-        // 一次索引锁/时间戳与较少 xargs worker，删除计数口径不变。
-        sb.append("done; ");
-        sb.append("adgod_rm_list \"$L\" \"$R\"; ");
+        sb.append("[ -n \"$adgod_dirs\" ] && adgod_timeout 45 find $adgod_dirs -mindepth 1 -type f -print0 2>/dev/null; ");
+        // 两个 base 的候选合组直通 rm_list：回收站模式只需一次索引锁/时间戳与较少 xargs worker，
+        // 删除计数口径不变，且不再落盘 L 清单。
+        sb.append("done; } | adgod_rm_list - \"$R\"; ");
         sb.append(budgetNoticeSh("[ -e \"$T/stop\" ]"));
         sb.append(tailFiles());
         return sb.toString();
@@ -2115,7 +2114,7 @@ public final class Cleaner {
 
     private static String systemCacheScript() {
         StringBuilder sb = new StringBuilder();
-        // 第 421 轮：单次 find 直通 adgod_rm_list -（stdin 模式），去掉 L 临时清单。
+        // 第 421 轮：单次 find 直通 rm_list -（stdin 模式），去掉 L 临时清单。
         sb.append(head("系统缓存清理")).append(tmpDirInit()).append("R=\"$T/res\"; : > \"$R\"; ").append(deadlineInit(150));
         String[] dirs = {"/cache", "/data/cache", "/data/system/dropbox", "/data/tombstones", "/data/anr"};
         // 第 330 轮：/data/log 合并进基础目录同一次 find（-path 过滤只保留 mtime+0）。
@@ -2154,18 +2153,19 @@ public final class Cleaner {
 
     private static String imScript(String label, String[] pkgs, boolean wxSpecial) {
         StringBuilder sb = new StringBuilder();
-        sb.append(head(label + "缓存清理")).append(tmpInit()).append(deadlineInit(70));
+        // 第 422 轮：包缓存 find 与微信 MicroMsg 特殊 find 合组直通 rm_list -（stdin 模式），去掉 L 清单。
+        sb.append(head(label + "缓存清理")).append(tmpDirInit()).append("R=\"$T/res\"; : > \"$R\"; ").append(deadlineInit(70));
         sb.append(APP_DATA_BASES);
         appendPackageCacheDirs(sb, pkgs, true);
         // 第 373 轮：先过滤为实际存在的缓存目录；一个都没有时不再启动 find。
         sb.append("adgod_existing=''; for adgod_d in $adgod_dirs; do [ -d \"$adgod_d\" ] || continue; adgod_existing=\"$adgod_existing $adgod_d\"; done; adgod_dirs=$adgod_existing; ");
-        sb.append("[ -n \"$adgod_dirs\" ] && adgod_timeout 20 find $adgod_dirs -mindepth 1 -type f -print0 >> \"$L\" 2>/dev/null; ");
+        sb.append("{ [ -n \"$adgod_dirs\" ] && adgod_timeout 20 find $adgod_dirs -mindepth 1 -type f -print0 2>/dev/null; ");
         if (wxSpecial) {
             sb.append("[ -d ").append(q(SD + "/tencent/MicroMsg")).append(" ] && adgod_timeout 15 find ")
               .append(q(SD + "/tencent/MicroMsg"))
-              .append(" -maxdepth 5 -type f \\( -path '*/cache/*' -o -path '*/emoji/*' -o -path '*/emojis/*' -o -path '*/temp/*' \\) -print0 >> \"$L\" 2>/dev/null; ");
+              .append(" -maxdepth 5 -type f \\( -path '*/cache/*' -o -path '*/emoji/*' -o -path '*/emojis/*' -o -path '*/temp/*' \\) -print0 2>/dev/null; ");
         }
-        sb.append("adgod_rm_list \"$L\" \"$R\"; ");
+        sb.append("} | adgod_rm_list - \"$R\"; ");
         sb.append("adgod_sumv \"$R\"; n=$ADGOD_SUM_N; b=$ADGOD_SUM_B; ")
           .append(budgetNoticeSh("[ -e \"$T/stop\" ]") + "rm -rf \"$T\"; ");
         sb.append("echo \"清理 ").append(label).append(" 缓存 $n 个文件, $b 字节（聊天库未动）\"; echo \"STAT=$n|$b\"");
@@ -2871,7 +2871,7 @@ public final class Cleaner {
 
     /** 安装包：Download 等处 apk/apks/xapk 报告大小；ADGOD_EST 只统计，执行才删。 */
     private static String apkClean() {
-        // 第 420 轮：单次 find 直接管道入 adgod_rm_list -（stdin 模式），去掉 L 临时清单。
+        // 第 420 轮：单次 find 直接管道入 rm_list -（stdin 模式），去掉 L 临时清单。
         return head("安装包清理") + tmpDirInit() + "R=\"$T/res\"; : > \"$R\"; " + deadlineInit(70)
             + "adgod_timeout 20 find '" + SD + "/Download' -type f ! -path '*/.adgod-trash/*' "
             + "\\( -iname '*.apk' -o -iname '*.apks' -o -iname '*.xapk' \\) -print0 2>/dev/null | adgod_rm_list - \"$R\"; "
@@ -2884,7 +2884,7 @@ public final class Cleaner {
         // 首次检查（64 个应用目录或末轮）不再 fork date，常见 <64 目录场景省 1 次末轮 date。
         // 第 368 轮：三个静态缩略图目录都不存在时跳过该 find（省一次 find/timeout 外进程）；
         // 存在任一时仍一次 find 合并扫描，参数/深度语义不变。
-        // 第 420 轮：两个 find 合并输出直接管道入 adgod_rm_list -（stdin 模式），去掉 L 临时清单。
+        // 第 420 轮：两个 find 合并输出直接管道入 rm_list -（stdin 模式），去掉 L 临时清单。
         return head("缩略图清理") + tmpDirInit() + "R=\"$T/res\"; : > \"$R\"; " + deadlineInitWithClock(70)
             + "adgod_th=0; for adgod_tr in '" + SD + "/.thumbnails' '" + SD + "/DCIM/.thumbnails' '"
             + SD + "/Pictures/.thumbnails'; do [ -d \"$adgod_tr\" ] && adgod_th=1; done; "

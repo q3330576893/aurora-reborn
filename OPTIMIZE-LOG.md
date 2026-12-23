@@ -13088,3 +13088,28 @@
 ### 后续
 
 - 第 422 轮候选：主题 A —— app/wx/qq/dy 等缓存清理组合同样直通 rm_list stdin 去 L；或 trashList `.tl.brc`、dupscan `.hmk/.hlst`、rm_list `meta.$$` 压缩；或轮换主题 B/D/F/G。
+
+
+## Round 422：app/wx/qq 的 find 合组直通 adgod_rm_list stdin 模式，去掉 L 临时清单
+
+### 调研
+
+- `appCacheScript` 与 `imScript`（wx/qq）仍把 find 输出写入 `$L` 清单再 `adgod_rm_list "$L" "$R"` 读取；app 每次清理多一次 L 文件创建与二次读写，wx/qq 同理，且 app 的两个 base 与 wx 的两路 find 都要等全部结束才开始 worker。
+- 复用第 420 轮 rm_list stdin 模式（`adgod_rm_list - "$R"`，FD3 接管道 + `xargs -r` 空流不启 worker）：app 用 `{ for base ...; done; } | adgod_rm_list - "$R"`，wx/qq 用 `{ find; special-find; } | adgod_rm_list - "$R"`，改用 `tmpDirInit + R="$T/res"` 不建 L；预算/停止阈值、包名过滤与计数口径不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `appCacheScript`：`tmpInit` 改 `tmpDirInit + R="$T/res"; : > "$R";`，去掉 `: > "$L"` 与 `>> "$L"`，for 循环包进 `{ ...; }` 管道入 `adgod_rm_list - "$R"`。
+  - `imScript`（wx/qq）：同样改最小临时初始化；包缓存 find 与 wx MicroMsg 特殊 find 合组到 `{ ...; } | adgod_rm_list - "$R"`，去掉 L 清单读写。
+- `tools/test_cleanup_perf.py`：更新 round373/374 静态断言为合组管道形式并断言无 `>> "$L"`/`: > "$L"`；新增 `test_422_app_wx_qq_stream_find_into_rm_list_stdin_without_l_temp`：静态确认 app/wx/qq 无 L 清单且含 stdin 分支；动态 app 空候选 xargs -r 不启 sh worker，有缓存跨 base 合组删除 STAT=1|6；wx 普通包缓存+MicroMsg 双路 find 合组删除 STAT=2|7，均无 `.adgod.*` 残留。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 320、code_quality 11（含 SuArgLengthRegressionTest，su 脚本 stdin 喂入、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 423 轮候选：主题 A —— dy/video 缓存多 find 循环直通 rm_list stdin 去 L；或 wheel/scan/empty 等仍用 L 的脚本；trashList `.tl.brc`、dupscan `.hmk/.hlst`、rm_list `meta.$$` 压缩；或轮换主题 B/D/F/G。

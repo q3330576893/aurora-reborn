@@ -9325,7 +9325,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         for task in ("wx", "qq"):
             script = self.export("script", task)
             self.assertIn("adgod_existing=''; for adgod_d in $adgod_dirs; do [ -d \"$adgod_d\" ] || continue; adgod_existing=\"$adgod_existing $adgod_d\"; done; adgod_dirs=$adgod_existing; ", script)
-            self.assertIn('[ -n "$adgod_dirs" ] && adgod_timeout 20 find $adgod_dirs -mindepth 1 -type f -print0 >> "$L" 2>/dev/null; ', script)
+            self.assertIn('{ [ -n "$adgod_dirs" ] && adgod_timeout 20 find $adgod_dirs -mindepth 1 -type f -print0 2>/dev/null; ', script)
+            self.assertIn('} | adgod_rm_list - "$R"; ', script)
+            self.assertNotIn('>> "$L"', script)
         bindir, log = self.wrappers("find")
         for task in ("wx", "qq"):
             r = self.run_script(self.export("script", task), bindir)
@@ -9350,7 +9352,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 缺失包不再进入 find 参数；该 base 一个都不存在时不启动 find。
         script = self.export("script", "app")
         self.assertIn("adgod_existing=''; for adgod_d in $adgod_dirs; do [ -d \"$adgod_d\" ] || continue; adgod_existing=\"$adgod_existing $adgod_d\"; done; adgod_dirs=$adgod_existing; ", script)
-        self.assertIn('[ -n "$adgod_dirs" ] && adgod_timeout 45 find $adgod_dirs -mindepth 1 -type f -print0 >> "$L" 2>/dev/null; ', script)
+        self.assertIn('{ for base in $bases; do [ -e "$T/stop" ] && break; [ -d "$base" ] || continue; ', script)
+        self.assertIn('[ -n "$adgod_dirs" ] && adgod_timeout 45 find $adgod_dirs -mindepth 1 -type f -print0 2>/dev/null; ', script)
+        self.assertIn('done; } | adgod_rm_list - "$R"; ', script)
+        self.assertNotIn('>> "$L"', script)
+        self.assertNotIn(': > "$L"', script)
         bindir, log = self.wrappers("find")
         pm = bindir / "pm"
         pm.write_text("#!/bin/sh\nprintf 'package:com.a.app\\r\\npackage:com.b.app\\r\\n'\n")
@@ -11078,7 +11084,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         r0 = self.run_script(apk, bindir)
         self.assertEqual(r0.returncode, 0, r0.stderr)
         self.assertIn("STAT=0|0", r0.stdout)
-        self.assertEqual([l for l in log.read_text().splitlines() if l.startswith("sh ")], [])
+        self.assertFalse(log.exists() and any(l.startswith("sh ") for l in log.read_text().splitlines()))
 
         download = self.sd / "Download"
         download.mkdir(parents=True)
@@ -11154,6 +11160,51 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(r2.returncode, 0, r2.stderr)
         self.assertIn("STAT=0|0", r2.stdout)
         self.assertEqual([l for l in log.read_text().splitlines() if l.startswith("sh ")], [])
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
+
+
+    def test_422_app_wx_qq_stream_find_into_rm_list_stdin_without_l_temp(self):
+        # 第 422 轮：app/wx/qq 的 find 输出合组直通 adgod_rm_list -（stdin 模式），去掉 L 临时清单。
+        for name in ("app", "wx", "qq"):
+            script = self.export("script", name)
+            self.assertNotIn('L="$T/lst"', script, name)
+            self.assertNotIn(': > "$L"', script, name)
+            self.assertNotIn('>> "$L"', script, name)
+            self.assertIn('| adgod_rm_list - "$R"; ', script, name)
+            self.assertIn("if [ \"$adgod_l\" = - ]; then adgod_xr='-r'; exec 3<&0 || return 0;", script, name)
+            self.assertIn('R="$T/res"; : > "$R"; ', script, name)
+
+        bindir, log = self.wrappers("find", "sh")
+        pm = bindir / "pm"
+        pm.write_text("#!/bin/sh\nprintf 'package:com.a.app\r\n'\n")
+        pm.chmod(0o755)
+        # app 空候选：xargs -r 不启动 sh worker，STAT=0。
+        r0 = self.run_script(self.export("script", "app"), bindir)
+        self.assertEqual(r0.returncode, 0, r0.stderr)
+        self.assertIn("STAT=0|0", r0.stdout)
+        self.assertFalse(log.exists() and any(l.startswith("sh ") for l in log.read_text().splitlines()))
+        # app 有缓存文件：跨 base 合组管道统计并删除。
+        cache = self.user0 / "com.a.app" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "f1").write_bytes(b"a" * 6)
+        log.write_text("")
+        r1 = self.run_script(self.export("script", "app"), bindir)
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertIn("STAT=1|6", r1.stdout)
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
+
+        # wx：普通包缓存 + MicroMsg 特殊子树两路 find 合组流式删除。
+        wx_cache = self.sd / "Android" / "data" / "com.tencent.mm" / "cache"
+        wx_cache.mkdir(parents=True)
+        (wx_cache / "w1").write_bytes(b"w" * 3)
+        mm = self.sd / "tencent" / "MicroMsg" / "u" / "cache"
+        mm.mkdir(parents=True)
+        (mm / "img").write_bytes(b"i" * 4)
+        r2 = self.run_script(self.export("script", "wx"), bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("STAT=2|7", r2.stdout)
+        self.assertFalse((wx_cache / "w1").exists())
+        self.assertFalse((mm / "img").exists())
         self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
 
 
