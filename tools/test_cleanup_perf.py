@@ -3439,6 +3439,7 @@ class CleanupPerfTest(CleanerSandboxTest):
 
 
     def test_round223_mv_list_worker_reuses_append_fd_for_fast_list(self):
+        # 第 392 轮：快速移动候选改为流式管道入 xargs，不再写 mvfast.$$ 临时清单或计数文件。
         src = self.sd / "Download" / "src"
         dst = self.sd / "Download" / "dst"
         src.mkdir(parents=True)
@@ -3448,11 +3449,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.write_cfg("file_sort.md",
                        "/storage/emulated/0/Download/src|/storage/emulated/0/Download/dst\n")
         script = self.export("script", "guilei")
-        self.assertIn('then exec 6>> "$adgod_fast"; for f in "$@";', script)
-        self.assertIn('if printf', script)
-        self.assertIn('"$f" >&6 2>/dev/null; then adgod_fcnt=$((adgod_fcnt+1));', script)
-        self.assertIn("fi; done; exec 6>&-; fi; if [ \"$adgod_fopen\" = 1 ] &&", script)
-        self.assertNotIn('>> "$adgod_fast" 2>/dev/null', script)
+        self.assertIn('adgod_fc_out=$( { for f in "$@"; do ', script)
+        self.assertIn('} | xargs -r -0 -n 256 sh -c ', script)
+        self.assertIn('for adgod_fx in $adgod_fc_out; do ', script)
+        self.assertNotIn('mvfast.$$', script)
+        self.assertNotIn('adgod_fast.c', script)
         bindir, log = self.wrappers("mv")
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -9854,6 +9855,42 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn(f"STAT=5|{payload}", r2.stdout)
         self.assertEqual(list(bulk.iterdir()), [])
         self.assertTrue(any(l.startswith("xargs -r -0 -n 256 rm -f --") for l in log.read_text().splitlines()))
+
+    def test_392_mv_list_fast_path_streams_candidates_without_mvfast_temp(self):
+        # 第 392 轮：mv_list 快速移动去掉 mvfast.$$ 路径清单与输出计数文件，候选直接流式
+        # 管道入 xargs -r sh -c 批量 mv 并用命令替换回读成功数；小批量也走批量 mv。
+        import shlex
+        import shutil
+        src = self.sd / "Download" / "src"
+        dst = self.sd / "Download" / "dst"
+        src.mkdir(parents=True)
+        dst.mkdir(parents=True)
+        for i in range(2):
+            (src / f"s392-{i}.txt").write_text(f"v{i}")
+        self.write_cfg("file_sort.md",
+                       "/storage/emulated/0/Download/src|/storage/emulated/0/Download/dst\n")
+        script = self.export("script", "guilei")
+        self.assertNotIn("mvfast.$$", script)
+        self.assertNotIn("adgod_fast.c", script)
+        self.assertIn('adgod_fc_out=$( { for f in "$@"; do ', script)
+        self.assertIn('} | xargs -r -0 -n 256 sh -c ', script)
+        self.assertIn('for adgod_fx in $adgod_fc_out; do ', script)
+        bindir, log = self.wrappers("mv")
+        real_mv = shutil.which("mv")
+        wrapper = bindir / "mv"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf 'mv %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
+            f"exec {shlex.quote(real_mv)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=2|0", r.stdout)
+        self.assertFalse(list(src.iterdir()))
+        self.assertEqual(len(list(dst.iterdir())), 2)
+        mv_calls = [l for l in log.read_text().splitlines() if l.startswith("mv ")]
+        self.assertEqual(len(mv_calls), 1, mv_calls)
+        self.assertEqual(list(self.restricted.glob("mvfast*")), [])
 
 
 if __name__ == "__main__":

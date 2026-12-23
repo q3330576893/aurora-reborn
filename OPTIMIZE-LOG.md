@@ -12330,3 +12330,25 @@
 ### 后续
 
 - 第 392 轮候选：主题 A —— trashList 回退路径去掉 `.tl.d` 中间清单（元数据与 du 输入合一），或 `adgod_rm_list` 预估批次 `sz.$$` 临时文件压缩；或轮换主题 B/D/F/G。
+
+## 第 392 轮（2026-12-20）— 主题 A：mv_list 快速移动流式管道入 xargs，去掉 mvfast.$$ 清单与计数文件
+
+### 调研
+
+- `adgod_mv_list` 执行 worker 每批先创建 `mvfast.$$` 把非冲突候选写成 NUL 清单，再 `xargs sh -c ... < mvfast.$$ > mvfast.$$.c` 批量 mv，并额外创建计数输出文件回读求和；两份临时文件都只为一个批次服务，且在候选 <=3 时整段快速路径被跳过（小批量也逐文件 fork mv）。
+- 改为把过滤后的非冲突候选以 NUL 流直接管道入内层 `xargs -r -0 -n 256 sh -c`（内层 worker 只输出成功移动的计数到一个数字行），外层用命令替换直接读入 `adgod_fc_out` 并求和；删除 `mvfast.$$` 与计数临时文件，小批量也走批量 mv。冲突/失败回退、deadline 守卫与 PARTIAL 输出口径不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：`adgod_mv_list` 执行 worker 去掉 `adgod_fast`/`mvfast.$$`/`adgod_fast.c` 创建、写入与删除，改为流式管道 + 命令替换计数。
+- `tools/test_cleanup_perf.py`：新增 `test_392_mv_list_fast_path_streams_candidates_without_mvfast_temp`（静态无 `mvfast.$$`/`adgod_fast.c`、含流式管道与命令替换；动态 2 文件单次批量 mv 且无临时残留）；同步 round223 断言。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：cleanup_perf 290、code_quality 11（含 SuArgLengthRegressionTest，su 脚本经 stdin 喂入，su 参数长度检查通过）、core_logic 75、battery_background 14、security_safety 12、trash_legacy 13、size_startup 3、ui_details 98、module_installer 7（含 build_module `--check`）通过、glass_render ALL PASS。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 已清理 `__pycache__`、/tmp 测试残留；未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 393 轮候选：主题 A —— trashList 回退路径去掉 `.tl.d`/`.tl.m` 中间清单或 `adgod_rm_list` 预估批次 `sz.$$` 压缩；或轮换主题 B/D/F/G。
