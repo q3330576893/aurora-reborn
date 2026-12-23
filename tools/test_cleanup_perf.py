@@ -5150,7 +5150,6 @@ class CleanupPerfTest(CleanerSandboxTest):
             '.work.$$.tl.b64',
             '.work.$$.tl.b64fail',
             '.work.$$.tl.st',
-            '.work.$$.tl.cnt',
         ):
             self.assertIn(needle, script)
 
@@ -8392,6 +8391,39 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn("MB -> ", result.stdout)
         self.assertIn("STAT=0|0", result.stdout)
         self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
+
+    def test_round526_trash_list_drops_worker_count_file_and_sum_loop(self):
+        # 第 526 轮：回收站列表快路径不再让每个 worker 写 tl.cnt、父 shell 再求和；
+        # 残留检测由 st 行数与预扫描记录数一致 + worker 退出码保证，列表结果与清理不变。
+        import base64 as _b64
+        from test_common import record as _record
+        script = self.export("trashlist")
+        self.assertNotIn("tl.cnt", script)
+        self.assertNotIn("adgod_cf", script)
+        self.assertNotIn("adgod_fast_sum", script)
+        self.assertIn('.work.$$.tl.st', script)
+        worker = script.split("adgod_st=$1; adgod_dl=$2; shift 2;", 1)
+        self.assertEqual(len(worker), 2)
+        self.assertNotIn("printf '%s\\n' \"$#\"", worker[1])
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        records, expected = [], []
+        for i in range(70):
+            dest = trash / f"w{i}"
+            orig = self.sd / f"orig {i}\t名.txt"
+            records.append(_record(dest, orig))
+            if i != 3:
+                dest.write_bytes(b"x" * (i + 2))
+                expected.append((str(dest), i + 2))
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = [l for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        decoded = [(_b64.b64decode(l.split("\t")[2]).decode("utf-8"), int(l.split("\t")[1]))
+                   for l in items]
+        self.assertEqual(decoded, expected)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
     def test_round525_pm_list_feeds_pkg_lines_via_heredoc_without_pipeline(self):
         # 第 525 轮：app/dex2 先捕获 pm 输出再经 here-doc 喂给 adgod_pkg_lines，

@@ -998,8 +998,7 @@ public final class Cleaner {
         }
         if (list) {
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b64fail\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" ");
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b64fail\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" ");
         }
         return "adgod_cleanup_work() { rm -f " + names + "2>/dev/null; "
              + "[ -n \"${ADGOD_TRASH_WORKER:-}\" ] || { rm -f \"$ADGOD_TRASH_LIB\" 2>/dev/null; "
@@ -3896,8 +3895,7 @@ public final class Cleaner {
             + pathPresentSh("; ")
             + rootForPathSh("}; ")
             + pairSafeSh("}; ")
-            + "adgod_st=$1; adgod_dl=$2; adgod_cf=$3; shift 3; "
-            + "printf '%s\\n' \"$#\" >> \"$adgod_cf\" || exit 1; "
+            + "adgod_st=$1; adgod_dl=$2; shift 2; "
             + "exec 6>> \"$adgod_st\" || exit 1; exec 7>> \"$adgod_dl\" || exit 1; "
             + "while [ \"$#\" -ge 2 ]; do adgod_pd=$1; adgod_po=$2; shift 2; "
             + "if adgod_pair_safe \"$adgod_pd\" \"$adgod_po\" && adgod_path_present \"$adgod_pd\"; then "
@@ -3930,14 +3928,10 @@ public final class Cleaner {
             + "if [ \"$adgod_fast_ok\" = 1 ] && [ \"$adgod_fast_n\" -ge 64 ]; then "
             // 第 493 轮：base64 -d 直接管道进 tr/xargs，去掉 $adgod_tl.bin 临时文件；
             // base64 失败写 tl.b64fail 标记，管道结束后检查并回退旧逐条循环。
-            + ": > \"$adgod_tl.st\" && : > \"$adgod_tl.cnt\" || adgod_fast_ok=0; "
+            + ": > \"$adgod_tl.st\" || adgod_fast_ok=0; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then { base64 -d < \"$adgod_tl.b64\" 2>/dev/null || : > \"$adgod_tl.b64fail\"; } "
-            + "| tr -s '\\000' '\\000' | xargs -0 -n 256 \"$adgod_self\" -c " + q(trashListWorkerSh()) + " adgod \"$adgod_tl.st\" \"$adgod_tl.d\" \"$adgod_tl.cnt\" 2>/dev/null || adgod_fast_ok=0; "
+            + "| tr -s '\\000' '\\000' | xargs -0 -n 256 \"$adgod_self\" -c " + q(trashListWorkerSh()) + " adgod \"$adgod_tl.st\" \"$adgod_tl.d\" 2>/dev/null || adgod_fast_ok=0; "
             + "[ ! -e \"$adgod_tl.b64fail\" ] || adgod_fast_ok=0; fi; "
-            + "if [ \"$adgod_fast_ok\" = 1 ]; then "
-            + "adgod_fast_sum=0; while IFS= read -r adgod_c || [ -n \"$adgod_c\" ]; do "
-            + "case \"$adgod_c\" in ''|*[!0-9]*) adgod_fast_ok=0; break;; esac; adgod_fast_sum=$((adgod_fast_sum+adgod_c)); "
-            + "done < \"$adgod_tl.cnt\"; [ \"$adgod_fast_sum\" = \"$((adgod_fast_n*2))\" ] || adgod_fast_ok=0; fi; "
             + "if [ \"$adgod_fast_ok\" = 1 ]; then "
             + "awk -F\"$ADGOD_TAB\" -v nrec=\"$adgod_fast_n\" 'FILENAME==ARGV[1]{if($0!=\"0\" && $0!=\"1\") bad=1; s[++ns]=$0; next}{if(++na<=ns && s[na]==\"1\") print $2 \"\\t\" $3} END{if(bad||ns!=nrec||na!=nrec) exit 1}' \"$adgod_tl.st\" \"$ADGOD_INDEX_FILE\" > \"$adgod_tl.m\" || adgod_fast_ok=0; "
             + "fi; "

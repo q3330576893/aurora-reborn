@@ -11442,3 +11442,21 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 265（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 526 轮（2026-12-23）— 主题 A：回收站列表快路径去掉 worker 计数文件与父 shell 求和循环
+
+### 调研
+
+- `trashListScript` 快路径启动 `xargs ... -c worker` 时，每个 worker 先把本批参数个数写入 `.work.$$.tl.cnt`，父 shell 再逐行 `while read` 求和并与 `fast_n*2` 比较；每个 worker 的输出 `.tl.st` 已按输入对逐行输出 0/1，最终 awk 校验 st 行数等于预扫描记录数且每行合法，worker 退出码也由 xargs 传播，cnt 汇总检查与 st 校验重复。
+
+### 改动
+
+- `Cleaner.java` `trashListWorkerSh`：去掉 `adgod_cf` 参数、`printf '%s\n' "$#"` 计数写入与 `shift 3`（改 `shift 2`）。
+- `Cleaner.java` `trashListScript`：去掉 `$adgod_tl.cnt` 创建、worker 第三参数与父 shell `adgod_fast_sum` 求和循环；改为只校验 `: > $adgod_tl.st` 成功。
+- `Cleaner.java` `cleanupWorkFn`：工作文件清单移除 `.work.$$.tl.cnt`。
+- `tools/test_cleanup_perf.py`：新增 round526 回归（脚本与 worker 无 cnt/fast_sum/adgod_cf、70 条含特殊字符索引输出与清理正确）；同步 round245 清单断言。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 266（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
