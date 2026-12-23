@@ -11213,3 +11213,20 @@
 
 - 串行运行全部 `tools/*.py` 通过：cleanup 251（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
 - 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+## 第 513 轮（2026-12-23）— 主题 A：回收站列表输出 awk 直入变量、去掉 tl.out 临时文件与 cat
+
+### 调研
+
+- `trashListScript` 输出阶段把 `awk ... "$adgod_tl.m"` 的逐项结果写到 `$adgod_tl.out`，成功后再 `cat` 该文件；每次列表多一次整份输出写盘、读盘、一次 cat 子进程，工作清理清单还带一项。
+- 与第 511 轮同源：改用命令替换 `adgod_tl_out=$(awk ...)` 取回；失败时半截输出自动丢弃并走原 shell 回退循环；空输出不打印空行，尾随换行由 `printf '%s\n'` 补回。
+
+### 改动
+
+- `Cleaner.java` `trashListScript`：输出 awk 改为命令替换取值并 `printf '%s\n'` 输出，删除 `$adgod_tl.out`；`cleanupWorkFn` 列表移除 `tl.out`。
+- `tools/test_cleanup_perf.py`：新增 round513 回归（无 `tl.out`、70 项顺序/大小/原路径一致、工作目录无残留、awk 失败回退仍输出 70 项）；同步 round257 断言。
+
+### 验证
+
+- 串行运行全部 `tools/*.py` 通过：cleanup 252（新增 1 项）、code quality 11（含 SuArgLengthRegressionTest）、core logic 75、security 12、UI 99、battery 14、glass ALL PASS、size/startup 3、trash legacy 13、module installer OK。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。

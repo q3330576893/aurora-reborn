@@ -993,7 +993,7 @@ public final class Cleaner {
         if (list) {
             names.append("\"$ADGOD_INDEX_DIR/.work.$$.tl.d\" \"$ADGOD_INDEX_DIR/.work.$$.tl.m\" \"$ADGOD_INDEX_DIR/.work.$$.tl.s\" ")
                  .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.b64\" \"$ADGOD_INDEX_DIR/.work.$$.tl.b64fail\" \"$ADGOD_INDEX_DIR/.work.$$.tl.st\" ")
-                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" \"$ADGOD_INDEX_DIR/.work.$$.tl.out\" ");
+                 .append("\"$ADGOD_INDEX_DIR/.work.$$.tl.cnt\" ");
         }
         return "adgod_cleanup_work() { rm -f " + names + "2>/dev/null; "
              + "[ -n \"${ADGOD_TRASH_WORKER:-}\" ] || { rm -f \"$ADGOD_TRASH_LIB\" 2>/dev/null; "
@@ -3901,13 +3901,15 @@ public final class Cleaner {
             +   "xargs -0 -n 256 du -sb < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; "
             +   "adgod_line_count \"$adgod_tl.s\"; adgod_tsn=$ADGOD_LINE_COUNT; "
             +   "if [ \"$adgod_tsn\" != \"$adgod_tn\" ]; then xargs -0 -n 256 sh -c " + q(worker) + " sh < \"$adgod_tl.d\" > \"$adgod_tl.s\" 2>/dev/null; fi; "
-            +   "if awk -F\"$ADGOD_TAB\" -v sfile=\"$adgod_tl.s\" '"
+            // 第 513 轮：输出 awk 结果直接命令替换取值（失败则丢弃半截输出走回退），
+            // 不再写/读 $adgod_tl.out 临时文件，也省一次 cat 子进程。
+            +   "adgod_tl_out=''; if adgod_tl_out=$(awk -F\"$ADGOD_TAB\" -v sfile=\"$adgod_tl.s\" '"
             +     "BEGIN { while ((getline line < sfile) > 0) sz[++ns]=line; close(sfile) } "
             +     "{ s=sz[FNR]; if (s == \"\") s=0; else { sub(/[^0-9].*/, \"\", s); if (s == \"\") s=0 } "
             +     "d=$0; i=index(d, FS); "
             +     "if (i == 0) printf \"ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n\", s, d, d; "
             +     "else printf \"ADGOD_ITEM_B64\\t%s\\t%s\\t%s\\n\", s, substr(d,1,i-1), substr(d,i+1) }' "
-            +     "\"$adgod_tl.m\" > \"$adgod_tl.out\" 2>/dev/null; then cat \"$adgod_tl.out\"; else "
+            +     "\"$adgod_tl.m\" 2>/dev/null); then if [ -n \"$adgod_tl_out\" ]; then printf '%s\\n' \"$adgod_tl_out\"; fi; else "
             +   "exec 4< \"$adgod_tl.s\"; "
             +   "while IFS= read -r adgod_meta || [ -n \"$adgod_meta\" ]; do "
             +     "adgod_sz=''; IFS= read -r adgod_sz <&4 || adgod_sz=0; adgod_sz=${adgod_sz%%[!0-9]*}; case \"$adgod_sz\" in ''|*[!0-9]*) adgod_sz=0;; esac; "

@@ -1427,6 +1427,42 @@ class CleanupPerfTest(CleanerSandboxTest):
         if log.exists():
             self.assertFalse([l for l in log.read_text().splitlines() if l.startswith("wc ")])
 
+    def test_round513_trash_list_output_captured_without_tl_out_temp(self):
+        # 第 513 轮：trashlist 输出 awk 直接命令替换取值，去掉 tl.out 临时文件与 cat；
+        # awk 失败时丢弃半截输出并由回退循环输出完整结果。
+        import base64 as _b64
+        from test_common import record as _record
+        import shlex
+        import shutil as _shutil
+        trash = self.sd / ".adgod-trash"
+        trash.mkdir(parents=True)
+        self.index_dir.mkdir(parents=True)
+        records = []
+        expected = []
+        for i in range(70):
+            dest = trash / f"o{i}"
+            dest.write_bytes(b"y" * (i + 3))
+            orig = self.sd / f"o{i}.txt"
+            records.append(_record(dest, orig))
+            expected.append((str(dest), i + 3, str(orig)))
+        (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+        script = self.export("trashlist")
+        self.assertNotIn("tl.out", script)
+        self.assertIn("adgod_tl_out=$(awk -F\"$ADGOD_TAB\" -v sfile=\"$adgod_tl.s\"", script)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = [l.split("\t") for l in result.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        decoded = [(_b64.b64decode(p[2]).decode(), int(p[1]), _b64.b64decode(p[3]).decode())
+                   for p in items]
+        self.assertEqual(decoded, expected)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+        # 输出 awk 失败：回退循环仍输出同样完整结果。
+        bindir, log = self._awk_wrapper_conditional("-v sfile=\"$adgod_tl.s\"")
+        fb = self.run_script(script, bindir)
+        self.assertEqual(fb.returncode, 0, fb.stderr)
+        fb_items = [l.split("\t") for l in fb.stdout.splitlines() if l.startswith("ADGOD_ITEM_B64\t")]
+        self.assertEqual(len(fb_items), 70)
+
     def test_round512_rm_list_delete_counts_inline_without_meta_reread(self):
         # 第 512 轮：adgod_rm_list 禁回站删除批处理写入 rmlist/meta 时同步累加计数与字节，
         # xargs rm 成功路径不再回读 meta 文件；meta 仍供失败回退使用。
@@ -5260,8 +5296,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("trashlist")
         self.assertIn('awk -F"$ADGOD_TAB" -v sfile="$adgod_tl.s"', script)
         self.assertIn('BEGIN { while ((getline line < sfile) > 0) sz[++ns]=line; close(sfile) }', script)
-        self.assertIn('> "$adgod_tl.out" 2>/dev/null; then cat "$adgod_tl.out"; else ', script)
-        self.assertIn('$ADGOD_INDEX_DIR/.work.$$.tl.out', script)
+        self.assertIn('adgod_tl_out=$(awk -F"$ADGOD_TAB" -v sfile="$adgod_tl.s"', script)
+        self.assertIn("then if [ -n \"$adgod_tl_out\" ]; then printf '%s\\n' \"$adgod_tl_out\"; fi; else ", script)
+        self.assertNotIn('$ADGOD_INDEX_DIR/.work.$$.tl.out', script)
 
         trash = self.sd / ".adgod-trash"
         trash.mkdir(parents=True)
