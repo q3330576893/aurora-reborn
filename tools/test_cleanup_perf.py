@@ -1505,9 +1505,11 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertFalse(any(l.startswith("tr ") for l in calls), calls)
         self.assertFalse(any(l.startswith("wc -l") for l in calls), calls)
         xargs_calls = [l for l in calls if l.startswith("xargs ")]
-        # rm worker + rmdir worker + nested batched rmdir (round 152/168).
-        self.assertEqual(len(xargs_calls), 3, calls)
+        # 第 425 轮：empty 文件阶段直通 stdin rm_list 后，预估/执行各多一次 rm_list 的
+        # probe 与 worker 调用；保留 rmdir worker 与末级 xargs rmdir 各一次。
+        self.assertEqual(len(xargs_calls), 7, calls)
         self.assertEqual(len([l for l in xargs_calls if l.startswith("xargs -r -0 -n 256 rmdir --")]), 1, calls)
+        self.assertEqual(len([l for l in xargs_calls if l.startswith("xargs -P 1 true")]), 2, calls)
 
     # ------------------------------------------------ round 93 empty dir single find pass
 
@@ -2297,8 +2299,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         wrapper.write_text(
             "#!/bin/sh\n"
             f"printf 'xargs %s\\n' \"$*\" >> {shlex.quote(str(log))}\n"
-            f"rm -rf {shlex.quote(str(swapped))}\n"
-            f": > {shlex.quote(str(swapped))}\n"
+            # 第 425 轮：文件阶段 rm_list probe 也会调用 xargs；仅在 rmdir worker 调用时
+            # 模拟目录被替换成文件，保持对 rmdir_list 计数的原始验证意图。
+            f"case \"$*\" in *rmdir*) rm -rf {shlex.quote(str(swapped))}; : > {shlex.quote(str(swapped))};; esac\n"
             f"exec {shlex.quote(real_xargs)} \"$@\"\n")
         wrapper.chmod(0o755)
         result = self.run_script(self.export("script", "empty"), bindir)
@@ -11289,6 +11292,42 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertTrue(f1.exists())
         self.assertTrue(f2.exists())
         self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
+
+
+    def test_425_empty_streams_file_batches_into_rm_list_stdin_without_l_temp(self):
+        # 第 425 轮：empty 文件阶段每批 find 直通 adgod_rm_list -（stdin 模式），
+        # 去掉 L 清单；空目录阶段继续使用 L2 与 rmdir_list。
+        script = self.export("script", "empty")
+        self.assertNotIn('L="$T/lst"', script)
+        self.assertNotIn(': > "$L"', script)
+        self.assertNotIn('>> "$L"', script)
+        self.assertIn('L2="$T/lst2"; ', script)
+        self.assertIn('2>/dev/null | adgod_rm_list - "$R"; ', script)
+        self.assertIn("if [ \"$adgod_l\" = - ]; then adgod_xr='-r'; exec 3<&0 || return 0;", script)
+        self.assertNotIn('adgod_rm_list "$L" "$R";', script)
+
+        common = self.sd / ".cache"
+        (common / "sub").mkdir(parents=True)
+        e1 = common / "e.tmp"
+        e1.write_bytes(b"")
+        cache = self.sd / "Android" / "data" / "com.t425" / "cache"
+        (cache / "csub").mkdir(parents=True)
+        e2 = cache / "c.tmp"
+        e2.write_bytes(b"")
+        keep = cache / "keep.bin"
+        keep.write_bytes(b"k")
+        bindir, log = self.wrappers("find", "sh")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("STAT=4|0", r.stdout)
+        self.assertFalse(e1.exists())
+        self.assertFalse(e2.exists())
+        self.assertFalse((common / "sub").exists())
+        self.assertFalse((cache / "csub").exists())
+        self.assertTrue(keep.exists())
+        self.assertEqual([p.name for p in self.restricted.glob(".adgod.*")], [])
+        # 空文件阶段只调用一次 rm_list stdin 管道；无 .adgod.* 残留。
+        self.assertEqual(script.count('| adgod_rm_list - "$R"'), 2)
 
 
 if __name__ == "__main__":

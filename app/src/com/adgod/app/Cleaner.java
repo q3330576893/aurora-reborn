@@ -2003,13 +2003,14 @@ public final class Cleaner {
         StringBuilder sb = new StringBuilder();
         // 第 349 轮：文件阶段起始时钟存入 adgod_deadline_now，首轮/末轮预算检查复用
         // adgod_an，跑过一批 find 后再刷新；空目录阶段仍按原实时检查。
-        sb.append(head("空文件清理")).append(tmpInit()).append(deadlineInitWithClock(70)).append("d2=0; ");
+        // 第 425 轮：文件阶段每批 find 直通 rm_list -（stdin 模式），去掉 L 清单；
+        // 空目录阶段仍用 L2，R 保存 rm_list 累加结果。
+        sb.append(head("空文件清理")).append(tmpDirInit()).append("R=\"$T/res\"; L2=\"$T/lst2\"; : > \"$R\"; ").append(deadlineInitWithClock(70)).append("d2=0; ");
         // 文件阶段：公共目录合并为一次 find（缺失目录报 stderr 后继续其余路径），
         // -mindepth 1 排除同名普通文件根，等价于旧 [ -d ] 过滤。
         // 第 338 轮：公共目录与 Android/data 缓存目录同谓词/同深度，合并进同一批一次 find（2→1）。
         sb.append(androidDataCacheBatches("-mindepth 1 -maxdepth 4 -type f -empty ! -name '.nomedia' ! -path '*/.adgod.*' -print0",
-                ">> \"$L\" 2>/dev/null", "", COMMON_SCAN_DIRS, true));
-        sb.append("adgod_rm_list \"$L\" \"$R\"; ");
+                "2>/dev/null | adgod_rm_list - \"$R\"", "", COMMON_SCAN_DIRS, true));
 
         // 空目录阶段：公共目录合并为一次 find + 一次 rmdir_list（原为每目录各一次）。
         sb.append(": > \"$L2\"; adgod_timeout 10 find ");

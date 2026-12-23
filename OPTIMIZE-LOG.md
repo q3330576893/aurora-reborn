@@ -13164,3 +13164,29 @@
 ### 后续
 
 - 第 425 轮候选：主题 A —— empty 文件阶段批次 find 直通 rm_list stdin 去 L；junk 清理（含 sort 去重）改流式；trashList `.tl.brc`、dupscan `.hmk/.hlst`、rm_list `meta.$$` 压缩；或轮换主题 B/D/F/G。
+
+
+## Round 425：empty 文件阶段每批 find 直通 adgod_rm_list stdin，去掉 L 清单
+
+### 调研
+
+- `emptyScript` 文件阶段通过 `androidDataCacheBatches` 每批 16 根有界 find 先 `>> "$L"` 累积，再统一 `adgod_rm_list "$L" "$R"`；需要额外 L 临时文件（创建/写入/读取/删除），且 find 与 rm_list 串行。
+- 复用 stdin 模式（`adgod_rm_list - "$R"`，FD3 管道 + `xargs -r` 空流不启 worker）：`androidDataCacheBatches` redirect 改为 `2>/dev/null | adgod_rm_list - "$R"`，每批 find 输出直接流式进入 rm_list，R 追加统计；脚本改用 `tmpDirInit + R="$T/res"; L2="$T/lst2"` 不再创建 L，空目录阶段继续使用 L2 与 rmdir_list，预算/PARTIAL/STAT 口径不变。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `emptyScript`：初始化改 `tmpDirInit + R="$T/res"; L2="$T/lst2"; : > "$R"`；文件阶段批次 redirect 改 `2>/dev/null | adgod_rm_list - "$R"`，删除 `adgod_rm_list "$L" "$R"` 调用与 L 清单。
+- `tools/test_cleanup_perf.py`：
+  - 新增 `test_425_empty_streams_file_batches_into_rm_list_stdin_without_l_temp`：静态确认无 L 赋值/创建/重定向、含 stdin 管道与 stdin 分支、保留 L2；动态两批空文件+空目录删除 STAT=4|0、保留普通文件、无 `.adgod.*` 残留。
+  - 更新 `test_empty_script_merges_dir_lists_and_trims_counts_without_tr` 的 xargs 调用数预期（预估/执行各多一次 rm_list probe+worker，共 7，末级 rmdir 1 次、probe 2 次）；`test_round157_rmdir_list_does_not_count_path_replaced_by_file` 的 xargs wrapper 仅在 rmdir worker 调用时模拟目录被替换成文件，保持原验证意图并避免 file-stage probe 提前触发竞态。
+
+### 验证
+
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 323、code_quality 11（含 SuArgLengthRegressionTest，su 脚本 stdin 喂入、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7（--check 通过）、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98。
+- `tools/bench_cleanup.py --repeat 1` 通过；`tools/make_icon.py` 通过；`git diff --check` 通过。
+- 未做 Android/Kotlin 构建或真机验收；未改版本、不发包、不 push。
+
+### 后续
+
+- 第 426 轮候选：主题 A —— junk 清理（junkScript）两次 find 直接管道入 rm_list stdin 并保留 sort 去重语义；trashList `.tl.brc`、dupscan `.hmk/.hlst`、rm_list `meta.$$` 压缩；或轮换主题 B/D/F/G。
