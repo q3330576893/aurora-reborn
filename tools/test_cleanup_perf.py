@@ -3410,10 +3410,12 @@ class CleanupPerfTest(CleanerSandboxTest):
         # 第 391/429 轮：路径清单与数字元数据都不落临时文件，分别走 NUL 管道和 stdout 捕获。
         self.write_cfg("config.md", "回收站=0\n")
         script = self.export("script", "trash1")
+        view = script.replace("'\\''", "'")
         self.assertIn('if adgod_meta=$(exec 6>&1; { trap', script)
-        self.assertIn('"$adgod_idx" "$adgod_sz" >&6 2>/dev/null; then printf', script)
+        self.assertIn('if printf \'%s %s\\n\' "$adgod_idx" "$adgod_sz" >&6 2>/dev/null; then adgod_pc=$((adgod_pc+1));', view)
         self.assertIn('} | xargs -r -0 -n 256 rm -f -- >/dev/null 2>&1); then adgod_rrc=0;', script)
-        self.assertIn('if [ -n "$adgod_meta" ]; then while IFS=', script)
+        self.assertIn("printf 'S %s %s\\n' \"$adgod_pc\" \"$adgod_pb\" >&6", view)
+        self.assertIn('adgod_on=$((adgod_on+adgod_scount)); adgod_ob=$((adgod_ob+adgod_sbytes))', view)
         self.assertNotIn('adgod_pf=', script)
         self.assertNotIn('>> "$adgod_pf" 2>/dev/null', script)
         self.assertNotIn('meta.$$', script)
@@ -10017,7 +10019,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("script", "trash1")
         self.assertNotIn("adgod_pf=", script)
         self.assertNotIn("rm.$$", script)
-        self.assertIn("{ trap '' PIPE; for f in \"$@\"; do ",
+        self.assertIn("{ trap '' PIPE; adgod_pc=0; adgod_pb=0; for f in \"$@\"; do ",
                       script.replace("'\\''", "'"))
         self.assertIn('} | xargs -r -0 -n 256 rm -f -- >/dev/null 2>&1); then adgod_rrc=0;', script)
         self.assertIn('adgod_meta=$(exec 6>&1;', script)
@@ -10367,7 +10369,7 @@ class CleanupPerfTest(CleanerSandboxTest):
             view = self.export("script", task).replace("'\\''", "'")
             self.assertNotIn('printf \'%s\\0\' "$f" 2>/dev/null || exit 0', view, task)
             self.assertNotIn('printf \'%s\\0\' "$d" 2>/dev/null || exit 0', view, task)
-        self.assertIn('{ trap \'\' PIPE; for f in "$@"; do ',
+        self.assertIn('{ trap \'\' PIPE; adgod_pc=0; adgod_pb=0; for f in "$@"; do ',
                       self.export("script", "trash1").replace("'\\''", "'"))
         self.assertIn('printf \'%s\\0\' "$f" 2>/dev/null || :; ',
                       self.export("script", "trash1").replace("'\\''", "'"))
@@ -11644,7 +11646,9 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertIn('adgod_meta=$(exec 6>&1;', script)
         self.assertIn('printf \'%s %s\\n\' "$adgod_idx" "$adgod_sz" >&6', view)
         self.assertIn('printf \'%s\\0\' "$f" 2>/dev/null || :;', view)
-        self.assertIn('if [ -n "$adgod_meta" ]; then while IFS=', script)
+        self.assertIn("printf 'S %s %s\\n' \"$adgod_pc\" \"$adgod_pb\" >&6", view)
+        self.assertIn('if [ "$adgod_sumok" = 1 ]; then adgod_on=$((adgod_on+adgod_scount)); adgod_ob=$((adgod_ob+adgod_sbytes));', view)
+        self.assertIn('exec 4<<EOF\n$adgod_meta\nEOF', script)
         self.assertNotIn('meta.$$', script)
         self.assertNotIn('adgod_mf=', script)
 
@@ -11694,6 +11698,36 @@ class CleanupPerfTest(CleanerSandboxTest):
                       if line.startswith("xargs -r -0 -n 256 rm -f --")]
         self.assertEqual(len(rm_batches), 2, rm_batches)
         self.assertEqual([p.name for p in self.restricted.glob("meta.*")], [])
+
+    def test_round440_rm_list_uses_worker_summary_at_256_item_boundary(self):
+        # 第 440 轮：成功路径直接消费管道 worker 末尾的计数/字节汇总，
+        # 不再由父 shell 对逐项元数据做第二次 read 循环；逐项记录仍供失败回退。
+        self.write_cfg("config.md", "回收站=0\n")
+        script = self.export("script", "trash1")
+        view = script.replace("'\\''", "'")
+        self.assertIn('adgod_pc=0; adgod_pb=0; for f in "$@"; do', view)
+        self.assertIn("printf 'S %s %s\\n' \"$adgod_pc\" \"$adgod_pb\" >&6", view)
+        self.assertIn('adgod_ss=${adgod_meta##*S }; adgod_scount=${adgod_ss%% *};', view)
+        self.assertIn('else adgod_rrc=1; fi; fi; if [ "$adgod_rrc" != 0 ]; then', view)
+        self.assertIn('exec 4<<EOF\n$adgod_meta\nEOF', script)
+
+        thumb = self.sd / ".thumbnails"
+        thumb.mkdir()
+        total = 0
+        for i in range(257):
+            name = f"r440-{i:03}.tmp"
+            if i == 128:
+                name = "r440-special \tline\\\n.tmp"
+            payload = b"x" * (i % 11 + 1)
+            (thumb / name).write_bytes(payload)
+            total += len(payload)
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"STAT=257|{total}", result.stdout)
+        partial = [int(line.split("=")[1].split("|")[0]) for line in result.stdout.splitlines()
+                   if line.startswith("PARTIAL=")]
+        self.assertEqual(sorted(partial), [1, 256], partial)
+        self.assertEqual(list(thumb.iterdir()), [])
 
 
 if __name__ == "__main__":

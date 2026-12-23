@@ -13539,3 +13539,28 @@
 ### 后续
 
 - 第 440 轮：基于现有 256 项 worker 审查 rm_list 的批量 stat 输出/命令替换缓冲成本，寻找能减少临时内存或 shell 回读工作且保持错位检测与逐项回退的做法。
+
+
+## Round 440：删除 worker 成功路径消费汇总，跳过逐项元数据回读
+
+### 调研
+
+- 检查 SD Maid SE（GPL-3.0，HEAD `066df15`）的 `DirectLocalWalker` / `SwiperScanner`：目录项惰性枚举并限制并发；检查 BleachBit（GPL-3.0-or-later，HEAD `80b3291`）的扫描缓存策略：只缓存完整遍历结果。当前清理路径已经由 find/xargs 流式处理，本轮不引入树状物化或跨任务缓存，也未复制代码。
+- 审查 `rmListDeleteBody` 的管道边界：路径 producer 位于 `xargs rm` 管道左侧子 shell，不能把 producer 的 shell 计数变量直接读回外层。保留逐项 `索引 大小` 元数据，并让 producer 在 FD6 末尾补一条计数/字节汇总；成功路径只解析尾部汇总，汇总缺失或不合法时改走既有逐项索引回退。
+- 用最终生成的 `scan` 脚本对 4096 个 1–17 字节 `.tmp` 文件交错测量 7 次 baseline/current。全部样本输出同为 `STAT=4096|36856`、删除 4096 项且无残留；baseline 中位数 395.48 ms，current 中位数 355.99 ms（宿主合成树降低约 10%）。样本有明显波动；该结果只反映当前宿主与合成树，不代表 Android/FUSE 真机收益。
+
+### 改动
+
+- `Cleaner.java` `rmListDeleteBody`：producer 写逐项 metadata 时累加 worker 汇总并经 FD6 写出；成功路径直接加汇总，不再逐项 read；xargs 失败或汇总缺失/非法时都走逐项索引映射与逐文件 rm 回退。
+- `tools/test_cleanup_perf.py`：更新 Round 429 元数据契约断言，增加 Round 440 的 257 项（跨 256 项 worker 边界）动态回归，并覆盖含空白、反斜线和换行的文件名。
+
+### 验证
+
+- 目标回归 `test_429_rm_list_captures_numeric_metadata_without_meta_temp` 与 Round 440 新测试通过；Round 429 同时验证 260 项批量 xargs 失败后逐项恢复并保持统计正确。
+- 串行执行全部 `tools/*.py` 通过：battery_background 14、cleanup_perf 333、code_quality 11（含 `SuArgLengthRegressionTest` 2 项）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过；bench/测试临时目录已自动清理，Python 缓存已删除。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+### 后续
+
+- 第 441 轮：继续审查清理引擎中成功路径是否仍保留失败恢复专用输出，优先测量 trash purge 与 restore 汇总输出的临时文件/回读成本；保留逐项失败恢复与 su stdin 回归。
