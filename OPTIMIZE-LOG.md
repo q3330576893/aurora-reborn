@@ -13707,3 +13707,34 @@
 ### 后续
 
 - 第 446 轮：优先转 `trashrestore` 路径——第二遍 awk 仍先把全部分片读入 `rs[]` 再处理索引，评估改为按索引流式读取/按需取分片结果（保持 `need` 行数校验与失败回退），同时为 `trashempty` 寻找可复用的壳片段以恢复体积余量，之后再继续清理 `.fbrc`/`ferr` 固定开销。
+
+## Round 446：恢复第二遍成功文案走命令替换变量，去掉 .fout 临时文件与成功路径 cat
+
+### 调研
+
+- 第 445 轮后 `trashrestore` 快路径的第二遍 awk 仍把逐项“已恢复 / 跳过（原位置已有文件）”文案写入 `.work.$$.fout`，错误文案写入 `.work.$$.ferr`；shell 创建两个空文件，之后无论有无错误都固定 `cat fout` + `cat ferr` 并再 `rm -f`，600 项恢复实测 `cat=2`、`rm` 调用 9 次，成功路径把 N 行结果先写盘再读回。
+- 沿用第 444 轮变量捕获思路验证过“成功块 + marker + 错误块 + 汇总”单变量方案：dash 对多行 marker 的长字符串 `case`/参数模式匹配出现明显退化，600 项在宿主上 `case` 匹配单独就要 ~2 秒，完整恢复从 ~1.1 秒变成 ~6.5 秒，因此放弃跨行 marker 拆分。
+- 最终方案：只把 stdout 成功文案与末尾 `n|failure` 汇总交给命令替换捕获，用单换行后缀参数展开拆出末行（600 行 ~2.6 ms），不引入 marker 搜索；错误文案继续由 awk 按需写入 `ferr`（无错误时 awk 不创建文件），仅在 `[ -s ferr ]` 时 cat；去掉预建 `fout`/`ferr` 与立即 `rm`，由 EXIT trap 清理清单统一收尾。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `cleanupWorkFn` 恢复清单去掉 `.work.$$.fout`，保留按需创建的 `.work.$$.ferr`。
+  - `adgod_consume_index` 恢复快路径：去掉 `adgod_fout`、`-v outf=`、`: > fout/ferr`、`cat fout` 与立即 `rm -f fout ferr`；第二遍 awk 仍传 `-v errf`；成功后用 `adgod_slast=${adgod_sum##*"$ADGOD_LF"}`、`adgod_sbody=${adgod_sum%"$ADGOD_LF"*}` 拆出正文与汇总，校验数字后 `printf '%s\n' "$adgod_sbody"`，错误块改为 `[ -s "$adgod_ferr" ] && cat "$adgod_ferr" >&2 2>/dev/null || :`。
+  - `restoreSecondPassAwkScript`：`st==1` 与 `st==3` 直接 `print` 到 stdout（不再 `> outf`）；`st==2`/`st==4` 仍写 `errf`；`END` 仍输出 `n|failure`。
+- `tools/test_cleanup_perf.py`：
+  - 更新第 258/290/412/414/442 轮断言（恢复无 `.fout`/`adgod_fout`/`-v outf=`，保留 `.ferr`；成功路径 cat=0）。
+  - 新增 `test_round446_restore_second_pass_output_via_var_without_fout_temp_or_cat`：静态确认无 fout 临时文件与条件 cat ferr；动态验证 40 项全成功时 `cat=0`、无 `.work.*` 残留，混入缺失/冲突项时仅 `cat` 一次 `ferr` 且 stdout/stderr 文案正确；再注入第二遍 awk 写完返回 1、成功返回后多打 `bad` 行、成功返回但零输出三种错误，均丢弃变量并由慢速循环重放一次不重复。
+
+### 验证
+
+- 目标回归：第 446、258（恢复/删除）、290、412、414、415、442 轮共 8 项通过。
+- 交错 A/B（`HEAD` 第 445 轮编译基线 vs 当前，600 项恢复 10 轮，宿主负载较高）：中位数 1138.7 -> 1020.6 ms（-10.4%），两版输出摘要与行数一致；工具包装器显示 `cat` 2 -> 0，`rm` 调用 9 -> 8，正常路径不再创建 `.fout`/`.ferr` 文件；该结果只代表当前宿主合成夹具，不代表 Android/FUSE 真机。
+- 脚本体积：`trashrestore` 30057 -> 29979 字节（上限 31400）；`trashempty` 保持 32490 字节（上限 32500，仍只剩 10 字节余量）。
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 339、code_quality 11（含 `SuArgLengthRegressionTest`，su 只经 stdin 喂脚本、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过；临时基准脚本、回归日志与 Python 缓存已清理。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+### 后续
+
+- 第 447 轮：先修 `trashListScript` 快路径状态文件 `exec 9>> "$adgod_tl.brc"` 覆盖索引锁 FD9 的缺陷（改走空闲 FD 并加锁保持回归），再评估其状态 awk 锁步读取索引或为 `trashempty` 压缩体积余量后处理删除路径 `.ferr` 固定 cat。
