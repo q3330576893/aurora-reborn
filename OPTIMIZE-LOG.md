@@ -13644,3 +13644,32 @@
 ### 后续
 
 - 第 444 轮：同路径继续看 `trashrestore` 的 `tr` 挤压 NUL 是否必要，或 `trashempty`/`trashrestore` 第二遍 awk 的 `fres` 读取（delete 路径仍是整份 `fres` 文件 + `getline`），也可转向 `trashListScript` 或 `dupscan` 的剩余固定开销。
+
+## Round 444：purge 输出改走命令替换变量，去掉 .pout 临时文件与 cat/rm
+
+### 调研
+
+- 复用 600 项回收站清空夹具分段计时：purge 阶段 `adgod_purge_fmt` 把逐项“已永久删除”文案写入 `.work.$$.pout`，随后 shell 再 `cat pout` 并 `rm -f pout`，成功路径多出临时文件创建/写入/回读/删除与两个外进程（cat、rm）；第 415 轮要求 awk 完整输出后失败不得重复打印，因此不能直写 stdout，但可以用命令替换把输出捕获到 shell 变量，仅在 awk 结果与末尾 `n|b` 汇总都合法时再 `printf` 输出，失败时整段变量丢弃。
+- 用工具包装器实测 600 项清空：基线外进程计数 `cat=2 rm=8 awk=3 du=3 base64=2 tr=1`，其中一次 cat 为 `.pout`；改造后 `cat=1 rm=7` 且 cat 只剩 `.ferr`，索引目录不再创建 `.pout`。
+- 交错 A/B（`HEAD` vs 当前，15 轮 600 项 / 7 轮 2000 项）：600 项中位数 188.2 -> 185.0 ms，2000 项 421.5 -> 436.5 ms；宿主负载波动明显，墙钟差异在噪声内，但外进程与临时文件名确定减少，输出摘要完全一致（600 项 `2eb4505d85`、2000 项 `2730b89c71`）。该结果只反映当前宿主合成夹具，不代表 Android/FUSE 真机收益。
+
+### 改动
+
+- `app/src/com/adgod/app/Cleaner.java`：
+  - `purgeOutputAwkScript`：去掉 `outf` 参数与文件写入，逐项文案与 `END` 的 `n|b` 汇总同写 stdout。
+  - `adgod_consume_index` purge 段：去掉 `adgod_pout` 变量、`: > pout`、全部 `rm -f pout`；`adgod_purge_fmt` 改为 `-v sfile="/proc/self/fd/3" -v need="$adgod_pn"`；主调用与 du 重试调用都用 `if adgod_pout_all=$(...)` 捕获输出与退出码；`adgod_psum` 取最后一行，`adgod_pout_body` 取前面文案，数字校验通过且批量 rm 成功才累加统计并 `printf '%s\n' "$adgod_pout_body"`（空文案跳过）；awk 失败/输出不完整时丢弃变量，保留原 shell 回退输出路径。
+  - `cleanupWorkFn` 的清空/删除清单去掉 `.work.$$.pout`。
+- `tools/test_cleanup_perf.py`：
+  - 更新第 259/290/404/414/443 轮静态断言（无 pout 临时文件，purge awk 标识改 `-v sfile=`）。
+  - 新增 `test_round444_purge_output_via_var_without_pout_temp_or_cat`：静态确认变量捕获与拆分；动态验证正常 40 项无 `.pout` 调用/残留、awk 输出部分文案后失败不泄漏伪造文案且壳回退完整输出、awk 完整输出后 exit 1 仍只输出一次不重复。
+
+### 验证
+
+- 目标回归：第 444、259、404、414、415、443、290、228、399 轮测试全部通过。
+- 串行全部 `tools/test_*.py` 通过：battery_background 14、cleanup_perf 337、code_quality 11（含 `SuArgLengthRegressionTest`，su 只经 stdin 喂脚本、参数长度检查通过）、core_logic 75、glass_render ALL PASS、module_installer 7、security_safety 12、size_startup 3、trash_legacy 13、ui_details 98；`test_common.py` 正常退出。
+- `tools/bench_cleanup.py --repeat 1`、`tools/make_icon.py` 与 `git diff --check` 通过；临时基准脚本、回归日志与 Python 缓存已清理。
+- 未做 Android/Kotlin 构建或真机验收；未改版本号、未发包、未 push。
+
+### 后续
+
+- 第 445 轮：沿同一路径把 `trashempty` 删除快路径的索引预扫描从“写 `.fb64` 再解码 worker”改为 awk stdout 直接流入 `base64 -d/tr/xargs deleteWorker` 的流式管道（仍保留 `.brc` 退出码与行数/回退契约），去掉整份 `.fb64` 临时文件的写入与回读。

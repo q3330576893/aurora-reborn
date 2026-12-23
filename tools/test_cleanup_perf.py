@@ -5033,9 +5033,10 @@ class CleanupPerfTest(CleanerSandboxTest):
         import shutil as _shutil
         script = self.export("trashempty")
         for needle in (
-            '-v sfile="/proc/self/fd/3" -v outf="$adgod_pout"',
-            'print "已永久删除 " name > outf',
+            '-v sfile="/proc/self/fd/3" -v need="$adgod_pn"',
+            'print "已永久删除 " name',
             'END { print n "|" b }',
+            'if adgod_pout_all=$(adgod_purge_fmt 3<<EOF',
             'adgod_pcn=${adgod_psum%%|*}',
         ):
             self.assertIn(needle, script)
@@ -5088,17 +5089,17 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), expected_out)
         self.assertEqual(result.stderr.splitlines(), expected_err)
-        self.assertTrue(any(" -v outf=" in l for l in log.read_text().splitlines()))
+        self.assertTrue(any(" -v sfile=" in l for l in log.read_text().splitlines()))
         check(kept, existing, missing)
 
         kept, expected_out, expected_err, existing, missing = build()
-        bindir, log = self._awk_wrapper_conditional("-v outf=")
+        bindir, log = self._awk_wrapper_conditional("-v sfile=")
         log.write_text("")
         result = self.run_script(script, bindir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), expected_out)
         self.assertEqual(result.stderr.splitlines(), expected_err)
-        self.assertTrue(any(" -v outf=" in l for l in log.read_text().splitlines()))
+        self.assertTrue(any(" -v sfile=" in l for l in log.read_text().splitlines()))
         check(kept, existing, missing)
 
     def test_round260_restore_splits_chunks_concurrently_in_order(self):
@@ -7045,7 +7046,8 @@ class CleanupPerfTest(CleanerSandboxTest):
                      ".work.$$.pout", ".work.$$.fradd", ".work.$$.fmadd", ".work.$$.fnext"):
             self.assertNotIn(miss, restore, f"trashrestore:{miss}")
         self.assertIn(".work.$$.purge.d", empty, "trashempty")
-        self.assertIn(".work.$$.pout", empty, "trashempty")
+        # 第 444 轮：purge 输出改走 shell 变量，不再生成 .work.$$.pout 临时文件。
+        self.assertNotIn(".work.$$.pout", empty, "trashempty")
         for miss in (".work.$$.fout", ".work.$$.fb64.\"*", ".work.$$.fres.\"*",
                      ".work.$$.fradd", ".work.$$.fmadd", ".work.$$.fnext"):
             self.assertNotIn(miss, empty, f"trashempty:{miss}")
@@ -10515,7 +10517,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertNotIn(".work.$$.purge.s", script)
         self.assertNotIn("$adgod_pw.s", script)
         self.assertIn('adgod_ps_raw=$(xargs -0 -n 256 du -sb < "$adgod_pw.d" 2>/dev/null)', script)
-        self.assertIn('-v sfile="/proc/self/fd/3" -v outf="$adgod_pout"', script)
+        self.assertIn('-v sfile="/proc/self/fd/3" -v need="$adgod_pn"', script)
         self.assertIn('done 3<<EOF < "$adgod_pw.m"', script)
         self.assertIn('done 3<<EOF\n', script)
         expected_total = 0
@@ -10915,10 +10917,10 @@ class CleanupPerfTest(CleanerSandboxTest):
                      ".work.$$.fnext"):
             self.assertNotIn(miss, restore, miss)
         for miss in (".work.$$.fout", ".work.$$.fb64.\"*", ".work.$$.fres.\"*",
-                     ".work.$$.fradd", ".work.$$.fmadd", ".work.$$.fnext"):
+                     ".work.$$.pout", ".work.$$.fradd", ".work.$$.fmadd", ".work.$$.fnext"):
             self.assertNotIn(miss, empty, miss)
         self.assertIn(".work.$$.fout", restore)
-        self.assertIn(".work.$$.pout", empty)
+        self.assertNotIn(".work.$$.pout", empty)
         # 动态：恢复/清空后索引目录无 .work 残留（含分块文件）。
         (self.sd / ".adgod-trash").mkdir(parents=True, exist_ok=True)
         self.index_dir.mkdir(parents=True, exist_ok=True)
@@ -11862,7 +11864,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         script = self.export("trashempty")
         self.assertNotIn("adgod_psn", script)
         self.assertNotIn('done <<EOF\n$adgod_ps_raw\nEOF', script)
-        self.assertIn('adgod_purge_fmt() { awk -v sfile="/proc/self/fd/3" -v outf="$adgod_pout" -v need="$adgod_pn"', script)
+        self.assertIn('adgod_purge_fmt() { awk -v sfile="/proc/self/fd/3" -v need="$adgod_pn"', script)
         self.assertIn("if (ns != need + 0) exit 3", script)
         self.assertIn('if [ "$adgod_frc" = 3 ]; then adgod_ps_raw=$(xargs -0 -n 256 sh -c ', script)
         self.assertLess(script.index("adgod_purge_fmt 3<<EOF"),
@@ -11896,7 +11898,7 @@ class CleanupPerfTest(CleanerSandboxTest):
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
         # 批量 du -sb 丢输出（只丢多参数调用）：汇总 awk exit 3 -> purgeSizeWorker 逐项 du
-        # 重试后仍正确计数与删除；汇总 awk 失败造成的 pout 不重复输出。
+        # 重试后仍正确计数与删除；汇总 awk 失败造成的输出不重复。
         total = seed("b")
         bindir, log = self.wrappers("du", "awk")
         real_du = _shutil.which("du")
@@ -11917,6 +11919,88 @@ class CleanupPerfTest(CleanerSandboxTest):
         merges2 = [l for l in lines if l.startswith("awk ") and " -v sfile=" in l]
         self.assertEqual(len(merges2), 2, merges2)
         self.assertGreater(len([l for l in lines if l.startswith("du ")]), 40, lines[:5])
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+    def test_round444_purge_output_via_var_without_pout_temp_or_cat(self):
+        # 第 444 轮：purge 汇总 awk 的逐项文案与末尾 n|b 汇总同走 stdout，由命令替换捕获到
+        # shell 变量；去掉 .work.$$.pout 临时文件与 cat/rm；失败时变量整体丢弃并由壳回退。
+        from test_common import record as _record
+        import shlex
+        import shutil as _shutil
+        script = self.export("trashempty")
+        self.assertNotIn("adgod_pout=", script)
+        self.assertNotIn(".work.$$.pout", script)
+        self.assertIn('adgod_purge_fmt() { awk -v sfile="/proc/self/fd/3" -v need="$adgod_pn"', script)
+        self.assertIn('print "已永久删除 " name\n', script)
+        self.assertNotIn('print "已永久删除 " name > outf', script)
+        self.assertIn('if adgod_pout_all=$(adgod_purge_fmt 3<<EOF', script)
+        self.assertIn('adgod_psum=${adgod_pout_all##*"$ADGOD_LF"}', script)
+        self.assertIn('adgod_pout_body=${adgod_pout_all%"$ADGOD_LF"*}', script)
+        self.assertIn("[ -z \"$adgod_pout_body\" ] || printf '%s\\n' \"$adgod_pout_body\"", script)
+
+        def seed(tag):
+            _shutil.rmtree(self.sd, ignore_errors=True)
+            self.sd.mkdir(parents=True)
+            _shutil.rmtree(self.index_dir, ignore_errors=True)
+            self.index_dir.mkdir(parents=True)
+            trash = self.sd / ".adgod-trash"
+            trash.mkdir(parents=True)
+            records = []
+            expected = []
+            total = 0
+            for i in range(40):
+                dest = trash / f"o444{tag}_{i}"
+                orig = self.sd / f"orig444{tag}_{i}.txt"
+                payload = b"v" * (i + 3)
+                dest.write_bytes(payload)
+                total += len(payload)
+                records.append(_record(dest, orig))
+                expected.append(f"已永久删除 {orig}")
+            (self.index_dir / "index.tsv").write_text("".join(records), encoding="utf-8")
+            return expected, total
+
+        expected, total = seed("a")
+        bindir, log = self.wrappers("cat", "rm")
+        log.write_text("")
+        r = self.run_script(script, bindir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), expected + ["处理 40 项", f"STAT=40|{total}"])
+        calls = log.read_text().splitlines()
+        self.assertEqual([c for c in calls if ".pout" in c], [], calls)
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 汇总 awk 写出部分文案后失败：变量整体丢弃，批量 rm 成功后壳回退重打完整文案且不重复。
+        expected, total = seed("b")
+        bindir, log = self.wrappers("awk")
+        real_awk = _shutil.which("awk")
+        wrapper = bindir / "awk"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"case \"$*\" in *\"-v sfile=\"*) printf '已永久删除 伪造\\n'; exit 1;; esac\n"
+            f"exec {shlex.quote(real_awk)} \"$@\"\n"
+        )
+        wrapper.chmod(0o755)
+        r2 = self.run_script(script, bindir)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertEqual(r2.stdout.splitlines(), expected + ["处理 40 项", f"STAT=40|{total}"])
+        self.assertNotIn("伪造", r2.stdout)
+        self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), "")
+        self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
+
+        # 汇总 awk 写完完整输出后返回失败：汇总仍有效，只输出一次、不回退重复。
+        expected, total = seed("c")
+        bindir, log = self.wrappers("awk")
+        wrapper = bindir / "awk"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"case \"$*\" in *\"-v sfile=\"*) {shlex.quote(real_awk)} \"$@\"; exit 1;; esac\n"
+            f"exec {shlex.quote(real_awk)} \"$@\"\n"
+        )
+        wrapper.chmod(0o755)
+        r3 = self.run_script(script, bindir)
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        self.assertEqual(r3.stdout.splitlines(), expected + ["处理 40 项", f"STAT=40|{total}"])
+        self.assertEqual((self.index_dir / "index.tsv").read_text(encoding="utf-8"), "")
         self.assertEqual([p.name for p in self.index_dir.glob(".work.*")], [])
 
 
